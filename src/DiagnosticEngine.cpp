@@ -313,6 +313,9 @@ void DiagnosticEngine::update() {
 
 void DiagnosticEngine::evaluateSensors() {
   size_t count = bleScanner.getSensorCount();
+  uint32_t now = millis();
+  bool anyWeak = false;
+
   for (size_t i = 0; i < count; i++) {
     const BleSensorData *s = bleScanner.getSensor(i);
     if (!s || !s->valid)
@@ -321,21 +324,44 @@ void DiagnosticEngine::evaluateSensors() {
     // The sensor timeout (DTC-101) is raised by the zone (one `sensorTimeout`, FR-16.2, FR-18); readings outside the
     // limits and spikes (DTC-103, DTC-104) are judged when they arrive (BleSensorScanner, FR-53).
 
-    // Low battery (< 20%)
+    // Find the zone associated with this sensor (if any)
+    uint8_t zoneId = 0;
+    for (size_t z = 0; z < thermalZones.getZoneCount(); z++) {
+      const ThermalZoneConfig &cfg = thermalZones.getConfig(z);
+      if ((cfg.sensorMac[0] && strcasecmp(cfg.sensorMac, s->mac) == 0) ||
+          (cfg.sensorName[0] && strcasecmp(cfg.sensorName, s->name) == 0)) {
+        zoneId = cfg.id;
+        break;
+      }
+    }
+
+    // Low battery (< 20%, cleared at >= 25%, FR-6.2, DTC-102)
     if (s->battery > 0 && s->battery < 20) {
       char buf[48];
       snprintf(buf, sizeof(buf), "%s battery low (%u%%)", s->name, s->battery);
-      raiseDtc(Dtc::WARN_BATTERY_LOW, buf, SEV_WARNING);
+      raiseDtc(Dtc::WARN_BATTERY_LOW, buf, SEV_WARNING, zoneId);
+    } else if (s->battery >= 25) {
+      clearDtc(Dtc::WARN_BATTERY_LOW, zoneId);
     }
 
-    // Weak sensor signal (FR-72, DTC-105: RSSI < -90 dBm)
-    if (s->rssi < -90) {
+    // Weak sensor signal (FR-72, DTC-105: RSSI < -90 dBm for 1 h, cleared when >= -88 dBm)
+    if (s->rssi < -88 || s->weakRssiStartMs != 0) {
+      anyWeak = true;
+    }
+    if (s->weakRssiStartMs != 0 && (now - s->weakRssiStartMs >= 3600000UL)) {
       char buf[48];
       snprintf(buf, sizeof(buf), "%s RSSI degraded (%d dBm)", s->name, s->rssi);
-      raiseDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL, buf, SEV_WARNING);
+      raiseDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL, buf, SEV_WARNING, zoneId);
     } else if (s->rssi >= -88) {
-      clearDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL);
+      if (zoneId > 0) {
+        clearDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL, zoneId);
+      }
     }
+  }
+
+  // If all sensors are healthy, clear any residual DTC-105
+  if (!anyWeak) {
+    clearDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL, 0);
   }
 }
 

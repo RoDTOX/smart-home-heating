@@ -1,1 +1,53 @@
-      <div id="gasMeterBox" class="box" style="margin-top:14px"></div>
+    <!-- CARD CENTRALĂ & TIMP DE FUNCȚIONARE (RUNTIME) -->
+    <div class="card boiler" id="pBoiler" aria-label="Centrală termică și timp de funcționare">
+      <!-- HEADER: STARE UNICĂ CENTRALĂ FĂRĂ TEXT REDUNDANT -->
+      <div class="pr" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <div class="who" style="display:flex;align-items:center;gap:10px">
+          <div class="flamebox" id="pBIcon" style="border-color:var(--line);color:var(--mut);background:rgba(255,255,255,0.04);width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line)">
+            <svg class="ic i20" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--mut)"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+          </div>
+          <div>
+            <div class="lbl" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.04em;color:var(--mut)">Stare Echipament</div>
+            <div class="state" id="pBState" style="color:var(--fg);font-size:15px;font-weight:700">Centrală Termică: Standby</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TIMP DE FUNCȚIONARE (RUNTIME): AZI · IERI · LUNA ACEASTA (FĂRĂ m³ ȘI LEI) -->
+      <div class="g3 split" style="margin-bottom:10px;gap:8px">
+        <div class="kv" style="background:rgba(255,255,255,0.03);padding:8px 6px;border-radius:10px;border:1px solid var(--line);text-align:center">
+          <div class="k" style="font-size:11px;color:var(--mut);font-weight:500">Azi</div>
+          <div class="v big mn" id="pBTodayRuntime" style="color:var(--heat);font-size:19px;font-weight:800;margin-top:2px;white-space:nowrap">--</div>
+        </div>
+        <div class="kv" style="background:rgba(255,255,255,0.03);padding:8px 6px;border-radius:10px;border:1px solid var(--line);text-align:center">
+          <div class="k" style="font-size:11px;color:var(--mut);font-weight:500">Ieri</div>
+          <div class="v big mn" id="pBYestRuntime" style="color:var(--fg);font-size:19px;font-weight:800;margin-top:2px;white-space:nowrap">--</div>
+        </div>
+        <div class="kv" style="background:rgba(255,255,255,0.03);padding:8px 6px;border-radius:10px;border:1px solid var(--line);text-align:center">
+          <div class="k" style="font-size:11px;color:var(--mut);font-weight:500">Luna aceasta</div>
+          <div class="v big mn" id="pBMonthRuntime" style="color:var(--fg);font-size:19px;font-weight:800;margin-top:2px;white-space:nowrap">--</div>
+        </div>
+      </div>
+
+      <!-- GRAFIC ISTORIC ARDERE CU SPLINE SMOOTH OVERLAY & AXE 0h-4h -->
+      <div class="split" style="margin-top:6px;padding-top:6px;border-top:1px solid var(--line)">
+        <div class="pr" style="margin-bottom:4px;display:flex;justify-content:space-between;align-items:center">
+          <span class="lbl" style="font-weight:600;display:flex;align-items:center;gap:6px">
+            <svg class="ic i14" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--heat)"><path d="M3 3v18h18"/><path d="M8 17v-5"/><path d="M13 17V8"/><path d="M18 17v-3"/></svg>
+            Istoric Ardere pe Zile (Luna Curentă)
+          </span>
+          <div class="legend" style="font-size:10px">
+            <span><i style="width:8px;height:8px;border-radius:2px;background:var(--heat);display:inline-block"></i> Ore / zi</span>
+          </div>
+        </div>
+
+        <!-- Grafic SVG cu spline curve, arie gradient și axe clare -->
+        <div class="chart" id="pBurnGasChart" style="background:rgba(0,0,0,0.18);border:1px solid var(--line);border-radius:10px;padding:6px 6px 2px 6px">
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--mut);margin-top:6px">
+          <span>Total ardere: <b style="color:var(--heat)" id="pBBurnTotal">--</b> · Medie: <b style="color:var(--fg)" id="pBBurnAvg">--</b></span>
+          <span>Luna curentă</span>
+        </div>
+      </div>
+    </div>

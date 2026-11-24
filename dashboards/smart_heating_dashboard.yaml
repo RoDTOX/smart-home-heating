@@ -1,11 +1,16 @@
-# Smart Heating - Home Assistant Dashboard
-# Ergonomic 3-Column Layout, Mobile-Safe Controls, Gas Combined Hourly Graph, Zone Hourly Runtimes & Calibration Hub
+# Smart Heating - Home Assistant Lovelace Dashboard
+# Clean, Simple, Granny-Friendly Layout with Luxury Frosted Glassmorphism
+# Tab 1: Control Termic (Daily Controls & High-Visibility Room Cards)
+# Tab 2: Telemetrie & Istoric (Gold Standard 24h Evolution & Gas Consumption)
 
 title: Smart Heating
 views:
-  - title: Panou Principal
-    path: acasa
-    icon: mdi:radiator
+  # ============================================================================
+  # TAB 1: CONTROL TERMIC
+  # ============================================================================
+  - title: Control Termic
+    path: control
+    icon: mdi:home-thermometer
     theme: smart_heating
     type: sections
     max_columns: 3
@@ -14,566 +19,674 @@ views:
         icon: mdi:weather-partly-cloudy
       - entity: binary_sensor.smart_heating_controller_boiler_demand
         icon: mdi:fire
-      - entity: sensor.smart_heating_controller_active_dtc_fault_count
-        icon: mdi:shield-check
+      - entity: sensor.smart_heating_controller_gas_consumption_today
+        icon: mdi:gas-cylinder
 
     sections:
-      # ========================================================================
-      # COLOANA 1: CEAS, VREME CURENTĂ & PROGNOZĂ, CONSUM GAZ CU GRAFIC COMBINAT
-      # ========================================================================
-      - title: Vreme & Consum Gaz
+      # ------------------------------------------------------------------------
+      # SECȚIUNEA 1: PRIVIRE DE ANSAMBLU & COMENZI GLOBALE
+      # ------------------------------------------------------------------------
+      - title: Privire de Ansamblu & Comenzi
         cards:
-          # VREME CURENTĂ & PROGNOZĂ PENTRU MÂINE
-          - type: weather-forecast
-            entity: weather.forecast_home
-            name: "Vreme & Prognoză"
-            show_current: true
-            show_forecast: true
-            forecast_type: daily
-
-          # CHIP TIMP SISTEM & EXTERIOR
-          - type: custom:mushroom-chips-card
-            alignment: start
-            chips:
-              - type: template
-                icon: mdi:clock-outline
-                icon_color: blue
-                content: "Ora sistem: {{ states('sensor.time') if states('sensor.time') != 'unknown' else now().strftime('%H:%M') }}"
-                tap_action: { action: none }
-                hold_action: { action: none }
-              - type: template
-                icon: mdi:thermometer
-                icon_color: cyan
-                content: "Exterior: {{ states('sensor.smart_heating_controller_outdoor_temperature') }}°C"
-                tap_action: { action: none }
-                hold_action: { action: none }
-              - type: template
-                icon: mdi:fire
-                icon_color: >-
+          # STATUS CENTRALĂ (INDICATOR VIZUAL RAPID CU GLOW CALD)
+          - type: custom:mushroom-template-card
+            primary: >-
+              {% if is_state('binary_sensor.smart_heating_controller_boiler_demand', 'on') %}
+                Centrală: Flacără Activă
+              {% else %}
+                Centrală: În Așteptare (Standby)
+              {% endif %}
+            secondary: >-
+              {% if is_state('binary_sensor.smart_heating_controller_boiler_demand', 'on') %}
+                Ardere în curs • Pompe active
+              {% else %}
+                Toate zonele la temperatură
+              {% endif %}
+            icon: >-
+              {% if is_state('binary_sensor.smart_heating_controller_boiler_demand', 'on') %}
+                mdi:fire
+              {% else %}
+                mdi:radiator
+              {% endif %}
+            icon_color: >-
+              {% if is_state('binary_sensor.smart_heating_controller_boiler_demand', 'on') %}
+                amber
+              {% else %}
+                green
+              {% endif %}
+            layout: horizontal
+            tap_action: { action: none }
+            hold_action: { action: none }
+            card_mod:
+              style: |
+                ha-card {
                   {% if is_state('binary_sensor.smart_heating_controller_boiler_demand', 'on') %}
+                    box-shadow: 0 0 24px rgba(245, 158, 11, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.20) !important;
+                    border: 1px solid rgba(245, 158, 11, 0.50) !important;
+                    background: linear-gradient(135deg, rgba(30, 41, 59, 0.85) 0%, rgba(245, 158, 11, 0.15) 100%) !important;
+                  {% else %}
+                    background: rgba(22, 30, 49, 0.70) !important;
+                    border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                  {% endif %}
+                  border-radius: 20px !important;
+                }
+
+          # VREME & CONSUM GAZ AZI (GLANCE ROW)
+          - type: horizontal-stack
+            cards:
+              - type: custom:mushroom-template-card
+                primary: "{{ states('sensor.smart_heating_controller_outdoor_temperature') }}°C Exterior"
+                secondary: "{{ states('weather.forecast_home') | capitalize }}"
+                icon: >-
+                  {% set cond = states('weather.forecast_home') %}
+                  {% if cond == 'sunny' or cond == 'clear-night' %} mdi:weather-sunny
+                  {% elif cond == 'partlycloudy' %} mdi:weather-partly-cloudy
+                  {% elif cond == 'cloudy' %} mdi:weather-cloudy
+                  {% elif cond == 'rainy' or cond == 'pouring' %} mdi:weather-rainy
+                  {% else %} mdi:thermometer
+                  {% endif %}
+                icon_color: cyan
+                layout: horizontal
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.70) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-radius: 20px !important;
+                    }
+
+              - type: custom:mushroom-template-card
+                primary: "{{ states('sensor.smart_heating_controller_gas_consumption_today') }} m³ Gaz"
+                secondary: "Cost azi: {{ states('sensor.smart_heating_controller_gas_cost_today') }} Lei"
+                icon: mdi:gas-cylinder
+                icon_color: amber
+                layout: horizontal
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.70) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-radius: 20px !important;
+                    }
+
+          # SELECTOR MOD SEZON ÎNCĂLZIRE
+          - type: custom:mushroom-select-card
+            entity: select.smart_heating_controller_heating_season_mode
+            name: "Mod Sezon Încălzire"
+            icon: mdi:calendar-sync
+            icon_color: amber
+            layout: horizontal
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(22, 30, 49, 0.70) !important;
+                  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                  border-radius: 20px !important;
+                }
+
+          # COMUTATOARE GLOBALE (MOD PLECAT & ORAR AUTOMAT)
+          - type: horizontal-stack
+            cards:
+              - type: custom:mushroom-entity-card
+                entity: switch.living_room_smart_heating_controller_away_mode_plecat
+                name: "Mod Plecat"
+                icon: mdi:home-export-outline
+                icon_color: red
+                tap_action:
+                  action: toggle
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.70) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-radius: 20px !important;
+                    }
+              - type: custom:mushroom-entity-card
+                entity: switch.living_room_smart_heating_controller_schedule_automated_control
+                name: "Orar Automat"
+                icon: mdi:calendar-clock
+                icon_color: blue
+                tap_action:
+                  action: toggle
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.70) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-radius: 20px !important;
+                    }
+
+      # ------------------------------------------------------------------------
+      # SECȚIUNEA 2: LIVING & BUCĂTĂRIE
+      # ------------------------------------------------------------------------
+      - title: Living & Bucătărie
+        cards:
+          - type: vertical-stack
+            cards:
+              # 1. HEADER: NUME CAMERĂ & BADGE EXPLICIT ÎNCĂLZIRE
+              - type: custom:mushroom-template-card
+                entity: binary_sensor.heating_living_actuator_valve
+                primary: "Living & Bucătărie (3 Circuite)"
+                secondary: >-
+                  {% if is_state('binary_sensor.heating_living_actuator_valve', 'on') %}
+                    STARE: ÎNCĂLZEȘTE 🔥 (Circuite active)
+                  {% else %}
+                    STARE: REPAUS (Temperatură atinsă)
+                  {% endif %}
+                icon: mdi:sofa
+                icon_color: >-
+                  {% if is_state('binary_sensor.heating_living_actuator_valve', 'on') %}
                     amber
                   {% else %}
-                    grey
+                    blue
                   {% endif %}
-                content: >-
-                  {% if is_state('binary_sensor.smart_heating_controller_boiler_demand', 'on') %}
-                    Centrală: Flacără Activă
+                badge_icon: >-
+                  {% if is_state('binary_sensor.heating_living_actuator_valve', 'on') %}
+                    mdi:fire
                   {% else %}
-                    Centrală: Standby
+                    mdi:check
                   {% endif %}
+                badge_color: >-
+                  {% if is_state('binary_sensor.heating_living_actuator_valve', 'on') %}
+                    amber
+                  {% else %}
+                    green
+                  {% endif %}
+                layout: horizontal
                 tap_action: { action: none }
                 hold_action: { action: none }
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.75) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-bottom: none !important;
+                      border-radius: 22px 22px 0 0 !important;
+                      {% if is_state('binary_sensor.heating_living_actuator_valve', 'on') %}
+                        box-shadow: 0 0 20px rgba(245, 158, 11, 0.25) !important;
+                      {% endif %}
+                    }
+                    .primary {
+                      font-size: 18px !important;
+                      font-weight: 700 !important;
+                    }
+                    .secondary {
+                      font-size: 13px !important;
+                      font-weight: 700 !important;
+                      {% if is_state('binary_sensor.heating_living_actuator_valve', 'on') %}
+                        color: #f59e0b !important;
+                      {% else %}
+                        color: #94a3b8 !important;
+                      {% endif %}
+                    }
 
-          # SUMAR FINANCIAR & TIMPI ARDERE
+              # 2. HERO DISPLAY: TEMPERATURĂ ACTUALĂ (FONT MARE 38PX), UMIDITATE & TIMP AZI
+              - type: custom:mushroom-template-card
+                entity: climate.heating_living_living
+                primary: >-
+                  {{ state_attr('climate.heating_living_living', 'current_temperature') }}°C
+                secondary: >-
+                  TEMPERATURĂ ACTUALĂ  •  💧 {{ states('sensor.heating_living_humidity') }}% umiditate  •  ⏱️ {% set s = states('sensor.heating_living_heating_runtime_today') | float(0) %}{% if s >= 3600 %}{{ (s // 3600) | int }}h {{ ((s % 3600) // 60) | int }}m{% else %}{{ (s / 60) | round(0) | int }}m{% endif %} azi
+                icon: mdi:thermometer
+                icon_color: amber
+                layout: horizontal
+                tap_action: { action: none }
+                hold_action: { action: none }
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.75) !important;
+                      border-left: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-right: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-top: none !important;
+                      border-bottom: none !important;
+                      border-radius: 0 !important;
+                      padding: 4px 14px !important;
+                    }
+                    .primary {
+                      font-size: 38px !important;
+                      font-weight: 800 !important;
+                      color: #f8fafc !important;
+                      line-height: 1.1 !important;
+                      letter-spacing: -0.5px !important;
+                    }
+                    .secondary {
+                      font-size: 12px !important;
+                      font-weight: 600 !important;
+                      color: #94a3b8 !important;
+                      margin-top: 2px !important;
+                    }
+
+              # 3. SETPOINT STEPPER [ - ] 23.0° [ + ]
+              - type: custom:mushroom-climate-card
+                entity: climate.heating_living_living
+                name: "Reglare Temperatură Țintă"
+                icon: mdi:tune-vertical
+                hvac_modes: []
+                show_temperature_control: true
+                collapsible_controls: false
+                layout: horizontal
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.75) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-top: none !important;
+                      border-radius: 0 0 22px 22px !important;
+                      box-shadow: 0 14px 36px 0 rgba(0, 0, 0, 0.45) !important;
+                      padding-bottom: 6px !important;
+                    }
+                    mushroom-button {
+                      --control-button-size: 46px !important;
+                      border-radius: 12px !important;
+                    }
+
+      # ------------------------------------------------------------------------
+      # SECȚIUNEA 3: DORMITOARE (COPII & DORMITOR MARE)
+      # ------------------------------------------------------------------------
+      - title: Dormitoare
+        cards:
+          # ====================================================================
+          # ZONA 2: DORMITOR COPII (2 CIRCUITE)
+          # ====================================================================
+          - type: vertical-stack
+            cards:
+              # 1. HEADER: NUME CAMERĂ & BADGE EXPLICIT ÎNCĂLZIRE
+              - type: custom:mushroom-template-card
+                entity: binary_sensor.heating_kids_actuator_valve
+                primary: "Dormitor Copii (2 Circuite)"
+                secondary: >-
+                  {% if is_state('binary_sensor.heating_kids_actuator_valve', 'on') %}
+                    STARE: ÎNCĂLZEȘTE 🔥 (Circuite active)
+                  {% else %}
+                    STARE: REPAUS (Temperatură atinsă)
+                  {% endif %}
+                icon: mdi:baby-face-outline
+                icon_color: >-
+                  {% if is_state('binary_sensor.heating_kids_actuator_valve', 'on') %}
+                    amber
+                  {% else %}
+                    blue
+                  {% endif %}
+                badge_icon: >-
+                  {% if is_state('binary_sensor.heating_kids_actuator_valve', 'on') %}
+                    mdi:fire
+                  {% else %}
+                    mdi:check
+                  {% endif %}
+                badge_color: >-
+                  {% if is_state('binary_sensor.heating_kids_actuator_valve', 'on') %}
+                    amber
+                  {% else %}
+                    green
+                  {% endif %}
+                layout: horizontal
+                tap_action: { action: none }
+                hold_action: { action: none }
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.75) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-bottom: none !important;
+                      border-radius: 22px 22px 0 0 !important;
+                      {% if is_state('binary_sensor.heating_kids_actuator_valve', 'on') %}
+                        box-shadow: 0 0 20px rgba(245, 158, 11, 0.25) !important;
+                      {% endif %}
+                    }
+                    .primary {
+                      font-size: 18px !important;
+                      font-weight: 700 !important;
+                    }
+                    .secondary {
+                      font-size: 13px !important;
+                      font-weight: 700 !important;
+                      {% if is_state('binary_sensor.heating_kids_actuator_valve', 'on') %}
+                        color: #f59e0b !important;
+                      {% else %}
+                        color: #94a3b8 !important;
+                      {% endif %}
+                    }
+
+              # 2. HERO DISPLAY: TEMPERATURĂ ACTUALĂ (FONT MARE 38PX), UMIDITATE & TIMP AZI
+              - type: custom:mushroom-template-card
+                entity: climate.heating_kids_kids
+                primary: >-
+                  {{ state_attr('climate.heating_kids_kids', 'current_temperature') }}°C
+                secondary: >-
+                  TEMPERATURĂ ACTUALĂ  •  💧 {{ states('sensor.heating_kids_humidity') }}% umiditate  •  ⏱️ {% set s = states('sensor.heating_kids_heating_runtime_today') | float(0) %}{% if s >= 3600 %}{{ (s // 3600) | int }}h {{ ((s % 3600) // 60) | int }}m{% else %}{{ (s / 60) | round(0) | int }}m{% endif %} azi
+                icon: mdi:thermometer
+                icon_color: amber
+                layout: horizontal
+                tap_action: { action: none }
+                hold_action: { action: none }
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.75) !important;
+                      border-left: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-right: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-top: none !important;
+                      border-bottom: none !important;
+                      border-radius: 0 !important;
+                      padding: 4px 14px !important;
+                    }
+                    .primary {
+                      font-size: 38px !important;
+                      font-weight: 800 !important;
+                      color: #f8fafc !important;
+                      line-height: 1.1 !important;
+                      letter-spacing: -0.5px !important;
+                    }
+                    .secondary {
+                      font-size: 12px !important;
+                      font-weight: 600 !important;
+                      color: #94a3b8 !important;
+                      margin-top: 2px !important;
+                    }
+
+              # 3. SETPOINT STEPPER [ - ] 21.5° [ + ]
+              - type: custom:mushroom-climate-card
+                entity: climate.heating_kids_kids
+                name: "Reglare Temperatură Țintă"
+                icon: mdi:tune-vertical
+                hvac_modes: []
+                show_temperature_control: true
+                collapsible_controls: false
+                layout: horizontal
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.75) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-top: none !important;
+                      border-radius: 0 0 22px 22px !important;
+                      box-shadow: 0 14px 36px 0 rgba(0, 0, 0, 0.45) !important;
+                      padding-bottom: 6px !important;
+                    }
+                    mushroom-button {
+                      --control-button-size: 46px !important;
+                      border-radius: 12px !important;
+                    }
+
+          # ====================================================================
+          # ZONA 3: DORMITOR MARE (2 CIRCUITE)
+          # ====================================================================
+          - type: vertical-stack
+            cards:
+              # 1. HEADER: NUME CAMERĂ & BADGE EXPLICIT ÎNCĂLZIRE
+              - type: custom:mushroom-template-card
+                entity: binary_sensor.heating_adults_actuator_valve
+                primary: "Dormitor Mare (2 Circuite)"
+                secondary: >-
+                  {% if is_state('binary_sensor.heating_adults_actuator_valve', 'on') %}
+                    STARE: ÎNCĂLZEȘTE 🔥 (Circuite active)
+                  {% else %}
+                    STARE: REPAUS (Temperatură atinsă)
+                  {% endif %}
+                icon: mdi:bed-double-outline
+                icon_color: >-
+                  {% if is_state('binary_sensor.heating_adults_actuator_valve', 'on') %}
+                    amber
+                  {% else %}
+                    blue
+                  {% endif %}
+                badge_icon: >-
+                  {% if is_state('binary_sensor.heating_adults_actuator_valve', 'on') %}
+                    mdi:fire
+                  {% else %}
+                    mdi:check
+                  {% endif %}
+                badge_color: >-
+                  {% if is_state('binary_sensor.heating_adults_actuator_valve', 'on') %}
+                    amber
+                  {% else %}
+                    green
+                  {% endif %}
+                layout: horizontal
+                tap_action: { action: none }
+                hold_action: { action: none }
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.75) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-bottom: none !important;
+                      border-radius: 22px 22px 0 0 !important;
+                      {% if is_state('binary_sensor.heating_adults_actuator_valve', 'on') %}
+                        box-shadow: 0 0 20px rgba(245, 158, 11, 0.25) !important;
+                      {% endif %}
+                    }
+                    .primary {
+                      font-size: 18px !important;
+                      font-weight: 700 !important;
+                    }
+                    .secondary {
+                      font-size: 13px !important;
+                      font-weight: 700 !important;
+                      {% if is_state('binary_sensor.heating_adults_actuator_valve', 'on') %}
+                        color: #f59e0b !important;
+                      {% else %}
+                        color: #94a3b8 !important;
+                      {% endif %}
+                    }
+
+              # 2. HERO DISPLAY: TEMPERATURĂ ACTUALĂ (FONT MARE 38PX), UMIDITATE & TIMP AZI
+              - type: custom:mushroom-template-card
+                entity: climate.heating_adults_adults
+                primary: >-
+                  {{ state_attr('climate.heating_adults_adults', 'current_temperature') }}°C
+                secondary: >-
+                  TEMPERATURĂ ACTUALĂ  •  💧 {{ states('sensor.heating_adults_humidity') }}% umiditate  •  ⏱️ {% set s = states('sensor.heating_adults_heating_runtime_today') | float(0) %}{% if s >= 3600 %}{{ (s // 3600) | int }}h {{ ((s % 3600) // 60) | int }}m{% else %}{{ (s / 60) | round(0) | int }}m{% endif %} azi
+                icon: mdi:thermometer
+                icon_color: amber
+                layout: horizontal
+                tap_action: { action: none }
+                hold_action: { action: none }
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.75) !important;
+                      border-left: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-right: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-top: none !important;
+                      border-bottom: none !important;
+                      border-radius: 0 !important;
+                      padding: 4px 14px !important;
+                    }
+                    .primary {
+                      font-size: 38px !important;
+                      font-weight: 800 !important;
+                      color: #f8fafc !important;
+                      line-height: 1.1 !important;
+                      letter-spacing: -0.5px !important;
+                    }
+                    .secondary {
+                      font-size: 12px !important;
+                      font-weight: 600 !important;
+                      color: #94a3b8 !important;
+                      margin-top: 2px !important;
+                    }
+
+              # 3. SETPOINT STEPPER [ - ] 21.0° [ + ]
+              - type: custom:mushroom-climate-card
+                entity: climate.heating_adults_adults
+                name: "Reglare Temperatură Țintă"
+                icon: mdi:tune-vertical
+                hvac_modes: []
+                show_temperature_control: true
+                collapsible_controls: false
+                layout: horizontal
+                card_mod:
+                  style: |
+                    ha-card {
+                      background: rgba(22, 30, 49, 0.75) !important;
+                      border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                      border-top: none !important;
+                      border-radius: 0 0 22px 22px !important;
+                      box-shadow: 0 14px 36px 0 rgba(0, 0, 0, 0.45) !important;
+                      padding-bottom: 6px !important;
+                    }
+                    mushroom-button {
+                      --control-button-size: 46px !important;
+                      border-radius: 12px !important;
+                    }
+
+  # ============================================================================
+  # TAB 2: TELEMETRIE & ISTORIC
+  # ============================================================================
+  - title: Telemetrie & Istoric
+    path: telemetrie
+    icon: mdi:chart-timeline-variant
+    theme: smart_heating
+    type: sections
+    max_columns: 1
+    badges:
+      - entity: sensor.smart_heating_controller_outdoor_temperature
+        icon: mdi:weather-partly-cloudy
+      - entity: sensor.smart_heating_controller_gas_consumption_today
+        icon: mdi:gas-cylinder
+      - entity: sensor.smart_heating_controller_gas_cost_today
+        icon: mdi:cash
+
+    sections:
+      # ------------------------------------------------------------------------
+      # SECȚIUNEA 1: SUMAR CONSUM GAZ & COSTURI
+      # ------------------------------------------------------------------------
+      - title: Sumar Consum Gaz & Costuri
+        cards:
           - type: glance
-            title: "Sumar Consum Gaz & Ardere"
+            title: "Consum Gaz & Costuri Estimative"
+            show_name: true
+            show_icon: true
             show_state: true
+            columns: 4
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(22, 30, 49, 0.70) !important;
+                  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                  border-radius: 20px !important;
+                  box-shadow: 0 14px 36px 0 rgba(0, 0, 0, 0.40) !important;
+                  backdrop-filter: blur(24px) saturate(190%) !important;
+                }
             entities:
               - entity: sensor.smart_heating_controller_gas_consumption_today
-                name: "Azi (m³)"
+                name: "Azi"
                 icon: mdi:fire
               - entity: sensor.smart_heating_controller_gas_cost_today
                 name: "Cost Azi"
                 icon: mdi:cash
               - entity: sensor.smart_heating_controller_gas_consumption_yesterday
-                name: "Ieri (m³)"
+                name: "Ieri"
                 icon: mdi:history
               - entity: sensor.smart_heating_controller_gas_cost_this_month
                 name: "Cost Lună"
                 icon: mdi:cash-multiple
 
-          # GRAFIC COMBINAT: CONSUM GAZ & BARE ORARE DE FUNCȚIONARE (24H)
+      # ------------------------------------------------------------------------
+      # SECȚIUNEA 2: GRAFIC TELEMETRIE TEMPERATURI & ARDERE 24H (ETALON)
+      # ------------------------------------------------------------------------
+      - title: Evoluție Temperaturi & Activitate Centrală (24h)
+        cards:
           - type: custom:apexcharts-card
             header:
               show: true
-              title: "Consum Gaz & Minute Ardere / Oră (24h)"
+              title: "Evoluție Temperaturi & Activitate Centrală (24h)"
               show_states: true
               colorize_states: true
             graph_span: 24h
-            apex_config:
-              chart:
-                height: 250
-              legend:
-                show: true
-                position: top
-              grid:
-                borderColor: "rgba(255, 255, 255, 0.08)"
-            yaxis:
-              - id: minutes
-                min: 0
-                max: 60
-                decimals: 0
-                apex_config:
-                  title:
-                    text: "Min / Oră"
-                  tickAmount: 3
-              - id: gas
-                opposite: true
-                decimals: 2
-                apex_config:
-                  title:
-                    text: "Gaz m³"
-            series:
-              # BARE VERTICALE: CÂTE MINUTE A MERS CENTRALA ÎN FIECARE ORĂ (50% = 30 MIN)
-              - entity: sensor.smart_heating_controller_boiler_burn_time_today
-                name: "Ardere (min/h)"
-                type: column
-                yaxis_id: minutes
-                color: "#F59E0B"
-                opacity: 0.75
-                group_by:
-                  duration: 1h
-                  func: diff
-                transform: "return Math.max(0, Math.min(60, Math.round(x / 60)));"
-
-              # LINIE: CONSUMUL DE GAZ CUMULAT AZI
-              - entity: sensor.smart_heating_controller_gas_consumption_today
-                name: "Consum Gaz"
-                type: line
-                yaxis_id: gas
-                color: "#38BDF8"
-                stroke_width: 2.5
-
-          # COMUTATOARE AUTOMATIZARE & MOD SEZON
-          - type: horizontal-stack
-            cards:
-              - type: custom:mushroom-entity-card
-                entity: switch.smart_heating_controller_away_mode_plecat
-                name: "Mod Plecat"
-                icon: mdi:home-export-outline
-                tap_action:
-                  action: toggle
-              - type: custom:mushroom-entity-card
-                entity: switch.smart_heating_controller_schedule_automated_control
-                name: "Orar Automat"
-                icon: mdi:calendar-clock
-                tap_action:
-                  action: toggle
-
-      # ========================================================================
-      # COLOANA 2: ZONELE TERMICE (FĂRĂ DIAL CIRCULAR - ANTI SCROLL PE MOBIL)
-      # ========================================================================
-      - title: Zone Termice
-        cards:
-          # --------------------------------------------------------------------
-          # ZONA 1: LIVING + BUCĂTĂRIE (3 CIRCUITE)
-          # --------------------------------------------------------------------
-          - type: vertical-stack
-            cards:
-              - type: custom:mushroom-climate-card
-                entity: climate.heating_living_living
-                name: "Living + Bucătărie (3 Circuite)"
-                icon: mdi:sofa
-                hvac_modes: []
-                show_temperature_control: true
-                collapsible_controls: false
-                layout: horizontal
-              - type: custom:mushroom-chips-card
-                alignment: start
-                chips:
-                  - type: template
-                    icon: mdi:valve
-                    icon_color: >-
-                      {% if is_state('binary_sensor.heating_living_actuator_valve', 'on') %}
-                        amber
-                      {% else %}
-                        grey
-                      {% endif %}
-                    content: >-
-                      Valvă: {% if is_state('binary_sensor.heating_living_actuator_valve', 'on') %}Deschis{% else %}Închis{% endif %}
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-                  - type: template
-                    icon: mdi:water-percent
-                    icon_color: blue
-                    content: "{{ states('sensor.heating_living_humidity') }}%"
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-                  - type: template
-                    icon: mdi:timer-sand
-                    icon_color: amber
-                    content: >-
-                      {% set s = states('sensor.heating_living_heating_runtime_today') | float(0) %}
-                      {% if s >= 3600 %}
-                        {{ (s // 3600) | int }}h {{ ((s % 3600) // 60) | int }}m azi
-                      {% else %}
-                        {{ (s / 60) | round(0) | int }} min azi
-                      {% endif %}
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-                  - type: template
-                    icon: mdi:bluetooth
-                    icon_color: grey
-                    content: "{{ states('sensor.heating_living_sensor_battery') }}% • {{ states('sensor.heating_living_sensor_ble_signal') }} dBm"
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-
-              # GRAFIC SPECIFIC LIVING: TIMP ÎNCĂLZIRE PER ORĂ & TEMPERATURĂ
-              - type: custom:apexcharts-card
-                header:
-                  show: true
-                  title: "Activitate Încălzire & Temperatură - Living"
-                graph_span: 24h
-                apex_config:
-                  chart:
-                    height: 160
-                  legend:
-                    show: false
-                  grid:
-                    borderColor: "rgba(255, 255, 255, 0.05)"
-                yaxis:
-                  - id: minutes
-                    min: 0
-                    max: 60
-                    decimals: 0
-                    apex_config:
-                      tickAmount: 2
-                  - id: temp
-                    opposite: true
-                    decimals: 1
-                series:
-                  - entity: sensor.heating_living_heating_runtime_today
-                    name: "Încălzire (min/h)"
-                    type: column
-                    yaxis_id: minutes
-                    color: "#F59E0B"
-                    opacity: 0.65
-                    group_by:
-                      duration: 1h
-                      func: diff
-                    transform: "return Math.max(0, Math.min(60, Math.round(x / 60)));"
-                  - entity: climate.heating_living_living
-                    attribute: current_temperature
-                    name: "Temp Cameră"
-                    type: line
-                    yaxis_id: temp
-                    color: "#F59E0B"
-                    stroke_width: 2.2
-
-          # --------------------------------------------------------------------
-          # ZONA 2: DORMITOR COPII (2 CIRCUITE)
-          # --------------------------------------------------------------------
-          - type: vertical-stack
-            cards:
-              - type: custom:mushroom-climate-card
-                entity: climate.heating_kids_kids
-                name: "Dormitor Copii (2 Circuite)"
-                icon: mdi:baby-face-outline
-                hvac_modes: []
-                show_temperature_control: true
-                collapsible_controls: false
-                layout: horizontal
-              - type: custom:mushroom-chips-card
-                alignment: start
-                chips:
-                  - type: template
-                    icon: mdi:valve
-                    icon_color: >-
-                      {% if is_state('binary_sensor.heating_kids_actuator_valve', 'on') %}
-                        amber
-                      {% else %}
-                        grey
-                      {% endif %}
-                    content: >-
-                      Valvă: {% if is_state('binary_sensor.heating_kids_actuator_valve', 'on') %}Deschis{% else %}Închis{% endif %}
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-                  - type: template
-                    icon: mdi:water-percent
-                    icon_color: blue
-                    content: "{{ states('sensor.heating_kids_humidity') }}%"
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-                  - type: template
-                    icon: mdi:timer-sand
-                    icon_color: amber
-                    content: >-
-                      {% set s = states('sensor.heating_kids_heating_runtime_today') | float(0) %}
-                      {% if s >= 3600 %}
-                        {{ (s // 3600) | int }}h {{ ((s % 3600) // 60) | int }}m azi
-                      {% else %}
-                        {{ (s / 60) | round(0) | int }} min azi
-                      {% endif %}
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-                  - type: template
-                    icon: mdi:bluetooth
-                    icon_color: grey
-                    content: "{{ states('sensor.heating_kids_sensor_battery') }}% • {{ states('sensor.heating_kids_sensor_ble_signal') }} dBm"
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-
-              # GRAFIC SPECIFIC COPII: TIMP ÎNCĂLZIRE PER ORĂ & TEMPERATURĂ
-              - type: custom:apexcharts-card
-                header:
-                  show: true
-                  title: "Activitate Încălzire & Temperatură - Copii"
-                graph_span: 24h
-                apex_config:
-                  chart:
-                    height: 160
-                  legend:
-                    show: false
-                  grid:
-                    borderColor: "rgba(255, 255, 255, 0.05)"
-                yaxis:
-                  - id: minutes
-                    min: 0
-                    max: 60
-                    decimals: 0
-                    apex_config:
-                      tickAmount: 2
-                  - id: temp
-                    opposite: true
-                    decimals: 1
-                series:
-                  - entity: sensor.heating_kids_heating_runtime_today
-                    name: "Încălzire (min/h)"
-                    type: column
-                    yaxis_id: minutes
-                    color: "#38BDF8"
-                    opacity: 0.65
-                    group_by:
-                      duration: 1h
-                      func: diff
-                    transform: "return Math.max(0, Math.min(60, Math.round(x / 60)));"
-                  - entity: climate.heating_kids_kids
-                    attribute: current_temperature
-                    name: "Temp Cameră"
-                    type: line
-                    yaxis_id: temp
-                    color: "#38BDF8"
-                    stroke_width: 2.2
-
-          # --------------------------------------------------------------------
-          # ZONA 3: DORMITOR MARE (2 CIRCUITE)
-          # --------------------------------------------------------------------
-          - type: vertical-stack
-            cards:
-              - type: custom:mushroom-climate-card
-                entity: climate.heating_adults_adults
-                name: "Dormitor Mare (2 Circuite)"
-                icon: mdi:bed-double-outline
-                hvac_modes: []
-                show_temperature_control: true
-                collapsible_controls: false
-                layout: horizontal
-              - type: custom:mushroom-chips-card
-                alignment: start
-                chips:
-                  - type: template
-                    icon: mdi:valve
-                    icon_color: >-
-                      {% if is_state('binary_sensor.heating_adults_actuator_valve', 'on') %}
-                        amber
-                      {% else %}
-                        grey
-                      {% endif %}
-                    content: >-
-                      Valvă: {% if is_state('binary_sensor.heating_adults_actuator_valve', 'on') %}Deschis{% else %}Închis{% endif %}
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-                  - type: template
-                    icon: mdi:water-percent
-                    icon_color: blue
-                    content: "{{ states('sensor.heating_adults_humidity') }}%"
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-                  - type: template
-                    icon: mdi:timer-sand
-                    icon_color: amber
-                    content: >-
-                      {% set s = states('sensor.heating_adults_heating_runtime_today') | float(0) %}
-                      {% if s >= 3600 %}
-                        {{ (s // 3600) | int }}h {{ ((s % 3600) // 60) | int }}m azi
-                      {% else %}
-                        {{ (s / 60) | round(0) | int }} min azi
-                      {% endif %}
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-                  - type: template
-                    icon: mdi:bluetooth
-                    icon_color: grey
-                    content: "{{ states('sensor.heating_adults_sensor_battery') }}% • {{ states('sensor.heating_adults_sensor_ble_signal') }} dBm"
-                    tap_action: { action: none }
-                    hold_action: { action: none }
-
-              # GRAFIC SPECIFIC DORMITOR MARE: TIMP ÎNCĂLZIRE PER ORĂ & TEMPERATURĂ
-              - type: custom:apexcharts-card
-                header:
-                  show: true
-                  title: "Activitate Încălzire & Temperatură - Dormitor"
-                graph_span: 24h
-                apex_config:
-                  chart:
-                    height: 160
-                  legend:
-                    show: false
-                  grid:
-                    borderColor: "rgba(255, 255, 255, 0.05)"
-                yaxis:
-                  - id: minutes
-                    min: 0
-                    max: 60
-                    decimals: 0
-                    apex_config:
-                      tickAmount: 2
-                  - id: temp
-                    opposite: true
-                    decimals: 1
-                series:
-                  - entity: sensor.heating_adults_heating_runtime_today
-                    name: "Încălzire (min/h)"
-                    type: column
-                    yaxis_id: minutes
-                    color: "#10B981"
-                    opacity: 0.65
-                    group_by:
-                      duration: 1h
-                      func: diff
-                    transform: "return Math.max(0, Math.min(60, Math.round(x / 60)));"
-                  - entity: climate.heating_adults_adults
-                    attribute: current_temperature
-                    name: "Temp Cameră"
-                    type: line
-                    yaxis_id: temp
-                    color: "#10B981"
-                    stroke_width: 2.2
-
-      # ========================================================================
-      # COLOANA 3: TELEMETRIE 24H, CARD CALIBRARE / ALGORITMI & STARE SISTEM
-      # ========================================================================
-      - title: Telemetrie & Calibrare
-        cards:
-          # GRAFIC TEMPERATURI & FLACĂRĂ APEXCHARTS 24H (TOATE CAMERELE)
-          - type: custom:apexcharts-card
-            header:
-              show: true
-              title: "Ultimele 24 h - Toate Camerele"
-              show_states: true
-              colorize_states: true
-            graph_span: 24h
+            card_mod:
+              style: |
+                ha-card {
+                  background: rgba(22, 30, 49, 0.70) !important;
+                  backdrop-filter: blur(24px) saturate(190%) !important;
+                  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+                  border-radius: 22px !important;
+                  box-shadow: 0 16px 40px 0 rgba(0, 0, 0, 0.50), inset 0 1px 1px 0 rgba(255, 255, 255, 0.15) !important;
+                }
             all_series_config:
-              stroke_width: 2.5
+              stroke_width: 3
               curve: smooth
             apex_config:
               chart:
-                height: 250
+                height: 360
+                toolbar: { show: false }
+                zoom: { enabled: false }
+                foreColor: "#94a3b8"
+                fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif"
               legend:
                 show: true
                 position: bottom
+                horizontalAlign: center
+                fontSize: "13px"
+                markers: { radius: 6 }
               grid:
-                borderColor: "rgba(255, 255, 255, 0.08)"
+                borderColor: "rgba(255, 255, 255, 0.06)"
+                strokeDashArray: 4
+                xaxis: { lines: { show: false } }
+                yaxis: { lines: { show: true } }
+              tooltip:
+                theme: dark
+                x: { format: "HH:mm" }
+              stroke:
+                show: true
+                dashArray:
+                  - 0
+                  - 5
+                  - 0
+                  - 0
+                  - 0
+            yaxis:
+              - id: temp
+                decimals: 1
+                apex_config:
+                  title:
+                    text: "Temperatură (°C)"
+                    style: { fontSize: "12px", fontWeight: 600, color: "#94a3b8" }
+              - id: boiler
+                opposite: true
+                show: false
+                min: 0
+                max: 5
             series:
+              # BANDĂ FLACĂRĂ CENTRALĂ LA BAZA GRAFICULUI
               - entity: binary_sensor.smart_heating_controller_boiler_demand
-                name: "Centrală Pornită"
+                name: "Centrală Activă (Flacără)"
                 type: area
-                color: "#F59E0B"
-                opacity: 0.20
+                yaxis_id: boiler
+                color: "#f59e0b"
+                opacity: 0.22
                 stroke_width: 0
-                transform: "return x === 'on' ? 26 : 12;"
+                transform: "return x === 'on' ? 1 : 0;"
+
+              # TEMPERATURĂ EXTERIOARĂ (LINIE PUNCTATĂ / DASHED)
               - entity: sensor.smart_heating_controller_outdoor_temperature
-                name: "Afară"
-                color: "#94A3B8"
-                stroke_width: 1.5
+                name: "Exterior"
+                yaxis_id: temp
+                color: "#94a3b8"
+                stroke_width: 2
                 type: line
+
+              # TEMPERATURI CAMERE (LINII CONTINUE COLORATE)
               - entity: climate.heating_living_living
                 attribute: current_temperature
                 name: "Living"
-                color: "#F59E0B"
+                yaxis_id: temp
+                color: "#f59e0b"
+                stroke_width: 3
                 type: line
               - entity: climate.heating_kids_kids
                 attribute: current_temperature
                 name: "Copii"
-                color: "#38BDF8"
+                yaxis_id: temp
+                color: "#0ea5e9"
+                stroke_width: 3
                 type: line
               - entity: climate.heating_adults_adults
                 attribute: current_temperature
                 name: "Dormitor"
-                color: "#10B981"
+                yaxis_id: temp
+                color: "#10b981"
+                stroke_width: 3
                 type: line
-
-          # ====================================================================
-          # CARD CALIBRARE & ALGORITM COMPENSARE (EXPLICATIV & CALIBRATOR)
-          # ====================================================================
-          - type: custom:mushroom-template-card
-            primary: "Calibrare & Algoritm Compensare"
-            secondary: >-
-              {% set out = states('sensor.smart_heating_controller_outdoor_temperature') | float(12.0) %}
-              {% if out > 14 %}
-                Compensare Meteo: Inactivă (Temp exterioară ridicată • Pierderi minime)
-              {% elif out > 6 %}
-                Compensare Meteo: Nivel Moderat (Ciclu standard șapă • ~30-45m/ciclu)
-              {% else %}
-                Compensare Meteo: Nivel Ridicat (Preîncălzire activă • Compensare inerție)
-              {% endif %}
-            icon: mdi:tune-vertical
-            icon_color: cyan
-            layout: horizontal
-
-          # REPERE DE CALIBRARE LIVE (NVS & FORMULE ACTIVE PE PLACĂ)
-          - type: entities
-            title: "Parametri Calibrare Algoritm (Live NVS)"
-            show_header_toggle: false
-            entities:
-              - entity: sensor.smart_heating_controller_outdoor_temperature
-                name: "Temp Exterioară (Open-Meteo)"
-                icon: mdi:cloud-outline
-              - entity: select.smart_heating_controller_heating_season_mode
-                name: "Mod Sezon Încălzire"
-                icon: mdi:calendar-sync
-              - entity: sensor.smart_heating_controller_boiler_cooldown_remaining
-                name: "Anti-Scurt-Ciclare Restant (Secunde)"
-                icon: mdi:timer-sand
-              - type: attribute
-                entity: climate.heating_living_living
-                attribute: target_temp_step
-                name: "Pas Reglaj Temperatură (Hysteresis)"
-                icon: mdi:ray-vertex
-
-          # STARE TEHNICĂ & DIAGNOSTICARE DTC
-          - type: custom:mushroom-template-card
-            primary: "Diagnosticare Controller ESP32"
-            secondary: >-
-              Heap: {{ (states('sensor.smart_heating_controller_controller_free_heap') | float(0) / 1024) | round(0) }} KB • 
-              Wi-Fi: {{ states('sensor.smart_heating_controller_controller_wi_fi_signal') | int }} dBm • 
-              DTC: {{ states('sensor.smart_heating_controller_active_dtc_fault_count') | int }} defecte
-            icon: >-
-              {% if states('sensor.smart_heating_controller_active_dtc_fault_count') | int == 0 %}
-                mdi:check-circle-outline
-              {% else %}
-                mdi:alert-circle-outline
-              {% endif %}
-            icon_color: >-
-              {% if states('sensor.smart_heating_controller_active_dtc_fault_count') | int == 0 %}
-                green
-              {% else %}
-                red
-              {% endif %}
-            layout: horizontal
-
-          # BUTOANE RAPIDE DE ACȚIUNE TACTILE
-          - type: horizontal-stack
-            cards:
-              - type: custom:mushroom-template-card
-                primary: "Resetează DTC"
-                secondary: "Golește defecte & log"
-                icon: mdi:broom
-                icon_color: amber
-                layout: vertical
-                tap_action:
-                  action: call-service
-                  service: button.press
-                  target:
-                    entity_id: button.smart_heating_controller_reset_dtc_faults_history
-              - type: custom:mushroom-template-card
-                primary: "Reia Încălzirea"
-                secondary: "Anulează pauze geam"
-                icon: mdi:play-circle-outline
-                icon_color: green
-                layout: vertical
-                tap_action:
-                  action: call-service
-                  service: button.press
-                  target:
-                    entity_id: button.smart_heating_controller_resume_heating_clear_all_window_pauses

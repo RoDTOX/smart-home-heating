@@ -22,6 +22,7 @@ BleSensorScanner::BleSensorScanner()
         _sensors[i].packetCount = 0;
         _sensors[i].source = SRC_NONE;
         _sensors[i].valid = false;
+        _sensors[i].weakRssiStartMs = 0;
     }
 }
 
@@ -371,6 +372,11 @@ void BleSensorScanner::updateOrAddSensor(const char* mac, const char* name, floa
         target->rssi = rssi;
         if (rssi < target->minRssi) target->minRssi = rssi;
         if (rssi > target->maxRssi) target->maxRssi = rssi;
+        if (rssi < -90) {
+            if (target->weakRssiStartMs == 0) target->weakRssiStartMs = millis();
+        } else if (rssi >= -88) {
+            target->weakRssiStartMs = 0;
+        }
         target->packetCount++;
         target->source = src;
 

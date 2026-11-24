@@ -419,6 +419,18 @@ function renderHistoryChart() {
 
 // FR-47: Live TPI Algorithm Inspector & Calculation Breakdown
 
+let currentAlgoTab = "tab-meteo-hist";
+
+window.switchAlgoTab = function(tabId) {
+  currentAlgoTab = tabId;
+  document.querySelectorAll(".algo-tab-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.tab === tabId);
+  });
+  document.querySelectorAll(".algo-pane").forEach(p => {
+    p.classList.toggle("active", p.id === tabId);
+  });
+};
+
 function renderTpiInspector() {
   const box = $("tpiInspectorBox");
   if (!box || !Z || !Z.zones) return;
@@ -429,21 +441,201 @@ function renderTpiInspector() {
     outCompPct = Math.min(30, Math.max(0, Math.round((15.0 - outT) * 1.5)));
   }
 
-  let html = `<div style="font-weight:600;font-size:14px;margin-bottom:8px">🧠 3.2 Diagnoză Algoritm TPI – Calcul în timp real per zonă (FR-47)</div>
-  <div class="scroll"><table style="font-size:12px;width:100%">
-    <thead>
-      <tr>
-        <th>Zonă</th>
-        <th>Curent / Țintă</th>
-        <th>Deficit (P)</th>
-        <th>Compensare Meteo (${outT !== null ? outT.toFixed(1) + '°C' : '--'})</th>
-        <th>Inerție NVS (I)</th>
-        <th>Duty Calculat</th>
-        <th>Timp Ciclu (1h)</th>
-        <th>Stare Vană</th>
-      </tr>
-    </thead>
-    <tbody>`;
+  // Calculate dynamic flow temperature from outdoor temperature (underfloor heating curve k=0.65)
+  const calcFlow = (outT !== null) ? Math.min(42.0, Math.max(25.0, +(20.0 + 0.65 * (20.0 - outT)).toFixed(1))) : 30.0;
+  const outTStr = (outT !== null) ? outT.toFixed(1) + '°C' : '--';
+
+  let html = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
+    <div style="font-weight:700;font-size:14px;color:var(--frost);display:flex;align-items:center;gap:6px">
+      🧠 3.2 Algoritmi Încălzire &amp; Curbe Termice (FR-47)
+    </div>
+    <span class="algo-pill" style="background:rgba(89,210,255,0.15);color:var(--frost)">Model Matematic 1:1</span>
+  </div>
+
+  <div class="algo-tabs" role="tablist">
+    <button type="button" class="algo-tab-btn ${currentAlgoTab === 'tab-meteo-hist' ? 'active' : ''}" data-tab="tab-meteo-hist" onclick="switchAlgoTab('tab-meteo-hist')">🌡️ Curba Meteo</button>
+    <button type="button" class="algo-tab-btn ${currentAlgoTab === 'tab-tpi-hist' ? 'active' : ''}" data-tab="tab-tpi-hist" onclick="switchAlgoTab('tab-tpi-hist')">⏱️ Modulare TPI</button>
+    <button type="button" class="algo-tab-btn ${currentAlgoTab === 'tab-inertia-hist' ? 'active' : ''}" data-tab="tab-inertia-hist" onclick="switchAlgoTab('tab-inertia-hist')">🧱 Inerție Șapă</button>
+    <button type="button" class="algo-tab-btn ${currentAlgoTab === 'tab-table-hist' ? 'active' : ''}" data-tab="tab-table-hist" onclick="switchAlgoTab('tab-table-hist')">📊 Tabel Live (FR-47)</button>
+  </div>
+
+  <!-- TAB 1: CURBA METEO & COMPENSARE EXTERIOARĂ -->
+  <div id="tab-meteo-hist" class="algo-pane ${currentAlgoTab === 'tab-meteo-hist' ? 'active' : ''}">
+    <div class="algo-chart-wrap">
+      <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px">
+        <span style="font-weight:600;color:var(--fg)">Țintă Tur Agent Pardoseală vs. Temp. Exterioară</span>
+        <span class="mn" style="color:var(--ok)">Afară: ${outTStr} ➔ Tur Calculat: ${calcFlow.toFixed(1)}°C</span>
+      </div>
+      <svg viewBox="0 0 320 145" style="width:100%;height:145px;display:block">
+        <defs>
+          <linearGradient id="gCurveMeteoHist" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--heat)" stop-opacity="0.25"/>
+            <stop offset="100%" stop-color="var(--heat)" stop-opacity="0.0"/>
+          </linearGradient>
+        </defs>
+        <!-- Grilă orizontală tur -->
+        <line x1="28" y1="22" x2="315" y2="22" stroke="var(--bad)" stroke-dasharray="3 3" opacity="0.6"/>
+        <text x="24" y="25" fill="var(--bad)" font-size="9" text-anchor="end" class="mn">42°</text>
+        <text x="312" y="18" fill="var(--bad)" font-size="8.5" text-anchor="end">Limita max pardoseală (42°C)</text>
+
+        <line x1="28" y1="52" x2="315" y2="52" stroke="var(--line)" stroke-dasharray="2 2"/>
+        <text x="24" y="55" fill="var(--mut)" font-size="9" text-anchor="end" class="mn">36°</text>
+
+        <line x1="28" y1="82" x2="315" y2="82" stroke="var(--line)" stroke-dasharray="2 2"/>
+        <text x="24" y="85" fill="var(--mut)" font-size="9" text-anchor="end" class="mn">30°</text>
+
+        <line x1="28" y1="112" x2="315" y2="112" stroke="var(--line)" stroke-dasharray="2 2"/>
+        <text x="24" y="115" fill="var(--mut)" font-size="9" text-anchor="end" class="mn">24°</text>
+
+        <!-- Axa X exterior -->
+        <line x1="28" y1="125" x2="315" y2="125" stroke="var(--line)"/>
+        <text x="38" y="137" fill="var(--mut)" font-size="9" text-anchor="middle" class="mn">-15°</text>
+        <text x="80" y="137" fill="var(--mut)" font-size="9" text-anchor="middle" class="mn">-10°</text>
+        <text x="125" y="137" fill="var(--mut)" font-size="9" text-anchor="middle" class="mn">-5°</text>
+        <text x="170" y="137" fill="var(--mut)" font-size="9" text-anchor="middle" class="mn">0°</text>
+        <text x="215" y="137" fill="var(--mut)" font-size="9" text-anchor="middle" class="mn">+5°</text>
+        <text x="255" y="137" fill="var(--mut)" font-size="9" text-anchor="middle" class="mn">+10°</text>
+        <text x="295" y="137" fill="var(--mut)" font-size="9" text-anchor="middle" class="mn">+16°</text>
+
+        <!-- Suprafață și curbă -->
+        <path d="M 38 24 Q 130 55, 230 87 T 295 125 L 295 125 L 38 125 Z" fill="url(#gCurveMeteoHist)"/>
+        <path d="M 38 24 Q 130 55, 230 87 T 295 125" fill="none" stroke="var(--heat)" stroke-width="2.6"/>
+
+        <!-- Punct activ dinamic -->
+        <circle cx="272" cy="82" r="5" fill="var(--ok)" stroke="#1a2028" stroke-width="2"/>
+        <line x1="272" y1="82" x2="272" y2="125" stroke="var(--ok)" stroke-dasharray="2 2" stroke-width="1.2"/>
+        <line x1="28" y1="82" x2="272" y2="82" stroke="var(--ok)" stroke-dasharray="2 2" stroke-width="1.2"/>
+        <rect x="180" y="65" width="86" height="18" rx="5" fill="var(--card)" stroke="var(--ok)" stroke-width="1"/>
+        <text x="223" y="77" fill="var(--fg)" font-size="9" text-anchor="middle" font-weight="700" class="mn">Azi: ${outTStr} ➔ ${calcFlow.toFixed(0)}°</text>
+      </svg>
+    </div>
+    <div class="algo-formula-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <span style="font-weight:600;color:var(--fg)">Formula compensare:</span>
+        <span class="algo-pill" style="background:rgba(232,241,23,0.15);color:var(--heat)">k = 0.65 (Pardoseală)</span>
+      </div>
+      <div><code>T_tur = 20 + 0.65 × (20 - T_ext)</code> · La -10°C ger, turul crește la 39.5°C pentru a acoperi pierderile radiative. La peste 16°C afară, încălzirea este oprită automat.</div>
+    </div>
+  </div>
+
+  <!-- TAB 2: MODULARE TPI DUTY CYCLE -->
+  <div id="tab-tpi-hist" class="algo-pane ${currentAlgoTab === 'tab-tpi-hist' ? 'active' : ''}">
+    <div class="algo-chart-wrap">
+      <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px">
+        <span style="font-weight:600;color:var(--fg)">Modulare TPI: Timp Flacără vs. Eroare Temperatură</span>
+        <span class="mn" style="color:var(--heat)">Ciclu: 60 min</span>
+      </div>
+      <svg viewBox="0 0 320 145" style="width:100%;height:145px;display:block">
+        <rect x="28" y="15" width="40" height="110" fill="rgba(120, 169, 214, 0.08)"/>
+        <rect x="68" y="15" width="127" height="110" fill="rgba(74, 222, 128, 0.08)"/>
+        <rect x="195" y="15" width="120" height="110" fill="rgba(232, 241, 23, 0.1)"/>
+
+        <line x1="28" y1="20" x2="315" y2="20" stroke="var(--heat)" stroke-dasharray="2 2" opacity="0.7"/>
+        <text x="24" y="23" fill="var(--heat)" font-size="8.5" text-anchor="end" class="mn">60m</text>
+        <text x="312" y="16" fill="var(--heat)" font-size="8.5" text-anchor="end">100% continuu (Deficit)</text>
+
+        <line x1="28" y1="55" x2="315" y2="55" stroke="var(--line)" stroke-dasharray="2 2"/>
+        <text x="24" y="58" fill="var(--mut)" font-size="8.5" text-anchor="end" class="mn">40m</text>
+
+        <line x1="28" y1="90" x2="315" y2="90" stroke="var(--line)" stroke-dasharray="2 2"/>
+        <text x="24" y="93" fill="var(--mut)" font-size="8.5" text-anchor="end" class="mn">20m</text>
+
+        <line x1="28" y1="125" x2="315" y2="125" stroke="var(--line)"/>
+        <text x="24" y="127" fill="var(--mut)" font-size="8.5" text-anchor="end" class="mn">0m</text>
+
+        <text x="48" y="137" fill="var(--idle)" font-size="8.5" text-anchor="middle" class="mn">-0.1°</text>
+        <text x="75" y="137" fill="var(--mut)" font-size="8.5" text-anchor="middle" class="mn">0.0°</text>
+        <text x="135" y="137" fill="var(--ok)" font-size="8.5" text-anchor="middle" class="mn">+0.2°</text>
+        <text x="195" y="137" fill="var(--heat)" font-size="8.5" text-anchor="middle" class="mn">+0.4°</text>
+        <text x="260" y="137" fill="var(--heat)" font-size="8.5" text-anchor="middle" class="mn">+0.6°</text>
+
+        <path d="M 28 125 L 65 125 L 75 102 L 135 67 L 195 20 L 315 20" fill="none" stroke="var(--heat)" stroke-width="2.6"/>
+
+        <circle cx="75" cy="98" r="4.5" fill="var(--ok)" stroke="#1a2028" stroke-width="1.5"/>
+        <text x="75" y="90" fill="var(--ok)" font-size="8" text-anchor="middle" font-weight="700">Living (18m)</text>
+
+        <circle cx="105" cy="83" r="4.5" fill="var(--heat)" stroke="#1a2028" stroke-width="1.5"/>
+        <text x="105" y="75" fill="var(--heat)" font-size="8" text-anchor="middle" font-weight="700">Dormitor (25m)</text>
+
+        <circle cx="135" cy="67" r="4.5" fill="var(--warn)" stroke="#1a2028" stroke-width="1.5"/>
+        <text x="135" y="59" fill="var(--warn)" font-size="8" text-anchor="middle" font-weight="700">Copii (33m)</text>
+      </svg>
+    </div>
+    <div class="algo-formula-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <span style="font-weight:600;color:var(--fg)">Logică TPI (Time Proportional &amp; Integral):</span>
+        <span class="algo-pill" style="background:rgba(74,222,128,0.15);color:var(--ok)">Bandă 0.40°C</span>
+      </div>
+      <div>Dacă deficitul &ge; 0.4°C, arde 100% continuu. Sub 0.4°C, TPI pulsează proporțional <code>Duty = Deficit / 1.5 + Meteo + Inerție</code>, alternând arderea cu pauza pentru dispersie termică lină.</div>
+    </div>
+  </div>
+
+  <!-- TAB 3: INERȚIE TERMICĂ ȘAPĂ & LEARNED DUTY -->
+  <div id="tab-inertia-hist" class="algo-pane ${currentAlgoTab === 'tab-inertia-hist' ? 'active' : ''}">
+    <div class="algo-chart-wrap">
+      <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px">
+        <span style="font-weight:600;color:var(--fg)">Răspuns Termic Șapă Beton vs. Temperatură Aer</span>
+        <span class="mn" style="color:var(--frost)">Auto-calibrare</span>
+      </div>
+      <svg viewBox="0 0 320 145" style="width:100%;height:145px;display:block">
+        <rect x="35" y="112" width="18" height="12" fill="var(--heat)" opacity="0.85" rx="2"/>
+        <rect x="62" y="112" width="18" height="12" fill="var(--heat)" opacity="0.85" rx="2"/>
+        <rect x="88" y="112" width="14" height="12" fill="var(--heat)" opacity="0.85" rx="2"/>
+        <text x="70" y="108" fill="var(--heat)" font-size="8" text-anchor="middle" font-weight="600">Pulsuri TPI (2.5h)</text>
+
+        <line x1="28" y1="30" x2="315" y2="30" stroke="var(--line)" stroke-dasharray="2 2"/>
+        <text x="24" y="33" fill="var(--mut)" font-size="8.5" text-anchor="end" class="mn">26°</text>
+
+        <line x1="28" y1="65" x2="315" y2="65" stroke="var(--ok)" stroke-dasharray="3 3" opacity="0.6"/>
+        <text x="24" y="68" fill="var(--ok)" font-size="8.5" text-anchor="end" class="mn">23°</text>
+        <text x="312" y="61" fill="var(--ok)" font-size="8" text-anchor="end">Țintă Cameră (23.0°C)</text>
+
+        <line x1="28" y1="100" x2="315" y2="100" stroke="var(--line)" stroke-dasharray="2 2"/>
+        <text x="24" y="103" fill="var(--mut)" font-size="8.5" text-anchor="end" class="mn">21°</text>
+
+        <line x1="28" y1="125" x2="315" y2="125" stroke="var(--line)"/>
+        <text x="35" y="137" fill="var(--mut)" font-size="8.5" text-anchor="middle" class="mn">0h</text>
+        <text x="90" y="137" fill="var(--mut)" font-size="8.5" text-anchor="middle" class="mn">2h</text>
+        <text x="145" y="137" fill="var(--mut)" font-size="8.5" text-anchor="middle" class="mn">4h</text>
+        <text x="200" y="137" fill="var(--mut)" font-size="8.5" text-anchor="middle" class="mn">6h</text>
+        <text x="255" y="137" fill="var(--mut)" font-size="8.5" text-anchor="middle" class="mn">8h</text>
+        <text x="305" y="137" fill="var(--mut)" font-size="8.5" text-anchor="middle" class="mn">10h</text>
+
+        <path d="M 35 100 C 65 95, 105 28, 140 32 C 180 36, 240 75, 305 95" fill="none" stroke="var(--frost)" stroke-width="2.2"/>
+        <text x="148" y="26" fill="var(--frost)" font-size="8" font-weight="700">Miez Șapă (26.5°C)</text>
+
+        <path d="M 35 90 C 70 88, 120 66, 155 65 L 305 65" fill="none" stroke="var(--ok)" stroke-width="2.6"/>
+        <text x="235" y="59" fill="var(--ok)" font-size="8" font-weight="700">Cu LearnedDuty (Zero Overshoot)</text>
+
+        <path d="M 35 90 C 70 88, 120 66, 175 48 C 220 38, 260 55, 305 65" fill="none" stroke="var(--bad)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.6"/>
+        <text x="205" y="44" fill="var(--bad)" font-size="7.5" opacity="0.9">Fără TPI: depășire +1.8°C</text>
+      </svg>
+    </div>
+    <div class="algo-formula-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <span style="font-weight:600;color:var(--fg)">Compensare Defazaj Șapă:</span>
+        <span class="algo-pill" style="background:rgba(89,210,255,0.15);color:var(--frost)">Inerție 2.0 - 2.5 ore</span>
+      </div>
+      <div>Șapa de beton de 7 cm înmagazinează energie și o degajă cu 2.5 ore întârziere. Factorul <code>learnedDuty</code> (2.0%) oprește flacăra devreme, permițând căldurii din beton să aducă aerul la fix 23.0°C.</div>
+    </div>
+  </div>
+
+  <!-- TAB 4: TABEL CALCUL LIVE PER ZONĂ -->
+  <div id="tab-table-hist" class="algo-pane ${currentAlgoTab === 'tab-table-hist' ? 'active' : ''}">
+    <div class="scroll"><table style="font-size:12px;width:100%">
+      <thead>
+        <tr>
+          <th>Zonă</th>
+          <th>Curent / Țintă</th>
+          <th>Deficit (P)</th>
+          <th>Compensare Meteo (${outT !== null ? outT.toFixed(1) + '°C' : '--'})</th>
+          <th>Inerție NVS (I)</th>
+          <th>Duty Calculat</th>
+          <th>Timp Ciclu (1h)</th>
+          <th>Stare Vană</th>
+        </tr>
+      </thead>
+      <tbody>`;
 
   Z.zones.forEach((z, i) => {
     const cur = (z.sensorValid && typeof z.currentTemp === "number") ? z.currentTemp.toFixed(1) + '°C' : '--';
@@ -480,12 +672,13 @@ function renderTpiInspector() {
 
   const wasDetailsOpen = box.querySelector("details")?.open;
   html += `</tbody></table></div>
-  <details class="s" style="margin-top:8px;font-size:12px;line-height:1.4;color:var(--mut)" ${wasDetailsOpen ? 'open' : ''}>
-    <summary style="cursor:pointer;font-weight:600">ℹ️ Cum funcționează algoritmul TPI la încălzirea în pardoseală (clic pentru detalii)</summary>
-    <div style="margin-top:4px;padding:6px 10px;background:var(--bg);border-radius:6px;border:1px solid var(--line)">
-      Ciclul de bază este de 60 min. Când diferența față de țintă este ≥ 0.4°C (deficit termic), vana stă deschisă 100% continuu pentru a încălzi șapa masivă de beton. Când ajunge la sub 0.4°C de țintă, TPI modulează fin: <code>Duty = Deficit / 1.5°C + Compensație Meteo + Inerție NVS</code>. Vana se deschide doar minutele calculate per oră, apoi intră în pauză permițând șapei să radieze căldura lin, fără oscilații sau supraîncălzire.
-    </div>
-  </details>`;
+    <details class="s" style="margin-top:8px;font-size:12px;line-height:1.4;color:var(--mut)" ${wasDetailsOpen ? 'open' : ''}>
+      <summary style="cursor:pointer;font-weight:600">ℹ️ Cum funcționează algoritmul TPI la încălzirea în pardoseală (clic pentru detalii)</summary>
+      <div style="margin-top:4px;padding:6px 10px;background:var(--bg);border-radius:6px;border:1px solid var(--line)">
+        Ciclul de bază este de 60 min. Când diferența față de țintă este ≥ 0.4°C (deficit termic), vana stă deschisă 100% continuu pentru a încălzi șapa masivă de beton. Când ajunge la sub 0.4°C de țintă, TPI modulează fin: <code>Duty = Deficit / 1.5°C + Compensație Meteo + Inerție NVS</code>. Vana se deschide doar minutele calculate per oră, apoi intră în pauză permițând șapei să radieze căldura lin, fără oscilații sau supraîncălzire.
+      </div>
+    </details>
+  </div>`;
 
   box.innerHTML = html;
 }

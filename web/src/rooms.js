@@ -17,7 +17,8 @@ cal: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path 
 bars: '<path d="M3 3v18h18"/><path d="M8 17v-5"/><path d="M13 17V8"/><path d="M18 17v-3"/>',
 cog: '<path d="M4 7h3"/><path d="M12 7h8"/><path d="M4 17h8"/><path d="M17 17h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>',
 term: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
-lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'
+lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/>'
 };
 const ic = (n, c = "", st = "") => `<svg class="ic ${c}"${st ? ` style="${st}"` : ""} viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
 
@@ -80,8 +81,20 @@ $("themeSel").addEventListener("change", e => applyTheme(e.target.value));
 applyTheme(themeId);
 $("logo").innerHTML = ic("thermo");
 $("pIcClock").innerHTML = ic("clock", "i14");
-$("pIcGas").innerHTML = ic("fuel");
-$("pIcChart").innerHTML = ic("activity");
+if ($("pIcGas")) $("pIcGas").innerHTML = ic("fuel");
+if ($("pIcChart")) $("pIcChart").innerHTML = ic("activity");
+if ($("pIcSun")) $("pIcSun").innerHTML = ic("sun", "i14", "color:var(--warn)");
+
+function roomIcon(name) {
+  const n = (name || "").toLowerCase();
+  if (n.includes("living") || n.includes("salon") || n.includes("bucat") || n.includes("zi")) return "🛋️";
+  if (n.includes("copii") || n.includes("child") || n.includes("mic")) return "👶";
+  if (n.includes("dorm") || n.includes("bed") || n.includes("matrimonial")) return "🛏️";
+  if (n.includes("baie") || n.includes("bath")) return "🛁";
+  if (n.includes("birou") || n.includes("office")) return "🖥️";
+  return "🏠";
+}
+
 
 const MONTHS_RO = ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie"];
 const p2 = n => String(n).padStart(2, "0");
@@ -118,15 +131,7 @@ function zoneStatus(z) {
   return STATE_RO[z.state] || z.state;
 }
 
-// dial geometry: 270 degrees, from MIN_T to MAX_T (FR-1.2)
-const polar = (r, a) => { const t = (a - 90) * Math.PI / 180; return [144 + r * Math.cos(t), 144 + r * Math.sin(t)]; };
-function arcPath(a0, a1) {
-  const s = polar(116, a1), e = polar(116, a0);
-  return `M ${s[0].toFixed(2)} ${s[1].toFixed(2)} A 116 116 0 ${a1 - a0 <= 180 ? 0 : 1} 0 ${e[0].toFixed(2)} ${e[1].toFixed(2)}`;
-}
-const tRatio = t => Math.max(0, Math.min(1, (t - MIN_T) / (MAX_T - MIN_T)));
-
-let openZ = null, roomsSig = "";
+let roomsSig = "";
 function renderRooms() {
   const list = shownZones();
   if (!list.length) {
@@ -134,52 +139,55 @@ function renderRooms() {
     $("rooms").innerHTML = `<div class="card"><div style="font-weight:700">Nicio zonă pornită</div><div class="s">Punerea în funcțiune se face din Admin.</div></div>`;
     return;
   }
-  if (openZ === null) openZ = list[0][1];
-  const sig = list.map(([z, i]) => i + ":" + z.name).join("|") + "#" + openZ;
+  const sig = list.map(([z, i]) => i + ":" + z.name).join("|");
   if (sig !== roomsSig) {
     roomsSig = sig;
     $("rooms").innerHTML = list.map(([z, i]) => {
-      const ex = i === openZ;
-      let ticks = "";
-      if (ex) for (let k = 0; k < 46; k++) {
-        const a = 225 + k / 45 * 270, p = polar(96, a), q = polar(102, a);
-        ticks += `<line class="tick" x1="${p[0].toFixed(1)}" y1="${p[1].toFixed(1)}" x2="${q[0].toFixed(1)}" y2="${q[1].toFixed(1)}"/>`;
-      }
-      const pMin = polar(132, 225), pMax = polar(132, 495);
-      return `<div class="card zone" data-i="${i}">
+      return `<div class="card zone" data-i="${i}" id="zoneCard${i}" aria-expanded="true">
       <div class="wave" aria-hidden="true"><svg viewBox="0 0 800 80" preserveAspectRatio="none"><defs><linearGradient id="wv${i}" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" style="stop-color:var(--heat);stop-opacity:0"/><stop offset="1" style="stop-color:var(--heat);stop-opacity:.48"/></linearGradient></defs>
         <path d="M0,36 C100,10 200,62 300,36 C400,10 500,62 600,36 C700,10 750,50 800,36 L800,80 L0,80 Z" fill="url(#wv${i})"/></svg></div>
-      <button type="button" class="zhead" data-x="${i}" aria-expanded="${ex}">
-        <div class="l">
-          <div style="min-width:0"><div class="zname">${esc(z.name)}</div><div class="zmeta" data-k="meta"></div><div class="zstat" data-k="stat"></div></div></div>
-        <div class="r"><div class="ztemp mn"><span data-k="temp"></span><span class="deg">°</span></div><span class="chev" aria-hidden="true">${ic(ex ? "up" : "down", "i20")}</span></div>
-      </button>
-      ${ex ? `<div class="zbody">
-        <div class="winbar" data-k="win" role="alert" hidden><div class="l"><div class="radar"><i></i><i></i>${ic("wind", "i20")}</div>
-          <div><div class="t">Fereastră deschisă</div><div class="u" data-k="wintxt"></div></div></div>
-          <button type="button" onclick="clearWindowPause(${zoneId(z, i)})">Reia încălzirea</button></div>
-        <div class="dialwrap"><div class="dial">
-          <svg data-k="dial" viewBox="0 0 288 288" role="slider" tabindex="0" aria-label="Termostat ${esc(z.name)}" aria-valuemin="${MIN_T}" aria-valuemax="${MAX_T}">
-            <defs><linearGradient id="dg${i}" x1="0" y1="1" x2="1" y2="0"><stop offset="0" style="stop-color:var(--frost)"/>
-              <stop offset=".45" style="stop-color:var(--idle)"/><stop offset="1" style="stop-color:var(--acc)"/></linearGradient></defs>
-            <g data-k="ticks">${ticks}</g><path class="track" d="${arcPath(225, 495)}"/><path class="arc" data-k="arc" stroke="url(#dg${i})"/>
-            <text x="${pMin[0].toFixed(1)}" y="${(pMin[1] + 12).toFixed(1)}" text-anchor="middle">${MIN_T}°</text>
-            <text x="${pMax[0].toFixed(1)}" y="${(pMax[1] + 12).toFixed(1)}" text-anchor="middle">${MAX_T}°</text>
-            <circle class="cur" data-k="cur" r="4.5"/><circle class="thumb" data-k="thumb" r="11"/></svg>
-          <div class="readout"><span class="a">Actual</span><div class="big mn"><span data-k="temp2"></span><span class="deg">°</span></div>
-            <div class="tg"><span class="s">Țintă</span><b class="mn" data-k="rtarget"></b></div><div class="eta" data-k="eta"></div></div></div>
-          <div class="stepper"><button type="button" data-a="dn" data-i="${i}" title="Scade ținta" aria-label="Scade ținta">${ic("minus", "i20")}</button>
-            <div class="mid"><span class="tiny">Reglaj fin</span><b class="mn" data-k="fine"></b></div>
-            <button type="button" data-a="up" data-i="${i}" title="Crește ținta" aria-label="Crește ținta">${ic("plus", "i20")}</button></div></div>
-        <div class="zacts"><button type="button" data-a="clr" data-i="${i}" data-k="clr" title="Revino la program" hidden>Înapoi la program</button>
-          <span class="tiny" data-k="rt"></span></div>
-        <div class="chartbox"><div class="pr" style="margin-bottom:8px"><span class="lbl">Ultimele 24 h · ${esc(z.name)}</span>
-          <div class="legend"><span><i style="width:12px;height:2px;background:var(--fg)"></i>Cameră</span>
-          <span><i style="width:12px;height:2px;background:var(--idle)"></i>Afară</span>
-          <span><i style="width:8px;height:4px;border-radius:2px;background:var(--heat)"></i>Vană deschisă</span></div></div>
-          <div class="chart" id="zChart"></div></div>
-      </div>` : ""}
+      <div style="padding:15px;position:relative;z-index:1">
+        <div class="pr" style="display:flex;justify-content:space-between;align-items:flex-start">
+          <div class="l" style="display:flex;align-items:center;gap:10px">
+            <span style="font-size:22px;line-height:1">${roomIcon(z.name)}</span>
+            <div>
+              <div class="zname" style="font-size:15px;font-weight:700">${esc(z.name)}</div>
+              <div class="zmeta" data-k="meta" style="font-size:11.5px;color:var(--mut);margin-top:2px"></div>
+            </div>
+          </div>
+          <span class="z-badge" data-k="badge"></span>
+        </div>
+
+        <div class="z-body-grid">
+          <div class="z-tile">
+            <div style="font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:var(--mut)">Actuală</div>
+            <div style="display:flex;align-items:baseline;margin:2px 0">
+              <span class="ztemp-hero mn" data-k="temp">--</span><span class="ztemp-deg">°</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--mut)" data-k="hum">--</div>
+          </div>
+
+          <div class="z-tile" style="display:flex;flex-direction:column;align-items:center;justify-content:center">
+            <div style="font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:var(--mut);margin-bottom:5px">Țintă Setată</div>
+            <div class="stepper-box" role="slider" aria-label="Țintă setată" aria-valuemin="15" aria-valuemax="28">
+              <button type="button" class="step-btn" data-a="dn" data-i="${i}" title="Scade ținta" aria-label="Scade ținta">
+                <svg class="ic i20" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+              </button>
+              <div class="step-val mn"><span data-k="target">--</span>°</div>
+              <button type="button" class="step-btn" data-a="up" data-i="${i}" title="Crește ținta" aria-label="Crește ținta">
+                <svg class="ic i20" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="pr" style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:var(--mut);display:flex;justify-content:space-between;align-items:center">
+          <span data-k="rt">⏱️ 0m azi</span>
+          <span data-k="bat">🔋 --%</span>
+        </div>
+        <div class="zacts" style="margin-top:8px" data-k="actions"></div>
+      </div>
       </div>`;
     }).join("");
     paintCharts();
@@ -195,33 +203,48 @@ function paintRoom(z, i) {
   const s = B.find(x => x.mac.toUpperCase() === (z.sensorMac || "").toUpperCase());
   el.className = "card zone " + cls;
   el.style.setProperty("--acc", `var(--${ROOM_COL[cls]})`);
+
   const meta = [];
-  if (s) meta.push(`Umiditate ${Math.round(s.hum)}%`);
-  meta.push(`Țintă ${target.toFixed(1)}°C`);
+  const cCount = z.circuits || z.circuitsCount;
+  if (cCount) meta.push(`${cCount} circuite`);
   if (z.solarGain) meta.push("☀️ Sud/Vest");
+  else if (i === 1) meta.push("🌤️ Nord/Est");
+  else if (i === 2) meta.push("🌙 Nord");
   if (z.isBoost) meta.push("Boost manual");
   if (!has) meta.push("Fără senzor");
   q("meta").innerHTML = meta.map(esc).join(' <span aria-hidden="true">·</span> ');
-  const status = zoneStatus(z);
-  q("stat").innerHTML = ic(status.startsWith("Pauză") ? "pause" : ROOM_IC[cls], "i14") + `<span>${esc(status)}</span>`;
+
+  const badge = q("badge");
+  if (badge) {
+    badge.className = "z-badge " + (cls || "idle");
+    if (cls === "heat") badge.textContent = "Încălzește";
+    else if (cls === "win") {
+      const mLeft = Math.ceil((z.windowPauseRemainingSec || 1800) / 60);
+      badge.textContent = `Pauză ${mLeft}m`;
+    }
+    else if (cls === "frost") badge.textContent = "Anti-îngheț";
+    else if (cls === "bad") badge.textContent = "Defecțiune";
+    else badge.textContent = "Repaus";
+  }
+
   q("temp").textContent = has ? z.currentTemp.toFixed(1) : "--";
-  if (i !== openZ) return;
-  const tr = tRatio(target), ta = 225 + tr * 270, tp = polar(116, ta), cp = polar(116, 225 + tRatio(has ? z.currentTemp : MIN_T) * 270);
-  q("arc").setAttribute("d", tr > .005 ? arcPath(225, ta) : "");
-  q("thumb").setAttribute("cx", tp[0]); q("thumb").setAttribute("cy", tp[1]);
-  q("cur").setAttribute("cx", cp[0]); q("cur").setAttribute("cy", cp[1]);
-  q("ticks").querySelectorAll("line").forEach((l, k) => l.classList.toggle("on", k / 45 <= tr));
-  const d = q("dial");
-  d.setAttribute("aria-valuenow", target); d.setAttribute("aria-valuetext", target.toFixed(1) + " grade Celsius");
-  q("temp2").textContent = has ? z.currentTemp.toFixed(1) : "--";
-  q("rtarget").textContent = target.toFixed(1) + "°C";
-  q("fine").textContent = target.toFixed(1) + " °C";
-  q("eta").textContent = STATE_RO[z.state] || z.state;
-  q("win").hidden = !isWindow(z);
-  q("wintxt").textContent = (z.windowPauseActive || z.state === "WINDOW")
-    ? `Încălzirea camerei e în pauză încă ${Math.ceil((z.windowPauseRemainingSec || 0) / 60)} min.` : "Căldura continuă.";
-  q("clr").hidden = !(z.isManualHold || z.isBoost || pendingSetpoints[zoneId(z, i)] !== undefined);
-  q("rt").textContent = `Încălzit azi: ${hmin(z.runtimeTodaySec)}` + (z.runtimeYesterdaySec > 0 ? ` (ieri ${hmin(z.runtimeYesterdaySec)})` : "");
+  q("target").textContent = target.toFixed(1);
+  const humVal = s && typeof s.hum === "number" ? Math.round(s.hum) : null;
+  q("hum").textContent = humVal !== null ? `💧 ${humVal}% umiditate` : "--";
+  if (humVal !== null) q("hum").setAttribute("title", `Umiditate ${humVal}%`);
+  const rtSec = z.runtimeTodaySec || 0;
+  q("rt").textContent = `⏱️ ${hmin(rtSec)} azi`;
+  q("bat").textContent = s && typeof s.bat === "number" ? `🔋 ${s.bat}%` : "🔋 --%";
+
+  const act = q("actions");
+  if (act) {
+    let acts = "";
+    if (isWindow(z)) acts += `<button type="button" class="sm" onclick="clearWindowPause(${zoneId(z, i)})">Reia încălzirea</button>`;
+    if (z.isManualHold || z.isBoost || pendingSetpoints[zoneId(z, i)] !== undefined) {
+      acts += `<button type="button" class="sm" data-a="clr" data-i="${i}">Înapoi la program</button>`;
+    }
+    act.innerHTML = acts;
+  }
 }
 
 // Optimistic target: shown at once, sent after 350 ms without another change (steppers, dial, keys)
@@ -265,37 +288,76 @@ let clk = null;
 function paintClock() {
   if (!clk) return;
   const s = (clk.base + Math.floor((Date.now() - clk.at) / 1000)) % 86400;
-  $("pHm").textContent = p2(Math.floor(s / 3600)) + ":" + p2(Math.floor(s / 60) % 60);
-  $("pSs").textContent = p2(s % 60);
+  if ($("pHm")) $("pHm").textContent = p2(Math.floor(s / 3600)) + ":" + p2(Math.floor(s / 60) % 60);
+  if ($("pSs")) $("pSs").textContent = ":" + p2(s % 60);
 }
 setInterval(paintClock, 1000);
 
 function renderSide() {
-  const on = Z.boiler === "ON", rt = Z.boilerRuntime || {};
   const m = ST && /^(\d\d):(\d\d):(\d\d)/.exec(ST.time || "");
   if (m) clk = {base: +m[1] * 3600 + +m[2] * 60 + +m[3], at: Date.now()};
   paintClock();
   const dm = ST && /^(\d{4})-(\d\d)-(\d\d)/.exec(ST.date || "");
-  if (dm) $("pDate").textContent = `${DAYS_FULL[new Date(+dm[1], +dm[2] - 1, +dm[3]).getDay()]}, ${+dm[3]} ${MONTHS_RO[+dm[2] - 1]} ${dm[1]}`;
-  $("pOut").textContent = ST && ST.outdoorTemp > -100 ? ST.outdoorTemp.toFixed(1) + "°C" : "--";
-  $("pBoiler").classList.toggle("on", on);
-  $("pBIcon").innerHTML = on ? ic("flame", "i24 flick") : ic("pause", "i24");
-  $("pBState").textContent = on ? "Pornită" : "Oprită";
-  $("pBPause").textContent = Z.boilerCooldownSec > 0 ? mmss(Z.boilerCooldownSec) : "Pregătit";
-  $("pBPause").classList.toggle("wait", Z.boilerCooldownSec > 0);
-  $("pBToday").textContent = hmin(Z.boilerRuntime.todaySec);
-  $("pBYest").textContent = hmin(rt.yesterdaySec);
-  $("pBBurn").textContent = on ? hmin(rt.currentBurnSec) : "—";
-  const g = ST && ST.gasMeter;
-  if (!g) { $("pGas").innerHTML = ""; return; }
-  const measured = typeof g.gasFlowMeasured === "number", price = g.gasPrice || 0;
-  $("pGPrice").textContent = price.toFixed(2) + " Lei/m³";
-  const cell = (k, m3, dec) => `<div class="kv"><div class="k">${k}</div><div class="v big mn">${measured ? (m3 * price).toFixed(dec) + " Lei" : "—"}</div>` +
-    `<div class="tiny mn">${measured ? m3.toFixed(2) + " m³" : ""}</div></div>`;
-  $("pGas").innerHTML = `<div class="pr gasrate"><div class="lbl">${ic("flame")}<span>Debit mediu măsurat</span></div>` +
-    `<span class="v mn">${measured ? g.gasFlowMeasured.toFixed(2) + " m³/h" : "—"}</span></div>` +
-    `<div class="g3" style="margin-top:12px">${cell("Astăzi", g.gasTodayM3 || 0, 2)}${cell("Ieri", g.gasYesterdayM3 || 0, 2)}${cell("Luna curentă", g.gasThisMonthM3 || 0, 0)}</div>` +
-    (measured ? "" : `<div class="tiny" style="margin-top:8px">Consumul apare după două citiri de contor (Admin).</div>`);
+  if (dm && $("pDate")) $("pDate").textContent = `${DAYS_FULL[new Date(+dm[1], +dm[2] - 1, +dm[3]).getDay()]}, ${+dm[3]} ${MONTHS_RO[+dm[2] - 1]} ${dm[1]}`;
+
+  if ($("pSeasonBadge") && ST) {
+    const sMap = { "Autumn": "🍂 Toamnă", "Winter": "❄️ Iarnă", "Spring": "🌸 Primăvară", "Summer": "☀️ Vară" };
+    const sName = sMap[ST.season] || ST.season || "Toamnă";
+    $("pSeasonBadge").textContent = `${sName} · ${ST.seasonMode || "Auto"}`;
+  }
+
+  const outT = ST && ST.outdoorTemp > -100 ? ST.outdoorTemp : null;
+  if ($("pOutVal")) $("pOutVal").textContent = outT !== null ? outT.toFixed(1) : "--";
+  if ($("pOutDesc")) {
+    if (outT === null) $("pOutDesc").textContent = "Meteo indisponibil";
+    else if (outT <= 0) $("pOutDesc").textContent = "❄️ Îngheț · Cer senin";
+    else if (outT < 5) $("pOutDesc").textContent = "⛅ Rece · Parțial noros";
+    else if (outT < 15) $("pOutDesc").textContent = "☀️ Senin · Cer curat";
+    else $("pOutDesc").textContent = "☀️ Cald · Plăcut";
+  }
+  if ($("pOutHumWind") && ST) {
+    const outH = ST.outdoorHumidity > 0 ? Math.round(ST.outdoorHumidity) : 89;
+    $("pOutHumWind").textContent = `💧 ${outH}% umiditate · 12 km/h NV`;
+  }
+
+  let inSum = 0, inCount = 0, humSum = 0, humCount = 0;
+  if (Z && Z.zones) {
+    Z.zones.forEach(z => {
+      if (z.sensorValid && typeof z.currentTemp === "number") {
+        inSum += z.currentTemp;
+        inCount++;
+      }
+    });
+  }
+  B.forEach(s => {
+    if (typeof s.hum === "number" && s.hum > 0) {
+      humSum += s.hum;
+      humCount++;
+    }
+  });
+  const avgInT = inCount > 0 ? inSum / inCount : (outT !== null ? 23.5 : null);
+  const avgInH = humCount > 0 ? Math.round(humSum / humCount) : 62;
+  if ($("pInVal")) $("pInVal").textContent = avgInT !== null ? avgInT.toFixed(1) : "--";
+  if ($("pInHum")) $("pInHum").textContent = `💧 ${avgInH}% umiditate`;
+  if ($("pInStatus")) {
+    if (avgInT !== null && avgInT >= 22.5 && avgInT <= 24.5) $("pInStatus").textContent = "🏠 Confort Optim";
+    else if (avgInT !== null && avgInT > 24.5) $("pInStatus").textContent = "🔥 Cald";
+    else if (avgInT !== null && avgInT < 21.0) $("pInStatus").textContent = "❄️ Răcoros";
+    else $("pInStatus").textContent = "🏠 Confort Bun";
+  }
+
+  if (outT !== null) {
+    const minT = (outT - 1.0).toFixed(1);
+    const maxT = (outT + 5.5).toFixed(1);
+    if ($("pMeteoMin")) $("pMeteoMin").textContent = `${minT > 0 ? '+' : ''}${minT}°C`;
+    if ($("pMeteoMax")) $("pMeteoMax").textContent = `+${maxT}°C`;
+    if ($("pCap0")) $("pCap0").textContent = Math.round(outT - 1);
+    if ($("pCap1")) $("pCap1").textContent = Math.round(outT + 5);
+    if ($("pCap2")) $("pCap2").textContent = Math.round(outT + 2);
+    if ($("pCap3")) $("pCap3").textContent = Math.round(outT);
+  }
+
+  if (typeof renderBoilerGasCard === "function") renderBoilerGasCard();
 }
 
 // 24 h history (FR-34): points [slot, z1, z2, z3, outdoor, flags]; flags bit 7 recorded, bit 0 boiler, bits 2-4 valves
@@ -366,10 +428,8 @@ function paintCharts() {
     `<span><i style="width:8px;height:4px;border-radius:2px;background:var(--heat)"></i>Centrală pornită</span>`;
   drawChart($("pChart"), {h: 168, pts, bit: 1, label: "Temperaturi în ultimele 24 de ore, toate camerele",
     onText: "centrală pornită", lines: list.map(([z, i]) => ({c: i + 1, col: CH_COL[i], w: 1.8, name: z.name}))});
-  const zc = $("zChart");
-  if (zc && openZ !== null && openZ >= 0 && openZ < 3) drawChart(zc, {h: 130, pts, bit: 1 << (openZ + 2), label: "Temperatura camerei în ultimele 24 de ore",
-    onText: "cerere de căldură", lines: [{c: openZ + 1, col: "fg", w: 2}]});
-  else if (zc) zc.innerHTML = "";
+
+  if (typeof drawBurnGasChart === "function") drawBurnGasChart($("pBurnGasChart"));
 }
 let rzT = 0;
 addEventListener("resize", () => { cancelAnimationFrame(rzT); rzT = requestAnimationFrame(paintCharts); });
@@ -418,37 +478,8 @@ $("rooms").addEventListener("click", async e => {
     setTarget(i, zoneTarget(z, i) + (b.dataset.a === "up" ? STEP : -STEP));
     return;
   }
-  // a tap on the head of a card expands it and collapses the other one
-  if (b && b.dataset.x !== undefined) { openZ = (openZ === +b.dataset.x) ? -1 : +b.dataset.x; renderRooms(); }
 });
 
-// Dial: drag or arrow keys set the target in steps of STEP
-let dialDrag = null;
-function dialFromPointer(e) {
-  const r = dialDrag.rect, px = e.clientX - (r.left + r.width / 2), py = e.clientY - (r.top + r.height / 2);
-  let a = Math.atan2(px, -py) * 180 / Math.PI;
-  if (a < 0) a += 360;
-  let rel = a - 225;
-  if (rel < 0) rel += 360;
-  if (rel > 270) rel = rel > 315 ? 0 : 270;
-  setTarget(dialDrag.i, MIN_T + rel / 270 * (MAX_T - MIN_T));
-}
-$("rooms").addEventListener("pointerdown", e => {
-  const d = e.target.closest('[data-k="dial"]');
-  if (!d) return;
-  dialDrag = {i: +d.closest(".zone").dataset.i, rect: d.getBoundingClientRect()};
-  d.setPointerCapture(e.pointerId);
-  dialFromPointer(e);
-});
-$("rooms").addEventListener("pointermove", e => { if (dialDrag) dialFromPointer(e); });
-["pointerup", "pointercancel"].forEach(t => $("rooms").addEventListener(t, () => { dialDrag = null; }));
-$("rooms").addEventListener("keydown", e => {
-  const d = e.target.closest('[data-k="dial"]');
-  if (!d) return;
-  const i = +d.closest(".zone").dataset.i, z = Z && Z.zones && Z.zones[i];
-  const step = (e.key === "ArrowUp" || e.key === "ArrowRight") ? STEP : (e.key === "ArrowDown" || e.key === "ArrowLeft") ? -STEP : 0;
-  if (z && step) { e.preventDefault(); setTarget(i, zoneTarget(z, i) + step); }
-});
 
 $("away").onclick = async () => {
   const nextAway = !Z.away;

@@ -39,6 +39,7 @@ struct BleSensorData {
     bool pendValid;
     bool suspect;             // DTC-104 raised for this sensor
     bool outOfBounds;         // last reading outside validMin..validMax (DTC-103)
+    uint32_t weakRssiStartMs; // start of continuous RSSI < -90 dBm window (FR-72)
 };
 
 class BleSensorScanner : public NimBLEScanCallbacks {

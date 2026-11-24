@@ -1,42 +1,135 @@
 <div class="panel">
   <div class="pcol">
-    <div class="card" aria-label="Ceas și temperatura de afară">
-      <div class="pr">
+    <!-- =====================================================================
+         CARD VREME & CLIMĂ COMPLET: EXTERIOR, INTERIOR & DIURN
+         ===================================================================== -->
+    <div class="card weather-card" aria-label="Vreme și confort climatic">
+      <!-- Ambient Weather Glow (Subtle golden-cyan atmospheric aura) -->
+      <div class="weather-glow"></div>
+
+      <!-- 1. HEADER: CEAS, DATĂ & LOCAȚIE CURATĂ (FĂRĂ BADGE IZOLAT NTP) -->
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;position:relative;z-index:2">
         <div>
-          <div class="lbl"><span id="pIcClock"></span><span>Ora sistem</span></div>
-          <div class="clock mn"><span class="hm" id="pHm">--:--</span><span class="ss" id="pSs"></span></div>
-          <div class="lbl" id="pDate" style="margin-top:4px;font-weight:400"></div>
+          <div class="clock mn" style="display:flex;align-items:baseline">
+            <span class="hm" id="pHm" style="font-size:32px;font-weight:800;letter-spacing:-0.03em;color:#fff">--:--</span><span class="ss" id="pSs" style="font-size:16px;color:rgba(255,255,255,0.45);margin-left:3px"></span>
+          </div>
+          <div style="font-size:12px;color:var(--mut);margin-top:2px;font-weight:500" id="pDate">--</div>
         </div>
-        <div class="outd">
-          <div class="lbl" style="justify-content:flex-end"><span>Afară</span></div>
-          <div class="t mn" id="pOut">--</div>
+        <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px">
+          <div style="font-size:12.5px;font-weight:600;color:#f8fafc;display:flex;align-items:center;gap:4px">
+            <span style="color:var(--frost)">📍</span> Corbeanca · Ilfov
+          </div>
+          <span class="z-badge" id="pSeasonBadge" style="background:rgba(255,255,255,0.08);color:var(--mut);border:1px solid rgba(255,255,255,0.12);font-size:11px;padding:3px 9px">
+            🍂 Toamnă · Auto
+          </span>
+        </div>
+      </div>
+
+      <!-- 2. HERO: DUAL ENVIRONMENT COMPARISON (EXTERIOR vs INTERIOR) -->
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;position:relative;z-index:2">
+        <!-- POD EXTERIOR -->
+        <div class="weather-pod outd">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px">
+            <span style="font-size:10.5px;font-weight:600;color:var(--frost);text-transform:uppercase;letter-spacing:0.04em">Afară (Meteo)</span>
+            <!-- Soare cu toate cele 8 raze curate, neciuntite, unclipped -->
+            <svg class="ic i20" id="pOutIcon" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:#fbbf24;filter:drop-shadow(0 0 6px rgba(251, 191, 36, 0.6));overflow:visible">
+              <circle cx="12" cy="12" r="4.5" fill="#fbbf24" stroke="#fbbf24"/>
+              <line x1="12" y1="1.5" x2="12" y2="4.5"/>
+              <line x1="12" y1="19.5" x2="12" y2="22.5"/>
+              <line x1="1.5" y1="12" x2="4.5" y2="12"/>
+              <line x1="19.5" y1="12" x2="22.5" y2="12"/>
+              <line x1="4.5" y1="4.5" x2="6.8" y2="6.8"/>
+              <line x1="17.2" y1="17.2" x2="19.5" y2="19.5"/>
+              <line x1="4.5" y1="19.5" x2="6.8" y2="17.2"/>
+              <line x1="17.2" y1="6.8" x2="19.5" y2="4.5"/>
+            </svg>
+          </div>
+          <div style="display:flex;align-items:baseline;gap:4px">
+            <span class="mn" id="pOutVal" style="font-size:32px;font-weight:800;color:#f8fafc;letter-spacing:-0.03em">--</span>
+            <span style="font-size:16px;font-weight:600;color:var(--frost)">°C</span>
+          </div>
+          <div style="font-size:11px;font-weight:600;color:#e2e8f0;margin-top:1px" id="pOutDesc">☀️ Senin · Cer curat</div>
+          <div style="font-size:10px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="pOutHumWind">💧 --% umiditate · 12 km/h NV</div>
+        </div>
+
+        <!-- POD INTERIOR -->
+        <div class="weather-pod ind">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px">
+            <span style="font-size:10.5px;font-weight:600;color:var(--ok);text-transform:uppercase;letter-spacing:0.04em">În Casă (Medie)</span>
+            <svg class="ic i20" viewBox="0 0 24 24" style="color:var(--ok);filter:drop-shadow(0 0 6px rgba(16, 185, 129, 0.4))">
+              <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+              <polyline points="9 22 9 12 15 12 15 22"/>
+            </svg>
+          </div>
+          <div style="display:flex;align-items:baseline;gap:4px">
+            <span class="mn" id="pInVal" style="font-size:32px;font-weight:800;color:#f8fafc;letter-spacing:-0.03em">--</span>
+            <span style="font-size:16px;font-weight:600;color:var(--ok)">°C</span>
+          </div>
+          <div style="font-size:11px;font-weight:600;color:#e2e8f0;margin-top:1px" id="pInStatus">🏠 Confort Optim</div>
+          <div style="font-size:10px;color:var(--mut);margin-top:2px;white-space:nowrap" id="pInHum">💧 --% umiditate</div>
+        </div>
+      </div>
+
+      <!-- 3. EVOLUȚIE PE ORE (AZI) - DIURNAL CAPSULES -->
+      <div class="diurnal-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span style="font-size:11.5px;font-weight:600;color:var(--fg);display:flex;align-items:center;gap:6px">
+            <span>📅 Evoluție pe ore (Azi)</span>
+          </span>
+          <span style="font-size:10.5px;color:var(--mut)">Min <b class="mn" id="pMeteoMin" style="color:var(--frost);font-weight:700">-0.6°C</b> · Max <b class="mn" id="pMeteoMax" style="color:var(--heat);font-weight:700">+6.0°C</b></span>
+        </div>
+
+        <!-- 4 Diurnal Day Capsules -->
+        <div id="pDiurnalCapsules" style="display:grid;grid-template-columns:repeat(4, 1fr);gap:6px">
+          <div class="diurnal-capsule">
+            <div style="font-size:10.5px;color:var(--mut);font-weight:500" class="mn">08:00</div>
+            <div style="font-size:15px;margin:1px 0">⛅</div>
+            <div class="mn" style="font-size:12px;font-weight:700;color:#f8fafc"><span id="pCap0">0</span>°</div>
+            <div style="font-size:9.5px;color:var(--mut)">10%</div>
+          </div>
+          <div class="diurnal-capsule">
+            <div style="font-size:10.5px;color:var(--mut);font-weight:500" class="mn">13:00</div>
+            <div style="font-size:15px;margin:1px 0">⛅</div>
+            <div class="mn" style="font-size:12px;font-weight:700;color:#f8fafc"><span id="pCap1">6</span>°</div>
+            <div style="font-size:9.5px;color:var(--mut)">15%</div>
+          </div>
+          <div class="diurnal-capsule rain">
+            <div style="font-size:10.5px;color:var(--frost);font-weight:600" class="mn">18:00</div>
+            <div style="font-size:15px;margin:1px 0">🌧️</div>
+            <div class="mn" style="font-size:12px;font-weight:700;color:#f8fafc"><span id="pCap2">3</span>°</div>
+            <div style="font-size:9.5px;color:var(--frost);font-weight:700">63% 💧</div>
+          </div>
+          <div class="diurnal-capsule">
+            <div style="font-size:10.5px;color:var(--mut);font-weight:500" class="mn">23:00</div>
+            <div style="font-size:15px;margin:1px 0">☁️</div>
+            <div class="mn" style="font-size:12px;font-weight:700;color:#f8fafc"><span id="pCap3">1</span>°</div>
+            <div style="font-size:9.5px;color:var(--mut)">40%</div>
+          </div>
+        </div>
+
+        <div style="font-size:10.5px;color:var(--mut);margin-top:6px;line-height:1.35" id="pMeteoSummary">
+          💡 <b>Rezumat:</b> Parțial noros pe zi, averse spre seară (șanse 63%). Pardoseala încălzește optim.
         </div>
       </div>
     </div>
-    <div class="card boiler" id="pBoiler" aria-label="Centrală termică">
-      <div class="pr" style="align-items:flex-start">
-        <div class="who"><div class="flamebox" id="pBIcon"></div>
-          <div><div class="lbl">Centrală termică</div><div class="state" id="pBState">--</div></div></div>
-        <div class="anti"><div class="tiny">Pauză arzător</div><div class="v mn" id="pBPause">--</div></div>
-      </div>
-      <div class="g3 split">
-        <div class="kv"><div class="k">Pornită azi</div><div class="v mn" id="pBToday">--</div></div>
-        <div class="kv"><div class="k">Ieri</div><div class="v mn" id="pBYest">--</div></div>
-        <div class="kv"><div class="k">Ardere curentă</div><div class="v mn" id="pBBurn">--</div></div>
-      </div>
-    </div>
-    <div class="card" aria-label="Consum gaz și cost">
-      <div class="pr"><h3 class="ttl"><span id="pIcGas"></span>Consum gaz &amp; cost</h3><span class="tiny mn" id="pGPrice"></span></div>
-      <div id="pGas"></div>
-    </div>
+
+    <!-- CARD UNIFICAT CENTRALĂ & CONSUM GAZ (INJECTAT DIN gas.html) -->
+    {{CARD_GAS}}
   </div>
+
+  <!-- COLOANA 2: TOATE ZONELE TERMICE (COMPACTE, STEPPER, ANTI-SCROLL MOBIL) -->
   <div class="pcol zones" id="rooms"></div>
+
+  <!-- COLOANA 3: TELEMETRIE 24H & STARE SISTEM -->
   <div class="pcol">
+    <!-- CARD 1: ULTIMELE 24H TOATE CAMERELE -->
     <div class="card" aria-label="Temperaturi în ultimele 24 de ore">
       <h3 class="ttl" style="margin-bottom:8px"><span id="pIcChart"></span>Ultimele 24 h · toate camerele</h3>
       <div class="legend" id="pLegend" style="margin-bottom:8px"></div>
       <div class="chart" id="pChart"></div>
     </div>
+
+    <!-- CARD 2: STARE SISTEM & DIAGNOSTIC -->
     <div class="card" aria-label="Stare sistem">
       <h3 class="ttl"><span id="pIcState"></span>Stare sistem</h3>
       <ul class="alerts" id="alerts"></ul>
