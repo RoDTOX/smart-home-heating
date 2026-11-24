@@ -79,11 +79,12 @@ $("themeSel").innerHTML = Object.keys(THEMES).map(id => `<option value="${id}">$
 $("themeBtns").addEventListener("click", e => { const b = e.target.closest("button"); if (b) applyTheme(b.dataset.t); });
 $("themeSel").addEventListener("change", e => applyTheme(e.target.value));
 applyTheme(themeId);
-$("logo").innerHTML = ic("thermo");
-$("pIcClock").innerHTML = ic("clock", "i14");
-if ($("pIcGas")) $("pIcGas").innerHTML = ic("fuel");
-if ($("pIcChart")) $("pIcChart").innerHTML = ic("activity");
-if ($("pIcSun")) $("pIcSun").innerHTML = ic("sun", "i14", "color:var(--warn)");
+const setHtml = (id, h) => { const el = $(id); if (el) el.innerHTML = h; };
+setHtml("logo", ic("thermo"));
+setHtml("pIcClock", ic("clock", "i14"));
+setHtml("pIcGas", ic("fuel"));
+setHtml("pIcChart", ic("activity"));
+setHtml("pIcSun", ic("sun", "i14", "color:var(--warn)"));
 
 function roomIcon(name) {
   const n = (name || "").toLowerCase();
