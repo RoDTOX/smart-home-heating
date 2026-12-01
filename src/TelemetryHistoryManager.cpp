@@ -8,11 +8,28 @@
 #include "TimeAndWeatherService.h"
 #include "NetworkConsole.h"
 #include "ParamStore.h"
+#include "ZoneController.h"
+#include "HeatUpModel.h"
 
 static const char* FILE_24H = "/telemetry_24h.bin";
 static const char* FILE_5D  = "/telemetry_5d.bin";
 static const char* FILE_BOOT = "/boot_events.bin";
 static const char* FILE_LAST_ALIVE = "/last_alive.bin";
+static const char* FILE_ALGO_LOG   = "/algo_log.bin";
+static const char* FILE_HEATUP_LOG = "/heatup_log.bin";
+
+static const uint32_t ALGO_LOG_MAGIC   = 0x5348414C; // 'SHAL'
+static const uint32_t HEATUP_LOG_MAGIC = 0x53484855; // 'SHHU'
+static const uint16_t ALGO_LOG_CAP     = 512; // 512 * 18 B + 8 B = 9224 B
+static const uint16_t HEATUP_LOG_CAP   = 96;  // 96 * 16 B + 8 B = 1544 B
+
+#pragma pack(push, 1)
+struct CircularLogHeader {
+    uint32_t magic;
+    uint16_t head;  // next slot to write [0..cap-1]
+    uint16_t count; // valid records stored [0..cap]
+};
+#pragma pack(pop)
 
 RTC_DATA_ATTR static uint32_t rtc_magic = 0;
 RTC_DATA_ATTR static uint32_t rtc_lastAliveEpoch = 0;
@@ -84,6 +101,134 @@ void TelemetryHistoryManager::initFlashFiles() {
             netConsole.println(F("[HISTORY] Formatted 5d telemetry flash ring file (2400 B)."));
         }
     }
+
+    initAlgoLogFiles();
+}
+
+static void formatCircularLogFile(const char* path, uint32_t magic, uint16_t cap, size_t recSize) {
+    const size_t expectedSize = sizeof(CircularLogHeader) + (size_t)cap * recSize;
+    bool valid = false;
+    if (LittleFS.exists(path)) {
+        File rf = LittleFS.open(path, "r");
+        if (rf) {
+            if (rf.size() == expectedSize) {
+                CircularLogHeader hdr;
+                if (rf.read((uint8_t*)&hdr, sizeof(hdr)) == sizeof(hdr) &&
+                    hdr.magic == magic && hdr.head < cap && hdr.count <= cap) {
+                    valid = true;
+                }
+            }
+            rf.close();
+        }
+    }
+    if (valid) return;
+
+    File wf = LittleFS.open(path, "w");
+    if (!wf) return;
+    CircularLogHeader hdr = { magic, 0, 0 };
+    wf.write((const uint8_t*)&hdr, sizeof(hdr));
+    uint8_t zeros[64];
+    memset(zeros, 0, sizeof(zeros));
+    size_t rem = (size_t)cap * recSize;
+    while (rem > 0) {
+        size_t chunk = rem < sizeof(zeros) ? rem : sizeof(zeros);
+        wf.write(zeros, chunk);
+        rem -= chunk;
+    }
+    wf.close();
+    netConsole.printf("[HISTORY] Formatted %s (%u B, cap %u).\r\n", path, (unsigned)expectedSize, (unsigned)cap);
+}
+
+void TelemetryHistoryManager::initAlgoLogFiles() {
+    if (!_fsMounted) return;
+    formatCircularLogFile(FILE_ALGO_LOG, ALGO_LOG_MAGIC, ALGO_LOG_CAP, sizeof(AlgoCycleRecord));
+    formatCircularLogFile(FILE_HEATUP_LOG, HEATUP_LOG_MAGIC, HEATUP_LOG_CAP, sizeof(HeatUpSampleRecord));
+}
+
+bool TelemetryHistoryManager::appendAlgoCycle(const AlgoCycleRecord& rec) {
+    if (!_fsMounted) return false;
+    File f = LittleFS.open(FILE_ALGO_LOG, "r+");
+    if (!f) return false;
+    CircularLogHeader hdr;
+    if (f.read((uint8_t*)&hdr, sizeof(hdr)) != sizeof(hdr) ||
+        hdr.magic != ALGO_LOG_MAGIC || hdr.head >= ALGO_LOG_CAP || hdr.count > ALGO_LOG_CAP) {
+        f.close();
+        initAlgoLogFiles();
+        f = LittleFS.open(FILE_ALGO_LOG, "r+");
+        if (!f || f.read((uint8_t*)&hdr, sizeof(hdr)) != sizeof(hdr)) {
+            if (f) f.close();
+            return false;
+        }
+    }
+    size_t offset = sizeof(CircularLogHeader) + (size_t)hdr.head * sizeof(AlgoCycleRecord);
+    bool ok = f.seek(offset) && (f.write((const uint8_t*)&rec, sizeof(rec)) == sizeof(rec));
+    if (ok) {
+        hdr.head = (uint16_t)((hdr.head + 1) % ALGO_LOG_CAP);
+        if (hdr.count < ALGO_LOG_CAP) hdr.count++;
+        ok = f.seek(0) && (f.write((const uint8_t*)&hdr, sizeof(hdr)) == sizeof(hdr));
+    }
+    f.close();
+    return ok;
+}
+
+bool TelemetryHistoryManager::appendHeatUpSample(const HeatUpSampleRecord& rec) {
+    if (!_fsMounted) return false;
+    File f = LittleFS.open(FILE_HEATUP_LOG, "r+");
+    if (!f) return false;
+    CircularLogHeader hdr;
+    if (f.read((uint8_t*)&hdr, sizeof(hdr)) != sizeof(hdr) ||
+        hdr.magic != HEATUP_LOG_MAGIC || hdr.head >= HEATUP_LOG_CAP || hdr.count > HEATUP_LOG_CAP) {
+        f.close();
+        initAlgoLogFiles();
+        f = LittleFS.open(FILE_HEATUP_LOG, "r+");
+        if (!f || f.read((uint8_t*)&hdr, sizeof(hdr)) != sizeof(hdr)) {
+            if (f) f.close();
+            return false;
+        }
+    }
+    size_t offset = sizeof(CircularLogHeader) + (size_t)hdr.head * sizeof(HeatUpSampleRecord);
+    bool ok = f.seek(offset) && (f.write((const uint8_t*)&rec, sizeof(rec)) == sizeof(rec));
+    if (ok) {
+        hdr.head = (uint16_t)((hdr.head + 1) % HEATUP_LOG_CAP);
+        if (hdr.count < HEATUP_LOG_CAP) hdr.count++;
+        ok = f.seek(0) && (f.write((const uint8_t*)&hdr, sizeof(hdr)) == sizeof(hdr));
+    }
+    f.close();
+    return ok;
+}
+
+void TelemetryHistoryManager::drainAlgoLogs() {
+    if (!_fsMounted) return;
+    AlgoCycleRecord creq;
+    while (zoneController.popCycleLog(creq)) {
+        if (creq.epoch == 0) {
+            time_t now = time(nullptr);
+            creq.epoch = (now > 1700000000UL) ? (uint32_t)now : (uint32_t)(millis() / 1000UL);
+        }
+        appendAlgoCycle(creq);
+    }
+
+    HeatUpSampleRecord hreq;
+    while (heatUpModel.popHeatUpSample(hreq)) {
+        if (hreq.epoch == 0) {
+            time_t now = time(nullptr);
+            hreq.epoch = (now > 1700000000UL) ? (uint32_t)now : (uint32_t)(millis() / 1000UL);
+        }
+        if (timeAndWeather.isWeatherValid()) {
+            hreq.outdoorC10 = (int16_t)lroundf(timeAndWeather.getOutdoorTemperature() * 10.0f);
+        } else {
+            hreq.outdoorC10 = -999;
+        }
+        appendHeatUpSample(hreq);
+    }
+}
+
+void TelemetryHistoryManager::clearAlgoHistory() {
+    if (!_fsMounted) return;
+    LittleFS.remove(FILE_ALGO_LOG);
+    LittleFS.remove(FILE_HEATUP_LOG);
+    initAlgoLogFiles();
+    netConsole.println(F("[HISTORY] Cleared algorithm calibration logs in flash."));
 }
 
 bool TelemetryHistoryManager::readPoint24h(uint16_t slot, TelemetryPoint& pt) const {
@@ -493,6 +638,9 @@ void TelemetryHistoryManager::updateLiveSample(bool forceNewSlot) {
 }
 
 void TelemetryHistoryManager::update() {
+    // Non-blocking drain of TPI cycle and HeatUpModel RAM queues to LittleFS (Rule R-A8)
+    drainAlgoLogs();
+
     // Check every 10 seconds to update ongoing slot in live cache and commit on 5-minute boundaries
     if (millis() - _lastSampleMs < 10000UL && _lastSampleMs > 0) {
         return;
@@ -594,6 +742,189 @@ void TelemetryHistoryManager::streamHistoryJson(WebServer& server, const String&
     c.put("]}");
     c.flush();
     server.sendContent("");  // ends the chunked answer
+}
+
+void TelemetryHistoryManager::streamAlgoHistoryJson(WebServer& server, int zone1Based) {
+    drainAlgoLogs();
+
+    size_t zCount = thermalZones.getZoneCount();
+    int clampedZone = zone1Based;
+    if (clampedZone < 1) clampedZone = 1;
+    if (zCount > 0 && clampedZone > (int)zCount) clampedZone = (int)zCount;
+    size_t zIdx = (size_t)(clampedZone - 1);
+
+    bool weatherValid = timeAndWeather.isWeatherValid();
+    float outdoorTemp = timeAndWeather.getOutdoorTemperature();
+    uint8_t activeBand = ZoneController::getOutdoorBand(outdoorTemp);
+    const char* zName = (zCount > 0 && zIdx < zCount) ? thermalZones.getConfig(zIdx).name : "Zona 1";
+
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    Chunker c(server);
+
+    c.put("{\"zone\":%d,\"zoneName\":\"%s\",\"outdoorTemp\":%.1f,\"weatherValid\":%s,\"activeBand\":%u,\"learnedBands\":[",
+          clampedZone, zName, (double)outdoorTemp, weatherValid ? "true" : "false", (unsigned)activeBand);
+    for (uint8_t b = 0; b < ZoneController::NUM_OUTDOOR_BANDS; b++) {
+        c.put("%s%.1f", b ? "," : "", (double)(zoneController.getLearnedDuty(zIdx, b) * 100.0f));
+    }
+    c.put("],\"bandSamples\":[");
+    for (uint8_t b = 0; b < ZoneController::NUM_OUTDOOR_BANDS; b++) {
+        c.put("%s%u", b ? "," : "", (unsigned)zoneController.getBandSamples(zIdx, b));
+    }
+    c.put("],\"savedIntegralPct\":%.1f,\"heatRateDegPerHour\":%.2f,\"heatRateLearned\":%s,\"heatRateSamples\":%u,\"cycles\":[",
+          (double)(zoneController.getSavedIntegral(zIdx) * 100.0f),
+          (double)heatUpModel.getZoneRateDegPerHour(zIdx),
+          heatUpModel.isZoneLearned(zIdx) ? "true" : "false",
+          (unsigned)heatUpModel.getZoneSamples(zIdx));
+
+    // Stream TPI cycle history chronologically from /algo_log.bin
+    if (_fsMounted) {
+        File f = LittleFS.open(FILE_ALGO_LOG, "r");
+        if (f) {
+            CircularLogHeader hdr;
+            if (f.read((uint8_t*)&hdr, sizeof(hdr)) == sizeof(hdr) &&
+                hdr.magic == ALGO_LOG_MAGIC && hdr.head < ALGO_LOG_CAP && hdr.count <= ALGO_LOG_CAP) {
+                uint16_t start = (hdr.count < ALGO_LOG_CAP) ? 0 : hdr.head;
+                size_t written = 0;
+                // First contiguous segment: start .. min(start + count, CAP)
+                uint16_t firstRun = (uint16_t)(ALGO_LOG_CAP - start);
+                if (firstRun > hdr.count) firstRun = hdr.count;
+                uint16_t secondRun = (uint16_t)(hdr.count - firstRun);
+
+                auto emitSegment = [&](uint16_t slotStart, uint16_t runLen) {
+                    if (runLen == 0) return;
+                    if (!f.seek(sizeof(CircularLogHeader) + (size_t)slotStart * sizeof(AlgoCycleRecord))) return;
+                    AlgoCycleRecord rec;
+                    for (uint16_t k = 0; k < runLen; k++) {
+                        if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
+                        if (rec.zoneIndex != zIdx) continue;
+                        c.put("%s{\"epoch\":%u,\"band\":%u,\"outdoor\":", written ? "," : "",
+                              (unsigned)rec.epoch, (unsigned)rec.band);
+                        c.temp(rec.outdoorC10, ',');
+                        c.put("\"error\":%.2f,\"pTerm\":%d,\"weatherComp\":%u,\"learnedBefore\":%.1f,\"learnedAfter\":%.1f,\"duty\":%u,\"flags\":%u}",
+                              (double)rec.errorC100 / 100.0,
+                              (int)rec.pTermPct,
+                              (unsigned)rec.weatherCompPct,
+                              (double)rec.learnedBeforePm / 10.0,
+                              (double)rec.learnedAfterPm / 10.0,
+                              (unsigned)rec.totalDutyPct,
+                              (unsigned)rec.flags);
+                        written++;
+                    }
+                };
+                emitSegment(start, firstRun);
+                emitSegment(0, secondRun);
+            }
+            f.close();
+        }
+    }
+
+    c.put("],\"heatUpSamples\":[");
+
+    // Stream HeatUpModel learning history chronologically from /heatup_log.bin
+    if (_fsMounted) {
+        File f = LittleFS.open(FILE_HEATUP_LOG, "r");
+        if (f) {
+            CircularLogHeader hdr;
+            if (f.read((uint8_t*)&hdr, sizeof(hdr)) == sizeof(hdr) &&
+                hdr.magic == HEATUP_LOG_MAGIC && hdr.head < HEATUP_LOG_CAP && hdr.count <= HEATUP_LOG_CAP) {
+                uint16_t start = (hdr.count < HEATUP_LOG_CAP) ? 0 : hdr.head;
+                size_t written = 0;
+                uint16_t firstRun = (uint16_t)(HEATUP_LOG_CAP - start);
+                if (firstRun > hdr.count) firstRun = hdr.count;
+                uint16_t secondRun = (uint16_t)(hdr.count - firstRun);
+
+                auto emitHeatSegment = [&](uint16_t slotStart, uint16_t runLen) {
+                    if (runLen == 0) return;
+                    if (!f.seek(sizeof(CircularLogHeader) + (size_t)slotStart * sizeof(HeatUpSampleRecord))) return;
+                    HeatUpSampleRecord rec;
+                    for (uint16_t k = 0; k < runLen; k++) {
+                        if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
+                        if (rec.zoneIndex != zIdx) continue;
+                        c.put("%s{\"epoch\":%u,\"outdoor\":", written ? "," : "", (unsigned)rec.epoch);
+                        c.temp(rec.outdoorC10, ',');
+                        c.put("\"durationMin\":%u,\"rise\":%.2f,\"measured\":%.2f,\"ema\":%.2f}",
+                              (unsigned)rec.durationMin,
+                              (double)rec.riseC100 / 100.0,
+                              (double)rec.measuredC100 / 100.0,
+                              (double)rec.emaC100 / 100.0);
+                        written++;
+                    }
+                };
+                emitHeatSegment(start, firstRun);
+                emitHeatSegment(0, secondRun);
+            }
+            f.close();
+        }
+    }
+
+    c.put("]}");
+    c.flush();
+    server.sendContent("");
+}
+
+void TelemetryHistoryManager::streamAlgoHistoryCsv(WebServer& server, int zone1Based) {
+    drainAlgoLogs();
+
+    size_t zCount = thermalZones.getZoneCount();
+    int clampedZone = zone1Based;
+    if (clampedZone < 1) clampedZone = 1;
+    if (zCount > 0 && clampedZone > (int)zCount) clampedZone = (int)zCount;
+    size_t zIdx = (size_t)(clampedZone - 1);
+
+    char disp[64];
+    snprintf(disp, sizeof(disp), "attachment; filename=\"algo_z%d.csv\"", clampedZone);
+    server.sendHeader("Content-Disposition", disp);
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/csv; charset=utf-8", "");
+    Chunker c(server);
+    c.put("epoch,zone,band,outdoor_c,error_c,p_term_pct,weather_comp_pct,learned_before_pct,learned_after_pct,duty_pct,flags\n");
+
+    if (_fsMounted) {
+        File f = LittleFS.open(FILE_ALGO_LOG, "r");
+        if (f) {
+            CircularLogHeader hdr;
+            if (f.read((uint8_t*)&hdr, sizeof(hdr)) == sizeof(hdr) &&
+                hdr.magic == ALGO_LOG_MAGIC && hdr.head < ALGO_LOG_CAP && hdr.count <= ALGO_LOG_CAP) {
+                uint16_t start = (hdr.count < ALGO_LOG_CAP) ? 0 : hdr.head;
+                uint16_t firstRun = (uint16_t)(ALGO_LOG_CAP - start);
+                if (firstRun > hdr.count) firstRun = hdr.count;
+                uint16_t secondRun = (uint16_t)(hdr.count - firstRun);
+
+                auto emitCsvSegment = [&](uint16_t slotStart, uint16_t runLen) {
+                    if (runLen == 0) return;
+                    if (!f.seek(sizeof(CircularLogHeader) + (size_t)slotStart * sizeof(AlgoCycleRecord))) return;
+                    AlgoCycleRecord rec;
+                    for (uint16_t k = 0; k < runLen; k++) {
+                        if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
+                        if (rec.zoneIndex != zIdx) continue;
+                        if (rec.outdoorC10 == -999) {
+                            c.put("%u,%d,%u,,%.2f,%d,%u,%.1f,%.1f,%u,%u\n",
+                                  (unsigned)rec.epoch, clampedZone, (unsigned)rec.band,
+                                  (double)rec.errorC100 / 100.0, (int)rec.pTermPct,
+                                  (unsigned)rec.weatherCompPct,
+                                  (double)rec.learnedBeforePm / 10.0, (double)rec.learnedAfterPm / 10.0,
+                                  (unsigned)rec.totalDutyPct, (unsigned)rec.flags);
+                        } else {
+                            c.put("%u,%d,%u,%.1f,%.2f,%d,%u,%.1f,%.1f,%u,%u\n",
+                                  (unsigned)rec.epoch, clampedZone, (unsigned)rec.band,
+                                  (double)rec.outdoorC10 / 10.0,
+                                  (double)rec.errorC100 / 100.0, (int)rec.pTermPct,
+                                  (unsigned)rec.weatherCompPct,
+                                  (double)rec.learnedBeforePm / 10.0, (double)rec.learnedAfterPm / 10.0,
+                                  (unsigned)rec.totalDutyPct, (unsigned)rec.flags);
+                        }
+                    }
+                };
+                emitCsvSegment(start, firstRun);
+                emitCsvSegment(0, secondRun);
+            }
+            f.close();
+        }
+    }
+
+    c.flush();
+    server.sendContent("");
 }
 
 uint32_t TelemetryHistoryManager::getZoneRuntimeTodayFromHistory(size_t zoneIndex) const {

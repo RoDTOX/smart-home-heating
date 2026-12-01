@@ -52,9 +52,69 @@ void test_fr67_learned_rate_and_ema_update(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.04f, model.getZoneRateDegPerHour(0));
 }
 
+class FakeHeatUpStore final : public IHeatUpStore {
+public:
+    bool stored[32] = {false};
+    int16_t rateC100[32] = {0};
+    uint16_t samples[32] = {0};
+    bool learned[32] = {false};
+    int saveCount = 0;
+
+    bool loadHeatUp(size_t index, int16_t& r, uint16_t& s, bool& l) const override {
+        if (index >= 32 || !stored[index]) return false;
+        r = rateC100[index];
+        s = samples[index];
+        l = learned[index];
+        return true;
+    }
+
+    void saveHeatUp(size_t index, int16_t r, uint16_t s, bool l) override {
+        if (index >= 32) return;
+        stored[index] = true;
+        rateC100[index] = r;
+        samples[index] = s;
+        learned[index] = l;
+        saveCount++;
+    }
+};
+
+// FR-67: HeatUpModel persists EMA rate/samples via IHeatUpStore and queues HeatUpSampleRecord
+void test_fr67_heatup_persistence_and_sample_log(void) {
+    TEST_ASSERT_EQUAL_UINT32(16, sizeof(HeatUpSampleRecord));
+
+    FakeHeatUpStore store;
+    HeatUpModel m;
+    m.begin(T0, &store);
+
+    // 2h run with +1.6 C rise -> measured = 0.80 C/h, EMA = 0.80 C/h
+    m.evaluateZone(0, true, true, true, 20.0f, T0);
+    m.evaluateZone(0, true, true, false, 21.6f, T0 + 2 * ONE_HOUR_MS);
+    TEST_ASSERT_EQUAL_INT(1, store.saveCount);
+    TEST_ASSERT_EQUAL_INT16(80, store.rateC100[0]);
+    TEST_ASSERT_EQUAL_UINT16(1, store.samples[0]);
+    TEST_ASSERT_TRUE(store.learned[0]);
+
+    HeatUpSampleRecord rec;
+    TEST_ASSERT_TRUE(m.popHeatUpSample(rec));
+    TEST_ASSERT_EQUAL_UINT8(0, rec.zoneIndex);
+    TEST_ASSERT_EQUAL_UINT16(120, rec.durationMin);
+    TEST_ASSERT_INT16_WITHIN(1, 160, rec.riseC100);
+    TEST_ASSERT_EQUAL_UINT16(80, rec.measuredC100);
+    TEST_ASSERT_EQUAL_UINT16(80, rec.emaC100);
+    TEST_ASSERT_FALSE(m.popHeatUpSample(rec));
+
+    // Fresh instance reloads persisted EMA state
+    HeatUpModel reloaded;
+    reloaded.begin(T0 + 3 * ONE_HOUR_MS, &store);
+    TEST_ASSERT_TRUE(reloaded.isZoneLearned(0));
+    TEST_ASSERT_EQUAL_UINT16(1, reloaded.getZoneSamples(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.80f, reloaded.getZoneRateDegPerHour(0));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_fr48_preheat_lead_formula_and_fallback);
     RUN_TEST(test_fr67_learned_rate_and_ema_update);
+    RUN_TEST(test_fr67_heatup_persistence_and_sample_log);
     return UNITY_END();
 }

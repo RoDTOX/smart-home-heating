@@ -25,7 +25,37 @@ struct ILearnedDutyStore {
     virtual ~ILearnedDutyStore() = default;
     virtual int16_t learned(size_t index) const = 0;
     virtual void saveLearned(size_t index, int16_t perMille) = 0;
+
+    // Optional 7-band persistence (AR-12): default no-op preserves compatibility with legacy stores/mocks
+    virtual bool loadBands(size_t /*index*/, int16_t /*bandsOut*/[7], uint16_t /*samplesOut*/[7]) const {
+        return false;
+    }
+    virtual void saveBands(size_t /*index*/, const int16_t /*bands*/[7], const uint16_t /*samples*/[7]) {}
 };
+
+// Compact binary record for LittleFS /algo_log.bin (18 bytes, packed)
+enum AlgoCycleFlags : uint8_t {
+    ALGO_FLAG_NVS_SAVED     = 0x01,
+    ALGO_FLAG_DEFICIT_RULE  = 0x02,
+    ALGO_FLAG_OVERSHOOT_CUT = 0x04,
+    ALGO_FLAG_WEATHER_VALID = 0x08,
+};
+
+#pragma pack(push, 1)
+struct AlgoCycleRecord {
+    uint32_t epoch;           // Unix epoch (0 when queued from ctl task; stamped in loop())
+    uint8_t  zoneIndex;       // 0..31
+    uint8_t  band;            // 0..6 (AR-12)
+    int16_t  outdoorC10;      // Tout * 10 (-999 if invalid)
+    int16_t  errorC100;       // (target - room) * 100
+    int8_t   pTermPct;        // -100..+100 %
+    uint8_t  weatherCompPct;  // 0..30 %
+    uint16_t learnedBeforePm; // 0..600 per mille (0.0..60.0%)
+    uint16_t learnedAfterPm;  // 0..600 per mille (0.0..60.0%)
+    uint8_t  totalDutyPct;    // 0..100 %
+    uint8_t  flags;           // AlgoCycleFlags bitmask
+};
+#pragma pack(pop)
 
 class ZoneController {
 public:
@@ -60,8 +90,16 @@ public:
     uint32_t getCycleElapsedMs(size_t index, uint32_t now) const;
     float getLearnedDuty(size_t index, uint8_t band) const;
     void setLearnedDuty(size_t index, uint8_t band, float duty);
+    uint16_t getBandSamples(size_t index, uint8_t band) const;
+    float getSavedIntegral(size_t index) const;
+
+    // Called from loop() (Rule R-A8): drains cycle logs to LittleFS and flushes dirty 7-band NVS tables
+    bool popCycleLog(AlgoCycleRecord& out);
+    void flushPendingPersistence();
 
 private:
+    static constexpr size_t PENDING_LOG_CAP = 16;
+
     struct ZoneTpiData {
         uint32_t cycleStartMs = 0;
         uint32_t onMs = 0;
@@ -69,10 +107,18 @@ private:
         float duty = 0.0f;
         float savedIntegral = 0.0f;
         float learnedBands[NUM_OUTDOOR_BANDS] = {0.0f};
+        float savedBands[NUM_OUTDOOR_BANDS] = {0.0f};
+        uint16_t bandSamples[NUM_OUTDOOR_BANDS] = {0};
+        bool bandsDirty = false;
     };
+
+    void pushCycleLog(const AlgoCycleRecord& rec);
 
     ZoneTpiData _zones[MAX_ZONES];
     ILearnedDutyStore* _store = nullptr;
+    AlgoCycleRecord _pendingLogs[PENDING_LOG_CAP];
+    volatile uint8_t _logHead = 0;
+    volatile uint8_t _logTail = 0;
 };
 
 extern ZoneController zoneController;

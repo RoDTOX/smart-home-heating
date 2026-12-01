@@ -5,23 +5,32 @@ import { Header, type ActiveView } from './components/Header';
 import { LeftColumn } from './components/LeftColumn';
 import { RightColumn } from './components/RightColumn';
 import { ScheduleView } from './components/ScheduleView';
+import { WeatherBackdrop } from './components/WeatherBackdrop';
 import { ZoneCard } from './components/ZoneCard';
 import {
+  addZone,
   applyConfigImport,
-  clamp,
+  applyScheduleToZones,
   clearZoneBoost,
   createInitialSystemState,
   DEFAULT_PARAMS,
   executeConsoleCommand,
+  OUTDOOR_BAND_LABELS,
   recordGasMeterReading,
+  removeZone,
+  resetScheduleFactory,
   round1,
+  runZoneTpiLearningCycle,
+  setBoardRelayCount,
   setZoneTarget,
   tickSystemState,
   toggleAwayMode,
+  updateZoneConfig,
   validateNumericParam,
+  type ZoneConfigPatch,
 } from './engine/heatingEngine';
 import { applyThemeTokens, THEMES, type ThemeId } from './engine/themes';
-import type { HeatingSystemState, ScheduleLevelName, ScheduleSlot, SystemParams } from './engine/types';
+import type { HeatingSystemState, ScheduleState, SystemParams } from './engine/types';
 
 const DAYS_RO = ['Duminică', 'Luni', 'Marți', 'Miercuri', 'Joi', 'Vineri', 'Sâmbătă'];
 const MONTHS_RO = [
@@ -138,6 +147,19 @@ export const App: React.FC = () => {
     showToast('Date meteo Open-Meteo actualizate.');
   };
 
+  const handleSelectWeatherScene = (code: number, temp: number, isDay: boolean) => {
+    setSystem((prev) => ({
+      ...prev,
+      weather: {
+        ...prev.weather,
+        code,
+        temp,
+        isDay,
+        updatedAt: 'simulat live',
+      },
+    }));
+  };
+
   const handleGasReadingSubmit = (indexM3: number) => {
     const res = recordGasMeterReading(system, indexM3);
     if (res.ok) {
@@ -173,75 +195,62 @@ export const App: React.FC = () => {
     showToast('Setare program actualizată.');
   };
 
-  const handleScheduleLevel = (zoneId: number, level: ScheduleLevelName, temp: number) => {
-    const clamped = round1(clamp(temp, 5.0, 28.0));
-    setSystem((prev) => {
-      const levels = prev.schedule.levels.map((l) =>
-        l.zoneId === zoneId ? { ...l, [level]: clamped } : l,
-      );
-      const isCurrentLevel = prev.schedule.activeLevel === level;
-      const zones = isCurrentLevel
-        ? prev.zones.map((z) =>
-            z.id === zoneId
-              ? {
-                  ...z,
-                  scheduleTarget: clamped,
-                  targetTemp: z.isBoost ? z.targetTemp : clamped,
-                }
-              : z,
-          )
-        : prev.zones;
-      return tickSystemState({ ...prev, zones, schedule: { ...prev.schedule, levels } }, 0);
-    });
-  };
-
-  const handleScheduleSlots = (weekend: boolean, slots: ScheduleSlot[]) => {
-    setSystem((prev) => ({
-      ...prev,
-      schedule: {
-        ...prev.schedule,
-        [weekend ? 'weekend' : 'weekday']: slots,
-      },
-    }));
+  const handleUpdateSchedule = (nextSchedule: ScheduleState, toastMsg?: string) => {
+    setSystem((prev) => applyScheduleToZones(prev, nextSchedule));
+    if (toastMsg) {
+      showToast(toastMsg);
+    }
   };
 
   const handleScheduleFactoryReset = () => {
-    setSystem((prev) => {
-      const levels = prev.zones.map((z) => ({
-        zoneId: z.id,
-        day: 22.0,
-        night: 20.0,
-        away: 16.0,
-      }));
-      const zones = prev.zones.map((z) => ({
-        ...z,
-        scheduleTarget: 22.0,
-        targetTemp: 22.0,
-        isBoost: false,
-      }));
-      return tickSystemState(
-        {
-          ...prev,
-          zones,
-          schedule: {
-            ...prev.schedule,
-            away: false,
-            activeLevel: 'day',
-            weekday: [
-              { time: '06:30', level: 'day' },
-              { time: '22:30', level: 'night' },
-            ],
-            weekend: [
-              { time: '08:00', level: 'day' },
-              { time: '23:00', level: 'night' },
-            ],
-            levels,
-          },
-        },
-        0,
-      );
-    });
-    showToast('Program resetat la valorile din fabrică (22 / 20 / 16 °C).');
+    setSystem((prev) => resetScheduleFactory(prev));
+    showToast('Program resetat la valorile din fabrică (5+2 · 22 / 21 / 20 / 16 °C).');
+  };
+
+  const handleSetBoardRelayCount = (count: 2 | 4 | 6 | 8) => {
+    setSystem((prev) => setBoardRelayCount(prev, count));
+    showToast(`Placă configurată pentru ${count} relee.`);
+  };
+
+  const handleAddZone = () => {
+    const res = addZone(system);
+    if (!res.ok) {
+      showToast(res.error ?? 'Nu se poate adăuga zona.');
+      return;
+    }
+    setSystem(res.state);
+    const created = res.state.zones[res.state.zones.length - 1];
+    showToast(`Zonă adăugată: ${created?.name ?? 'Zonă nouă'} (${created?.relayLabel ?? ''}).`);
+  };
+
+  const handleRemoveZone = (zoneId: number) => {
+    const targetName = system.zones.find((z) => z.id === zoneId)?.name ?? `Z${zoneId}`;
+    const res = removeZone(system, zoneId);
+    if (!res.ok) {
+      showToast(res.error ?? 'Nu se poate șterge zona.');
+      return;
+    }
+    setSystem(res.state);
+    if (expandedZoneId === zoneId) {
+      setExpandedZoneId(res.state.zones[0]?.id ?? null);
+    }
+    showToast(`Zona „${targetName}” a fost ștearsă.`);
+  };
+
+  const handleUpdateZoneConfig = (zoneId: number, patch: ZoneConfigPatch) => {
+    setSystem((prev) => updateZoneConfig(prev, zoneId, patch));
+  };
+
+  const handleRunTpiLearningCycle = (zoneId: number) => {
+    const res = runZoneTpiLearningCycle(system, zoneId);
+    if (!res.point) return;
+    setSystem(res.state);
+    const zName = system.zones.find((z) => z.id === zoneId)?.shortName ?? `Z${zoneId}`;
+    const p = res.point;
+    const sign = p.deltaLearnedPct >= 0 ? '+' : '';
+    showToast(
+      `Ciclu 60m (${zName} · ${OUTDOOR_BAND_LABELS[p.band]}): bază ${p.learnedBeforePct.toFixed(1)}% → ${p.learnedAfterPct.toFixed(1)}% (${sign}${p.deltaLearnedPct.toFixed(1)}%).`,
+    );
   };
 
   const handleUpdateParam = (key: keyof SystemParams, value: number | boolean) => {
@@ -414,30 +423,37 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <Header
-        state={system}
-        themeId={themeId}
-        activeView={activeView}
-        clockHm={clockHm}
-        onThemeChange={setThemeId}
-        onViewChange={setActiveView}
-        onToggleAway={handleToggleAway}
-      />
+    <div className="relative flex min-h-screen flex-col">
+      {themeId === 'meteo-live' && (
+        <WeatherBackdrop code={system.weather.code} isDay={system.weather.isDay} />
+      )}
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-5">
-        {activeView === 'dashboard' && (
-          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_1.55fr_1fr]">
-            <div className="order-2 min-w-0 lg:order-1">
-              <LeftColumn
-                state={system}
-                clockHm={clockHm}
-                clockSs={clockSs}
-                dateRo={dateRo}
-                onRefreshWeather={handleRefreshWeather}
-                onOpenGasModal={() => setGasModalOpen(true)}
-              />
-            </div>
+      <div className="relative z-10 flex min-h-screen flex-col">
+        <Header
+          state={system}
+          themeId={themeId}
+          activeView={activeView}
+          clockHm={clockHm}
+          onThemeChange={setThemeId}
+          onViewChange={setActiveView}
+          onToggleAway={handleToggleAway}
+        />
+
+        <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-5">
+          {activeView === 'dashboard' && (
+            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_1.55fr_1fr]">
+              <div className="order-2 min-w-0 lg:order-1">
+                <LeftColumn
+                  state={system}
+                  clockHm={clockHm}
+                  clockSs={clockSs}
+                  dateRo={dateRo}
+                  isMeteoLive={themeId === 'meteo-live'}
+                  onRefreshWeather={handleRefreshWeather}
+                  onSelectWeatherScene={handleSelectWeatherScene}
+                  onOpenGasModal={() => setGasModalOpen(true)}
+                />
+              </div>
 
             <div className="order-1 flex min-w-0 flex-col gap-3 lg:order-2">
               {system.zones.map((zone) => (
@@ -466,8 +482,7 @@ export const App: React.FC = () => {
           <ScheduleView
             state={system}
             onToggleFlag={handleScheduleFlag}
-            onUpdateLevel={handleScheduleLevel}
-            onUpdateSlots={handleScheduleSlots}
+            onUpdateSchedule={handleUpdateSchedule}
             onFactoryReset={handleScheduleFactoryReset}
           />
         )}
@@ -489,6 +504,11 @@ export const App: React.FC = () => {
             onManualBoilerToggle={handleManualBoilerToggle}
             onManualRelayToggle={handleManualRelayToggle}
             onScanBle={handleScanBle}
+            onSetBoardRelayCount={handleSetBoardRelayCount}
+            onAddZone={handleAddZone}
+            onRemoveZone={handleRemoveZone}
+            onUpdateZoneConfig={handleUpdateZoneConfig}
+            onRunTpiLearningCycle={handleRunTpiLearningCycle}
           />
         )}
       </main>
@@ -507,7 +527,10 @@ export const App: React.FC = () => {
           <span>·</span>
           <span>Simulator local (×{system.simSpeed})</span>
         </div>
-        <div>100% Local · ESP32-Relay X4 · Immergas Victrix Tera 24</div>
+        <div>
+          100% Local · ESP32 ({system.boardRelayCount} relee · {system.zones.length} zone) · Immergas
+          Victrix Tera 24
+        </div>
       </footer>
 
       <GasReadingModal
@@ -533,6 +556,7 @@ export const App: React.FC = () => {
           {toast}
         </div>
       )}
+      </div>
     </div>
   );
 };

@@ -158,6 +158,112 @@ void test_fr47_learned_duty_nvs_write_on_5pct_change(void) {
     TEST_ASSERT_EQUAL_INT16(260, fakeStore.lastSavedVal);
 }
 
+class FakeBandsStore final : public ILearnedDutyStore {
+public:
+    int16_t scalar[ZoneController::MAX_ZONES] = {0};
+    int16_t bands[ZoneController::MAX_ZONES][ZoneController::NUM_OUTDOOR_BANDS] = {{0}};
+    uint16_t samples[ZoneController::MAX_ZONES][ZoneController::NUM_OUTDOOR_BANDS] = {{0}};
+    bool hasBands[ZoneController::MAX_ZONES] = {false};
+    int bandSaveCount = 0;
+
+    int16_t learned(size_t index) const override {
+        return index < ZoneController::MAX_ZONES ? scalar[index] : 0;
+    }
+
+    void saveLearned(size_t index, int16_t perMille) override {
+        if (index < ZoneController::MAX_ZONES) scalar[index] = perMille;
+    }
+
+    bool loadBands(size_t index, int16_t bandsOut[7], uint16_t samplesOut[7]) const override {
+        if (index >= ZoneController::MAX_ZONES || !hasBands[index]) return false;
+        for (size_t b = 0; b < ZoneController::NUM_OUTDOOR_BANDS; b++) {
+            bandsOut[b] = bands[index][b];
+            samplesOut[b] = samples[index][b];
+        }
+        return true;
+    }
+
+    void saveBands(size_t index, const int16_t bandsIn[7], const uint16_t samplesIn[7]) override {
+        if (index >= ZoneController::MAX_ZONES) return;
+        for (size_t b = 0; b < ZoneController::NUM_OUTDOOR_BANDS; b++) {
+            bands[index][b] = bandsIn[b];
+            samples[index][b] = samplesIn[b];
+        }
+        hasBands[index] = true;
+        bandSaveCount++;
+    }
+};
+
+// AR-12 & NFR-2.9: 7-band learned table and per-band sample counts persist via flushPendingPersistence()
+void test_ar12_seven_band_persistence_and_samples(void) {
+    TEST_ASSERT_EQUAL_UINT32(18, sizeof(AlgoCycleRecord));
+
+    FakeBandsStore store;
+    store.hasBands[0] = true;
+    store.bands[0][3] = 200;   // band 3 ([0..5 C)) = 20.0%
+    store.samples[0][3] = 4;
+
+    ZoneController ctrl;
+    ctrl.begin(&store);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.20f, ctrl.getLearnedDuty(0, 3));
+    TEST_ASSERT_EQUAL_UINT16(4, ctrl.getBandSamples(0, 3));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, ctrl.getLearnedDuty(0, 4));
+
+    // Start cycle in band 3 (outdoor 2 C), err = 0.3 C
+    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0, 2.0f, true, 0.3f);
+    // Complete 1 cycle -> learnedBands[3] becomes 0.215, samples becomes 5
+    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0 + TPI_CYCLE_MS, 2.0f, true, 0.3f);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.215f, ctrl.getLearnedDuty(0, 3));
+    TEST_ASSERT_EQUAL_UINT16(5, ctrl.getBandSamples(0, 3));
+    // Rule R-A8: saveBands is deferred to loop() flush, not called inside evaluateTpi()
+    TEST_ASSERT_EQUAL_INT(0, store.bandSaveCount);
+
+    // Three more cycles -> delta reaches 0.060 (>= 0.05) -> marks bandsDirty
+    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0 + 2 * TPI_CYCLE_MS, 2.0f, true, 0.3f);
+    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0 + 3 * TPI_CYCLE_MS, 2.0f, true, 0.3f);
+    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0 + 4 * TPI_CYCLE_MS, 2.0f, true, 0.3f);
+    TEST_ASSERT_EQUAL_INT(0, store.bandSaveCount);
+
+    ctrl.flushPendingPersistence();
+    TEST_ASSERT_EQUAL_INT(1, store.bandSaveCount);
+    TEST_ASSERT_EQUAL_INT16(260, store.bands[0][3]);
+    TEST_ASSERT_EQUAL_UINT16(8, store.samples[0][3]);
+
+    // Calling flush again with no changes does nothing (NFR-2.9)
+    ctrl.flushPendingPersistence();
+    TEST_ASSERT_EQUAL_INT(1, store.bandSaveCount);
+
+    // Reloading into a fresh ZoneController restores all 7 bands and sample counts
+    ZoneController reloaded;
+    reloaded.begin(&store);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.260f, reloaded.getLearnedDuty(0, 3));
+    TEST_ASSERT_EQUAL_UINT16(8, reloaded.getBandSamples(0, 3));
+}
+
+// FR-47 & AR-12: completed TPI cycles push an AlgoCycleRecord with full P+I+Weather breakdown
+void test_algo_cycle_log_record_fields(void) {
+    zc.setLearnedDuty(0, 3, 0.20f);
+    // Start cycle in band 3 (outdoor 2.0 C -> weatherComp = (15 - 2) * 0.015 = 0.195 -> 20%)
+    zc.evaluateTpi(0, 21.7f, 22.0f, T0, 2.0f, true, 0.3f);
+
+    AlgoCycleRecord rec;
+    TEST_ASSERT_FALSE(zc.popCycleLog(rec));  // nothing queued until a cycle completes
+
+    // Complete cycle with err = 0.30 C -> learnedBefore = 200 pm, learnedAfter = 215 pm
+    zc.evaluateTpi(0, 21.7f, 22.0f, T0 + TPI_CYCLE_MS, 2.0f, true, 0.3f);
+    TEST_ASSERT_TRUE(zc.popCycleLog(rec));
+    TEST_ASSERT_EQUAL_UINT8(0, rec.zoneIndex);
+    TEST_ASSERT_EQUAL_UINT8(3, rec.band);
+    TEST_ASSERT_EQUAL_INT16(20, rec.outdoorC10);
+    TEST_ASSERT_INT16_WITHIN(1, 30, rec.errorC100);
+    TEST_ASSERT_EQUAL_INT8(20, rec.pTermPct);
+    TEST_ASSERT_EQUAL_UINT8(20, rec.weatherCompPct);
+    TEST_ASSERT_EQUAL_UINT16(200, rec.learnedBeforePm);
+    TEST_ASSERT_EQUAL_UINT16(215, rec.learnedAfterPm);
+    TEST_ASSERT_TRUE((rec.flags & ALGO_FLAG_WEATHER_VALID) != 0);
+    TEST_ASSERT_FALSE(zc.popCycleLog(rec));  // queue drained
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_outdoor_band_boundaries_ar12);
@@ -168,5 +274,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_fr47_overshoot_cut_stops_valve);
     RUN_TEST(test_fr47_target_shift_restarts_cycle);
     RUN_TEST(test_fr47_learned_duty_nvs_write_on_5pct_change);
+    RUN_TEST(test_ar12_seven_band_persistence_and_samples);
+    RUN_TEST(test_algo_cycle_log_record_fields);
     return UNITY_END();
 }

@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -15,6 +16,7 @@ import {
   computeHeatUpEta,
   formatDurationRo,
   formatMmSs,
+  round1,
   TARGET_MAX_C,
   TARGET_MIN_C,
 } from '../engine/heatingEngine';
@@ -38,21 +40,6 @@ const PRESETS: Array<{ id: string; label: string; temp: number; frost?: boolean 
   { id: 'frost', label: 'Anti-îngheț', temp: 12.0, frost: true },
 ];
 
-function polar(r: number, deg: number): [number, number] {
-  const rad = ((deg - 90) * Math.PI) / 180;
-  return [144 + r * Math.cos(rad), 144 + r * Math.sin(rad)];
-}
-
-function describeArc(a0: number, a1: number): string {
-  const s = polar(116, a1);
-  const e = polar(116, a0);
-  const large = a1 - a0 <= 180 ? 0 : 1;
-  return `M ${s[0].toFixed(2)} ${s[1].toFixed(2)} A 116 116 0 ${large} 0 ${e[0].toFixed(2)} ${e[1].toFixed(2)}`;
-}
-
-function getRatio(temp: number): number {
-  return Math.max(0, Math.min(1, (temp - TARGET_MIN_C) / (TARGET_MAX_C - TARGET_MIN_C)));
-}
 
 function getStatusVisual(zone: ZoneState): {
   accentVar: string;
@@ -107,62 +94,39 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   onClearBoost,
   onResumeWindow,
 }) => {
-  const dialRef = useRef<SVGSVGElement | null>(null);
-  const draggingRef = useRef(false);
-
   const vis = getStatusVisual(zone);
   const eta = computeHeatUpEta(zone, outdoorTemp);
-  const ringPct = Math.max(4, Math.min(100, Math.round(getRatio(zone.currentTemp) * 100)));
+  const dutyPct = Math.round(zone.duty * 100);
+  const ringFillPct = zone.frostActive
+    ? 100
+    : zone.windowOpen
+      ? 100
+      : !zone.sensorOnline
+        ? Math.max(15, dutyPct)
+        : zone.valveOpen
+          ? Math.max(8, dutyPct)
+          : 0;
   const ringCircumference = 149.23;
-  const ringDashOffset = ringCircumference * (1 - ringPct / 100);
+  const ringDashOffset = ringCircumference * (1 - ringFillPct / 100);
+  const marginAboveTarget = round1(zone.currentTemp - zone.targetTemp);
 
-  const tr = getRatio(zone.targetTemp);
-  const targetAngle = 225 + tr * 270;
-  const thumbPos = polar(116, targetAngle);
-  const curPos = polar(116, 225 + getRatio(zone.currentTemp) * 270);
-  const pMin = polar(132, 225);
-  const pMax = polar(132, 495);
-
-  const updateFromPointer = (clientX: number, clientY: number) => {
-    const svg = dialRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    const px = clientX - (rect.left + rect.width / 2);
-    const py = clientY - (rect.top + rect.height / 2);
-    let angle = (Math.atan2(px, -py) * 180) / Math.PI;
-    if (angle < 0) angle += 360;
-    let rel = angle - 225;
-    if (rel < 0) rel += 360;
-    if (rel > 270) rel = rel > 315 ? 0 : 270;
-    const rawTemp = TARGET_MIN_C + (rel / 270) * (TARGET_MAX_C - TARGET_MIN_C);
-    const stepped = Math.round(rawTemp * 2) / 2;
-    onSetTarget(stepped);
-  };
-
-  const handleDialPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    draggingRef.current = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    updateFromPointer(e.clientX, e.clientY);
-  };
-
-  const handleDialPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingRef.current) return;
-    updateFromPointer(e.clientX, e.clientY);
-  };
-
-  const handleDialPointerUp = () => {
-    draggingRef.current = false;
-  };
-
-  const handleDialKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
-    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      onSetTarget(zone.targetTemp + 0.5);
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      onSetTarget(zone.targetTemp - 0.5);
-    }
-  };
+  // Adaptive read-only linear scale so Actual vs Target separation is clear without wasting space
+  const scaleMin = Math.max(
+    TARGET_MIN_C,
+    Math.min(16, Math.floor(Math.min(zone.currentTemp, zone.targetTemp) - 2)),
+  );
+  const scaleMax = Math.min(
+    TARGET_MAX_C,
+    Math.max(26, Math.ceil(Math.max(zone.currentTemp, zone.targetTemp) + 1.5)),
+  );
+  const scaleSpan = Math.max(1, scaleMax - scaleMin);
+  const toScalePct = (t: number) =>
+    Math.max(0, Math.min(100, ((t - scaleMin) / scaleSpan) * 100));
+  const currentPct = toScalePct(zone.currentTemp);
+  const targetPct = toScalePct(zone.targetTemp);
+  const delta = Math.round((zone.targetTemp - zone.currentTemp) * 10) / 10;
+  const gapLeft = Math.min(currentPct, targetPct);
+  const gapWidth = Math.abs(targetPct - currentPct);
 
   return (
     <section
@@ -204,28 +168,82 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         className="relative z-10 flex min-h-[92px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors"
       >
         <div className="flex min-w-0 items-center gap-3.5">
-          {/* Circular progress ring */}
-          <svg
-            width="50"
-            height="50"
-            viewBox="0 0 52 52"
-            className="shrink-0 -rotate-90"
-            aria-hidden="true"
+          {/* Functional TPI Duty & Zone State Dial */}
+          <div
+            className="relative flex h-[54px] w-[54px] shrink-0 items-center justify-center"
+            title={
+              zone.valveOpen
+                ? `Ciclu TPI activ: ${dutyPct}% (${Math.round(zone.duty * 60)} min/h)`
+                : vis.label
+            }
           >
-            <circle cx="26" cy="26" r="23.75" fill="none" stroke="var(--border)" strokeWidth="4.5" />
-            <circle
-              cx="26"
-              cy="26"
-              r="23.75"
-              fill="none"
-              stroke={vis.accentVar}
-              strokeWidth="4.5"
-              strokeLinecap="round"
-              strokeDasharray={ringCircumference}
-              strokeDashoffset={ringDashOffset}
-              style={{ transition: 'stroke-dashoffset 0.25s cubic-bezier(0.16, 1, 0.3, 1)' }}
-            />
-          </svg>
+            <svg
+              width="54"
+              height="54"
+              viewBox="0 0 52 52"
+              className="absolute inset-0 -rotate-90"
+              aria-hidden="true"
+            >
+              <circle
+                cx="26"
+                cy="26"
+                r="23.75"
+                fill="var(--elev)"
+                fillOpacity="0.45"
+                stroke="var(--border)"
+                strokeWidth="3.5"
+                strokeDasharray={zone.valveOpen || zone.frostActive || zone.windowOpen || !zone.sensorOnline ? undefined : '3 3'}
+              />
+              {ringFillPct > 0 && (
+                <circle
+                  cx="26"
+                  cy="26"
+                  r="23.75"
+                  fill="none"
+                  stroke={vis.accentVar}
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringDashOffset}
+                  style={{ transition: 'stroke-dashoffset 0.35s cubic-bezier(0.16, 1, 0.3, 1)' }}
+                />
+              )}
+            </svg>
+
+            <div
+              className="relative z-10 flex flex-col items-center justify-center leading-none"
+              style={{ color: vis.accentVar }}
+            >
+              {zone.frostActive ? (
+                <>
+                  <Snowflake className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="font-mono-tabular mt-0.5 text-[9px] font-bold">GEL</span>
+                </>
+              ) : !zone.sensorOnline ? (
+                <>
+                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="font-mono-tabular mt-0.5 text-[9px] font-bold">{dutyPct}%</span>
+                </>
+              ) : zone.windowOpen ? (
+                <>
+                  <Wind className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="font-mono-tabular mt-0.5 text-[8.5px] font-bold">PAUZĂ</span>
+                </>
+              ) : zone.valveOpen ? (
+                <>
+                  <Flame className="h-3 w-3 animate-sh-flick" aria-hidden="true" />
+                  <span className="font-mono-tabular mt-0.5 text-[10.5px] font-bold">{dutyPct}%</span>
+                </>
+              ) : (
+                <>
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="font-mono-tabular mt-0.5 text-[9.5px] font-semibold">
+                    {marginAboveTarget > 0 ? `+${marginAboveTarget.toFixed(1)}°` : 'OK'}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
 
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -246,8 +264,6 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               <span>Umiditate {zone.humidity}%</span>
               <span aria-hidden="true">·</span>
               <span>Țintă {zone.targetTemp.toFixed(1)}°C</span>
-              <span aria-hidden="true">·</span>
-              <span>{zone.circuits} circuite</span>
             </div>
             <div
               className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold"
@@ -324,169 +340,162 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             </div>
           )}
 
-          {/* 270-degree Radial Thermostat Dial */}
-          <div className="flex flex-col items-center select-none">
-            <div className="relative h-[248px] w-[248px] sm:h-[268px] sm:w-[268px]">
-              <svg
-                ref={dialRef}
-                viewBox="0 0 288 288"
-                role="slider"
-                tabIndex={0}
-                aria-label={`Termostat ${zone.name}`}
-                aria-valuemin={TARGET_MIN_C}
-                aria-valuemax={TARGET_MAX_C}
-                aria-valuenow={zone.targetTemp}
-                aria-valuetext={`${zone.targetTemp.toFixed(1)} grade Celsius`}
-                onPointerDown={handleDialPointerDown}
-                onPointerMove={handleDialPointerMove}
-                onPointerUp={handleDialPointerUp}
-                onPointerCancel={handleDialPointerUp}
-                onKeyDown={handleDialKeyDown}
-                className="block h-full w-full cursor-pointer overflow-visible touch-none"
-              >
-                <defs>
-                  <linearGradient id={`dg-${zone.key}`} x1="0" y1="1" x2="1" y2="0">
-                    <stop offset="0" stopColor="var(--frost)" />
-                    <stop offset="0.45" stopColor="var(--idle)" />
-                    <stop offset="1" stopColor={vis.accentVar} />
-                  </linearGradient>
-                </defs>
-
-                {/* Radial ticks */}
-                <g>
-                  {Array.from({ length: 46 }).map((_, i) => {
-                    const a = 225 + (i / 45) * 270;
-                    const p = polar(96, a);
-                    const q = polar(102, a);
-                    const active = i / 45 <= tr;
-                    return (
-                      <line
-                        key={i}
-                        x1={p[0].toFixed(1)}
-                        y1={p[1].toFixed(1)}
-                        x2={q[0].toFixed(1)}
-                        y2={q[1].toFixed(1)}
-                        stroke={active ? vis.accentVar : 'var(--border)'}
-                        strokeWidth={active ? 1.6 : 1.2}
-                        strokeLinecap="round"
-                        opacity={active ? 0.9 : 0.65}
-                      />
-                    );
-                  })}
-                </g>
-
-                {/* Track & Value Arc */}
-                <path
-                  d={describeArc(225, 495)}
-                  fill="none"
-                  stroke="var(--border)"
-                  strokeWidth={11}
-                  strokeLinecap="round"
-                />
-                {tr > 0.005 && (
-                  <path
-                    d={describeArc(225, targetAngle)}
-                    fill="none"
-                    stroke={`url(#dg-${zone.key})`}
-                    strokeWidth={11}
-                    strokeLinecap="round"
-                  />
-                )}
-
-                <text
-                  x={pMin[0].toFixed(1)}
-                  y={(pMin[1] + 12).toFixed(1)}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fill="var(--muted)"
-                  className="font-mono-tabular"
-                >
-                  {TARGET_MIN_C}°
-                </text>
-                <text
-                  x={pMax[0].toFixed(1)}
-                  y={(pMax[1] + 12).toFixed(1)}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fill="var(--muted)"
-                  className="font-mono-tabular"
-                >
-                  {TARGET_MAX_C}°
-                </text>
-
-                {/* Current room temp dot */}
-                <circle cx={curPos[0]} cy={curPos[1]} r="4.5" fill="var(--fg)" opacity="0.85" />
-                {/* Draggable Target Thumb */}
-                <circle
-                  cx={thumbPos[0]}
-                  cy={thumbPos[1]}
-                  r="11"
-                  fill="var(--surface)"
-                  stroke={vis.accentVar}
-                  strokeWidth="4"
-                />
-              </svg>
-
-              {/* Center Dial Readout */}
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-8 text-center">
-                <span className="text-[11px] font-medium tracking-wide" style={{ color: 'var(--muted)' }}>
-                  Actual
-                </span>
-                <div className="font-mono-tabular text-[52px] leading-none font-bold tracking-tight sm:text-[58px]">
-                  {zone.currentTemp.toFixed(1)}
-                  <span className="ml-0.5 align-top text-xl" style={{ color: 'var(--muted)' }}>
-                    °
+          {/* Compact Read-Only Linear Actual vs Target Bar + Fine Stepper Controls */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-2.5">
+                  <span className="text-[11px] font-medium uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
+                    Actual
+                  </span>
+                  <span className="font-mono-tabular text-2xl leading-none font-bold">
+                    {zone.currentTemp.toFixed(1)}°C
+                  </span>
+                  <span
+                    className="font-mono-tabular rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
+                    style={{
+                      background: 'var(--elev)',
+                      color: delta > 0 ? vis.accentVar : 'var(--muted)',
+                    }}
+                  >
+                    {delta > 0 ? `+${delta.toFixed(1)}° până la țintă` : 'Țintă atinsă'}
                   </span>
                 </div>
-                <div className="mt-1.5 flex items-center gap-1.5 text-sm font-semibold">
-                  <span style={{ color: 'var(--muted)' }}>Țintă</span>
-                  <strong className="font-mono-tabular" style={{ color: vis.accentVar }}>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
+                  <span className="font-medium" style={{ color: vis.accentVar }}>
+                    {zone.windowOpen
+                      ? 'Încălzire suspendată'
+                      : !zone.sensorOnline
+                        ? 'Fallback fără senzor'
+                        : eta.label}
+                  </span>
+                  <span style={{ color: 'var(--muted)' }} aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    Azi:{' '}
+                    <span className="font-mono-tabular font-semibold" style={{ color: 'var(--fg)' }}>
+                      {formatDurationRo(zone.runtimeTodaySec)}
+                    </span>{' '}
+                    (ieri {formatDurationRo(zone.runtimeYesterdaySec)})
+                  </span>
+                </div>
+              </div>
+
+              {/* Fine Stepper Controls (0.1 °C precision — no accidental dial touches) */}
+              <div className="flex shrink-0 items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onSetTarget(round1(zone.targetTemp - 0.1))}
+                  aria-label={`Scade temperatura țintă cu 0.1 grade pentru ${zone.name}`}
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border transition-transform active:scale-95"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <Minus className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <div className="min-w-[82px] text-center">
+                  <span className="block text-[10px] font-medium uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
+                    Țintă (±0.1°)
+                  </span>
+                  <strong className="font-mono-tabular block text-base font-bold" style={{ color: vis.accentVar }}>
                     {zone.targetTemp.toFixed(1)}°C
                   </strong>
                 </div>
-                <div className="mt-0.5 text-xs font-medium" style={{ color: vis.accentVar }}>
-                  {zone.windowOpen
-                    ? 'Încălzire suspendată'
-                    : !zone.sensorOnline
-                      ? 'Fallback fără senzor'
-                      : eta.label}
+                <button
+                  type="button"
+                  onClick={() => onSetTarget(round1(zone.targetTemp + 0.1))}
+                  aria-label={`Crește temperatura țintă cu 0.1 grade pentru ${zone.name}`}
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border transition-transform active:scale-95"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {/* Strictly Read-Only Linear Indicator (Actual vs Setpoint) */}
+            <div
+              role="img"
+              aria-label={`Temperatură actuală ${zone.currentTemp.toFixed(1)} grade Celsius față de ținta ${zone.targetTemp.toFixed(1)} grade Celsius`}
+              className="pointer-events-none select-none rounded-xl border px-3 py-2.5"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            >
+              <div className="relative flex h-6 items-center">
+                {/* Base Track */}
+                <div
+                  className="relative h-2 w-full overflow-hidden rounded-full"
+                  style={{ background: 'var(--border)' }}
+                >
+                  {/* Filled progress up to Actual temperature */}
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${currentPct}%`,
+                      background: `linear-gradient(90deg, var(--frost) 0%, var(--idle) 55%, ${vis.accentVar} 100%)`,
+                      opacity: 0.78,
+                      transition: 'width 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+                    }}
+                  />
+                  {/* Deficit band between Actual and Target when heating */}
+                  {gapWidth > 0.4 && (
+                    <div
+                      className="absolute top-0 bottom-0"
+                      style={{
+                        left: `${gapLeft}%`,
+                        width: `${gapWidth}%`,
+                        background: delta > 0 ? vis.accentVar : 'var(--idle)',
+                        opacity: delta > 0 ? 0.32 : 0.22,
+                      }}
+                    />
+                  )}
                 </div>
-              </div>
-            </div>
 
-            {/* Fine Stepper Controls */}
-            <div className="mt-1 flex items-center gap-4">
-              <button
-                type="button"
-                onClick={() => onSetTarget(zone.targetTemp - 0.5)}
-                aria-label={`Scade temperatura țintă pentru ${zone.name}`}
-                className="flex h-12 w-12 items-center justify-center rounded-xl border transition-transform active:scale-95"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                {/* Current room temperature dot */}
+                <span
+                  className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-sm"
+                  style={{
+                    left: `${currentPct}%`,
+                    background: 'var(--fg)',
+                    borderColor: 'var(--surface)',
+                    transition: 'left 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+                  }}
+                />
+
+                {/* Setpoint (Target) vertical pin */}
+                <span
+                  className="absolute top-1/2 h-5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                  style={{
+                    left: `${targetPct}%`,
+                    background: vis.accentVar,
+                    boxShadow: `0 0 8px ${vis.accentVar}`,
+                    transition: 'left 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+                  }}
+                />
+              </div>
+
+              <div
+                className="font-mono-tabular mt-1 flex items-center justify-between text-[10px]"
+                style={{ color: 'var(--muted)' }}
               >
-                <Minus className="h-5 w-5" aria-hidden="true" />
-              </button>
-              <div className="min-w-[96px] text-center">
-                <span className="block text-[11px]" style={{ color: 'var(--muted)' }}>
-                  Reglaj fin
+                <span>{scaleMin}°</span>
+                <span className="flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1">
+                    <i
+                      className="inline-block h-2 w-2 rounded-full"
+                      style={{ background: 'var(--fg)' }}
+                    />
+                    Actual {zone.currentTemp.toFixed(1)}°
+                  </span>
+                  <span className="inline-flex items-center gap-1" style={{ color: vis.accentVar }}>
+                    <i
+                      className="inline-block h-2.5 w-1 rounded-full"
+                      style={{ background: vis.accentVar }}
+                    />
+                    Țintă {zone.targetTemp.toFixed(1)}°
+                  </span>
                 </span>
-                <strong className="font-mono-tabular block text-base font-bold">
-                  {zone.targetTemp.toFixed(1)} °C
-                </strong>
+                <span>{scaleMax}°</span>
               </div>
-              <button
-                type="button"
-                onClick={() => onSetTarget(zone.targetTemp + 0.5)}
-                aria-label={`Crește temperatura țintă pentru ${zone.name}`}
-                className="flex h-12 w-12 items-center justify-center rounded-xl border transition-transform active:scale-95"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <Plus className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="mt-2 text-[11px]" style={{ color: 'var(--muted)' }}>
-              Încălzit azi: <span className="font-mono-tabular font-semibold">{formatDurationRo(zone.runtimeTodaySec)}</span>{' '}
-              (ieri {formatDurationRo(zone.runtimeYesterdaySec)})
             </div>
           </div>
 
@@ -555,7 +564,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 </span>
                 <span className="flex items-center gap-1">
                   <i className="inline-block h-2 w-1.5 rounded-xs" style={{ background: 'var(--heat)' }} />
-                  Vană deschisă
+                  Vană (% / oră)
                 </span>
               </div>
             </div>

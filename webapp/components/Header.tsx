@@ -9,7 +9,7 @@ import {
   Thermometer,
 } from 'lucide-react';
 import { THEME_ORDER, THEMES, type ThemeId } from '../engine/themes';
-import { formatMmSs } from '../engine/heatingEngine';
+import { formatMmSs, SCHEDULE_MODE_LABELS } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
 
 export type ActiveView = 'dashboard' | 'schedule' | 'admin';
@@ -42,13 +42,7 @@ export const Header: React.FC<HeaderProps> = ({
         ? `pauză ${formatMmSs(boiler.antiCycleRemainingSec)}`
         : 'centrală oprită';
 
-  const levelRo =
-    schedule.activeLevel === 'away'
-      ? 'plecat'
-      : schedule.activeLevel === 'night'
-        ? 'noapte'
-        : 'zi';
-  const nextRo = schedule.nextLevel === 'night' ? 'noapte' : 'zi';
+  const modeLabel = SCHEDULE_MODE_LABELS[schedule.mode];
 
   return (
     <header
@@ -109,7 +103,9 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="hidden truncate 2xl:inline" style={{ color: 'var(--muted)' }}>
               {schedule.away
                 ? 'Mod Plecat activ'
-                : `Program: ${levelRo} → ${schedule.nextSlotTime} (${nextRo})`}
+                : schedule.enabled
+                  ? `Program: ${modeLabel}`
+                  : 'Program oprit'}
             </span>
           </div>
         </div>
@@ -184,7 +180,7 @@ export const Header: React.FC<HeaderProps> = ({
             }
           >
             <Plane className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Plecat</span>
+            <span>{schedule.away ? 'Plecat · revino' : 'Plecat'}</span>
           </button>
 
           {/* Navigation segmented control */}

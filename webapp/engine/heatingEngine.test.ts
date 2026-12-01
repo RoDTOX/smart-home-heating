@@ -1,18 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addZone,
   applyConfigImport,
+  buildAlgoResearchCsv,
   buildConfigExport,
   computeHeatUpEta,
+  computeHumidityCompReduction,
   computePreHeatLeadMinutes,
+  computeTpiBreakdown,
   computeTpiDuty,
   createInitialSystemState,
   evaluateFrostProtection,
   executeConsoleCommand,
+  getOutdoorBand,
   recordGasMeterReading,
+  removeZone,
+  resolveScheduleTargetForZone,
+  runZoneTpiLearningCycle,
+  setBoardRelayCount,
   setZoneTarget,
   tickSystemState,
   toggleAwayMode,
+  updateZoneConfig,
   validateNumericParam,
 } from './heatingEngine';
 
@@ -63,11 +73,12 @@ test('ParamStore §6 range validation rejects out-of-range safety parameters', (
 
 test('Away mode lowers all zone targets and can be reversed', () => {
   const s0 = createInitialSystemState();
-  const sAway = toggleAwayMode(s0, true);
+  const noon = new Date('2026-11-25T12:00:00');
+  const sAway = toggleAwayMode(s0, true, noon);
   assert.equal(sAway.schedule.away, true);
   assert.ok(sAway.zones.every((z) => z.targetTemp === 16.0));
 
-  const sBack = toggleAwayMode(sAway, false);
+  const sBack = toggleAwayMode(sAway, false, noon);
   assert.equal(sBack.schedule.away, false);
   assert.equal(sBack.zones[0].targetTemp, 23.0);
 });
@@ -124,4 +135,139 @@ test('Virtual console CLI responds to HELP, STATUS, and AWAY commands', () => {
 
   const away = executeConsoleCommand(s0, 'AWAY ON');
   assert.equal(away.state.schedule.away, true);
+});
+
+test('Multi-mode schedule resolves targets for 5+2, daily, 7days, constant, and away', () => {
+  const s0 = createInitialSystemState();
+  const wedEvening = new Date('2026-11-25T19:30:00'); // Wednesday
+  const sunMorning = new Date('2026-11-29T09:00:00'); // Sunday
+
+  // 5+2 mode: edit weekend P1 temp for zone 1
+  const sched52 = {
+    ...s0.schedule,
+    mode: '5+2' as const,
+    weekendMoments: s0.schedule.weekendMoments.map((m) =>
+      m.id === 'P1' ? { ...m, temps: { ...m.temps, 1: 24.2 } } : m,
+    ),
+  };
+  assert.equal(resolveScheduleTargetForZone(sched52, 1, sunMorning), 24.2);
+
+  // daily mode
+  const schedDaily = {
+    ...s0.schedule,
+    mode: 'daily' as const,
+    dailyMoments: s0.schedule.dailyMoments.map((m) =>
+      m.id === 'P3' ? { ...m, temps: { ...m.temps, 1: 23.7 } } : m,
+    ),
+  };
+  assert.equal(resolveScheduleTargetForZone(schedDaily, 1, wedEvening), 23.7);
+
+  // 7days mode (Wednesday = index 2)
+  const sched7d = {
+    ...s0.schedule,
+    mode: '7days' as const,
+    daysMoments: {
+      ...s0.schedule.daysMoments,
+      2: s0.schedule.daysMoments[2].map((m) =>
+        m.id === 'P3' ? { ...m, temps: { ...m.temps, 1: 21.8 } } : m,
+      ),
+    },
+  };
+  assert.equal(resolveScheduleTargetForZone(sched7d, 1, wedEvening), 21.8);
+
+  // constant 24/7 mode
+  const schedConst = {
+    ...s0.schedule,
+    mode: 'constant' as const,
+    constantTemps: { ...s0.schedule.constantTemps, 1: 22.4 },
+  };
+  assert.equal(resolveScheduleTargetForZone(schedConst, 1, wedEvening), 22.4);
+
+  // away overrides any mode
+  const schedAway = {
+    ...schedConst,
+    away: true,
+    awayTemps: { ...schedConst.awayTemps, 1: 18.4 },
+  };
+  assert.equal(resolveScheduleTargetForZone(schedAway, 1, wedEvening), 18.4);
+});
+
+test('Dynamic zone configuration supports 2/4/6/8 relay boards and synchronizes schedule maps', () => {
+  let s = createInitialSystemState();
+  assert.equal(s.boardRelayCount, 4);
+  assert.equal(s.zones.length, 3);
+
+  // Add 4th zone (allowed on 4-relay board)
+  const add4 = addZone(s);
+  assert.equal(add4.ok, true);
+  s = add4.state;
+  assert.equal(s.zones.length, 4);
+  assert.equal(s.schedule.constantTemps[4], 22.5);
+  assert.equal(s.schedule.awayTemps[4], 16.0);
+
+  // 5th zone rejected on 4-relay board
+  const add5Blocked = addZone(s);
+  assert.equal(add5Blocked.ok, false);
+
+  // Switch to 8-relay board and add zones up to 6
+  s = setBoardRelayCount(s, 8);
+  assert.equal(s.boardRelayCount, 8);
+  const add5 = addZone(s);
+  assert.equal(add5.ok, true);
+  s = add5.state;
+  assert.equal(s.zones.length, 5);
+
+  // Rename and calibrate 5th zone
+  s = updateZoneConfig(s, 5, { name: 'Birou Etaj', tempOffset: 0.4, enabled: false });
+  const z5 = s.zones.find((z) => z.id === 5);
+  assert.ok(z5);
+  assert.equal(z5.name, 'Birou Etaj');
+  assert.equal(z5.tempOffset, 0.4);
+  assert.equal(z5.enabled, false);
+
+  // Remove 5th zone cleanly
+  const rem = removeZone(s, 5);
+  assert.equal(rem.ok, true);
+  assert.equal(rem.state.zones.length, 4);
+  assert.equal(rem.state.schedule.constantTemps[5], undefined);
+  assert.equal(rem.state.algoHistory[5], undefined);
+});
+
+test('TPI breakdown, humidity compensation, and 60-min learning cycle match ZoneController.cpp math', () => {
+  const s0 = createInitialSystemState();
+  // Humidity compensation (FR-71): 0 at <=60%, 0.25 at 70%, 0.5 at >=80%
+  assert.equal(computeHumidityCompReduction(58), 0);
+  assert.equal(computeHumidityCompReduction(70), 0.25);
+  assert.equal(computeHumidityCompReduction(85), 0.5);
+
+  // Breakdown checks P + Meteo + Base
+  const bd = computeTpiBreakdown(22.8, 23.0, 5.0, true, 15.0, 0.3);
+  assert.equal(bd.errorC, 0.2);
+  assert.equal(bd.pTermPct, 13.3);
+  assert.equal(bd.weatherCompPct, 15.0);
+  assert.equal(bd.baseDutyPct, 15.0);
+  assert.equal(bd.deficitRule, false);
+  assert.equal(bd.overshootCut, false);
+
+  // Run one 60-min learning cycle for zone 3 (22.8 C -> target 23.5 C, error = +0.7 C, outdoor = 5.2 C -> band 4)
+  const band = getOutdoorBand(s0.weather.temp);
+  const prevHist = s0.algoHistory[3];
+  assert.ok(prevHist);
+  const prevLearned = prevHist.learnedBands[band];
+  const prevSamples = prevHist.bandSamples[band];
+
+  const res = runZoneTpiLearningCycle(s0, 3);
+  assert.ok(res.point);
+  // KI = 0.05 -> delta = +0.7 * 5% = +3.5%
+  assert.equal(res.point.errorC, 0.7);
+  assert.equal(res.point.deltaLearnedPct, 3.5);
+  assert.equal(res.point.learnedAfterPct, Math.round((prevLearned + 3.5) * 10) / 10);
+  assert.equal(res.state.algoHistory[3].bandSamples[band], prevSamples + 1);
+  assert.equal(res.state.zones.find((z) => z.id === 3)?.learnedDuty, res.point.learnedAfterPct);
+
+  // CSV export includes header + all cycles
+  const csv = buildAlgoResearchCsv(res.state, 3);
+  const lines = csv.split('\n');
+  assert.equal(lines.length, res.state.algoHistory[3].cycles.length + 1);
+  assert.ok(lines[0].startsWith('cycle_id,label,zone,band_idx'));
 });

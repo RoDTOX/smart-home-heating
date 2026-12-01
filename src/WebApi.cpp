@@ -1520,6 +1520,17 @@ void handleApiHistoryClear() {
   server.send(200, "application/json", F("{\"status\":\"ok\",\"cleared\":true}"));
 }
 
+void handleApiAlgoHistory() {
+  sendCorsHeaders();
+  int z = server.hasArg("zone") ? server.arg("zone").toInt() : 1;
+  if (z < 1) z = 1;
+  if (server.hasArg("format") && server.arg("format") == "csv") {
+    telemetryHistory.streamAlgoHistoryCsv(server, z);
+    return;
+  }
+  telemetryHistory.streamAlgoHistoryJson(server, z);
+}
+
 void handleApiConfigSystemGet() {
   JsonOut o;
   auto pi = [](Param q) { return (long)paramStore.get(q); };
@@ -1926,6 +1937,7 @@ void registerWebRoutes() {
   server.on("/api/schedule/names", HTTP_POST, handleApiScheduleNames);
   server.on("/api/history", HTTP_GET, handleApiHistory);
   server.on("/api/history/clear", HTTP_POST, handleApiHistoryClear);
+  server.on("/api/algo-history", HTTP_GET, handleApiAlgoHistory);
   server.on("/api/config/system", HTTP_GET, handleApiConfigSystemGet);
   server.on("/api/config/system", HTTP_POST, handleApiConfigSystemPost);
   server.on("/api/relay/test", HTTP_POST, handleApiRelayTest);

@@ -6,24 +6,31 @@ import {
   Download,
   FileJson,
   Flame,
+  Layers,
+  LineChart,
+  Plus,
   Radio,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   Snowflake,
   Terminal,
+  Trash2,
   Upload,
   Wind,
 } from 'lucide-react';
+import { AlgoAnalyticsView } from './AlgoAnalyticsView';
 import {
   buildConfigExport,
-  DEFAULT_PARAMS,
   PARAM_SPECS,
+  RELAY_CHANNELS,
   validateNumericParam,
+  ZONE_CHART_COLORS,
+  type ZoneConfigPatch,
 } from '../engine/heatingEngine';
 import type { HeatingSystemState, SystemParams } from '../engine/types';
 
-type AdminTab = 'ble' | 'safety' | 'config' | 'console' | 'sim';
+type AdminTab = 'zones' | 'algo' | 'ble' | 'safety' | 'config' | 'console' | 'sim';
 
 interface AdminViewProps {
   state: HeatingSystemState;
@@ -46,6 +53,11 @@ interface AdminViewProps {
   onManualBoilerToggle: (on: boolean) => void;
   onManualRelayToggle: (zoneId: number) => void;
   onScanBle: () => void;
+  onSetBoardRelayCount: (count: 2 | 4 | 6 | 8) => void;
+  onAddZone: () => void;
+  onRemoveZone: (zoneId: number) => void;
+  onUpdateZoneConfig: (zoneId: number, patch: ZoneConfigPatch) => void;
+  onRunTpiLearningCycle: (zoneId: number) => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -64,8 +76,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onManualBoilerToggle,
   onManualRelayToggle,
   onScanBle,
+  onSetBoardRelayCount,
+  onAddZone,
+  onRemoveZone,
+  onUpdateZoneConfig,
+  onRunTpiLearningCycle,
 }) => {
-  const [tab, setTab] = useState<AdminTab>('safety');
+  const [tab, setTab] = useState<AdminTab>('zones');
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
   const [paramError, setParamError] = useState<string | null>(null);
   const [importText, setImportText] = useState('');
@@ -164,12 +181,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   const tabs: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
+    { id: 'zones', label: 'Configurare Zone', icon: <Layers className="h-3.5 w-3.5" /> },
+    { id: 'algo', label: 'Algoritmi & Calibrare', icon: <LineChart className="h-3.5 w-3.5" /> },
     { id: 'safety', label: 'Parametri Siguranță', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
     { id: 'ble', label: 'Senzori BLE & Relee', icon: <Bluetooth className="h-3.5 w-3.5" /> },
     { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" /> },
     { id: 'console', label: 'Terminal CLI', icon: <Terminal className="h-3.5 w-3.5" /> },
     { id: 'config', label: 'Config JSON', icon: <FileJson className="h-3.5 w-3.5" /> },
   ];
+
+  const availableChannels = RELAY_CHANNELS.slice(0, state.boardRelayCount);
+  const canAddZone = state.zones.length < state.boardRelayCount;
 
   return (
     <div className="space-y-4">
@@ -180,8 +202,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
             Admin &amp; Inginerie Controler
           </h1>
           <p className="text-xs" style={{ color: 'var(--muted)' }}>
-            FW v{state.firmwareVersion} · Simulator local sincronizat cu limitele §6 ale firmware-ului
-            ESP32-Relay X4
+            FW v{state.firmwareVersion} · Placă {state.boardRelayCount} relee · {state.zones.length}{' '}
+            {state.zones.length === 1 ? 'zonă configurată' : 'zone configurate'}
           </p>
         </div>
         <div
@@ -213,6 +235,293 @@ export const AdminView: React.FC<AdminViewProps> = ({
           })}
         </div>
       </div>
+
+      {/* TAB 0: Dynamic Zone Configuration (2 / 4 / 6 / 8 relay boards) */}
+      {tab === 'zones' && (
+        <section className="sh-card p-5" aria-label="Configurare zone și placă de relee">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-bold">
+                <Layers className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                <span>Configurare Zone &amp; Placă de Relee</span>
+              </h2>
+              <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                Numărul de zone este complet configurabil (1–8 zone), indiferent dacă folosești o
+                placă cu 2, 4, 6 sau 8 relee. Zonele adăugate apar automat în Panou, Program și grafice.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={!canAddZone}
+              onClick={onAddZone}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-45"
+              style={{ background: 'var(--heat)', color: '#16171b' }}
+              title={
+                canAddZone
+                  ? 'Adaugă o zonă nouă de încălzire'
+                  : `Limita plăcii de ${state.boardRelayCount} relee a fost atinsă`
+              }
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Adaugă zonă ({state.zones.length}/{state.boardRelayCount})</span>
+            </button>
+          </div>
+
+          {/* Relay board capacity selector */}
+          <div
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <div>
+              <div className="text-xs font-bold">Capacitate placă relee ESP32</div>
+              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                Alege tipul plăcii instalate pentru a debloca canalele GPIO corespunzătoare.
+              </div>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Capacitate placă relee"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {([2, 4, 6, 8] as const).map((cnt) => {
+                const active = state.boardRelayCount === cnt;
+                return (
+                  <button
+                    key={cnt}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => onSetBoardRelayCount(cnt)}
+                    className="font-mono-tabular min-h-[34px] rounded-xl border px-3 py-1 text-xs font-bold transition-colors"
+                    style={
+                      active
+                        ? { background: 'var(--heat)', borderColor: 'transparent', color: '#16171b' }
+                        : { background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }
+                    }
+                  >
+                    {cnt} relee
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Configured zones list */}
+          <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {state.zones.map((z, idx) => (
+              <div
+                key={z.id}
+                className="flex flex-col gap-3 rounded-2xl border p-4"
+                style={{
+                  background: 'var(--elev)',
+                  borderColor: z.enabled ? 'var(--border)' : 'var(--warn)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-full"
+                      style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
+                    />
+                    <span className="font-mono-tabular text-xs font-bold" style={{ color: 'var(--muted)' }}>
+                      Z{z.id}
+                    </span>
+                    <span className="font-mono-tabular text-xs font-bold">
+                      {z.currentTemp.toFixed(1)}°C → {z.targetTemp.toFixed(1)}°C
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={z.enabled}
+                      onClick={() => onUpdateZoneConfig(z.id, { enabled: !z.enabled })}
+                      className="font-mono-tabular rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                      style={
+                        z.enabled
+                          ? { background: 'var(--ok)', color: '#16171b' }
+                          : { background: 'var(--surface)', color: 'var(--muted)' }
+                      }
+                    >
+                      {z.enabled ? 'ACTIVĂ' : 'OPRITĂ'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={state.zones.length <= 1}
+                      onClick={() => onRemoveZone(z.id)}
+                      aria-label={`Șterge zona ${z.name}`}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border disabled:opacity-35"
+                      style={{
+                        background: 'var(--surface)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--danger)',
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor={`zone-name-${z.id}`}
+                      className="mb-1 block text-[11px] font-semibold"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      Nume zonă
+                    </label>
+                    <input
+                      id={`zone-name-${z.id}`}
+                      type="text"
+                      value={z.name}
+                      onChange={(e) => onUpdateZoneConfig(z.id, { name: e.target.value })}
+                      className="w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                      style={{
+                        background: 'var(--surface)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--fg)',
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={`zone-relay-${z.id}`}
+                      className="mb-1 block text-[11px] font-semibold"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      Canal releu / GPIO
+                    </label>
+                    <select
+                      id={`zone-relay-${z.id}`}
+                      value={z.relayPin}
+                      onChange={(e) =>
+                        onUpdateZoneConfig(z.id, { relayPin: Number(e.target.value) })
+                      }
+                      className="font-mono-tabular w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                      style={{
+                        background: 'var(--surface)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--fg)',
+                      }}
+                    >
+                      {availableChannels.map((ch) => (
+                        <option
+                          key={ch.pin}
+                          value={ch.pin}
+                          style={{ background: '#1f2025', color: '#ececf1' }}
+                        >
+                          {ch.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={`zone-sensor-${z.id}`}
+                      className="mb-1 block text-[11px] font-semibold"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      Senzor Xiaomi BLE
+                    </label>
+                    <select
+                      id={`zone-sensor-${z.id}`}
+                      value={z.sensorMac}
+                      onChange={(e) => onUpdateZoneConfig(z.id, { sensorMac: e.target.value })}
+                      className="w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                      style={{
+                        background: 'var(--surface)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--fg)',
+                      }}
+                    >
+                      <option value="" style={{ background: '#1f2025', color: '#ececf1' }}>
+                        Neasociat (fără senzor)
+                      </option>
+                      {state.bleSensors.map((s) => (
+                        <option
+                          key={s.mac}
+                          value={s.mac}
+                          style={{ background: '#1f2025', color: '#ececf1' }}
+                        >
+                          {s.name} ({s.temp.toFixed(1)}°C)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={`zone-offset-${z.id}`}
+                      className="mb-1 block text-[11px] font-semibold"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      Calibrare offset (-3.0 … +3.0 °C)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label={`Scade offset pentru ${z.name}`}
+                        onClick={() =>
+                          onUpdateZoneConfig(z.id, {
+                            tempOffset: Math.round((z.tempOffset - 0.1) * 10) / 10,
+                          })
+                        }
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                      >
+                        −
+                      </button>
+                      <input
+                        id={`zone-offset-${z.id}`}
+                        type="number"
+                        step="0.1"
+                        min={-3.0}
+                        max={3.0}
+                        value={z.tempOffset}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v)) {
+                            onUpdateZoneConfig(z.id, { tempOffset: v });
+                          }
+                        }}
+                        className="font-mono-tabular flex-1 rounded-xl border px-2 py-1.5 text-center text-xs font-bold"
+                        style={{
+                          background: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--fg)',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Crește offset pentru ${z.name}`}
+                        onClick={() =>
+                          onUpdateZoneConfig(z.id, {
+                            tempOffset: Math.round((z.tempOffset + 0.1) * 10) / 10,
+                          })
+                        }
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 0.5: Algorithm Research & Auto-Calibration Lab */}
+      {tab === 'algo' && (
+        <AlgoAnalyticsView state={state} onRunTpiLearningCycle={onRunTpiLearningCycle} />
+      )}
 
       {/* TAB 1: Safety & Hydraulic Parameters */}
       {tab === 'safety' && (
@@ -444,7 +753,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-sm font-bold">
                 <Radio className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                <span>Relee ESP32-Relay X4 &amp; Test Manual</span>
+                <span>Relee ({state.boardRelayCount} canale) &amp; Test Manual</span>
               </h2>
               <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
                 Actuatori: {state.params.actuatorNormallyClosed ? 'NC (230V)' : 'NO'}
@@ -503,7 +812,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </span>
                     </div>
                     <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                      {z.circuits} circuite · TPI bază {z.learnedDuty.toFixed(1)}%
+                      Senzor: {z.sensorName || 'Neasociat'} · TPI bază {z.learnedDuty.toFixed(1)}%
                     </div>
                   </div>
                   <button

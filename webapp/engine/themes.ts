@@ -3,7 +3,8 @@ export type ThemeId =
   | 'glass-glow'
   | 'smartiva-dark'
   | 'nordic-light'
-  | 'smartiva-glass';
+  | 'smartiva-glass'
+  | 'meteo-live';
 
 export interface ThemeTokens {
   id: ThemeId;
@@ -127,6 +128,26 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     radius: '24px',
     blur: '28px',
   },
+  'meteo-live': {
+    id: 'meteo-live',
+    label: 'Meteo Live',
+    mode: 'dark',
+    bg: '#0c1624',
+    surface: 'rgba(13, 22, 36, 0.56)',
+    elev: 'rgba(255, 255, 255, 0.10)',
+    border: 'rgba(255, 255, 255, 0.19)',
+    fg: '#f8fafc',
+    muted: 'rgba(226, 236, 248, 0.72)',
+    heat: '#f4e842',
+    glow: 'rgba(244, 232, 66, 0.36)',
+    idle: '#7ec4f8',
+    ok: '#4ade80',
+    warn: '#fbbf24',
+    danger: '#fb7185',
+    frost: '#67e8f9',
+    radius: '24px',
+    blur: '26px',
+  },
 };
 
 export const THEME_ORDER: ThemeId[] = [
@@ -135,6 +156,7 @@ export const THEME_ORDER: ThemeId[] = [
   'smartiva-dark',
   'nordic-light',
   'smartiva-glass',
+  'meteo-live',
 ];
 
 export function applyThemeTokens(themeId: ThemeId): void {

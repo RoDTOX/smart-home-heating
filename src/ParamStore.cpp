@@ -93,6 +93,18 @@ static const char* zoneKey(size_t i) {
     return key;
 }
 
+static const char* bandKey(size_t i) {
+    static char key[8];
+    snprintf(key, sizeof(key), "b%u", (unsigned)i);
+    return key;
+}
+
+static const char* heatKey(size_t i) {
+    static char key[8];
+    snprintf(key, sizeof(key), "h%u", (unsigned)i);
+    return key;
+}
+
 // ------------------------------------------------------------------------------------------------------------
 
 const ParamDef& ParamStore::def(Param p) {
@@ -512,6 +524,70 @@ bool ParamStore::writeLearned(size_t i) {
     bool ok = prefs.putShort(zoneKey(i), _learned[i]) == sizeof(int16_t);
     prefs.end();
     return ok;
+}
+
+bool ParamStore::loadLearnedBands(size_t i, LearnedBandsRecord& out) const {
+    if (i >= PARAM_ZONES) return false;
+    Preferences prefs;
+    if (!prefs.begin(NS_LEARN, true)) return false;
+    LearnedBandsRecord stored;
+    bool ok = prefs.getBytes(bandKey(i), &stored, sizeof(stored)) == sizeof(stored);
+    prefs.end();
+    if (!ok) return false;
+    for (size_t b = 0; b < PARAM_OUTDOOR_BANDS; b++) {
+        if (stored.bands[b] < 0 || stored.bands[b] > PARAM_LEARNED_MAX) return false;
+    }
+    out = stored;
+    return true;
+}
+
+void ParamStore::saveLearnedBands(size_t i, const LearnedBandsRecord& rec) {
+    if (i >= PARAM_ZONES) return;
+    for (size_t b = 0; b < PARAM_OUTDOOR_BANDS; b++) {
+        if (rec.bands[b] < 0 || rec.bands[b] > PARAM_LEARNED_MAX) return;
+    }
+    Preferences prefs;
+    if (prefs.begin(NS_LEARN, true)) {
+        LearnedBandsRecord stored;
+        bool same = prefs.getBytes(bandKey(i), &stored, sizeof(stored)) == sizeof(stored) &&
+                    memcmp(&stored, &rec, sizeof(rec)) == 0;
+        prefs.end();
+        if (same) return;  // NFR-2.9: write on change only
+    }
+    if (prefs.begin(NS_LEARN, false)) {
+        prefs.putBytes(bandKey(i), &rec, sizeof(rec));
+        prefs.end();
+    }
+}
+
+bool ParamStore::loadHeatUp(size_t i, HeatUpRecord& out) const {
+    if (i >= PARAM_ZONES) return false;
+    Preferences prefs;
+    if (!prefs.begin(NS_LEARN, true)) return false;
+    HeatUpRecord stored;
+    bool ok = prefs.getBytes(heatKey(i), &stored, sizeof(stored)) == sizeof(stored);
+    prefs.end();
+    if (!ok) return false;
+    if (stored.rateC100 < 10 || stored.rateC100 > 200 || stored.learned > 1) return false;
+    out = stored;
+    return true;
+}
+
+void ParamStore::saveHeatUp(size_t i, const HeatUpRecord& rec) {
+    if (i >= PARAM_ZONES) return;
+    if (rec.rateC100 < 10 || rec.rateC100 > 200 || rec.learned > 1) return;
+    Preferences prefs;
+    if (prefs.begin(NS_LEARN, true)) {
+        HeatUpRecord stored;
+        bool same = prefs.getBytes(heatKey(i), &stored, sizeof(stored)) == sizeof(stored) &&
+                    memcmp(&stored, &rec, sizeof(rec)) == 0;
+        prefs.end();
+        if (same) return;  // NFR-2.9: write on change only
+    }
+    if (prefs.begin(NS_LEARN, false)) {
+        prefs.putBytes(heatKey(i), &rec, sizeof(rec));
+        prefs.end();
+    }
 }
 
 void ParamStore::saveState(StateKey k, uint32_t v) {

@@ -1,5 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import type { GlobalHistoryPoint, ZoneHistoryPoint, ZoneState } from '../engine/types';
+import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
+import type {
+  GasDailyPoint,
+  GlobalHistoryPoint,
+  ZoneHistoryPoint,
+  ZoneState,
+} from '../engine/types';
 
 function buildSmoothPath(points: Array<[number, number]>): string {
   if (points.length === 0) return '';
@@ -79,30 +85,45 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
 
   const roomTicks = [minRoom, Math.round(((minRoom + maxRoom) / 2) * 10) / 10, maxRoom];
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
-  const hovered = hoverIdx !== null ? data[hoverIdx] : null;
+  const activePoint = hoverIdx !== null ? data[hoverIdx] : data[data.length - 1];
+  const isHovering = hoverIdx !== null;
 
   return (
     <div className="relative w-full">
-      {hovered && (
-        <div
-          className="font-mono-tabular mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-[11px]"
-          style={{ background: 'var(--elev)', border: '1px solid var(--border)' }}
-        >
-          <span>{hovered.hourLabel}</span>
-          <span>
-            Cameră: <strong style={{ color: 'var(--fg)' }}>{hovered.temp.toFixed(1)}°C</strong>
-          </span>
-          <span>
-            Țintă: <strong style={{ color: 'var(--heat)' }}>{hovered.target.toFixed(1)}°C</strong>
-          </span>
-          <span>
-            Afară: <strong style={{ color: 'var(--idle)' }}>{hovered.outdoor.toFixed(1)}°C</strong>
-          </span>
-          <span>
-            Vană: <strong style={{ color: hovered.valve > 0 ? 'var(--heat)' : 'var(--muted)' }}>{Math.round(hovered.valve * 100)}%</strong>
-          </span>
-        </div>
-      )}
+      {/* Persistent, always-visible readout bar (zero layout shift on hover) */}
+      <div
+        className="font-mono-tabular mb-2 flex h-[30px] items-center justify-between gap-2 overflow-hidden rounded-lg px-2.5 text-[11px] whitespace-nowrap transition-colors duration-200"
+        style={{
+          background: 'var(--elev)',
+          border: `1px solid ${isHovering ? 'var(--heat)' : 'var(--border)'}`,
+        }}
+      >
+        {activePoint ? (
+          <>
+            <span className="font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
+              {activePoint.hourLabel}
+            </span>
+            <span>
+              Cameră: <strong style={{ color: 'var(--fg)' }}>{activePoint.temp.toFixed(1)}°C</strong>
+            </span>
+            <span>
+              Țintă: <strong style={{ color: 'var(--heat)' }}>{activePoint.target.toFixed(1)}°C</strong>
+            </span>
+            <span>
+              Afară: <strong style={{ color: 'var(--idle)' }}>{activePoint.outdoor.toFixed(1)}°C</strong>
+            </span>
+            <span>
+              Vană:{' '}
+              <strong style={{ color: activePoint.valve > 0 ? 'var(--heat)' : 'var(--muted)' }}>
+                {Math.round(activePoint.valve * 100)}% ({Math.round(activePoint.valve * 60)}m/h)
+              </strong>
+            </span>
+          </>
+        ) : (
+          <span style={{ color: 'var(--muted)' }}>Fără date istorice</span>
+        )}
+      </div>
+
       <svg
         viewBox={`0 0 ${W} ${H}`}
         className="block h-[124px] w-full"
@@ -177,7 +198,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
               height={bh}
               rx={2}
               fill="var(--heat)"
-              opacity={0.62}
+              opacity={hoverIdx === i ? 0.95 : 0.62}
             />
           );
         })}
@@ -239,6 +260,13 @@ interface GlobalTelemetryChartProps {
   history5d: GlobalHistoryPoint[];
 }
 
+interface DynamicTelemetryPoint {
+  label: string;
+  zoneTemps: Record<number, number>;
+  outdoor: number;
+  boilerOn: boolean;
+}
+
 export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
   range,
   zones,
@@ -254,32 +282,51 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
   const pw = W - L - R;
   const ph = H - T - B;
 
-  const series: GlobalHistoryPoint[] = useMemo(() => {
-    if (range === '5d') return history5d;
-    const z0 = zones[0]?.history24h ?? [];
-    const z1 = zones[1]?.history24h ?? [];
-    const z2 = zones[2]?.history24h ?? [];
-    return z0.map((pt, i) => ({
-      label: pt.hourLabel,
-      z1: pt.temp,
-      z2: z1[i]?.temp ?? pt.temp,
-      z3: z2[i]?.temp ?? pt.temp,
-      outdoor: pt.outdoor,
-      boilerOn:
-        pt.valve >= 0.65 ||
-        (z1[i]?.valve ?? 0) >= 0.65 ||
-        (z2[i]?.valve ?? 0) >= 0.65 ||
-        i === 6 ||
-        i === 7 ||
-        i === 18 ||
-        i === 23,
-    }));
+  const series: DynamicTelemetryPoint[] = useMemo(() => {
+    if (range === '5d') {
+      const refBase = zones[0]?.currentTemp ?? 23.0;
+      return history5d.map((p) => {
+        const zoneTemps: Record<number, number> = {};
+        zones.forEach((z, idx) => {
+          if (idx === 0) zoneTemps[z.id] = p.z1;
+          else if (idx === 1) zoneTemps[z.id] = p.z2;
+          else if (idx === 2) zoneTemps[z.id] = p.z3;
+          else {
+            const offset = z.currentTemp - refBase;
+            zoneTemps[z.id] = Math.round((p.z1 + offset) * 10) / 10;
+          }
+        });
+        return {
+          label: p.label,
+          zoneTemps,
+          outdoor: p.outdoor,
+          boilerOn: p.boilerOn,
+        };
+      });
+    }
+
+    const baseHistory = zones[0]?.history24h ?? [];
+    return baseHistory.map((pt, i) => {
+      const zoneTemps: Record<number, number> = {};
+      let anyHeavyValve = false;
+      zones.forEach((z) => {
+        const zPt = z.history24h[i];
+        zoneTemps[z.id] = zPt ? zPt.temp : z.currentTemp;
+        if ((zPt?.valve ?? 0) >= 0.65) anyHeavyValve = true;
+      });
+      return {
+        label: pt.hourLabel,
+        zoneTemps,
+        outdoor: pt.outdoor,
+        boilerOn: anyHeavyValve || i === 6 || i === 7 || i === 18 || i === 23,
+      };
+    });
   }, [range, zones, history5d]);
 
   const n = Math.max(1, series.length);
 
   const { minRoom, maxRoom, minOut, maxOut } = useMemo(() => {
-    const rooms = series.flatMap((p) => [p.z1, p.z2, p.z3]);
+    const rooms = series.flatMap((p) => Object.values(p.zoneTemps));
     const outs = series.map((p) => p.outdoor);
     const rMin = Math.floor((Math.min(...rooms, 20) - 0.5) * 2) / 2;
     const rMax = Math.ceil((Math.max(...rooms, 24.5) + 0.5) * 2) / 2;
@@ -297,18 +344,17 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
   const yRoom = (v: number) => T + ph - ((v - minRoom) / (maxRoom - minRoom)) * ph;
   const yOut = (v: number) => T + ph - ((v - minOut) / (maxOut - minOut)) * ph;
 
-  const pathZ1 = useMemo(
-    () => buildSmoothPath(series.map((p, i) => [x(i), yRoom(p.z1)])),
-    [series, minRoom, maxRoom],
+  const zonePaths = useMemo(
+    () =>
+      zones.map((z, idx) => ({
+        zoneId: z.id,
+        color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length],
+        strokeWidth: idx === 0 ? 2.1 : 1.75,
+        d: buildSmoothPath(series.map((p, i) => [x(i), yRoom(p.zoneTemps[z.id] ?? z.currentTemp)])),
+      })),
+    [zones, series, minRoom, maxRoom],
   );
-  const pathZ2 = useMemo(
-    () => buildSmoothPath(series.map((p, i) => [x(i), yRoom(p.z2)])),
-    [series, minRoom, maxRoom],
-  );
-  const pathZ3 = useMemo(
-    () => buildSmoothPath(series.map((p, i) => [x(i), yRoom(p.z3)])),
-    [series, minRoom, maxRoom],
-  );
+
   const pathOut = useMemo(
     () => buildSmoothPath(series.map((p, i) => [x(i), yOut(p.outdoor)])),
     [series, minOut, maxOut],
@@ -318,28 +364,39 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
   const labelIndices =
     range === '24h' ? [0, 6, 12, 18, 23] : [0, 8, 16, 24, 32, Math.max(0, n - 1)];
-  const hovered = hoverIdx !== null ? series[hoverIdx] : null;
+  const activePoint = hoverIdx !== null ? series[hoverIdx] : series[series.length - 1];
+  const isHovering = hoverIdx !== null;
 
   return (
     <div className="relative w-full">
-      {hovered && (
-        <div
-          className="font-mono-tabular mb-2 flex flex-wrap items-center justify-between gap-1.5 rounded-lg px-2.5 py-1 text-[11px]"
-          style={{ background: 'var(--elev)', border: '1px solid var(--border)' }}
-        >
-          <span>{hovered.label}</span>
-          <span style={{ color: 'var(--heat)' }}>
-            {zones[0]?.shortName}: {hovered.z1.toFixed(1)}°
-          </span>
-          <span style={{ color: 'var(--ok)' }}>
-            {zones[1]?.shortName}: {hovered.z2.toFixed(1)}°
-          </span>
-          <span style={{ color: 'var(--frost)' }}>
-            {zones[2]?.shortName}: {hovered.z3.toFixed(1)}°
-          </span>
-          <span style={{ color: 'var(--idle)' }}>Ext: {hovered.outdoor.toFixed(1)}°</span>
-        </div>
-      )}
+      {/* Persistent, always-visible readout bar (zero layout shift on hover) */}
+      <div
+        className="font-mono-tabular mb-2 flex min-h-[30px] flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg px-2.5 py-1 text-[11px] transition-colors duration-200"
+        style={{
+          background: 'var(--elev)',
+          border: `1px solid ${isHovering ? 'var(--heat)' : 'var(--border)'}`,
+        }}
+      >
+        {activePoint ? (
+          <>
+            <span className="font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
+              {activePoint.label}
+            </span>
+            {zones.map((z, idx) => (
+              <span
+                key={z.id}
+                style={{ color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
+              >
+                {z.shortName}: {(activePoint.zoneTemps[z.id] ?? z.currentTemp).toFixed(1)}°
+              </span>
+            ))}
+            <span style={{ color: 'var(--idle)' }}>Ext: {activePoint.outdoor.toFixed(1)}°</span>
+          </>
+        ) : (
+          <span style={{ color: 'var(--muted)' }}>Fără date telemetrie</span>
+        )}
+      </div>
+
       <svg
         viewBox={`0 0 ${W} ${H}`}
         className="block h-[168px] w-full"
@@ -427,10 +484,16 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
           opacity={0.85}
         />
 
-        {/* 3 zone curves */}
-        <path d={pathZ3} fill="none" stroke="var(--frost)" strokeWidth={1.8} />
-        <path d={pathZ2} fill="none" stroke="var(--ok)" strokeWidth={1.8} />
-        <path d={pathZ1} fill="none" stroke="var(--heat)" strokeWidth={2.1} />
+        {/* Dynamic zone curves (1–8 zones) */}
+        {[...zonePaths].reverse().map((zp) => (
+          <path
+            key={zp.zoneId}
+            d={zp.d}
+            fill="none"
+            stroke={zp.color}
+            strokeWidth={zp.strokeWidth}
+          />
+        ))}
 
         {/* Hover overlay */}
         {series.map((_, i) => (
@@ -455,6 +518,155 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
             strokeDasharray="2 2"
           />
         )}
+      </svg>
+    </div>
+  );
+};
+
+interface GasConsumptionChartProps {
+  dailyHistory: GasDailyPoint[];
+  pricePerM3: number;
+  metric: 'cost' | 'm3';
+}
+
+export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
+  dailyHistory,
+  pricePerM3,
+  metric,
+}) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const W = 340;
+  const H = 104;
+  const L = 34;
+  const R = 8;
+  const T = 10;
+  const B = 20;
+  const pw = W - L - R;
+  const ph = H - T - B;
+  const n = Math.max(1, dailyHistory.length);
+
+  const values = useMemo(
+    () => dailyHistory.map((d) => (metric === 'cost' ? d.m3 * pricePerM3 : d.m3)),
+    [dailyHistory, pricePerM3, metric],
+  );
+
+  const maxVal = useMemo(() => {
+    const raw = Math.max(...values, metric === 'cost' ? 2 : 0.6);
+    if (metric === 'cost') return Math.ceil(raw);
+    return Math.ceil(raw * 2) / 2;
+  }, [values, metric]);
+
+  const y = (v: number) => T + ph - (v / maxVal) * ph;
+  const slotW = pw / n;
+  const barW = Math.min(22, Math.max(10, slotW * 0.56));
+  const activeDay = hoverIdx !== null ? dailyHistory[hoverIdx] : dailyHistory[dailyHistory.length - 1];
+  const isHovering = hoverIdx !== null;
+  const ticks = [0, maxVal / 2, maxVal];
+
+  return (
+    <div className="relative w-full">
+      {/* Persistent, always-visible readout bar (zero layout shift on hover) */}
+      <div
+        className="font-mono-tabular mb-2 flex min-h-[30px] flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-[11px] transition-colors duration-200"
+        style={{
+          background: 'var(--elev)',
+          border: `1px solid ${isHovering ? 'var(--heat)' : 'var(--border)'}`,
+        }}
+      >
+        {activeDay ? (
+          <>
+            <span className="font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
+              {activeDay.dayLabel}
+            </span>
+            <span style={{ color: 'var(--heat)' }}>
+              {(activeDay.m3 * pricePerM3).toFixed(2)} Lei
+            </span>
+            <span>{activeDay.m3.toFixed(2)} m³</span>
+            <span style={{ color: 'var(--idle)' }}>Ext {activeDay.outdoorAvg.toFixed(1)}°</span>
+          </>
+        ) : (
+          <span style={{ color: 'var(--muted)' }}>Fără istoric gaz</span>
+        )}
+      </div>
+
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="block h-[104px] w-full"
+        role="img"
+        aria-label={`Consum gaz ultimele ${dailyHistory.length} zile`}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {ticks.map((v, idx) => {
+          const yy = y(v);
+          return (
+            <g key={`gt-${idx}`}>
+              <line
+                x1={L}
+                x2={W - R}
+                y1={yy}
+                y2={yy}
+                stroke="var(--border)"
+                strokeDasharray={idx === 0 ? undefined : '3 3'}
+              />
+              <text
+                x={L - 5}
+                y={yy + 3.5}
+                textAnchor="end"
+                fontSize="9.5"
+                fill="var(--muted)"
+                className="font-mono-tabular"
+              >
+                {metric === 'cost' ? `${v.toFixed(0)}` : v.toFixed(1)}
+              </text>
+            </g>
+          );
+        })}
+
+        {dailyHistory.map((d, i) => {
+          const val = values[i] ?? 0;
+          const bh = Math.max(3, (val / maxVal) * ph);
+          const cx = L + (i + 0.5) * slotW;
+          const bx = cx - barW / 2;
+          const by = T + ph - bh;
+          const active = hoverIdx === i;
+
+          return (
+            <g
+              key={d.dayLabel}
+              onMouseEnter={() => setHoverIdx(i)}
+              className="cursor-default"
+            >
+              <rect
+                x={L + i * slotW}
+                y={T}
+                width={slotW}
+                height={ph + B}
+                fill="transparent"
+              />
+              <rect
+                x={bx}
+                y={by}
+                width={barW}
+                height={bh}
+                rx={4}
+                fill={d.isToday ? 'var(--heat)' : 'var(--idle)'}
+                opacity={active ? 1 : d.isToday ? 0.92 : 0.58}
+                style={{ transition: 'opacity 0.15s ease' }}
+              />
+              <text
+                x={cx}
+                y={H - 5}
+                textAnchor="middle"
+                fontSize="9.5"
+                fontWeight={d.isToday || active ? 700 : 500}
+                fill={d.isToday || active ? 'var(--fg)' : 'var(--muted)'}
+                className="font-mono-tabular"
+              >
+                {d.dayLabel}
+              </text>
+            </g>
+          );
+        })}
       </svg>
     </div>
   );

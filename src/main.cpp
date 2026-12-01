@@ -17,6 +17,7 @@
 #include "CycleAligner.h"
 #include "HumidityComp.h"
 #include "SmartWindow.h"
+#include "ZoneController.h"
 #include "Version.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -260,6 +261,7 @@ void setup() {
   Serial.printf("[Hardware] Initializing RF transmitter on GPIO%d...\n",
                 PIN_RF_DATA);
   paramStore.begin();  // first: every module reads its settings from it
+  heatUpModel.begin(millis());
   commands.begin();
   boilerRadio.begin(PIN_RF_DATA);
 
@@ -363,6 +365,7 @@ void loop() {
   humidityComp.update(advNow);
   smartWindow.update(advNow);
   thermalZones.flushPendingNvs();
+  zoneController.flushPendingPersistence();
   updateWifiWatchdog();
   checkPhysicalResetButton();
 

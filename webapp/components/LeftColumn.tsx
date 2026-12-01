@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Clock,
   Cloud,
+  CloudFog,
   CloudRain,
   CloudSnow,
   CloudSun,
@@ -19,13 +20,16 @@ import {
 } from 'lucide-react';
 import { computePreHeatLeadMinutes, formatDurationRo, formatMmSs } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
+import { GasConsumptionChart } from './Charts';
 
 interface LeftColumnProps {
   state: HeatingSystemState;
   clockHm: string;
   clockSs: string;
   dateRo: string;
+  isMeteoLive: boolean;
   onRefreshWeather: () => void;
+  onSelectWeatherScene: (code: number, temp: number, isDay: boolean) => void;
   onOpenGasModal: () => void;
 }
 
@@ -34,9 +38,19 @@ const WMO_RO: Record<number, string> = {
   1: 'Mai mult senin',
   2: 'Parțial noros',
   3: 'Noros',
-  61: 'Ploaie slabă',
-  71: 'Ninsoare slabă',
+  45: 'Ceață',
+  48: 'Ceață densă',
+  61: 'Ploaie',
+  71: 'Ninsoare',
 };
+
+const METEO_PRESETS: Array<{ code: number; label: string; temp: number; isDay: boolean }> = [
+  { code: 0, label: 'Soare', temp: 9.4, isDay: true },
+  { code: 2, label: 'Nori', temp: 5.2, isDay: true },
+  { code: 45, label: 'Ceață', temp: 2.8, isDay: true },
+  { code: 61, label: 'Ploaie', temp: 3.6, isDay: true },
+  { code: 71, label: 'Ninsoare', temp: -1.5, isDay: true },
+];
 
 function WeatherIcon({ code, isDay, className }: { code: number; isDay: boolean; className?: string }) {
   if (code === 0) {
@@ -53,6 +67,9 @@ function WeatherIcon({ code, isDay, className }: { code: number; isDay: boolean;
       <Moon className={className} style={{ color: 'var(--idle)' }} aria-hidden="true" />
     );
   }
+  if (code === 45 || code === 48) {
+    return <CloudFog className={className} style={{ color: 'var(--muted)' }} aria-hidden="true" />;
+  }
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
     return <CloudRain className={className} style={{ color: 'var(--idle)' }} aria-hidden="true" />;
   }
@@ -67,9 +84,12 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
   clockHm,
   clockSs,
   dateRo,
+  isMeteoLive,
   onRefreshWeather,
+  onSelectWeatherScene,
   onOpenGasModal,
 }) => {
+  const [gasMetric, setGasMetric] = useState<'cost' | 'm3'>('cost');
   const { weather, boiler, gas } = state;
   const preHeatLead = computePreHeatLeadMinutes(weather.temp, weather.valid);
 
@@ -79,17 +99,24 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
       : boiler.antiCycleRemainingSec > 0
         ? boiler.on
           ? 'Ardere minimă'
-          : 'Pauză arzător'
-        : 'Anti-cycling';
+          : 'Pauză protecție'
+        : boiler.overrunRemainingSec > 0
+          ? 'Post-circulare'
+          : '';
 
   const guardValue =
     boiler.interlockRemainingSec > 0
       ? formatMmSs(boiler.interlockRemainingSec)
       : boiler.antiCycleRemainingSec > 0
         ? formatMmSs(boiler.antiCycleRemainingSec)
-        : 'Pregătit';
+        : boiler.overrunRemainingSec > 0
+          ? formatMmSs(boiler.overrunRemainingSec)
+          : '';
 
-  const guardWaiting = boiler.interlockRemainingSec > 0 || boiler.antiCycleRemainingSec > 0;
+  const hasActiveGuard =
+    boiler.interlockRemainingSec > 0 ||
+    boiler.antiCycleRemainingSec > 0 ||
+    boiler.overrunRemainingSec > 0;
 
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
@@ -138,7 +165,13 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                 <Wind className="h-3.5 w-3.5" aria-hidden="true" />
                 {weather.wind} km/h
               </span>
-              <span className="hidden text-[11px] sm:inline">Avans meteo: {preHeatLead} min</span>
+              <span
+                className="hidden cursor-help border-b border-dotted text-[11px] sm:inline"
+                style={{ borderColor: 'var(--border)' }}
+                title={`Pre-încălzire meteo (FR-48): la ${weather.temp.toFixed(1)}°C afară, încălzirea în pardoseală pornește automat cu ${preHeatLead} min înainte de următoarea treaptă de confort din program, pentru a compensa inerția șapei.`}
+              >
+                Pre-încălzire: {preHeatLead} min
+              </span>
             </div>
             <button
               type="button"
@@ -171,6 +204,35 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
               </div>
             ))}
           </div>
+
+          {isMeteoLive && (
+            <div className="mt-3 border-t pt-2.5" style={{ borderColor: 'var(--border)' }}>
+              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
+                Simulare scenă Meteo Live
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {METEO_PRESETS.map((p) => {
+                  const active = weather.code === p.code;
+                  return (
+                    <button
+                      key={p.code}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onSelectWeatherScene(p.code, p.temp, p.isDay)}
+                      className="rounded-lg border px-1 py-1 text-[10px] font-semibold transition-colors"
+                      style={
+                        active
+                          ? { background: 'var(--heat)', borderColor: 'transparent', color: '#16171b' }
+                          : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
+                      }
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -209,26 +271,23 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
             </div>
           </div>
 
-          <div className="shrink-0 text-right">
-            <div
-              className="flex items-center justify-end gap-1 text-[11px]"
-              style={{ color: 'var(--muted)' }}
-            >
-              <Timer className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{guardLabel}</span>
-            </div>
-            <div
-              className="font-mono-tabular mt-0.5 text-sm font-bold"
-              style={{ color: guardWaiting ? 'var(--warn)' : 'var(--ok)' }}
-            >
-              {guardValue}
-            </div>
-            {boiler.overrunRemainingSec > 0 && (
-              <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--warn)' }}>
-                Post-circ. {formatMmSs(boiler.overrunRemainingSec)}
+          {hasActiveGuard && (
+            <div className="shrink-0 text-right">
+              <div
+                className="flex items-center justify-end gap-1 text-[11px]"
+                style={{ color: 'var(--muted)' }}
+              >
+                <Timer className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{guardLabel}</span>
               </div>
-            )}
-          </div>
+              <div
+                className="font-mono-tabular mt-0.5 text-sm font-bold"
+                style={{ color: 'var(--warn)' }}
+              >
+                {guardValue}
+              </div>
+            </div>
+          )}
         </div>
 
         <div
@@ -262,73 +321,88 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
         </div>
       </section>
 
-      {/* Gas Consumption & Cost Card */}
+      {/* Streamlined Gas Consumption & Cost Card */}
       <section className="sh-card p-4" aria-label="Consum gaz și cost în Lei">
         <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-bold">
             <Fuel className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-            <span>Consum gaz &amp; cost</span>
+            <span>Consum gaz</span>
           </h2>
-          <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-            {gas.pricePerM3.toFixed(2)} Lei/m³
-          </span>
+          <div
+            role="group"
+            aria-label="Unitate grafic consum gaz"
+            className="flex items-center gap-0.5 rounded-lg border p-0.5"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <button
+              type="button"
+              aria-pressed={gasMetric === 'cost'}
+              onClick={() => setGasMetric('cost')}
+              className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
+              style={
+                gasMetric === 'cost'
+                  ? { background: 'var(--heat)', color: '#16171b' }
+                  : { color: 'var(--muted)' }
+              }
+            >
+              Lei
+            </button>
+            <button
+              type="button"
+              aria-pressed={gasMetric === 'm3'}
+              onClick={() => setGasMetric('m3')}
+              className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
+              style={
+                gasMetric === 'm3'
+                  ? { background: 'var(--heat)', color: '#16171b' }
+                  : { color: 'var(--muted)' }
+              }
+            >
+              m³
+            </button>
+          </div>
         </div>
 
-        <div
-          className="mt-3 flex items-center justify-between border-b pb-2.5 text-xs"
-          style={{ borderColor: 'var(--border)' }}
-        >
-          <span className="flex items-center gap-1.5" style={{ color: 'var(--muted)' }}>
-            <Flame className="h-3.5 w-3.5" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-            <span>Debit mediu măsurat</span>
-          </span>
-          <span className="font-mono-tabular text-sm font-bold" style={{ color: 'var(--heat)' }}>
-            {gas.measuredFlowM3h.toFixed(2)} m³/h
-          </span>
-        </div>
-
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          <div>
-            <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-              Astăzi
-            </div>
-            <div className="font-mono-tabular mt-0.5 text-[15px] font-bold">
-              {(gas.todayM3 * gas.pricePerM3).toFixed(2)} Lei
-            </div>
-            <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-              {gas.todayM3.toFixed(2)} m³
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-              Ieri
-            </div>
-            <div className="font-mono-tabular mt-0.5 text-[15px] font-bold">
-              {(gas.yesterdayM3 * gas.pricePerM3).toFixed(2)} Lei
-            </div>
-            <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-              {gas.yesterdayM3.toFixed(2)} m³
-            </div>
-          </div>
+        {/* Clean Hero Metric (Current Month) */}
+        <div className="mt-3 flex items-baseline justify-between gap-2">
           <div>
             <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
               Luna curentă
             </div>
-            <div className="font-mono-tabular mt-0.5 text-[15px] font-bold">
-              {(gas.monthM3 * gas.pricePerM3).toFixed(0)} Lei
+            <div className="font-mono-tabular mt-0.5 text-2xl leading-none font-bold tracking-tight">
+              {gasMetric === 'cost'
+                ? `${(gas.monthM3 * gas.pricePerM3).toFixed(0)} Lei`
+                : `${gas.monthM3.toFixed(1)} m³`}
             </div>
-            <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-              {gas.monthM3.toFixed(2)} m³
+          </div>
+          <div className="text-right">
+            <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+              Ultimele 7 zile
+            </div>
+            <div className="font-mono-tabular mt-0.5 text-xs font-semibold" style={{ color: 'var(--heat)' }}>
+              Azi{' '}
+              {gasMetric === 'cost'
+                ? `${(gas.todayM3 * gas.pricePerM3).toFixed(2)} Lei`
+                : `${gas.todayM3.toFixed(2)} m³`}
             </div>
           </div>
         </div>
 
+        {/* 7-day Gas Consumption / Cost Bar Chart */}
+        <div className="mt-3">
+          <GasConsumptionChart
+            dailyHistory={gas.dailyHistory}
+            pricePerM3={gas.pricePerM3}
+            metric={gasMetric}
+          />
+        </div>
+
         <div
-          className="mt-3 flex items-center justify-between gap-2 border-t pt-3"
+          className="mt-2.5 flex items-center justify-between gap-2 border-t pt-3"
           style={{ borderColor: 'var(--border)' }}
         >
           <div className="min-w-0 text-[11px]" style={{ color: 'var(--muted)' }}>
-            Index estimat:{' '}
+            Index:{' '}
             <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
               {gas.estimatedIndex !== null ? `${gas.estimatedIndex.toFixed(3)} m³` : 'necalibrat'}
             </strong>

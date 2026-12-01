@@ -49,6 +49,12 @@ public:
     // Stream history as compact JSON for REST API (AR-15)
     void streamHistoryJson(class WebServer& server, const String& range = "24h");  // chunked, FR-34
 
+    // Algorithm calibration logs (TPI cycles + HeatUpModel EMA observations)
+    void drainAlgoLogs();
+    void streamAlgoHistoryJson(class WebServer& server, int zone1Based = 1);
+    void streamAlgoHistoryCsv(class WebServer& server, int zone1Based = 1);
+    void clearAlgoHistory();
+
     // Time synchronization injection from client browser if NTP is offline
     void setLocalTimeFromClient(uint32_t epochSec);
 
@@ -123,6 +129,9 @@ private:
     bool     _dirty5d;
 
     void initFlashFiles();
+    void initAlgoLogFiles();
+    bool appendAlgoCycle(const struct AlgoCycleRecord& rec);
+    bool appendHeatUpSample(const struct HeatUpSampleRecord& rec);
     bool readPoint24h(uint16_t slot, TelemetryPoint& pt) const;
     bool writePoint24h(uint16_t slot, const TelemetryPoint& pt);
     bool readPoint5d(uint8_t slot, TelemetryPoint& pt) const;

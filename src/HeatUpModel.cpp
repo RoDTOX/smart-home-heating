@@ -1,10 +1,36 @@
 #include "HeatUpModel.h"
+#include <math.h>
 
 #ifdef ARDUINO
 #include <Arduino.h>
 #include "ThermalZoneManager.h"
 #include "TimeAndWeatherService.h"
 #include "FaultInjector.h"
+#include "ParamStore.h"
+
+namespace {
+class ParamStoreHeatUpAdapter final : public IHeatUpStore {
+public:
+    bool loadHeatUp(size_t index, int16_t& rateC100, uint16_t& samples, bool& learned) const override {
+        HeatUpRecord rec;
+        if (!paramStore.loadHeatUp(index, rec)) return false;
+        rateC100 = rec.rateC100;
+        samples = rec.samples;
+        learned = (rec.learned != 0);
+        return true;
+    }
+
+    void saveHeatUp(size_t index, int16_t rateC100, uint16_t samples, bool learned) override {
+        HeatUpRecord rec;
+        rec.rateC100 = rateC100;
+        rec.samples = samples;
+        rec.learned = learned ? 1 : 0;
+        rec.reserved = 0;
+        paramStore.saveHeatUp(index, rec);
+    }
+};
+ParamStoreHeatUpAdapter s_defaultHeatUpStore;
+}  // namespace
 #endif
 
 namespace {
@@ -18,7 +44,8 @@ inline int clampi(int v, int lo, int hi) {
 
 HeatUpModel heatUpModel;
 
-HeatUpModel::HeatUpModel() : _lastUpdateMs(0) {
+HeatUpModel::HeatUpModel()
+    : _lastUpdateMs(0), _store(nullptr), _sampleHead(0), _sampleTail(0) {
     for (size_t i = 0; i < 32; i++) {
         _zones[i].rateDegPerHour = 0.5f; // Baseline underfloor screed heat-up rate (0.5 C/h)
         _zones[i].samples = 0;
@@ -29,8 +56,24 @@ HeatUpModel::HeatUpModel() : _lastUpdateMs(0) {
     }
 }
 
-void HeatUpModel::begin(uint32_t now) {
+void HeatUpModel::begin(uint32_t now, IHeatUpStore* store) {
     _lastUpdateMs = now;
+#ifdef ARDUINO
+    _store = store ? store : &s_defaultHeatUpStore;
+#else
+    _store = store;
+#endif
+    if (!_store) return;
+    for (size_t i = 0; i < 32; i++) {
+        int16_t rateC100 = 0;
+        uint16_t samples = 0;
+        bool learned = false;
+        if (_store->loadHeatUp(i, rateC100, samples, learned) && rateC100 >= 10 && rateC100 <= 200) {
+            _zones[i].rateDegPerHour = (float)rateC100 / 100.0f;
+            _zones[i].samples = samples;
+            _zones[i].learned = learned;
+        }
+    }
 }
 
 uint32_t HeatUpModel::computePreHeatLeadMinutes(float outdoorTemp, bool weatherValid) {
@@ -101,10 +144,43 @@ void HeatUpModel::evaluateZone(size_t zoneIndex, bool enabled, bool sensorValid,
                     z.rateDegPerHour = 0.8f * z.rateDegPerHour + 0.2f * measuredRate;
                 }
                 if (z.samples < 65535) z.samples++;
+
+                int16_t rateC100 = (int16_t)lroundf(clampf(z.rateDegPerHour, 0.1f, 2.0f) * 100.0f);
+                if (_store) {
+                    _store->saveHeatUp(zoneIndex, rateC100, z.samples, z.learned);
+                }
+
+                HeatUpSampleRecord rec;
+                rec.epoch = 0;
+                rec.zoneIndex = (uint8_t)zoneIndex;
+                rec.reserved = 0;
+                rec.outdoorC10 = -999;  // stamped by TelemetryHistoryManager from live weather
+                uint32_t mins = durationMs / 60000UL;
+                rec.durationMin = (uint16_t)(mins > 65535UL ? 65535UL : mins);
+                rec.riseC100 = (int16_t)lroundf(clampf(rise, 0.0f, 30.0f) * 100.0f);
+                rec.measuredC100 = (uint16_t)lroundf(measuredRate * 100.0f);
+                rec.emaC100 = (uint16_t)rateC100;
+                pushSample(rec);
             }
         }
         z.tracking = false;
     }
+}
+
+void HeatUpModel::pushSample(const HeatUpSampleRecord& rec) {
+    uint8_t next = (uint8_t)((_sampleHead + 1) % PENDING_SAMPLES_CAP);
+    if (next == _sampleTail) {
+        _sampleTail = (uint8_t)((_sampleTail + 1) % PENDING_SAMPLES_CAP);
+    }
+    _pendingSamples[_sampleHead] = rec;
+    _sampleHead = next;
+}
+
+bool HeatUpModel::popHeatUpSample(HeatUpSampleRecord& out) {
+    if (_sampleTail == _sampleHead) return false;
+    out = _pendingSamples[_sampleTail];
+    _sampleTail = (uint8_t)((_sampleTail + 1) % PENDING_SAMPLES_CAP);
+    return true;
 }
 
 void HeatUpModel::update(uint32_t now) {

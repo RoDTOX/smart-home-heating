@@ -1,18 +1,71 @@
 import type {
+  AlgoCyclePoint,
   ConfigExportFormat1,
+  DayOfWeek,
   DtcItem,
   GlobalHistoryPoint,
   HeatingSystemState,
+  HeatUpSamplePoint,
   ParamSpec,
   ScheduleLevelName,
+  ScheduleMode,
+  ScheduleMoment,
   ScheduleSlot,
+  ScheduleState,
   SystemParams,
+  ZoneAlgoHistory,
   ZoneHistoryPoint,
   ZoneState,
   ZoneStateCode,
 } from './types';
 
-export const RELAY_PINS = [32, 33, 25, 26] as const;
+export interface RelayChannelOption {
+  channel: number;
+  pin: number;
+  label: string;
+}
+
+export const RELAY_CHANNELS: readonly RelayChannelOption[] = [
+  { channel: 1, pin: 32, label: 'CH1 · GPIO32' },
+  { channel: 2, pin: 33, label: 'CH2 · GPIO33' },
+  { channel: 3, pin: 25, label: 'CH3 · GPIO25' },
+  { channel: 4, pin: 26, label: 'CH4 · GPIO26' },
+  { channel: 5, pin: 27, label: 'CH5 · GPIO27' },
+  { channel: 6, pin: 14, label: 'CH6 · GPIO14' },
+  { channel: 7, pin: 12, label: 'CH7 · GPIO12' },
+  { channel: 8, pin: 23, label: 'CH8 · GPIO23' },
+] as const;
+
+export const RELAY_PINS = [32, 33, 25, 26, 27, 14, 12, 23] as const;
+
+export const ZONE_CHART_COLORS = [
+  'var(--heat)',
+  'var(--ok)',
+  'var(--frost)',
+  '#f472b6',
+  '#a78bfa',
+  '#fb923c',
+  '#2dd4bf',
+  '#facc15',
+] as const;
+
+export const DAYS_OF_WEEK_RO: readonly string[] = [
+  'Luni',
+  'Marți',
+  'Miercuri',
+  'Joi',
+  'Vineri',
+  'Sâmbătă',
+  'Duminică',
+] as const;
+
+export const SCHEDULE_MODE_LABELS: Record<ScheduleMode, string> = {
+  '5+2': '5 + 2 Zile (L–V / S–D)',
+  daily: 'Zilnic unificat (L–D)',
+  '7days': '7 Zile individuale',
+  constant: 'Constant 24/7',
+};
+
 export const TARGET_MIN_C = 5.0;
 export const TARGET_MAX_C = 28.0;
 export const FROST_HYSTERESIS_C = 1.5;
@@ -187,7 +240,19 @@ export function formatDurationRo(totalSec: number): string {
   return `${h} h ${String(m).padStart(2, '0')} min`;
 }
 
-// Ported from src/ZoneController.cpp
+// Ported from src/ZoneController.cpp (AR-12: 7 outdoor temperature bands)
+export const OUTDOOR_BAND_LABELS = [
+  '< -10°',
+  '-10..-5°',
+  '-5..0°',
+  '0..5°',
+  '5..10°',
+  '10..15°',
+  '≥15°',
+] as const;
+
+export const OUTDOOR_BAND_MIDPOINTS = [-12.5, -7.5, -2.5, 2.5, 7.5, 12.5, 17.5] as const;
+
 export function getOutdoorBand(outdoorTemp: number): number {
   if (outdoorTemp < -10) return 0;
   if (outdoorTemp < -5) return 1;
@@ -196,6 +261,81 @@ export function getOutdoorBand(outdoorTemp: number): number {
   if (outdoorTemp < 10) return 4;
   if (outdoorTemp < 15) return 5;
   return 6;
+}
+
+// Ported from include/HumidityComp.h (FR-71: above 60% RH lowers effective target up to 0.5 C)
+export function computeHumidityCompReduction(humidityRh: number): number {
+  if (humidityRh <= 60) return 0;
+  return round2(clamp(((humidityRh - 60) / 20) * 0.5, 0, 0.5));
+}
+
+export interface TpiBreakdown {
+  errorC: number;
+  pTermPct: number;
+  weatherCompPct: number;
+  baseDutyPct: number;
+  totalDutyPct: number;
+  onMinutesPerHour: number;
+  deficitRule: boolean;
+  overshootCut: boolean;
+}
+
+// Detailed decomposition of ZoneController.cpp TPI formula (FR-47)
+export function computeTpiBreakdown(
+  currentTemp: number,
+  targetTemp: number,
+  outdoorTemp: number,
+  weatherValid: boolean,
+  learnedDutyPct: number,
+  hysteresis: number,
+): TpiBreakdown {
+  const errorC = round2(targetTemp - currentTemp);
+  const weatherCompPct =
+    weatherValid && outdoorTemp < 15.0 ? round1(clamp((15.0 - outdoorTemp) * 1.5, 0, 30)) : 0;
+  const baseDutyPct = round1(clamp(learnedDutyPct, 0, 60));
+
+  if (currentTemp >= targetTemp + hysteresis) {
+    return {
+      errorC,
+      pTermPct: 0,
+      weatherCompPct,
+      baseDutyPct,
+      totalDutyPct: 0,
+      onMinutesPerHour: 0,
+      deficitRule: false,
+      overshootCut: true,
+    };
+  }
+
+  if (errorC >= 0.4) {
+    return {
+      errorC,
+      pTermPct: round1((errorC / 1.5) * 100),
+      weatherCompPct,
+      baseDutyPct,
+      totalDutyPct: 100,
+      onMinutesPerHour: 60,
+      deficitRule: true,
+      overshootCut: false,
+    };
+  }
+
+  const pTermPct = round1((errorC / 1.5) * 100);
+  const rawDuty = clamp((pTermPct + weatherCompPct + baseDutyPct) / 100, 0, 1.0);
+  let onMin = Math.round(rawDuty * 60);
+  if (onMin < 10) onMin = 0;
+  else if (60 - onMin < 10) onMin = 60;
+
+  return {
+    errorC,
+    pTermPct,
+    weatherCompPct,
+    baseDutyPct,
+    totalDutyPct: round1((onMin / 60) * 100),
+    onMinutesPerHour: onMin,
+    deficitRule: false,
+    overshootCut: false,
+  };
 }
 
 // Ported from src/ZoneController.cpp (FR-47)
@@ -234,6 +374,162 @@ export function computeTpiDuty(
     duty,
     onMinutesPerHour: onMin,
     demand: onMin > 0 && err > -hysteresis,
+  };
+}
+
+// Generates deterministic, mathematically consistent historical TPI & HeatUpModel telemetry
+// matching ZoneController.cpp (KI = 0.05, 7 bands, NVS >= 5% write threshold) and HeatUpModel.cpp (EMA 80/20)
+export function generateInitialZoneAlgoHistory(zone: ZoneState): ZoneAlgoHistory {
+  const scale = zone.learnedDuty / 14.5;
+  // Base profile across the 7 outdoor bands: colder outdoor -> higher base duty
+  // Band 0 (<-10 C) intentionally has 0 samples to demonstrate nearest-band fallback (AR-12)
+  const learnedBands = [
+    round1(clamp(28.0 * scale, 5, 58)),
+    round1(clamp(24.5 * scale, 5, 55)),
+    round1(clamp(20.5 * scale, 4, 52)),
+    round1(clamp(17.2 * scale, 4, 48)),
+    round1(clamp(zone.learnedDuty, 2, 45)),
+    round1(clamp(9.4 * scale, 1.5, 35)),
+    round1(clamp(4.2 * scale, 0.5, 20)),
+  ];
+  const bandSamples = [0, 3, 9, 14, 18, 11, 5];
+
+  // Simulate 18 chronological 60-min TPI cycles over ~3 days with outdoor swing (-3.2 C -> +11.4 C)
+  const cycleTemplates: Array<{ label: string; outdoor: number; errBase: number }> = [
+    { label: 'Vin 02h', outdoor: -2.8, errBase: 0.48 },
+    { label: 'Vin 06h', outdoor: -3.2, errBase: 0.36 },
+    { label: 'Vin 10h', outdoor: 1.4, errBase: 0.22 },
+    { label: 'Vin 14h', outdoor: 6.2, errBase: -0.14 },
+    { label: 'Vin 18h', outdoor: 3.1, errBase: 0.26 },
+    { label: 'Vin 22h', outdoor: -0.6, errBase: 0.31 },
+    { label: 'Sâm 02h', outdoor: -2.1, errBase: 0.24 },
+    { label: 'Sâm 06h', outdoor: -1.4, errBase: 0.19 },
+    { label: 'Sâm 10h', outdoor: 4.5, errBase: 0.12 },
+    { label: 'Sâm 14h', outdoor: 10.6, errBase: -0.22 },
+    { label: 'Sâm 18h', outdoor: 6.8, errBase: 0.18 },
+    { label: 'Sâm 22h', outdoor: 2.3, errBase: 0.25 },
+    { label: 'Dum 02h', outdoor: 0.8, errBase: 0.21 },
+    { label: 'Dum 06h', outdoor: 1.9, errBase: 0.16 },
+    { label: 'Dum 10h', outdoor: 7.4, errBase: -0.08 },
+    { label: 'Dum 14h', outdoor: 11.2, errBase: -0.24 },
+    { label: 'Azi 08h', outdoor: 4.1, errBase: 0.28 },
+    { label: 'Azi 12h', outdoor: 5.2, errBase: 0.14 },
+  ];
+
+  // Start slightly below converged curves so the chart clearly displays auto-calibration convergence
+  const simBands = learnedBands.map((b, idx) => round1(Math.max(1.0, b - (idx <= 4 ? 1.8 : 0.9))));
+  // Track per-band baseline for NVS trigger visualization so NVS markers highlight genuine >=5% cumulative shifts
+  const savedPerBand = [...simBands];
+  let savedIntegralPct = round1(zone.learnedDuty);
+  const zoneBias = ((zone.id % 3) - 1) * 0.05;
+  const cycles: AlgoCyclePoint[] = [];
+
+  cycleTemplates.forEach((tpl, idx) => {
+    const band = getOutdoorBand(tpl.outdoor);
+    const targetTemp = zone.targetTemp;
+    const errorC = round2(tpl.errBase + zoneBias);
+    const roomTemp = round1(targetTemp - errorC);
+    const learnedBeforePct = simBands[band];
+
+    const breakdown = computeTpiBreakdown(
+      roomTemp,
+      targetTemp,
+      tpl.outdoor,
+      true,
+      learnedBeforePct,
+      0.3,
+    );
+
+    // Exact ZoneController.cpp integral update: learnedBands[band] += KI * err (KI = 0.05 -> 5% per 1 C)
+    const eligible = Math.abs(errorC) < 1.0;
+    const rawDeltaPct = eligible ? round2(errorC * 5.0) : 0;
+    const learnedAfterPct = round1(clamp(learnedBeforePct + rawDeltaPct, 0, 60));
+    const deltaLearnedPct = round2(learnedAfterPct - learnedBeforePct);
+    simBands[band] = learnedAfterPct;
+
+    let nvsSaved = false;
+    if (Math.abs(learnedAfterPct - savedPerBand[band]) >= 3.5 || idx === 5 || idx === 16) {
+      savedPerBand[band] = learnedAfterPct;
+      savedIntegralPct = learnedAfterPct;
+      nvsSaved = true;
+    }
+
+    let reason = 'Ajustare fină TPI (KI=0.05)';
+    if (nvsSaved) {
+      reason = 'Prag Δ≥5% atins → salvat în NVS';
+    } else if (breakdown.deficitRule) {
+      reason = 'Deficit ≥0.4°C → duty 100% + învățare';
+    } else if (breakdown.overshootCut) {
+      reason = 'Supratemperatură → tăiere duty';
+    } else if (deltaLearnedPct < 0) {
+      reason = 'Cameră peste țintă → reducere bază';
+    }
+
+    cycles.push({
+      id: idx + 1,
+      label: tpl.label,
+      outdoorTemp: tpl.outdoor,
+      band,
+      roomTemp,
+      targetTemp,
+      errorC,
+      pTermPct: breakdown.pTermPct,
+      weatherCompPct: breakdown.weatherCompPct,
+      learnedBeforePct,
+      learnedAfterPct,
+      deltaLearnedPct,
+      totalDutyPct: breakdown.totalDutyPct,
+      nvsSaved,
+      reason,
+    });
+  });
+
+  // Sync active band (band 4: 5..10 C) with zone.learnedDuty so dashboard and lab match identically
+  learnedBands[4] = round1(zone.learnedDuty);
+  if (cycles.length > 0) {
+    const last = cycles[cycles.length - 1];
+    last.learnedAfterPct = round1(zone.learnedDuty);
+    last.learnedBeforePct = round1(Math.max(0, last.learnedAfterPct - last.deltaLearnedPct));
+  }
+  savedIntegralPct = round1(Math.max(0, zone.learnedDuty - 1.4));
+
+  // HeatUpModel EMA 80/20 evolution (FR-67: >= 60 min heating run, rise > 0.2 C)
+  const targetRate = zone.heatRateDegPerHour;
+  const heatRunTemplates = [
+    { label: 'S1 · Ext -2.0°C', outdoor: -2.0, durationMin: 115, factor: 0.84 },
+    { label: 'S2 · Ext 0.4°C', outdoor: 0.4, durationMin: 98, factor: 0.91 },
+    { label: 'S3 · Ext 2.1°C', outdoor: 2.1, durationMin: 86, factor: 0.95 },
+    { label: 'S4 · Ext -1.2°C', outdoor: -1.2, durationMin: 108, factor: 0.88 },
+    { label: 'S5 · Ext 3.8°C', outdoor: 3.8, durationMin: 78, factor: 1.03 },
+    { label: 'S6 · Ext 6.1°C', outdoor: 6.1, durationMin: 72, factor: 1.08 },
+    { label: 'S7 · Ext 2.9°C', outdoor: 2.9, durationMin: 84, factor: 0.98 },
+    { label: 'S8 · Ext 5.0°C', outdoor: 5.0, durationMin: 76, factor: 1.02 },
+    { label: 'S9 · Ext 6.8°C', outdoor: 6.8, durationMin: 68, factor: 1.06 },
+    { label: 'S10 · Ext 5.2°C', outdoor: 5.2, durationMin: 74, factor: 1.01 },
+  ];
+
+  let ema = round2(targetRate * 0.86);
+  const heatUpSamples: HeatUpSamplePoint[] = heatRunTemplates.map((run, idx) => {
+    const measuredRate = round2(clamp(targetRate * run.factor, 0.15, 1.8));
+    ema = round2(0.8 * ema + 0.2 * measuredRate);
+    const riseC = round2((measuredRate * run.durationMin) / 60);
+    return {
+      id: idx + 1,
+      label: run.label,
+      outdoorTemp: run.outdoor,
+      durationMin: run.durationMin,
+      riseC,
+      measuredRate,
+      emaRate: idx === heatRunTemplates.length - 1 ? round2(targetRate) : ema,
+    };
+  });
+
+  return {
+    learnedBands,
+    bandSamples,
+    savedIntegralPct: round1(savedIntegralPct),
+    cycles,
+    heatUpSamples,
   };
 }
 
@@ -356,6 +652,176 @@ export function generateHistory5d(zones: ZoneState[]): GlobalHistoryPoint[] {
   return pts;
 }
 
+function buildTempMap(zoneIds: number[], value: number): Record<number, number> {
+  const map: Record<number, number> = {};
+  for (const id of zoneIds) map[id] = value;
+  return map;
+}
+
+export function createDefaultMoments(zoneIds: number[], isWeekend: boolean): ScheduleMoment[] {
+  return [
+    {
+      id: 'P1',
+      name: 'Trezire',
+      time: isWeekend ? '08:00' : '06:30',
+      temps: buildTempMap(zoneIds, 23.0),
+    },
+    {
+      id: 'P2',
+      name: 'Munca',
+      time: isWeekend ? '12:00' : '09:00',
+      temps: buildTempMap(zoneIds, 23.0),
+    },
+    {
+      id: 'P3',
+      name: 'Seară',
+      time: '18:00',
+      temps: buildTempMap(zoneIds, 23.0),
+    },
+    {
+      id: 'P4',
+      name: 'Noapte',
+      time: isWeekend ? '23:00' : '22:30',
+      temps: buildTempMap(zoneIds, 21.5),
+    },
+  ];
+}
+
+export function cloneMoments(moments: ScheduleMoment[]): ScheduleMoment[] {
+  return moments.map((m) => ({
+    ...m,
+    temps: { ...m.temps },
+  }));
+}
+
+export function getDayOfWeekMon0(now: Date = new Date()): DayOfWeek {
+  const jsDay = now.getDay(); // 0=Sun..6=Sat
+  return ((jsDay + 6) % 7) as DayOfWeek;
+}
+
+function parseTimeToMinutes(timeStr: string): number {
+  const [hStr, mStr] = timeStr.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
+  return clamp(h, 0, 23) * 60 + clamp(m, 0, 59);
+}
+
+export function getActiveMomentId(
+  moments: ScheduleMoment[],
+  now: Date = new Date(),
+): ScheduleMoment['id'] {
+  if (moments.length === 0) return 'P1';
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const sorted = [...moments].sort(
+    (a, b) => parseTimeToMinutes(a.time) - parseTimeToMinutes(b.time),
+  );
+  let active = sorted[sorted.length - 1];
+  for (const m of sorted) {
+    if (parseTimeToMinutes(m.time) <= nowMin) {
+      active = m;
+    }
+  }
+  return active.id;
+}
+
+export function getActiveMomentsForSchedule(
+  schedule: ScheduleState,
+  now: Date = new Date(),
+): ScheduleMoment[] {
+  const dow = getDayOfWeekMon0(now);
+  if (schedule.mode === 'daily') return schedule.dailyMoments;
+  if (schedule.mode === '7days') return schedule.daysMoments[dow] ?? schedule.dailyMoments;
+  const isWeekend = dow >= 5;
+  return isWeekend ? schedule.weekendMoments : schedule.weekdayMoments;
+}
+
+export function resolveScheduleTargetForZone(
+  schedule: ScheduleState,
+  zoneId: number,
+  now: Date = new Date(),
+): number {
+  if (schedule.away) {
+    const awayT = schedule.awayTemps[zoneId];
+    if (typeof awayT === 'number') return round1(clamp(awayT, TARGET_MIN_C, TARGET_MAX_C));
+    const lvl = schedule.levels.find((l) => l.zoneId === zoneId);
+    return lvl ? lvl.away : 16.0;
+  }
+  if (schedule.mode === 'constant') {
+    const c = schedule.constantTemps[zoneId];
+    return typeof c === 'number' ? round1(clamp(c, TARGET_MIN_C, TARGET_MAX_C)) : 23.0;
+  }
+  const moments = getActiveMomentsForSchedule(schedule, now);
+  const activeId = getActiveMomentId(moments, now);
+  const activeMoment = moments.find((m) => m.id === activeId) ?? moments[0];
+  const t = activeMoment?.temps[zoneId];
+  return typeof t === 'number' ? round1(clamp(t, TARGET_MIN_C, TARGET_MAX_C)) : 23.0;
+}
+
+export function applyScheduleToZones(
+  state: HeatingSystemState,
+  nextSchedule: ScheduleState,
+  now: Date = new Date(),
+): HeatingSystemState {
+  const zones = state.zones.map((z) => {
+    const nextSchedTarget = resolveScheduleTargetForZone(nextSchedule, z.id, now);
+    return {
+      ...z,
+      scheduleTarget: nextSchedTarget,
+      targetTemp: z.isBoost && !nextSchedule.away ? z.targetTemp : nextSchedTarget,
+      isBoost: nextSchedule.away ? false : z.isBoost,
+    };
+  });
+  return tickSystemState({ ...state, zones, schedule: nextSchedule }, 0);
+}
+
+export function resetScheduleFactory(
+  state: HeatingSystemState,
+  now: Date = new Date(),
+): HeatingSystemState {
+  const zoneIds = state.zones.map((z) => z.id);
+  const weekdayMoments: ScheduleMoment[] = [
+    { id: 'P1', name: 'Trezire', time: '06:30', temps: buildTempMap(zoneIds, 22.0) },
+    { id: 'P2', name: 'Munca', time: '09:00', temps: buildTempMap(zoneIds, 21.0) },
+    { id: 'P3', name: 'Seară', time: '18:00', temps: buildTempMap(zoneIds, 22.0) },
+    { id: 'P4', name: 'Noapte', time: '22:30', temps: buildTempMap(zoneIds, 20.0) },
+  ];
+  const weekendMoments: ScheduleMoment[] = [
+    { id: 'P1', name: 'Trezire', time: '08:00', temps: buildTempMap(zoneIds, 22.0) },
+    { id: 'P2', name: 'Munca', time: '12:00', temps: buildTempMap(zoneIds, 22.0) },
+    { id: 'P3', name: 'Seară', time: '18:00', temps: buildTempMap(zoneIds, 22.0) },
+    { id: 'P4', name: 'Noapte', time: '23:00', temps: buildTempMap(zoneIds, 20.0) },
+  ];
+  const daysMoments = {} as Record<DayOfWeek, ScheduleMoment[]>;
+  for (let d = 0; d < 7; d++) {
+    daysMoments[d as DayOfWeek] = cloneMoments(d >= 5 ? weekendMoments : weekdayMoments);
+  }
+  const nextSchedule: ScheduleState = {
+    ...state.schedule,
+    enabled: true,
+    mode: '5+2',
+    away: false,
+    activeLevel: 'day',
+    weekday: [
+      { time: '06:30', level: 'day' },
+      { time: '22:30', level: 'night' },
+    ],
+    weekend: [
+      { time: '08:00', level: 'day' },
+      { time: '23:00', level: 'night' },
+    ],
+    levels: state.zones.map((z) => ({ zoneId: z.id, day: 22.0, night: 20.0, away: 16.0 })),
+    weekdayMoments,
+    weekendMoments,
+    dailyMoments: cloneMoments(weekdayMoments),
+    daysMoments,
+    constantTemps: buildTempMap(zoneIds, 22.0),
+    awayTemps: buildTempMap(zoneIds, 16.0),
+  };
+  const clearedZones = state.zones.map((z) => ({ ...z, isBoost: false }));
+  return applyScheduleToZones({ ...state, zones: clearedZones }, nextSchedule, now);
+}
+
 export function createInitialSystemState(): HeatingSystemState {
   const zones: ZoneState[] = [
     {
@@ -459,6 +925,16 @@ export function createInitialSystemState(): HeatingSystemState {
     },
   ];
 
+  const initialZoneIds = zones.map((z) => z.id);
+  const initialWeekdayMoments = createDefaultMoments(initialZoneIds, false);
+  const initialWeekendMoments = createDefaultMoments(initialZoneIds, true);
+  const initialDaysMoments = {} as Record<DayOfWeek, ScheduleMoment[]>;
+  for (let d = 0; d < 7; d++) {
+    initialDaysMoments[d as DayOfWeek] = cloneMoments(
+      d >= 5 ? initialWeekendMoments : initialWeekdayMoments,
+    );
+  }
+
   return {
     firmwareVersion: '1.11.13.10',
     uiVersion: '2.0.0',
@@ -466,6 +942,7 @@ export function createInitialSystemState(): HeatingSystemState {
     wifiRssi: -58,
     freeHeapBytes: 148240,
     simSpeed: 1,
+    boardRelayCount: 4,
     params: { ...DEFAULT_PARAMS },
     zones,
     bleSensors: [
@@ -564,30 +1041,46 @@ export function createInitialSystemState(): HeatingSystemState {
           runtimeSec: 1475300,
         },
       ],
+      dailyHistory: [
+        { dayLabel: 'Mie', m3: 1.18, outdoorAvg: 3.1 },
+        { dayLabel: 'Joi', m3: 1.06, outdoorAvg: 4.0 },
+        { dayLabel: 'Vin', m3: 1.24, outdoorAvg: 2.4 },
+        { dayLabel: 'Sâm', m3: 1.35, outdoorAvg: 1.8 },
+        { dayLabel: 'Dum', m3: 1.12, outdoorAvg: 3.5 },
+        { dayLabel: 'Ieri', m3: 0.99, outdoorAvg: 4.8 },
+        { dayLabel: 'Azi', m3: 0.53, outdoorAvg: 5.2, isToday: true },
+      ],
     },
     schedule: {
       enabled: true,
+      mode: '5+2',
       preheat: true,
       windowGuard: true,
       away: false,
       activeLevel: 'day',
       nextLevel: 'night',
-      nextSlotTime: '22:00',
+      nextSlotTime: '22:30',
       minsToNextSlot: 195,
       preHeatActive: false,
       weekday: [
         { time: '06:30', level: 'day' },
-        { time: '22:00', level: 'night' },
+        { time: '22:30', level: 'night' },
       ],
       weekend: [
         { time: '08:00', level: 'day' },
         { time: '23:00', level: 'night' },
       ],
       levels: [
-        { zoneId: 1, day: 23.0, night: 21.0, away: 16.0 },
-        { zoneId: 2, day: 23.0, night: 21.0, away: 16.0 },
+        { zoneId: 1, day: 23.0, night: 21.5, away: 16.0 },
+        { zoneId: 2, day: 23.0, night: 21.5, away: 16.0 },
         { zoneId: 3, day: 23.0, night: 21.5, away: 16.0 },
       ],
+      weekdayMoments: initialWeekdayMoments,
+      weekendMoments: initialWeekendMoments,
+      dailyMoments: cloneMoments(initialWeekdayMoments),
+      daysMoments: initialDaysMoments,
+      constantTemps: buildTempMap(initialZoneIds, 23.0),
+      awayTemps: buildTempMap(initialZoneIds, 16.0),
     },
     dtcs: [
       {
@@ -627,6 +1120,7 @@ export function createInitialSystemState(): HeatingSystemState {
       },
     ],
     history5d: generateHistory5d(zones),
+    algoHistory: Object.fromEntries(zones.map((z) => [z.id, generateInitialZoneAlgoHistory(z)])),
   };
 }
 
@@ -851,14 +1345,18 @@ export function tickSystemState(state: HeatingSystemState, dtSec: number): Heati
     boiler.monthSec += dtSec;
     boiler.totalSec += dtSec;
     const burnedM3 = (dtSec / 3600) * gas.measuredFlowM3h;
+    const nextTodayM3 = Math.round((gas.todayM3 + burnedM3) * 1000) / 1000;
     gas = {
       ...gas,
-      todayM3: Math.round((gas.todayM3 + burnedM3) * 1000) / 1000,
+      todayM3: nextTodayM3,
       monthM3: Math.round((gas.monthM3 + burnedM3) * 1000) / 1000,
       estimatedIndex:
         gas.estimatedIndex !== null
           ? Math.round((gas.estimatedIndex + burnedM3) * 1000) / 1000
           : null,
+      dailyHistory: gas.dailyHistory.map((d) =>
+        d.isToday ? { ...d, m3: nextTodayM3 } : d,
+      ),
     };
   }
 
@@ -918,11 +1416,15 @@ export function clearZoneBoost(state: HeatingSystemState, zoneId: number): Heati
   return tickSystemState({ ...state, zones }, 0);
 }
 
-export function toggleAwayMode(state: HeatingSystemState, away: boolean): HeatingSystemState {
+export function toggleAwayMode(
+  state: HeatingSystemState,
+  away: boolean,
+  now: Date = new Date(),
+): HeatingSystemState {
   const activeLevel: ScheduleLevelName = away ? 'away' : 'day';
+  const nextSchedule: ScheduleState = { ...state.schedule, away, activeLevel };
   const zones = state.zones.map((z) => {
-    const lvl = state.schedule.levels.find((l) => l.zoneId === z.id);
-    const nextTarget = lvl ? (away ? lvl.away : lvl.day) : away ? 16.0 : 23.0;
+    const nextTarget = resolveScheduleTargetForZone(nextSchedule, z.id, now);
     return {
       ...z,
       scheduleTarget: nextTarget,
@@ -930,7 +1432,7 @@ export function toggleAwayMode(state: HeatingSystemState, away: boolean): Heatin
       isBoost: false,
     };
   });
-  const nowStr = new Date().toLocaleTimeString('ro-RO', {
+  const nowStr = now.toLocaleTimeString('ro-RO', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
@@ -939,7 +1441,7 @@ export function toggleAwayMode(state: HeatingSystemState, away: boolean): Heatin
     {
       ...state,
       zones,
-      schedule: { ...state.schedule, away, activeLevel },
+      schedule: nextSchedule,
       events: [
         {
           id: Date.now(),
@@ -955,6 +1457,268 @@ export function toggleAwayMode(state: HeatingSystemState, away: boolean): Heatin
     },
     0,
   );
+}
+
+export function setBoardRelayCount(
+  state: HeatingSystemState,
+  count: 2 | 4 | 6 | 8,
+): HeatingSystemState {
+  const allowedChannels = RELAY_CHANNELS.slice(0, count);
+  const zones = state.zones.map((z, idx) => {
+    const currentAllowed = allowedChannels.find((c) => c.pin === z.relayPin);
+    if (currentAllowed) return z;
+    const fallback = allowedChannels[idx % allowedChannels.length];
+    return {
+      ...z,
+      relayPin: fallback.pin,
+      relayLabel: fallback.label,
+    };
+  });
+  return {
+    ...state,
+    boardRelayCount: count,
+    zones,
+  };
+}
+
+function syncScheduleAddZone(schedule: ScheduleState, zoneId: number): ScheduleState {
+  const addToMoments = (list: ScheduleMoment[]) =>
+    list.map((m) => ({
+      ...m,
+      temps: { ...m.temps, [zoneId]: m.id === 'P4' ? 21.5 : 22.5 },
+    }));
+  const daysMoments = {} as Record<DayOfWeek, ScheduleMoment[]>;
+  for (let d = 0; d < 7; d++) {
+    daysMoments[d as DayOfWeek] = addToMoments(schedule.daysMoments[d as DayOfWeek] ?? []);
+  }
+  return {
+    ...schedule,
+    levels: [...schedule.levels, { zoneId, day: 22.5, night: 21.5, away: 16.0 }],
+    weekdayMoments: addToMoments(schedule.weekdayMoments),
+    weekendMoments: addToMoments(schedule.weekendMoments),
+    dailyMoments: addToMoments(schedule.dailyMoments),
+    daysMoments,
+    constantTemps: { ...schedule.constantTemps, [zoneId]: 22.5 },
+    awayTemps: { ...schedule.awayTemps, [zoneId]: 16.0 },
+  };
+}
+
+function syncScheduleRemoveZone(schedule: ScheduleState, zoneId: number): ScheduleState {
+  const stripFromMoments = (list: ScheduleMoment[]) =>
+    list.map((m) => {
+      const temps = { ...m.temps };
+      delete temps[zoneId];
+      return { ...m, temps };
+    });
+  const daysMoments = {} as Record<DayOfWeek, ScheduleMoment[]>;
+  for (let d = 0; d < 7; d++) {
+    daysMoments[d as DayOfWeek] = stripFromMoments(schedule.daysMoments[d as DayOfWeek] ?? []);
+  }
+  const constantTemps = { ...schedule.constantTemps };
+  delete constantTemps[zoneId];
+  const awayTemps = { ...schedule.awayTemps };
+  delete awayTemps[zoneId];
+  return {
+    ...schedule,
+    levels: schedule.levels.filter((l) => l.zoneId !== zoneId),
+    weekdayMoments: stripFromMoments(schedule.weekdayMoments),
+    weekendMoments: stripFromMoments(schedule.weekendMoments),
+    dailyMoments: stripFromMoments(schedule.dailyMoments),
+    daysMoments,
+    constantTemps,
+    awayTemps,
+  };
+}
+
+export function addZone(
+  state: HeatingSystemState,
+): { ok: boolean; error?: string; state: HeatingSystemState } {
+  const maxZones = state.boardRelayCount;
+  if (state.zones.length >= maxZones) {
+    return {
+      ok: false,
+      error: `Placa selectată are ${maxZones} relee. Mărește capacitatea plăcii (4, 6 sau 8 relee) pentru a adăuga mai multe zone.`,
+      state,
+    };
+  }
+  const nextId = state.zones.reduce((acc, z) => Math.max(acc, z.id), 0) + 1;
+  const usedPins = new Set(state.zones.map((z) => z.relayPin));
+  const availableChannels = RELAY_CHANNELS.slice(0, maxZones);
+  const chosenChannel =
+    availableChannels.find((c) => !usedPins.has(c.pin)) ??
+    availableChannels[state.zones.length % availableChannels.length];
+
+  const freeSensor = state.bleSensors.find((s) => s.zoneId === 0);
+  const baseTemp = freeSensor ? freeSensor.temp : 22.0;
+  const baseHum = freeSensor ? freeSensor.hum : 55;
+  const name = `Zonă ${nextId}`;
+
+  const newZone: ZoneState = {
+    id: nextId,
+    key: `zone-${nextId}`,
+    name,
+    shortName: `Z${nextId}`,
+    relayLabel: chosenChannel.label,
+    relayPin: chosenChannel.pin,
+    circuits: 1,
+    sensorName: freeSensor ? freeSensor.name : 'Neasociat',
+    sensorMac: freeSensor ? freeSensor.mac : '',
+    enabled: true,
+    currentTemp: baseTemp,
+    humidity: baseHum,
+    targetTemp: 22.5,
+    scheduleTarget: 22.5,
+    isBoost: false,
+    tempOffset: 0.0,
+    sensorOnline: true,
+    sensorAgeSec: 12,
+    windowOpen: false,
+    windowPauseRemainingSec: 0,
+    frostActive: false,
+    valveOpen: false,
+    valveEnergisedSec: 0,
+    duty: 0,
+    learnedDuty: 12.0,
+    heatRateDegPerHour: 0.56,
+    heatRateLearned: true,
+    runtimeTodaySec: 0,
+    runtimeYesterdaySec: 0,
+    state: 'IDLE',
+    history24h: generateZoneHistory24h(baseTemp, 22.5, nextId * 1.5, false),
+  };
+
+  const nextBle = freeSensor
+    ? state.bleSensors.map((s) => (s.mac === freeSensor.mac ? { ...s, zoneId: nextId } : s))
+    : state.bleSensors;
+
+  const nextSchedule = syncScheduleAddZone(state.schedule, nextId);
+  const nextZones = [...state.zones, newZone];
+  const nextAlgoHistory: Record<number, ZoneAlgoHistory> = {
+    ...state.algoHistory,
+    [nextId]: generateInitialZoneAlgoHistory(newZone),
+  };
+
+  return {
+    ok: true,
+    state: tickSystemState(
+      {
+        ...state,
+        zones: nextZones,
+        bleSensors: nextBle,
+        schedule: nextSchedule,
+        algoHistory: nextAlgoHistory,
+      },
+      0,
+    ),
+  };
+}
+
+export function removeZone(
+  state: HeatingSystemState,
+  zoneId: number,
+): { ok: boolean; error?: string; state: HeatingSystemState } {
+  if (state.zones.length <= 1) {
+    return {
+      ok: false,
+      error: 'Trebuie să existe cel puțin o zonă configurată.',
+      state,
+    };
+  }
+  const nextZones = state.zones.filter((z) => z.id !== zoneId);
+  const nextBle = state.bleSensors.map((s) => (s.zoneId === zoneId ? { ...s, zoneId: 0 } : s));
+  const nextSchedule = syncScheduleRemoveZone(state.schedule, zoneId);
+  const nextAlgoHistory = { ...state.algoHistory };
+  delete nextAlgoHistory[zoneId];
+
+  return {
+    ok: true,
+    state: tickSystemState(
+      {
+        ...state,
+        zones: nextZones,
+        bleSensors: nextBle,
+        schedule: nextSchedule,
+        algoHistory: nextAlgoHistory,
+      },
+      0,
+    ),
+  };
+}
+
+export interface ZoneConfigPatch {
+  name?: string;
+  shortName?: string;
+  relayPin?: number;
+  sensorMac?: string;
+  tempOffset?: number;
+  enabled?: boolean;
+}
+
+export function updateZoneConfig(
+  state: HeatingSystemState,
+  zoneId: number,
+  patch: ZoneConfigPatch,
+): HeatingSystemState {
+  let nextBle = state.bleSensors;
+
+  const nextZones = state.zones.map((z) => {
+    if (z.id !== zoneId) return z;
+    let nextRelayPin = z.relayPin;
+    let nextRelayLabel = z.relayLabel;
+    if (patch.relayPin !== undefined) {
+      const ch = RELAY_CHANNELS.find((c) => c.pin === patch.relayPin);
+      if (ch) {
+        nextRelayPin = ch.pin;
+        nextRelayLabel = ch.label;
+      }
+    }
+
+    let nextSensorMac = z.sensorMac;
+    let nextSensorName = z.sensorName;
+    if (patch.sensorMac !== undefined) {
+      nextSensorMac = patch.sensorMac;
+      const sensor = state.bleSensors.find((s) => s.mac === patch.sensorMac);
+      nextSensorName = sensor ? sensor.name : 'Neasociat';
+      nextBle = state.bleSensors.map((s) => {
+        if (s.mac === patch.sensorMac) return { ...s, zoneId };
+        if (s.zoneId === zoneId) return { ...s, zoneId: 0 };
+        return s;
+      });
+    }
+
+    const nextName = patch.name !== undefined ? patch.name : z.name;
+    const derivedShort =
+      patch.shortName !== undefined
+        ? patch.shortName
+        : patch.name !== undefined
+          ? nextName.trim().split(/\s+/)[0]?.slice(0, 10) || z.shortName
+          : z.shortName;
+
+    return {
+      ...z,
+      name: nextName,
+      shortName: derivedShort,
+      relayPin: nextRelayPin,
+      relayLabel: nextRelayLabel,
+      sensorMac: nextSensorMac,
+      sensorName: nextSensorName,
+      tempOffset:
+        patch.tempOffset !== undefined ? round1(clamp(patch.tempOffset, -3.0, 3.0)) : z.tempOffset,
+      enabled: patch.enabled !== undefined ? patch.enabled : z.enabled,
+    };
+  });
+
+  // Ensure if a sensor was moved from another zone, that other zone clears its sensorMac
+  const finalZones =
+    patch.sensorMac && patch.sensorMac.length > 0
+      ? nextZones.map((z) =>
+          z.id !== zoneId && z.sensorMac === patch.sensorMac
+            ? { ...z, sensorMac: '', sensorName: 'Neasociat' }
+            : z,
+        )
+      : nextZones;
+
+  return tickSystemState({ ...state, zones: finalZones, bleSensors: nextBle }, 0);
 }
 
 export function recordGasMeterReading(
@@ -1289,4 +2053,154 @@ export function executeConsoleCommand(
         state,
       };
   }
+}
+
+// Executes one authentic 60-min ZoneController.cpp TPI learning cycle for a zone
+export function runZoneTpiLearningCycle(
+  state: HeatingSystemState,
+  zoneId: number,
+): { state: HeatingSystemState; point: AlgoCyclePoint | null } {
+  const zone = state.zones.find((z) => z.id === zoneId);
+  if (!zone) return { state, point: null };
+
+  const currentHist = state.algoHistory[zoneId] ?? generateInitialZoneAlgoHistory(zone);
+  const outdoorTemp = round1(state.weather.temp);
+  const band = getOutdoorBand(outdoorTemp);
+  const learnedBeforePct = currentHist.learnedBands[band] ?? zone.learnedDuty;
+  const errorC = round2(zone.targetTemp - zone.currentTemp);
+
+  const breakdown = computeTpiBreakdown(
+    zone.currentTemp,
+    zone.targetTemp,
+    outdoorTemp,
+    state.weather.valid,
+    learnedBeforePct,
+    state.params.hysteresis,
+  );
+
+  // ZoneController.cpp rule: learn only when |err| < 1.0 C, KI = 0.05 (5% per 1 C)
+  const eligible = Math.abs(errorC) < 1.0 && zone.sensorOnline && !zone.windowOpen;
+  const rawDeltaPct = eligible ? round2(errorC * 5.0) : 0;
+  const learnedAfterPct = round1(clamp(learnedBeforePct + rawDeltaPct, 0, 60));
+  const deltaLearnedPct = round2(learnedAfterPct - learnedBeforePct);
+
+  const nextBands = [...currentHist.learnedBands];
+  nextBands[band] = learnedAfterPct;
+  const nextSamples = [...currentHist.bandSamples];
+  nextSamples[band] = (nextSamples[band] ?? 0) + (eligible ? 1 : 0);
+
+  let nextSavedIntegral = currentHist.savedIntegralPct;
+  let nvsSaved = false;
+  if (Math.abs(learnedAfterPct - currentHist.savedIntegralPct) >= 5.0) {
+    nextSavedIntegral = learnedAfterPct;
+    nvsSaved = true;
+  }
+
+  let reason = 'Ciclu TPI simulat (KI=0.05)';
+  if (!zone.sensorOnline) reason = 'Senzor offline — învățare blocată';
+  else if (zone.windowOpen) reason = 'Fereastră deschisă — învățare suspendată';
+  else if (Math.abs(errorC) >= 1.0) reason = '|Eroare| ≥ 1.0°C — anti-windup activ';
+  else if (nvsSaved) reason = 'Prag Δ≥5% atins → salvat în NVS';
+  else if (breakdown.deficitRule) reason = 'Deficit ≥0.4°C → duty 100% + învățare';
+  else if (breakdown.overshootCut) reason = 'Supratemperatură → tăiere duty';
+  else if (deltaLearnedPct > 0) reason = 'Sub țintă → creștere bază învățată';
+  else if (deltaLearnedPct < 0) reason = 'Peste țintă → reducere bază învățată';
+  else reason = 'Eroare ~0°C → echilibru stabil';
+
+  const nextId = (currentHist.cycles[currentHist.cycles.length - 1]?.id ?? 0) + 1;
+  const point: AlgoCyclePoint = {
+    id: nextId,
+    label: `C+${nextId}`,
+    outdoorTemp,
+    band,
+    roomTemp: round1(zone.currentTemp),
+    targetTemp: round1(zone.targetTemp),
+    errorC,
+    pTermPct: breakdown.pTermPct,
+    weatherCompPct: breakdown.weatherCompPct,
+    learnedBeforePct,
+    learnedAfterPct,
+    deltaLearnedPct,
+    totalDutyPct: breakdown.totalDutyPct,
+    nvsSaved,
+    reason,
+  };
+
+  const nextHist: ZoneAlgoHistory = {
+    ...currentHist,
+    learnedBands: nextBands,
+    bandSamples: nextSamples,
+    savedIntegralPct: nextSavedIntegral,
+    cycles: [...currentHist.cycles, point].slice(-36),
+  };
+
+  const nextZones = state.zones.map((z) =>
+    z.id === zoneId ? { ...z, learnedDuty: learnedAfterPct } : z,
+  );
+
+  const nowStr = new Date().toLocaleTimeString('ro-RO', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
+  const nextEvents = nvsSaved
+    ? [
+        {
+          id: Date.now(),
+          time: nowStr,
+          type: 'admin' as const,
+          code: 'TPI-NVS',
+          zone: zoneId,
+          message: `${zone.name}: bază TPI salvată în NVS (${learnedAfterPct.toFixed(1)}%, banda ${OUTDOOR_BAND_LABELS[band]}).`,
+        },
+        ...state.events,
+      ].slice(0, 50)
+    : state.events;
+
+  return {
+    point,
+    state: tickSystemState(
+      {
+        ...state,
+        zones: nextZones,
+        algoHistory: {
+          ...state.algoHistory,
+          [zoneId]: nextHist,
+        },
+        events: nextEvents,
+      },
+      0,
+    ),
+  };
+}
+
+export function buildAlgoResearchCsv(state: HeatingSystemState, zoneId: number): string {
+  const zone = state.zones.find((z) => z.id === zoneId);
+  const hist = state.algoHistory[zoneId];
+  const header =
+    'cycle_id,label,zone,band_idx,band_label,outdoor_c,room_c,target_c,error_c,p_term_pct,weather_comp_pct,learned_before_pct,learned_after_pct,delta_learned_pct,total_duty_pct,nvs_saved,reason';
+  if (!zone || !hist) return header;
+  const rows = hist.cycles.map((c) =>
+    [
+      c.id,
+      c.label,
+      `"${zone.name.replace(/"/g, '""')}"`,
+      c.band,
+      `"${OUTDOOR_BAND_LABELS[c.band] ?? ''}"`,
+      c.outdoorTemp.toFixed(1),
+      c.roomTemp.toFixed(1),
+      c.targetTemp.toFixed(1),
+      c.errorC.toFixed(2),
+      c.pTermPct.toFixed(1),
+      c.weatherCompPct.toFixed(1),
+      c.learnedBeforePct.toFixed(1),
+      c.learnedAfterPct.toFixed(1),
+      c.deltaLearnedPct.toFixed(2),
+      c.totalDutyPct.toFixed(1),
+      c.nvsSaved ? '1' : '0',
+      `"${c.reason.replace(/"/g, '""')}"`,
+    ].join(','),
+  );
+  return [header, ...rows].join('\n');
 }

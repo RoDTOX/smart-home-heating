@@ -100,6 +100,23 @@ struct ParamDef {
 
 #define PARAM_ZONES 32  // zone slots reserved statically (FR-69, NFR-2.6)
 #define PARAM_LEARNED_MAX 600  // learned TPI base duty, per mille (0..60 %, FR-47)
+#define PARAM_OUTDOOR_BANDS 7  // AR-12: 7 outdoor temperature bands
+
+// Per-zone 7-band TPI learned table persisted in NVS (AR-12, NFR-2.9)
+#pragma pack(push, 1)
+struct LearnedBandsRecord {
+    int16_t bands[PARAM_OUTDOOR_BANDS];    // 0..600 per mille (0.0..60.0%)
+    uint16_t samples[PARAM_OUTDOOR_BANDS]; // learned cycle count per band
+};
+
+// Per-zone HeatUpModel EMA state persisted in NVS (FR-67, NFR-2.9)
+struct HeatUpRecord {
+    int16_t rateC100;   // 10..200 (0.10..2.00 C/h)
+    uint16_t samples;   // number of valid >=60m heating runs
+    uint8_t learned;    // 0 = default, 1 = learned
+    uint8_t reserved;
+};
+#pragma pack(pop)
 
 // Legacy v1 record layout before solarGain (88 bytes, FR-11.3)
 struct ZoneRecordV1 {
@@ -187,6 +204,12 @@ public:
     int16_t learned(size_t i) const { return i < PARAM_ZONES ? _learned[i] : 0; }
     void saveLearned(size_t i, int16_t perMille);
     uint8_t learnedResets() const { return _learnedResets; }  // records discarded at load (DTC-301)
+
+    // Per-zone 7-band learned table & HeatUpModel EMA persistence (NFR-2.9 write-on-change)
+    bool loadLearnedBands(size_t i, LearnedBandsRecord& out) const;
+    void saveLearnedBands(size_t i, const LearnedBandsRecord& rec);
+    bool loadHeatUp(size_t i, HeatUpRecord& out) const;
+    void saveHeatUp(size_t i, const HeatUpRecord& rec);
 
     // State
     uint32_t state(StateKey k) const { return _state[(uint8_t)k]; }

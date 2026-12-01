@@ -9,6 +9,17 @@ export type ZoneStateCode =
 
 export type ScheduleLevelName = 'day' | 'night' | 'away';
 
+export type ScheduleMode = '5+2' | 'daily' | '7days' | 'constant';
+
+export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Luni .. 6 = Duminică
+
+export interface ScheduleMoment {
+  id: 'P1' | 'P2' | 'P3' | 'P4';
+  name: string;
+  time: string; // HH:MM
+  temps: Record<number, number>; // zoneId -> target C
+}
+
 export interface ZoneHistoryPoint {
   hourLabel: string;
   temp: number;
@@ -105,6 +116,13 @@ export interface GasReading {
   runtimeSec: number | null;
 }
 
+export interface GasDailyPoint {
+  dayLabel: string;
+  m3: number;
+  outdoorAvg: number;
+  isToday?: boolean;
+}
+
 export interface GasMeterState {
   pricePerM3: number;
   measuredFlowM3h: number;
@@ -115,6 +133,7 @@ export interface GasMeterState {
   lastReadingTime: number | null;
   estimatedIndex: number | null;
   readings: GasReading[];
+  dailyHistory: GasDailyPoint[];
 }
 
 export interface DtcItem {
@@ -151,6 +170,7 @@ export interface ZoneScheduleLevels {
 
 export interface ScheduleState {
   enabled: boolean;
+  mode: ScheduleMode;
   preheat: boolean;
   windowGuard: boolean;
   away: boolean;
@@ -162,6 +182,12 @@ export interface ScheduleState {
   weekday: ScheduleSlot[];
   weekend: ScheduleSlot[];
   levels: ZoneScheduleLevels[];
+  weekdayMoments: ScheduleMoment[];
+  weekendMoments: ScheduleMoment[];
+  dailyMoments: ScheduleMoment[];
+  daysMoments: Record<DayOfWeek, ScheduleMoment[]>;
+  constantTemps: Record<number, number>;
+  awayTemps: Record<number, number>;
 }
 
 export interface SystemParams {
@@ -203,6 +229,42 @@ export interface GlobalHistoryPoint {
   boilerOn: boolean;
 }
 
+export interface AlgoCyclePoint {
+  id: number;
+  label: string;
+  outdoorTemp: number;
+  band: number; // 0..6 (AR-12)
+  roomTemp: number;
+  targetTemp: number;
+  errorC: number; // target - room
+  pTermPct: number;
+  weatherCompPct: number;
+  learnedBeforePct: number;
+  learnedAfterPct: number;
+  deltaLearnedPct: number;
+  totalDutyPct: number;
+  nvsSaved: boolean;
+  reason: string;
+}
+
+export interface HeatUpSamplePoint {
+  id: number;
+  label: string;
+  outdoorTemp: number;
+  durationMin: number;
+  riseC: number;
+  measuredRate: number; // C/h
+  emaRate: number; // C/h (0.8 * prior + 0.2 * measured)
+}
+
+export interface ZoneAlgoHistory {
+  learnedBands: number[]; // 7 outdoor bands, 0..60 %
+  bandSamples: number[]; // sample count per band
+  savedIntegralPct: number; // last NVS-persisted value %
+  cycles: AlgoCyclePoint[];
+  heatUpSamples: HeatUpSamplePoint[];
+}
+
 export interface HeatingSystemState {
   firmwareVersion: string;
   uiVersion: string;
@@ -210,6 +272,7 @@ export interface HeatingSystemState {
   wifiRssi: number;
   freeHeapBytes: number;
   simSpeed: 1 | 10 | 60;
+  boardRelayCount: 2 | 4 | 6 | 8;
   params: SystemParams;
   zones: ZoneState[];
   bleSensors: BleSensorInfo[];
@@ -220,6 +283,7 @@ export interface HeatingSystemState {
   dtcs: DtcItem[];
   events: DiagnosticEvent[];
   history5d: GlobalHistoryPoint[];
+  algoHistory: Record<number, ZoneAlgoHistory>;
 }
 
 export interface ConfigExportFormat1 {

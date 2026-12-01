@@ -4,6 +4,27 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Persistence hook injected at begin() so HeatUpModel has no direct NVS/ParamStore dependency.
+struct IHeatUpStore {
+    virtual ~IHeatUpStore() = default;
+    virtual bool loadHeatUp(size_t index, int16_t& rateC100, uint16_t& samples, bool& learned) const = 0;
+    virtual void saveHeatUp(size_t index, int16_t rateC100, uint16_t samples, bool learned) = 0;
+};
+
+// Compact binary record for LittleFS /heatup_log.bin (16 bytes, packed)
+#pragma pack(push, 1)
+struct HeatUpSampleRecord {
+    uint32_t epoch;        // Unix epoch (stamped in TelemetryHistoryManager)
+    uint8_t  zoneIndex;    // 0..31
+    uint8_t  reserved;
+    int16_t  outdoorC10;   // Tout * 10 (-999 if invalid)
+    uint16_t durationMin;  // heating run duration in minutes
+    int16_t  riseC100;     // temperature rise * 100
+    uint16_t measuredC100; // measured C/h * 100
+    uint16_t emaC100;      // updated EMA C/h * 100
+};
+#pragma pack(pop)
+
 // FR-48, FR-67: HeatUpModel (Layer 4 Advisor)
 // Learns per-zone heat-up speed (deg C / hour) and computes pre-heat lead minutes
 // Fallback: FR-48 baseline formula [120 + 9*(5 - Tout)], clamped [45..240 min]; 90 min on weather lost.
@@ -16,7 +37,7 @@ public:
 
     HeatUpModel();
 
-    void begin(uint32_t now = 0);
+    void begin(uint32_t now = 0, IHeatUpStore* store = nullptr);
     void update(uint32_t now); // Evaluates learning transitions periodically
 
     // Pure calculation & per-zone evaluation (host-testable without hardware/NVS)
@@ -29,7 +50,12 @@ public:
     bool isZoneLearned(size_t zoneIndex) const;
     uint16_t getZoneSamples(size_t zoneIndex) const;
 
+    // Drained by TelemetryHistoryManager::update() into LittleFS /heatup_log.bin
+    bool popHeatUpSample(HeatUpSampleRecord& out);
+
 private:
+    static constexpr size_t PENDING_SAMPLES_CAP = 8;
+
     struct ZoneHeatRate {
         float rateDegPerHour; // default ~0.5 C/h for underfloor screed
         uint16_t samples;
@@ -41,8 +67,14 @@ private:
         bool tracking;
     };
 
+    void pushSample(const HeatUpSampleRecord& rec);
+
     ZoneHeatRate _zones[32];
     uint32_t _lastUpdateMs;
+    IHeatUpStore* _store;
+    HeatUpSampleRecord _pendingSamples[PENDING_SAMPLES_CAP];
+    uint8_t _sampleHead;
+    uint8_t _sampleTail;
 };
 
 extern HeatUpModel heatUpModel;

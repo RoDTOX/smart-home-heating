@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Trash2 } from 'lucide-react';
+import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
 import { GlobalTelemetryChart } from './Charts';
 
@@ -47,18 +48,15 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
         </div>
 
         <div className="mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-          <span className="flex items-center gap-1.5">
-            <i className="inline-block h-1.5 w-3 rounded-xs" style={{ background: 'var(--heat)' }} />
-            {state.zones[0]?.shortName}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <i className="inline-block h-1.5 w-3 rounded-xs" style={{ background: 'var(--ok)' }} />
-            {state.zones[1]?.shortName}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <i className="inline-block h-1.5 w-3 rounded-xs" style={{ background: 'var(--frost)' }} />
-            {state.zones[2]?.shortName}
-          </span>
+          {state.zones.map((z, idx) => (
+            <span key={z.id} className="flex items-center gap-1.5">
+              <i
+                className="inline-block h-1.5 w-3 rounded-xs"
+                style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
+              />
+              {z.shortName}
+            </span>
+          ))}
           <span className="flex items-center gap-1.5">
             <i className="inline-block h-1.5 w-3 rounded-xs" style={{ background: 'var(--idle)' }} />
             Afară (dreapta)
