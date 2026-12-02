@@ -398,9 +398,11 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
             </h2>
             {!gasOpen && (
               <span className="font-mono-tabular truncate text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-                {gasMetric === 'cost'
-                  ? `${(gas.monthM3 * gas.pricePerM3).toFixed(0)} Lei · Azi ${(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei`
-                  : `${gas.monthM3.toFixed(1)} m³ · Azi ${gas.todayM3.toFixed(2)} m³`}
+                {gas.estimatedIndex !== null
+                  ? `~${gas.estimatedIndex.toFixed(1)} m³ · Azi ${(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei`
+                  : gasMetric === 'cost'
+                    ? `${(gas.monthM3 * gas.pricePerM3).toFixed(0)} Lei · Azi ${(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei`
+                    : `${gas.monthM3.toFixed(1)} m³ · Azi ${gas.todayM3.toFixed(2)} m³`}
               </span>
             )}
             <ChevronDown
@@ -473,13 +475,39 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
               </div>
             </div>
 
-            {/* 7-day Gas Consumption / Cost Bar Chart */}
+            {/* 7-day Gas Consumption / Cost Bar Chart + Estimated Index Curve */}
             <div className="mt-3">
               <GasConsumptionChart
                 dailyHistory={gas.dailyHistory}
                 pricePerM3={gas.pricePerM3}
                 metric={gasMetric}
+                estimatedIndex={gas.estimatedIndex}
               />
+            </div>
+
+            {/* Heating vs DHW (ACM) Breakdown */}
+            <div
+              className="mt-2.5 grid grid-cols-2 gap-2 rounded-xl border px-2.5 py-2 text-[11px]"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            >
+              <div>
+                <div style={{ color: 'var(--muted)' }}>Încălzire azi</div>
+                <div className="font-mono-tabular font-bold" style={{ color: 'var(--heat)' }}>
+                  {(gas.todayHeatM3 ?? gas.todayM3).toFixed(2)} m³{' '}
+                  <span className="font-normal" style={{ color: 'var(--muted)' }}>
+                    ({((gas.todayHeatM3 ?? gas.todayM3) * gas.pricePerM3).toFixed(2)} Lei)
+                  </span>
+                </div>
+              </div>
+              <div className="text-right">
+                <div style={{ color: 'var(--muted)' }}>Apă caldă (ACM)</div>
+                <div className="font-mono-tabular font-bold" style={{ color: 'var(--idle)' }}>
+                  {(gas.todayDhwM3 ?? 0).toFixed(2)} m³{' '}
+                  <span className="font-normal" style={{ color: 'var(--muted)' }}>
+                    · tot {(gas.dhwTotalM3 ?? 0).toFixed(2)}
+                  </span>
+                </div>
+              </div>
             </div>
 
             <div
@@ -487,8 +515,8 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
               style={{ borderColor: 'var(--border)' }}
             >
               <div className="min-w-0 text-[11px]" style={{ color: 'var(--muted)' }}>
-                Index:{' '}
-                <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                Index estimat:{' '}
+                <strong className="font-mono-tabular" style={{ color: 'var(--ok)' }}>
                   {gas.estimatedIndex !== null ? `${gas.estimatedIndex.toFixed(3)} m³` : 'necalibrat'}
                 </strong>
               </div>

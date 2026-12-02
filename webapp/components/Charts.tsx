@@ -529,18 +529,21 @@ interface GasConsumptionChartProps {
   dailyHistory: GasDailyPoint[];
   pricePerM3: number;
   metric: 'cost' | 'm3';
+  estimatedIndex?: number | null;
 }
 
 export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
   dailyHistory,
   pricePerM3,
   metric,
+  estimatedIndex = null,
 }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const hasIndexCurve = estimatedIndex !== null && estimatedIndex > 0 && dailyHistory.length > 0;
   const W = 340;
-  const H = 104;
+  const H = 108;
   const L = 34;
-  const R = 8;
+  const R = hasIndexCurve ? 46 : 8;
   const T = 10;
   const B = 20;
   const pw = W - L - R;
@@ -552,6 +555,28 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
     [dailyHistory, pricePerM3, metric],
   );
 
+  const indexSeries = useMemo(() => {
+    if (!hasIndexCurve || estimatedIndex === null) return null;
+    const pts = new Array<number>(dailyHistory.length);
+    let running = estimatedIndex;
+    for (let i = dailyHistory.length - 1; i >= 0; i -= 1) {
+      pts[i] = running;
+      running -= dailyHistory[i]?.m3 ?? 0;
+    }
+    return pts;
+  }, [hasIndexCurve, estimatedIndex, dailyHistory]);
+
+  const { minIdxVal, maxIdxVal } = useMemo(() => {
+    if (!indexSeries || indexSeries.length === 0) return { minIdxVal: 0, maxIdxVal: 1 };
+    const rawMin = Math.min(...indexSeries);
+    const rawMax = Math.max(...indexSeries);
+    const pad = Math.max(0.5, (rawMax - rawMin) * 0.25);
+    return {
+      minIdxVal: rawMin - pad,
+      maxIdxVal: rawMax + pad,
+    };
+  }, [indexSeries]);
+
   const maxVal = useMemo(() => {
     const raw = Math.max(...values, metric === 'cost' ? 2 : 0.6);
     if (metric === 'cost') return Math.ceil(raw);
@@ -559,11 +584,22 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
   }, [values, metric]);
 
   const y = (v: number) => T + ph - (v / maxVal) * ph;
+  const yIdx = (v: number) =>
+    T + ph - ((v - minIdxVal) / Math.max(0.1, maxIdxVal - minIdxVal)) * ph;
   const slotW = pw / n;
   const barW = Math.min(22, Math.max(10, slotW * 0.56));
-  const activeDay = hoverIdx !== null ? dailyHistory[hoverIdx] : dailyHistory[dailyHistory.length - 1];
+  const activePos = hoverIdx !== null ? hoverIdx : dailyHistory.length - 1;
+  const activeDay = dailyHistory[activePos];
+  const activeEstIdx = indexSeries ? indexSeries[activePos] : null;
   const isHovering = hoverIdx !== null;
   const ticks = [0, maxVal / 2, maxVal];
+
+  const indexPath = useMemo(() => {
+    if (!indexSeries || indexSeries.length === 0) return '';
+    return indexSeries
+      .map((v, i) => `${i === 0 ? 'M' : 'L'} ${(L + (i + 0.5) * slotW).toFixed(1)} ${yIdx(v).toFixed(1)}`)
+      .join(' ');
+  }, [indexSeries, slotW, minIdxVal, maxIdxVal]);
 
   return (
     <div className="relative w-full">
@@ -584,7 +620,11 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
               {(activeDay.m3 * pricePerM3).toFixed(2)} Lei
             </span>
             <span>{activeDay.m3.toFixed(2)} m³</span>
-            <span style={{ color: 'var(--idle)' }}>Ext {activeDay.outdoorAvg.toFixed(1)}°</span>
+            {activeEstIdx !== null ? (
+              <span style={{ color: 'var(--ok)' }}>Idx {activeEstIdx.toFixed(2)}</span>
+            ) : (
+              <span style={{ color: 'var(--idle)' }}>Ext {activeDay.outdoorAvg.toFixed(1)}°</span>
+            )}
           </>
         ) : (
           <span style={{ color: 'var(--muted)' }}>Fără istoric gaz</span>
@@ -593,7 +633,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="block h-[104px] w-full"
+        className="block h-[108px] w-full"
         role="img"
         aria-label={`Consum gaz ultimele ${dailyHistory.length} zile`}
         onMouseLeave={() => setHoverIdx(null)}
@@ -623,6 +663,31 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
             </g>
           );
         })}
+
+        {hasIndexCurve && (
+          <>
+            <text
+              x={W - R + 5}
+              y={T + 6}
+              textAnchor="start"
+              fontSize="8.5"
+              fill="var(--ok)"
+              className="font-mono-tabular"
+            >
+              {maxIdxVal.toFixed(1)}
+            </text>
+            <text
+              x={W - R + 5}
+              y={T + ph + 2}
+              textAnchor="start"
+              fontSize="8.5"
+              fill="var(--ok)"
+              className="font-mono-tabular"
+            >
+              {minIdxVal.toFixed(1)}
+            </text>
+          </>
+        )}
 
         {dailyHistory.map((d, i) => {
           const val = values[i] ?? 0;
@@ -669,6 +734,34 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
             </g>
           );
         })}
+
+        {indexPath && indexSeries && (
+          <g className="pointer-events-none">
+            <path
+              d={indexPath}
+              fill="none"
+              stroke="var(--ok)"
+              strokeWidth="2"
+              strokeDasharray="4 2.5"
+              strokeLinecap="round"
+            />
+            {indexSeries.map((v, i) => {
+              const cx = L + (i + 0.5) * slotW;
+              const cy = yIdx(v);
+              return (
+                <circle
+                  key={`idx-${i}`}
+                  cx={cx}
+                  cy={cy}
+                  r={hoverIdx === i ? 4 : 3}
+                  fill="var(--ok)"
+                  stroke="var(--card)"
+                  strokeWidth="1.5"
+                />
+              );
+            })}
+          </g>
+        )}
       </svg>
     </div>
   );
