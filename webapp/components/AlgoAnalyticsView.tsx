@@ -291,13 +291,14 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           >
             <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
               <Thermometer className="h-3.5 w-3.5" style={{ color: 'var(--frost)' }} aria-hidden="true" />
-              <span>Bandă meteo activă</span>
+              <span>Exterior &amp; Tendință 2h</span>
             </div>
             <div className="font-mono-tabular mt-1 text-base font-extrabold">
-              B{activeBand} · {OUTDOOR_BAND_LABELS[activeBand]}
+              {state.weather.temp.toFixed(1)}°C
+              {state.weather.forecast2h !== undefined ? ` → ${state.weather.forecast2h.toFixed(1)}°` : ''}
             </div>
             <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-              Ext {state.weather.temp.toFixed(1)}°C · {activeBandSamples} cicluri
+              Ef: {(state.weather.effectiveTemp ?? state.weather.temp).toFixed(1)}°C · {cycles.length} cicluri
             </div>
           </div>
 
@@ -307,13 +308,14 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           >
             <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
               <Activity className="h-3.5 w-3.5" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-              <span>Bază TPI învățată</span>
+              <span>Frână pantă (D)</span>
             </div>
             <div className="font-mono-tabular mt-1 text-base font-extrabold" style={{ color: 'var(--heat)' }}>
-              {activeBandDuty.toFixed(1)}%
+              {((cycles[cycles.length - 1]?.dTermPct ?? cycles[cycles.length - 1]?.learnedAfterPct ?? 0) >= 0 ? '+' : '')}
+              {(cycles[cycles.length - 1]?.dTermPct ?? cycles[cycles.length - 1]?.learnedAfterPct ?? 0).toFixed(1)}%
             </div>
             <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-              Salvat NVS: {activeBandDuty.toFixed(1)}% (prag Δ≥0.5%)
+              KD = 0.50 · max ±30%
             </div>
           </div>
 
@@ -687,197 +689,13 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         </div>
       </section>
 
-      {/* CHART 2: 7 Outdoor Bands Learned Curve (AR-12) */}
-      <section className="sh-card p-5" aria-label="Curbă învățată pe 7 benzi meteo AR-12">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-bold">
-              2. Curbă de auto-calibrare pe cele 7 benzi meteo
-            </h3>
-            <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-              Fiecare bandă de temperatură exterioară păstrează propria bază învățată (<code className="font-mono-tabular">learnedBands[0..6]</code>)
-              peste care se adaugă compensarea meteo liniară. Benzile cu 0 eșantioane folosesc fallback din banda vecină.
-            </p>
-          </div>
-          <div className="flex items-center gap-3 text-[11px]" style={{ color: 'var(--muted)' }}>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: 'var(--heat)' }} />
-              <span>Bază învățată (%)</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: 'var(--ok)' }} />
-              <span>Comp. meteo (%)</span>
-            </span>
-          </div>
-        </div>
-
-        {/* Persistent zero-jump readout bar */}
-        <div
-          data-testid="algo-c2-readout"
-          className="font-mono-tabular mt-3 flex h-[34px] items-center justify-between gap-3 overflow-hidden whitespace-nowrap rounded-xl border px-3 text-[11px]"
-          style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-        >
-          <div className="flex items-center gap-3 overflow-hidden">
-            <span className="font-bold">
-              Banda B{activeB2.idx} ({activeB2.label})
-            </span>
-            <span style={{ color: 'var(--heat)' }}>Bază: {activeB2.learned.toFixed(1)}%</span>
-            <span style={{ color: 'var(--ok)' }}>Meteo: +{activeB2.meteo.toFixed(1)}%</span>
-            <span>Total feedforward: {activeB2.combined.toFixed(1)}%</span>
-          </div>
-          <span
-            className="shrink-0 text-[10px] font-semibold"
-            style={{
-              color:
-                activeB2.idx === activeBand
-                  ? 'var(--heat)'
-                  : activeB2.samples === 0
-                    ? 'var(--warn)'
-                    : 'var(--muted)',
-            }}
-          >
-            {activeB2.idx === activeBand ? 'ACTIV ACUM · ' : ''}
-            {activeB2.samples > 0 ? `${activeB2.samples} cicluri învățate` : '0 probe (fallback bandă vecină)'}
-          </span>
-        </div>
-
-        <div className="mt-2.5 w-full overflow-x-auto">
-          <svg
-            viewBox={`0 0 ${c2W} ${c2H}`}
-            className="h-auto w-full min-w-[520px] select-none"
-            role="img"
-            aria-label="Curbă învățată pe cele 7 benzi de temperatură exterioară"
-            onMouseLeave={() => setHoverBandIdx(null)}
-          >
-            {[0, 0.33, 0.66, 1].map((f) => {
-              const y = c2PadT + c2PlotH * (1 - f);
-              return (
-                <g key={f}>
-                  <line
-                    x1={c2PadL}
-                    x2={c2W - c2PadR}
-                    y1={y}
-                    y2={y}
-                    stroke="var(--border)"
-                    strokeDasharray="3 3"
-                  />
-                  <text
-                    x={c2PadL - 6}
-                    y={y + 3.5}
-                    textAnchor="end"
-                    fill="var(--muted)"
-                    fontSize="10"
-                    className="font-mono-tabular"
-                  >
-                    {Math.round(bandMaxY * f)}%
-                  </text>
-                </g>
-              );
-            })}
-
-            {bandData.map((b, i) => {
-              const slotW = c2PlotW / 7;
-              const cx = c2PadL + slotW * i + slotW / 2;
-              const barW = Math.min(54, slotW * 0.56);
-              const hLearned = (b.learned / bandMaxY) * c2PlotH;
-              const hMeteo = (b.meteo / bandMaxY) * c2PlotH;
-              const yLearned = c2PadT + c2PlotH - hLearned;
-              const yMeteo = yLearned - hMeteo;
-              const isLive = b.idx === activeBand;
-              const isHover = (hoverBandIdx ?? activeBand) === b.idx;
-
-              return (
-                <g
-                  key={b.label}
-                  style={{ cursor: 'pointer' }}
-                  onMouseEnter={() => setHoverBandIdx(i)}
-                >
-                  {isLive && (
-                    <rect
-                      x={cx - barW / 2 - 6}
-                      y={c2PadT - 4}
-                      width={barW + 12}
-                      height={c2PlotH + 8}
-                      rx={8}
-                      fill="var(--heat)"
-                      opacity={0.08}
-                      stroke="var(--heat)"
-                      strokeWidth={1}
-                      strokeOpacity={0.55}
-                    />
-                  )}
-                  {/* Learned base bar */}
-                  <rect
-                    x={cx - barW / 2}
-                    y={yLearned}
-                    width={barW}
-                    height={Math.max(2, hLearned)}
-                    rx={3}
-                    fill="var(--heat)"
-                    opacity={b.samples === 0 ? 0.35 : isHover ? 1 : 0.84}
-                    strokeDasharray={b.samples === 0 ? '3 2' : undefined}
-                    stroke={b.samples === 0 ? 'var(--heat)' : 'none'}
-                  />
-                  {/* Stacked linear weather compensation */}
-                  {hMeteo > 0 && (
-                    <rect
-                      x={cx - barW / 2}
-                      y={yMeteo}
-                      width={barW}
-                      height={hMeteo}
-                      rx={3}
-                      fill="var(--ok)"
-                      opacity={isHover ? 0.92 : 0.7}
-                    />
-                  )}
-                  {/* Value label above bar */}
-                  <text
-                    x={cx}
-                    y={Math.max(11, yMeteo - 4)}
-                    textAnchor="middle"
-                    fill={isLive ? 'var(--heat)' : 'var(--fg)'}
-                    fontSize="10"
-                    fontWeight={isLive ? 700 : 600}
-                    className="font-mono-tabular"
-                  >
-                    {b.combined.toFixed(0)}%
-                  </text>
-                  {/* Band label & sample count */}
-                  <text
-                    x={cx}
-                    y={c2H - 15}
-                    textAnchor="middle"
-                    fill={isLive ? 'var(--heat)' : 'var(--fg)'}
-                    fontSize="10"
-                    fontWeight={isLive ? 700 : 500}
-                    className="font-mono-tabular"
-                  >
-                    {b.label}
-                  </text>
-                  <text
-                    x={cx}
-                    y={c2H - 3}
-                    textAnchor="middle"
-                    fill={b.samples === 0 ? 'var(--warn)' : 'var(--muted)'}
-                    fontSize="9"
-                    className="font-mono-tabular"
-                  >
-                    {b.samples === 0 ? 'fallback' : `n=${b.samples}`}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      </section>
-
-      {/* CHARTS 3 & 4: TPI Duty Breakdown + HeatUpModel EMA */}
+      {/* CHARTS 2 & 3: TPI Duty Breakdown + HeatUpModel EMA */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {/* CHART 3: Stacked TPI Duty Decomposition */}
-        <section className="sh-card p-5" aria-label="Descompunere duty TPI P plus Meteo plus Învățat">
+        {/* CHART 2: Stacked TPI Duty Decomposition */}
+        <section className="sh-card p-5" aria-label="Descompunere duty TPI P plus D plus Meteo">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold">3. Descompunere Duty TPI (P + Meteo + Învățat)</h3>
+              <h3 className="text-sm font-bold">2. Descompunere Duty TPI (P + D + Meteo)</h3>
               <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
                 Formula live: <code className="font-mono-tabular">err / 1.5°C + D (−0.5×ΔT/h) + Meteo(T_ef)</code>
               </p>
@@ -1277,7 +1095,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                 </div>
                 <ul className="mt-1 space-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
                   <li>
-                    • Cele 7 benzi <code className="font-mono-tabular">learnedBands[0..6]</code> + contoarele per zonă (salvate la Δ≥0.5% sau la fiecare 4 cicluri).
+                    • TPI live: <code className="font-mono-tabular">P + D + Meteo(T_ext_ef)</code>, fără benzi NVS care să se decalibreze.
                   </li>
                   <li>
                     • Viteza de încălzire a șapei <code className="font-mono-tabular">HeatUpModel</code> EMA (°C/h).

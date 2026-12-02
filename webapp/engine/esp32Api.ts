@@ -3,6 +3,7 @@ import type {
   BleSensorInfo,
   DiagnosticEvent,
   DtcItem,
+  ForecastDay,
   GlobalHistoryPoint,
   HeatingSystemState,
   HeatUpSamplePoint,
@@ -14,6 +15,59 @@ import type {
   ZoneState,
   ZoneStateCode,
 } from './types';
+
+const DAYS_SHORT_RO = ['Dum', 'Lun', 'Mar', 'Mie', 'Joi', 'Vin', 'Sâm'] as const;
+
+let cachedOpenMeteo: {
+  fetchedAtMs: number;
+  hum: number;
+  wind: number;
+  code: number;
+  isDay: boolean;
+  forecast: ForecastDay[];
+} | null = null;
+
+async function fetchOpenMeteoForecast(coords: string): Promise<void> {
+  if (cachedOpenMeteo && Date.now() - cachedOpenMeteo.fetchedAtMs < 30 * 60 * 1000) return;
+  const parts = coords.split(',').map((s) => Number(s.trim()));
+  const lat = Number.isFinite(parts[0]) ? parts[0] : 44.43;
+  const lon = Number.isFinite(parts[1]) ? parts[1] : 26.1;
+  try {
+    const res = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+        '&current=relative_humidity_2m,wind_speed_10m,weather_code,is_day' +
+        '&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4&timezone=auto',
+      { signal: AbortSignal.timeout(4000) },
+    );
+    if (!res.ok) return;
+    const j = (await res.json()) as Record<string, unknown>;
+    const cur = (j.current as Record<string, unknown>) ?? {};
+    const daily = (j.daily as Record<string, unknown>) ?? {};
+    const times = Array.isArray(daily.time) ? (daily.time as string[]) : [];
+    const codes = Array.isArray(daily.weather_code) ? (daily.weather_code as number[]) : [];
+    const highs = Array.isArray(daily.temperature_2m_max) ? (daily.temperature_2m_max as number[]) : [];
+    const lows = Array.isArray(daily.temperature_2m_min) ? (daily.temperature_2m_min as number[]) : [];
+    const forecast: ForecastDay[] = times.slice(0, 4).map((iso, i) => {
+      const d = new Date(`${iso}T12:00:00`);
+      return {
+        day: i === 0 ? 'Azi' : (DAYS_SHORT_RO[d.getDay()] ?? iso.slice(5)),
+        code: Number(codes[i] ?? 0),
+        hi: Math.round(Number(highs[i] ?? 0)),
+        lo: Math.round(Number(lows[i] ?? 0)),
+      };
+    });
+    cachedOpenMeteo = {
+      fetchedAtMs: Date.now(),
+      hum: Math.round(Number(cur.relative_humidity_2m ?? 70)),
+      wind: Math.round(Number(cur.wind_speed_10m ?? 10)),
+      code: Number(cur.weather_code ?? 0),
+      isDay: Number(cur.is_day ?? 1) === 1,
+      forecast,
+    };
+  } catch {
+    // ignore offline / CORS timeout; keep previous forecast
+  }
+}
 
 function authHeaders(): Record<string, string> {
   try {
@@ -525,6 +579,13 @@ export async function fetchLiveSystemState(
     };
   }
 
+  if (!cachedOpenMeteo || opts.fetchHeavy) {
+    await fetchOpenMeteoForecast(
+      String((sysCfgJson?.location as string | undefined) ?? prev.weather.coords ?? '44.43,26.10'),
+    );
+  }
+  const wxCache = cachedOpenMeteo;
+
   const nextState: HeatingSystemState = {
     ...prev,
     firmwareVersion: String(bJson.firmwareVersion ?? prev.firmwareVersion),
@@ -533,15 +594,17 @@ export async function fetchLiveSystemState(
     weather: {
       ...prev.weather,
       temp: outdoorTempNow,
+      hum: wxCache?.hum ?? prev.weather.hum,
+      wind: wxCache?.wind ?? prev.weather.wind,
       forecast2h:
         bJson.outdoorForecast2h !== undefined ? Number(bJson.outdoorForecast2h) : prev.weather.forecast2h,
       effectiveTemp:
         bJson.outdoorEffective !== undefined ? Number(bJson.outdoorEffective) : prev.weather.effectiveTemp,
-      isDay: new Date().getHours() >= 7 && new Date().getHours() < 17,
-      code: outdoorTempNow <= 0 ? 0 : prev.weather.code,
+      isDay: wxCache?.isDay ?? (new Date().getHours() >= 7 && new Date().getHours() < 17),
+      code: wxCache?.code ?? (outdoorTempNow <= 0 ? 0 : prev.weather.code),
       valid: outdoorTempNow > -90,
       updatedAt: 'live ESP32',
-      forecast: [],
+      forecast: wxCache?.forecast ?? prev.weather.forecast,
     },
     boiler: {
       autoMode: Boolean(zJson.autoMode ?? bJson.autoMode ?? true),

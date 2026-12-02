@@ -377,7 +377,7 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
           </div>
           <div>
             <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
-              Comandă ON activă
+              Activă de
             </div>
             <div className="font-mono-tabular mt-0.5 text-xs font-bold">
               {boiler.on ? formatMmSs(boiler.currentBurnSec) : '—'}
