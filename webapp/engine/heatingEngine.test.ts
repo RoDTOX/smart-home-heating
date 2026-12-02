@@ -240,14 +240,18 @@ test('TPI breakdown, humidity compensation, and 60-min learning cycle match Zone
   assert.equal(computeHumidityCompReduction(70), 0.25);
   assert.equal(computeHumidityCompReduction(85), 0.5);
 
-  // Breakdown checks P + Meteo + Base
-  const bd = computeTpiBreakdown(22.8, 23.0, 5.0, true, 15.0, 0.3);
+  // Breakdown checks P + Meteo + D (and Meteo attenuation above target)
+  const bd = computeTpiBreakdown(22.8, 23.0, 5.0, true, -5.0, 0.3);
   assert.equal(bd.errorC, 0.2);
   assert.equal(bd.pTermPct, 13.3);
   assert.equal(bd.weatherCompPct, 15.0);
-  assert.equal(bd.baseDutyPct, 15.0);
+  assert.equal(bd.baseDutyPct, -5.0);
   assert.equal(bd.deficitRule, false);
   assert.equal(bd.overshootCut, false);
+
+  const bdAbove = computeTpiBreakdown(23.15, 23.0, -5.0, true, 0, 0.3);
+  assert.equal(bdAbove.weatherCompPct, 0);
+  assert.equal(bdAbove.totalDutyPct, 0);
 
   // Run one 60-min learning cycle for zone 3 (22.8 C -> target 23.5 C, error = +0.7 C, outdoor = 5.2 C -> band 4)
   const band = getOutdoorBand(s0.weather.temp);

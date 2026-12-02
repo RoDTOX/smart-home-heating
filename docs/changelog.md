@@ -5,6 +5,16 @@ Corelat cu planul activ: [`docs/plan.md`](file:///c:/Users/BSeceleanu/.github_re
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [02.12.2026] - P + D + Meteo_trend TPI control, Open-Meteo 2h forecast, and gas/cache UI updates
+
+- **Who / when / why:** Owner review (chat 02.12.2026) after observing overshoot (`+0.4..+0.5 C`) on rooms with low heat loss (`Adults`) caused by fixed `+30%` outdoor feedforward above target and overly complex 7-band NVS learning; rollback safety tag `v1.12.02.01-stable-tpi` created on `4d1ea42`.
+- **Changed:**
+  - `docs/requirements_and_features.md` (FR-47): replaced 7-band learned base duty with transparent `Duty = P (err / 1.5 C) + D (-0.5 * dT/h, +/-30%) + Meteo(T_eff)`, where `Meteo` fades linearly to `0%` between `target` and `target + 0.15 C`, and `T_eff = 0.5 * T_out + 0.5 * T_forecast_2h`.
+  - `src/TimeAndWeatherService.cpp`, `include/TimeAndWeatherService.h`, `src/WebApi.cpp`: added `&hourly=temperature_2m&forecast_hours=4` to Open-Meteo fetch, `getOutdoorForecast2h()`, `getEffectiveOutdoorTemp()`, and exposed `outdoorForecast2h` / `outdoorEffective` in `/api/boiler/status`.
+  - `src/ZoneController.cpp`, `include/ZoneController.h`, `src/ThermalZoneManager.cpp`, `src/TelemetryHistoryManager.cpp`: implemented `P + D + Meteo_trend`, fixed `stopCycle()` to reset `cycleStartMs` and `D` slope history cleanly after open-window pauses, incremented `ALGO_LOG_MAGIC` (`0x5348414D`), and emitted `dTerm` in `/api/algo-history`.
+  - `test/test_zone_controller/test_zone_controller.cpp`, `webapp/engine/heatingEngine.ts`, `webapp/engine/heatingEngine.test.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/AlgoAnalyticsView.tsx`, `webapp/components/LeftColumn.tsx`: updated tests and UI for `P + D + Meteo_trend` and `+2h` weather trend, plus gas index curve (`Charts.tsx`) and `localStorage` live cache (`App.tsx`).
+- **Verified:** `pio test -e native` (40/40 PASS), `pio run` (1 291 065 B), `npm run lint` (0 errors), `npm run test` (14/14 PASS), `npm run build` (SUCCESS).
+
 ## [01.12.2026] - Webapp live ESP32 parity, 0.1 C boost step, and UI/Admin cleanup
 
 - **Who / when / why:** Owner review of the React+Tailwind webapp (`webapp/`): connect the UI to the live ESP32 REST API, restore 0.1 C setpoint granularity with 4 h temporary hold, and remove simulator clutter in live mode.

@@ -68,6 +68,8 @@ export interface BleSensorInfo {
   mac: string;
   name: string;
   temp: number;
+  forecast2h?: number;
+  effectiveTemp?: number;
   hum: number;
   bat: number;
   rssi: number;
@@ -86,6 +88,8 @@ export interface WeatherState {
   city: string;
   coords: string;
   temp: number;
+  forecast2h?: number;
+  effectiveTemp?: number;
   hum: number;
   wind: number;
   code: number;
@@ -244,6 +248,7 @@ export interface AlgoCyclePoint {
   targetTemp: number;
   errorC: number; // target - room
   pTermPct: number;
+  dTermPct?: number;
   weatherCompPct: number;
   learnedBeforePct: number;
   learnedAfterPct: number;

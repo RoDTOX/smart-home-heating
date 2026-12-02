@@ -474,7 +474,7 @@ export async function fetchLiveSystemState(
       : [];
     const cycles: AlgoCyclePoint[] = rawCycles.map((c, idx) => {
       const lBefore = Number(c.learnedBefore ?? c.learnedBeforePct ?? 0);
-      const lAfter = Number(c.learnedAfter ?? c.learnedAfterPct ?? 0);
+      const dTerm = Number(c.dTerm ?? c.learnedAfter ?? c.learnedAfterPct ?? 0);
       const cFlags = Number(c.flags ?? 0);
       return {
         id: idx + 1,
@@ -485,10 +485,11 @@ export async function fetchLiveSystemState(
         targetTemp: zones.find((z) => z.id === zid)?.targetTemp ?? 22,
         errorC: Number(c.error ?? c.errorC ?? 0),
         pTermPct: Number(c.pTerm ?? c.pTermPct ?? 0),
+        dTermPct: dTerm,
         weatherCompPct: Number(c.weatherComp ?? c.weatherCompPct ?? 0),
         learnedBeforePct: lBefore,
-        learnedAfterPct: lAfter,
-        deltaLearnedPct: Number((lAfter - lBefore).toFixed(2)),
+        learnedAfterPct: dTerm,
+        deltaLearnedPct: Number((dTerm - lBefore).toFixed(2)),
         totalDutyPct: Number(c.duty ?? c.dutyPct ?? 0),
         nvsSaved: (cFlags & 0x01) !== 0,
         reason:
@@ -532,6 +533,10 @@ export async function fetchLiveSystemState(
     weather: {
       ...prev.weather,
       temp: outdoorTempNow,
+      forecast2h:
+        bJson.outdoorForecast2h !== undefined ? Number(bJson.outdoorForecast2h) : prev.weather.forecast2h,
+      effectiveTemp:
+        bJson.outdoorEffective !== undefined ? Number(bJson.outdoorEffective) : prev.weather.effectiveTemp,
       isDay: new Date().getHours() >= 7 && new Date().getHours() < 17,
       code: outdoorTempNow <= 0 ? 0 : prev.weather.code,
       valid: outdoorTempNow > -90,

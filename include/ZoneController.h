@@ -50,8 +50,8 @@ struct AlgoCycleRecord {
     int16_t  errorC100;       // (target - room) * 100
     int8_t   pTermPct;        // -100..+100 %
     uint8_t  weatherCompPct;  // 0..30 %
-    uint16_t learnedBeforePm; // 0..600 per mille (0.0..60.0%)
-    uint16_t learnedAfterPm;  // 0..600 per mille (0.0..60.0%)
+    int16_t  dTermPm;         // -300..+300 per mille (-30.0..+30.0%)
+    uint16_t reservedPm;      // reserved (keeps 18-byte packed record)
     uint8_t  totalDutyPct;    // 0..100 %
     uint8_t  flags;           // AlgoCycleFlags bitmask
 };
@@ -64,8 +64,11 @@ public:
     static constexpr uint32_t CYCLE_MS = 3600000UL;      // 60 min
     static constexpr uint32_t MIN_ON_MS = 600000UL;       // 10 min min valve ON time
     static constexpr float BAND_C = 1.5f;                 // 1.5 C proportional band
-    static constexpr float KI = 0.05f;                    // Learning rate per cycle
-    static constexpr float MAX_INTEGRAL = 0.60f;          // Max learned base duty 60%
+    static constexpr float KD = 0.50f;                    // Derivative gain (% duty per C/h)
+    static constexpr float MAX_D_TERM = 0.30f;            // Max D term (+/- 30%)
+    static constexpr float METEO_FADE_C = 0.15f;          // Attenuate outdoor comp to 0 at target + 0.15 C
+    static constexpr float KI = 0.05f;                    // Legacy constant kept for API compatibility
+    static constexpr float MAX_INTEGRAL = 0.60f;          // Legacy max learned base duty 60%
 
     ZoneController();
 
@@ -105,6 +108,9 @@ private:
         uint32_t onMs = 0;
         float target = 21.0f;
         float duty = 0.0f;
+        float lastCycleTemp = 0.0f;
+        bool hasLastCycleTemp = false;
+        float lastDTerm = 0.0f;
         float savedIntegral = 0.0f;
         float learnedBands[NUM_OUTDOOR_BANDS] = {0.0f};
         float savedBands[NUM_OUTDOOR_BANDS] = {0.0f};

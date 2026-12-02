@@ -944,7 +944,7 @@ uint32_t ThermalZoneManager::getPreHeatLeadMinutes() const {
 bool ThermalZoneManager::evaluateTpi(size_t index, float target, uint32_t now) {
     if (index >= MAX_THERMAL_ZONES) return false;
     float temp = _statuses[index].currentTemp;
-    float outT = timeAndWeather.getOutdoorTemperature();
+    float outT = timeAndWeather.getEffectiveOutdoorTemp();
     bool weatherValid = timeAndWeather.isWeatherValid() && !faultInjector.isWeatherLost();
     bool demand = zoneController.evaluateTpi(index, temp, target, now, outT, weatherValid, _hysteresis);
     float duty = zoneController.getDuty(index);

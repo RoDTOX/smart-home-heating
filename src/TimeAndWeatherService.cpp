@@ -221,6 +221,7 @@ void TimeAndWeatherService::fetchWeather() {
     client.printf(
         "GET /v1/forecast?latitude=%s&longitude=%s"
         "&current=temperature_2m,relative_humidity_2m"
+        "&hourly=temperature_2m&forecast_hours=4"
         "&daily=temperature_2m_mean&past_days=1&forecast_days=1&timezone=auto HTTP/1.0\r\n"
         "Host: api.open-meteo.com\r\n"
         "Connection: close\r\n\r\n",
@@ -247,12 +248,18 @@ void TimeAndWeatherService::fetchWeather() {
             if (current.containsKey("relative_humidity_2m")) {
                 h = current["relative_humidity_2m"].as<float>();
             }
+            JsonVariant f2h = doc["hourly"]["temperature_2m"][2];
+            if (!f2h.is<float>()) f2h = doc["hourly"]["temperature_2m"][1];
             JsonVariant mean = doc["daily"]["temperature_2m_mean"][0];  // past_days=1: the first day is yesterday
             int32_t key = dayKey();  // localtime_r takes a lock: never inside the critical section
             bool synced = isTimeSynced();
             portENTER_CRITICAL(&wxMux);
             _outdoorTemp = t;
             _outdoorHumidity = h;
+            if (f2h.is<float>()) {
+                _outdoorForecast2h = f2h.as<float>();
+                _forecast2hValid = true;
+            }
             _weatherValid = true;
             _lastPollOk = true;
             _lastWeatherSuccessMs = millis();

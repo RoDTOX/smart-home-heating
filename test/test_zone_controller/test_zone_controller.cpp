@@ -100,9 +100,10 @@ void test_fr47_min_valve_on_and_off_clamps(void) {
     TEST_ASSERT_FALSE(dSmall);
     TEST_ASSERT_EQUAL_UINT32(0, zc.getOnMs(0));
 
-    // err = 0.3 C (0.20) + outdoor = -15 C (0.30) + learned 0.40 = 0.90 (54 min, OFF time 6 min < 10 min) -> 100% (60 min)
-    zc.setLearnedDuty(1, 0, 0.40f);
-    bool dHigh = zc.evaluateTpi(1, 21.7f, 22.0f, T0, -15.0f, true, 0.3f);
+    // Cycle 1 at 22.25 C (outdoor -15 C), then drop -0.64 C in 1 h to 21.61 C ->
+    // err = 0.39 (0.26 P) + outdoor -15 C (0.30 Meteo) + D clamped (+0.30) = 0.86 (51.6 min, OFF < 10 min) -> 100% (60 min)
+    zc.evaluateTpi(1, 22.25f, 22.0f, T0, -15.0f, true, 0.3f);
+    bool dHigh = zc.evaluateTpi(1, 21.61f, 22.0f, T0 + TPI_CYCLE_MS, -15.0f, true, 0.3f);
     TEST_ASSERT_TRUE(dHigh);
     TEST_ASSERT_EQUAL_UINT32(TPI_CYCLE_MS, zc.getOnMs(1));
 }
@@ -133,133 +134,58 @@ void test_fr47_target_shift_restarts_cycle(void) {
     TEST_ASSERT_EQUAL_UINT32(0UL, zc.getCycleElapsedMs(0, t2));
 }
 
-// FR-47 & NFR-2.9: learned base duty bounded 0..60%, saved to store only when delta >= 5%
-void test_fr47_learned_duty_nvs_write_on_5pct_change(void) {
-    fakeStore.values[0] = 200;  // 0.20 (20%) saved in store
-    zc.begin(&fakeStore);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.20f, zc.getLearnedDuty(0, 3));
+// FR-47: D term brakes rising temperature, boosts falling temperature, and resets on stopCycle()
+void test_fr47_d_term_slope_and_stop_reset(void) {
+    // Cycle 0 at 21.7 C (target 22.0, outdoor 15.0 -> Meteo 0): P = 0.20, D = 0 -> 20%
+    zc.evaluateTpi(0, 21.7f, 22.0f, T0, 15.0f, true, 0.3f);
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.20f, zc.getDuty(0));
 
-    // Start cycle with outdoor 20 C (band 6), err = 0.3 C (< 1.0 C)
-    zc.evaluateTpi(0, 21.7f, 22.0f, T0, 20.0f, true, 0.3f);
-    TEST_ASSERT_EQUAL_INT(0, fakeStore.saveCount);
+    // Cycle 1: room rose +0.20 C in 1 h (21.7 -> 21.9, err = 0.10 -> P = 6.7%, D = -0.20*0.50 = -10% -> 0% < MIN_ON)
+    zc.evaluateTpi(0, 21.9f, 22.0f, T0 + TPI_CYCLE_MS, 15.0f, true, 0.3f);
+    TEST_ASSERT_EQUAL_UINT32(0, zc.getOnMs(0));
 
-    // Cycle 1 completes with err = 0.3 C -> delta = 0.05 * 0.3 = 0.015 (< 0.05) -> no NVS save
-    zc.evaluateTpi(0, 21.7f, 22.0f, T0 + TPI_CYCLE_MS, 20.0f, true, 0.3f);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.215f, zc.getLearnedDuty(0, 6));
-    TEST_ASSERT_EQUAL_INT(0, fakeStore.saveCount);
+    // Cycle 2: room dropped -0.20 C in 1 h (21.9 -> 21.7, err = 0.30 -> P = 20%, D = +10% -> 30%)
+    zc.evaluateTpi(0, 21.7f, 22.0f, T0 + 2 * TPI_CYCLE_MS, 15.0f, true, 0.3f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.30f, zc.getDuty(0));
 
-    // Three more cycles bring learnedBands[6] to 0.260 (delta >= 0.05 from saved 0.20) -> 1 save
-    zc.evaluateTpi(0, 21.7f, 22.0f, T0 + 2 * TPI_CYCLE_MS, 20.0f, true, 0.3f);
-    zc.evaluateTpi(0, 21.7f, 22.0f, T0 + 3 * TPI_CYCLE_MS, 20.0f, true, 0.3f);
-    TEST_ASSERT_EQUAL_INT(0, fakeStore.saveCount);  // 0.245 < 0.250
-    zc.evaluateTpi(0, 21.7f, 22.0f, T0 + 4 * TPI_CYCLE_MS, 20.0f, true, 0.3f);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.260f, zc.getLearnedDuty(0, 6));
-    TEST_ASSERT_EQUAL_INT(1, fakeStore.saveCount);
-    TEST_ASSERT_EQUAL_INT16(260, fakeStore.lastSavedVal);
+    // stopCycle (e.g. open window pause) resets previous temperature memory so next cycle has D = 0
+    zc.stopCycle(0, T0 + 2 * TPI_CYCLE_MS + 1000UL);
+    zc.evaluateTpi(0, 21.7f, 22.0f, T0 + 2 * TPI_CYCLE_MS + 2000UL, 15.0f, true, 0.3f);
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.20f, zc.getDuty(0));
 }
 
-class FakeBandsStore final : public ILearnedDutyStore {
-public:
-    int16_t scalar[ZoneController::MAX_ZONES] = {0};
-    int16_t bands[ZoneController::MAX_ZONES][ZoneController::NUM_OUTDOOR_BANDS] = {{0}};
-    uint16_t samples[ZoneController::MAX_ZONES][ZoneController::NUM_OUTDOOR_BANDS] = {{0}};
-    bool hasBands[ZoneController::MAX_ZONES] = {false};
-    int bandSaveCount = 0;
+// FR-47: outdoor compensation fades linearly to 0 as room rises from target to target + 0.15 C
+void test_fr47_meteo_attenuates_above_target(void) {
+    // At target (23.0 vs 23.0, outdoor -5.0 -> rawMeteo 0.30): full 30% maintenance
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 23.0f, 23.0f, T0, -5.0f, true, 0.3f));
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.30f, zc.getDuty(0));
 
-    int16_t learned(size_t index) const override {
-        return index < ZoneController::MAX_ZONES ? scalar[index] : 0;
-    }
+    // At 23.15 C (err = -0.15 C): Meteo fades to 0% -> P = -10% + 0% -> 0% (no heating above target!)
+    TEST_ASSERT_FALSE(zc.evaluateTpi(1, 23.15f, 23.0f, T0, -5.0f, true, 0.3f));
+    TEST_ASSERT_EQUAL_UINT32(0, zc.getOnMs(1));
+}
 
-    void saveLearned(size_t index, int16_t perMille) override {
-        if (index < ZoneController::MAX_ZONES) scalar[index] = perMille;
-    }
-
-    bool loadBands(size_t index, int16_t bandsOut[7], uint16_t samplesOut[7]) const override {
-        if (index >= ZoneController::MAX_ZONES || !hasBands[index]) return false;
-        for (size_t b = 0; b < ZoneController::NUM_OUTDOOR_BANDS; b++) {
-            bandsOut[b] = bands[index][b];
-            samplesOut[b] = samples[index][b];
-        }
-        return true;
-    }
-
-    void saveBands(size_t index, const int16_t bandsIn[7], const uint16_t samplesIn[7]) override {
-        if (index >= ZoneController::MAX_ZONES) return;
-        for (size_t b = 0; b < ZoneController::NUM_OUTDOOR_BANDS; b++) {
-            bands[index][b] = bandsIn[b];
-            samples[index][b] = samplesIn[b];
-        }
-        hasBands[index] = true;
-        bandSaveCount++;
-    }
-};
-
-// AR-12 & NFR-2.9: 7-band learned table and per-band sample counts persist via flushPendingPersistence()
-void test_ar12_seven_band_persistence_and_samples(void) {
+// FR-47: completed TPI cycles push an 18-byte AlgoCycleRecord with P, D, and Meteo breakdown
+void test_algo_cycle_log_record_fields(void) {
     TEST_ASSERT_EQUAL_UINT32(18, sizeof(AlgoCycleRecord));
 
-    FakeBandsStore store;
-    store.hasBands[0] = true;
-    store.bands[0][3] = 200;   // band 3 ([0..5 C)) = 20.0%
-    store.samples[0][3] = 4;
-
-    ZoneController ctrl;
-    ctrl.begin(&store);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.20f, ctrl.getLearnedDuty(0, 3));
-    TEST_ASSERT_EQUAL_UINT16(4, ctrl.getBandSamples(0, 3));
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, ctrl.getLearnedDuty(0, 4));
-
-    // Start cycle in band 3 (outdoor 2 C), err = 0.3 C
-    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0, 2.0f, true, 0.3f);
-    // Complete 1 cycle -> learnedBands[3] becomes 0.215, samples becomes 5
-    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0 + TPI_CYCLE_MS, 2.0f, true, 0.3f);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.215f, ctrl.getLearnedDuty(0, 3));
-    TEST_ASSERT_EQUAL_UINT16(5, ctrl.getBandSamples(0, 3));
-    // Rule R-A8: saveBands is deferred to loop() flush, not called inside evaluateTpi()
-    TEST_ASSERT_EQUAL_INT(0, store.bandSaveCount);
-
-    // Three more cycles -> delta reaches 0.060 (>= 0.05) -> marks bandsDirty
-    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0 + 2 * TPI_CYCLE_MS, 2.0f, true, 0.3f);
-    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0 + 3 * TPI_CYCLE_MS, 2.0f, true, 0.3f);
-    ctrl.evaluateTpi(0, 21.7f, 22.0f, T0 + 4 * TPI_CYCLE_MS, 2.0f, true, 0.3f);
-    TEST_ASSERT_EQUAL_INT(0, store.bandSaveCount);
-
-    ctrl.flushPendingPersistence();
-    TEST_ASSERT_EQUAL_INT(1, store.bandSaveCount);
-    TEST_ASSERT_EQUAL_INT16(260, store.bands[0][3]);
-    TEST_ASSERT_EQUAL_UINT16(8, store.samples[0][3]);
-
-    // Calling flush again with no changes does nothing (NFR-2.9)
-    ctrl.flushPendingPersistence();
-    TEST_ASSERT_EQUAL_INT(1, store.bandSaveCount);
-
-    // Reloading into a fresh ZoneController restores all 7 bands and sample counts
-    ZoneController reloaded;
-    reloaded.begin(&store);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.260f, reloaded.getLearnedDuty(0, 3));
-    TEST_ASSERT_EQUAL_UINT16(8, reloaded.getBandSamples(0, 3));
-}
-
-// FR-47 & AR-12: completed TPI cycles push an AlgoCycleRecord with full P+I+Weather breakdown
-void test_algo_cycle_log_record_fields(void) {
-    zc.setLearnedDuty(0, 3, 0.20f);
     // Start cycle in band 3 (outdoor 2.0 C -> weatherComp = (15 - 2) * 0.015 = 0.195 -> 20%)
     zc.evaluateTpi(0, 21.7f, 22.0f, T0, 2.0f, true, 0.3f);
 
     AlgoCycleRecord rec;
     TEST_ASSERT_FALSE(zc.popCycleLog(rec));  // nothing queued until a cycle completes
 
-    // Complete cycle with err = 0.30 C -> learnedBefore = 200 pm, learnedAfter = 215 pm
-    zc.evaluateTpi(0, 21.7f, 22.0f, T0 + TPI_CYCLE_MS, 2.0f, true, 0.3f);
+    // Complete cycle with +0.10 C rise (21.7 -> 21.8, err = 0.20 C):
+    // P = +13%, D = -5% (-50 pm), Meteo = +20% -> total = 28%
+    zc.evaluateTpi(0, 21.8f, 22.0f, T0 + TPI_CYCLE_MS, 2.0f, true, 0.3f);
     TEST_ASSERT_TRUE(zc.popCycleLog(rec));
     TEST_ASSERT_EQUAL_UINT8(0, rec.zoneIndex);
     TEST_ASSERT_EQUAL_UINT8(3, rec.band);
     TEST_ASSERT_EQUAL_INT16(20, rec.outdoorC10);
-    TEST_ASSERT_INT16_WITHIN(1, 30, rec.errorC100);
-    TEST_ASSERT_EQUAL_INT8(20, rec.pTermPct);
+    TEST_ASSERT_INT16_WITHIN(1, 20, rec.errorC100);
+    TEST_ASSERT_EQUAL_INT8(13, rec.pTermPct);
     TEST_ASSERT_EQUAL_UINT8(20, rec.weatherCompPct);
-    TEST_ASSERT_EQUAL_UINT16(200, rec.learnedBeforePm);
-    TEST_ASSERT_EQUAL_UINT16(215, rec.learnedAfterPm);
+    TEST_ASSERT_EQUAL_INT16(-50, rec.dTermPm);
     TEST_ASSERT_TRUE((rec.flags & ALGO_FLAG_WEATHER_VALID) != 0);
     TEST_ASSERT_FALSE(zc.popCycleLog(rec));  // queue drained
 }
@@ -273,8 +199,8 @@ int main(int argc, char** argv) {
     RUN_TEST(test_fr47_min_valve_on_and_off_clamps);
     RUN_TEST(test_fr47_overshoot_cut_stops_valve);
     RUN_TEST(test_fr47_target_shift_restarts_cycle);
-    RUN_TEST(test_fr47_learned_duty_nvs_write_on_5pct_change);
-    RUN_TEST(test_ar12_seven_band_persistence_and_samples);
+    RUN_TEST(test_fr47_d_term_slope_and_stop_reset);
+    RUN_TEST(test_fr47_meteo_attenuates_above_target);
     RUN_TEST(test_algo_cycle_log_record_fields);
     return UNITY_END();
 }

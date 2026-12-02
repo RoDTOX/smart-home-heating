@@ -446,17 +446,16 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold">
-              1. Evoluție auto-calibrare TPI în timp vs. Temperatură exterioară
+              1. Evoluție TPI (P, Frână D &amp; Meteo) vs. Temperatură exterioară
             </h3>
             <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-              Cum ajustează integrala <code className="font-mono-tabular">KI=0.05</code> duty-ul de bază pe fiecare
-              ciclu de 60 min în corelație cu <code className="font-mono-tabular">Tout</code>. Romburile indică scrieri în NVS (Δ ≥ 0.5%).
+              Cum combină controlerul eroarea (<code className="font-mono-tabular">P</code>), panta camerei (<code className="font-mono-tabular">D</code>) și tendința meteo pe 2 h (<code className="font-mono-tabular">T_ext_efectiv</code>).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px]" style={{ color: 'var(--muted)' }}>
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-0.5 w-3.5 rounded-full" style={{ background: 'var(--heat)' }} />
-              <span>Bază învățată (%)</span>
+              <span>Frână D (%)</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-0.5 w-3.5 rounded-full" style={{ background: 'var(--ok)' }} />
@@ -880,7 +879,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
             <div>
               <h3 className="text-sm font-bold">3. Descompunere Duty TPI (P + Meteo + Învățat)</h3>
               <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Formula live: <code className="font-mono-tabular">err / 1.5°C + (15 − Tout)×1.5% + Bază</code>
+                Formula live: <code className="font-mono-tabular">err / 1.5°C + D (−0.5×ΔT/h) + Meteo(T_ef)</code>
               </p>
             </div>
             <div className="flex items-center gap-2 text-[10px]" style={{ color: 'var(--muted)' }}>
@@ -1179,9 +1178,9 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         <section className="sh-card p-5" aria-label="Jurnal audit calibrare TPI">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold">Jurnal de Calibrare (Ultimele 10 cicluri TPI)</h3>
+              <h3 className="text-sm font-bold">Jurnal Cicluri TPI (Ultimele 10 cicluri)</h3>
               <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Fiecare rând verifică de ce s-a modificat baza învățată, cu cât și dacă pragul de salvare NVS a fost atins.
+                Fiecare rând arată descompunerea exactă: P (eroare), D (frână pantă) și Meteo (tendință 2 h).
               </p>
             </div>
             <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
@@ -1194,10 +1193,10 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               <thead>
                 <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
                   <th className="py-2 pr-2">Ciclu</th>
-                  <th className="px-2 py-2">Bandă / Ext</th>
+                  <th className="px-2 py-2">Ext ef.</th>
                   <th className="px-2 py-2">Eroare</th>
-                  <th className="px-2 py-2">Δ Bază</th>
-                  <th className="px-2 py-2">Bază</th>
+                  <th className="px-2 py-2">P (%)</th>
+                  <th className="px-2 py-2">Frână D</th>
                   <th className="px-2 py-2">Duty</th>
                   <th className="pl-2 py-2">Decizie algoritm</th>
                 </tr>
@@ -1210,8 +1209,8 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                     <tr key={c.id} style={{ borderColor: 'var(--border)' }}>
                       <td className="font-mono-tabular py-2 pr-2 font-bold">{c.label}</td>
                       <td className="font-mono-tabular px-2 py-2 whitespace-nowrap">
-                        <span style={{ color: 'var(--frost)' }}>B{c.band}</span>{' '}
-                        <span style={{ color: 'var(--muted)' }}>({c.outdoorTemp.toFixed(1)}°)</span>
+                        <span style={{ color: 'var(--frost)' }}>{c.outdoorTemp.toFixed(1)}°</span>{' '}
+                        <span style={{ color: 'var(--muted)' }}>(M {c.weatherCompPct.toFixed(0)}%)</span>
                       </td>
                       <td
                         className="font-mono-tabular px-2 py-2 font-semibold"
@@ -1220,22 +1219,23 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                         {c.errorC >= 0 ? '+' : ''}
                         {c.errorC.toFixed(2)}°
                       </td>
+                      <td className="font-mono-tabular px-2 py-2 font-semibold" style={{ color: 'var(--idle)' }}>
+                        {c.pTermPct >= 0 ? '+' : ''}
+                        {c.pTermPct.toFixed(0)}%
+                      </td>
                       <td
-                        className="font-mono-tabular px-2 py-2 font-semibold"
+                        className="font-mono-tabular px-2 py-2 font-bold"
                         style={{
                           color:
-                            c.deltaLearnedPct > 0
+                            (c.dTermPct ?? c.learnedAfterPct) > 0
                               ? 'var(--ok)'
-                              : c.deltaLearnedPct < 0
+                              : (c.dTermPct ?? c.learnedAfterPct) < 0
                                 ? 'var(--warn)'
                                 : 'var(--muted)',
                         }}
                       >
-                        {c.deltaLearnedPct >= 0 ? '+' : ''}
-                        {c.deltaLearnedPct.toFixed(1)}%
-                      </td>
-                      <td className="font-mono-tabular px-2 py-2 font-bold">
-                        {c.learnedAfterPct.toFixed(1)}%
+                        {(c.dTermPct ?? c.learnedAfterPct) >= 0 ? '+' : ''}
+                        {(c.dTermPct ?? c.learnedAfterPct).toFixed(1)}%
                       </td>
                       <td className="font-mono-tabular px-2 py-2">{c.totalDutyPct.toFixed(0)}%</td>
                       <td className="pl-2 py-2 text-[11px]" style={{ color: 'var(--muted)' }}>

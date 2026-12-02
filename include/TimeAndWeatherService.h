@@ -27,6 +27,11 @@ public:
     // Outdoor Weather
     float getOutdoorTemperature() const { return _outdoorTemp; }
     float getOutdoorHumidity() const { return _outdoorHumidity; }
+    float getOutdoorForecast2h() const { return _forecast2hValid ? _outdoorForecast2h : _outdoorTemp; }
+    bool isForecast2hValid() const { return _forecast2hValid; }
+    float getEffectiveOutdoorTemp() const {
+        return _forecast2hValid ? (0.5f * _outdoorTemp + 0.5f * _outdoorForecast2h) : _outdoorTemp;
+    }
     // Validity (architecture 8.1): Ok = last poll succeeded, Held = last poll failed and the value is 6 h old at most,
     // Lost = older (FR-9). Only an Ok or Held value is used.
     enum WeatherState : uint8_t { WX_OK = 0, WX_HELD, WX_LOST };
@@ -55,6 +60,8 @@ private:
 
     float _outdoorTemp;
     float _outdoorHumidity;
+    float _outdoorForecast2h = -999.0f;
+    bool _forecast2hValid = false;
     bool _weatherValid;       // a poll has succeeded at least once
     bool _lastPollOk = false;
     volatile bool _fetching = false;

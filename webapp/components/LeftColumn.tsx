@@ -226,7 +226,10 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                 </div>
                 <div className="mt-1.5 flex items-center justify-end gap-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
                   <MapPin className="h-3 w-3" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                  <span>{WMO_RO[weather.code] ?? 'Variabil'}</span>
+                  <span>
+                    {WMO_RO[weather.code] ?? 'Variabil'}
+                    {weather.forecast2h !== undefined ? ` · +2h: ${weather.forecast2h.toFixed(1)}°` : ''}
+                  </span>
                 </div>
               </div>
             </div>

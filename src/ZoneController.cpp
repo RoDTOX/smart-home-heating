@@ -115,6 +115,9 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
         z.onMs = CYCLE_MS;
         z.cycleStartMs = now;
         z.target = target;
+        z.lastCycleTemp = currentTemp;
+        z.hasLastCycleTemp = true;
+        z.lastDTerm = 0.0f;
         return true;
     }
 
@@ -122,45 +125,23 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
 
     // Start a new cycle every 60 min, when leaving deficit, or when target moves > 0.4 C
     if (z.cycleStartMs == 0 || cycleDone || z.duty >= 1.0f || fabsf(target - z.target) > 0.4f) {
-        float learnedBefore = z.learnedBands[band];
-        bool nvsSaved = false;
-
-        if (cycleDone && fabsf(err) < 1.0f) {
-            z.learnedBands[band] = clampf(z.learnedBands[band] + KI * err, 0.0f, MAX_INTEGRAL);
-            if (z.bandSamples[band] < 65535) z.bandSamples[band]++;
-            if (fabsf(z.learnedBands[band] - z.savedBands[band]) >= 0.005f || (z.bandSamples[band] % 4) == 0) {
-                z.savedBands[band] = z.learnedBands[band];
-                z.bandsDirty = true;
-                nvsSaved = true;
-            }
-            if (fabsf(z.learnedBands[band] - z.savedIntegral) >= 0.05f) {
-                if (_store) _store->saveLearned(index, (int16_t)lroundf(z.learnedBands[band] * 1000));
-                z.savedIntegral = z.learnedBands[band];
-                nvsSaved = true;
-            }
+        float dTerm = 0.0f;
+        if (cycleDone && z.hasLastCycleTemp) {
+            float rateCPerHr = currentTemp - z.lastCycleTemp;
+            dTerm = clampf(-rateCPerHr * KD, -MAX_D_TERM, MAX_D_TERM);
         }
+        z.lastDTerm = dTerm;
+        z.lastCycleTemp = currentTemp;
+        z.hasLastCycleTemp = true;
 
         float outdoorComp = 0.0f;
         if (weatherValid && outdoorTemp < 15.0f) {
-            outdoorComp = clampf((15.0f - outdoorTemp) * 0.015f, 0.0f, 0.30f);
+            float rawMeteo = clampf((15.0f - outdoorTemp) * 0.015f, 0.0f, 0.30f);
+            float fade = clampf(1.0f + err / METEO_FADE_C, 0.0f, 1.0f);
+            outdoorComp = rawMeteo * fade;
         }
 
-        float baseDuty = z.learnedBands[band];
-        // If current band has no learning, use nearest band with non-zero duty
-        if (baseDuty <= 0.0f) {
-            for (int offset = 1; offset < (int)NUM_OUTDOOR_BANDS; offset++) {
-                if (band + offset < NUM_OUTDOOR_BANDS && z.learnedBands[band + offset] > 0.0f) {
-                    baseDuty = z.learnedBands[band + offset];
-                    break;
-                }
-                if ((int)band - offset >= 0 && z.learnedBands[band - offset] > 0.0f) {
-                    baseDuty = z.learnedBands[band - offset];
-                    break;
-                }
-            }
-        }
-
-        z.duty = clampf(err / BAND_C + outdoorComp + baseDuty, 0.0f, 1.0f);
+        z.duty = clampf(err / BAND_C + dTerm + outdoorComp, 0.0f, 1.0f);
         uint32_t onMs = (uint32_t)(z.duty * CYCLE_MS);
         if (onMs < MIN_ON_MS) onMs = 0;
         else if (CYCLE_MS - onMs < MIN_ON_MS) onMs = CYCLE_MS;
@@ -176,11 +157,10 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
             float pPct = clampf((err / BAND_C) * 100.0f, -100.0f, 100.0f);
             rec.pTermPct = (int8_t)lroundf(pPct);
             rec.weatherCompPct = (uint8_t)lroundf(outdoorComp * 100.0f);
-            rec.learnedBeforePm = (uint16_t)lroundf(learnedBefore * 1000.0f);
-            rec.learnedAfterPm = (uint16_t)lroundf(z.learnedBands[band] * 1000.0f);
+            rec.dTermPm = (int16_t)lroundf(dTerm * 1000.0f);
+            rec.reservedPm = 0;
             rec.totalDutyPct = (uint8_t)lroundf(((float)onMs / (float)CYCLE_MS) * 100.0f);
-            rec.flags = (nvsSaved ? ALGO_FLAG_NVS_SAVED : 0) |
-                        (weatherValid ? ALGO_FLAG_WEATHER_VALID : 0) |
+            rec.flags = (weatherValid ? ALGO_FLAG_WEATHER_VALID : 0) |
                         (currentTemp >= target + hysteresis ? ALGO_FLAG_OVERSHOOT_CUT : 0);
             pushCycleLog(rec);
         }
@@ -239,11 +219,12 @@ bool ZoneController::evaluateFaultDuty(size_t index, uint32_t now, float outdoor
 
 void ZoneController::stopCycle(size_t index, uint32_t now) {
     if (index >= MAX_ZONES) return;
-    uint32_t elapsed = now - _zones[index].cycleStartMs;
-    if (elapsed < _zones[index].onMs) {
-        _zones[index].onMs = elapsed;
-    }
+    (void)now;
+    _zones[index].cycleStartMs = 0;
+    _zones[index].onMs = 0;
     _zones[index].duty = 0.0f;
+    _zones[index].hasLastCycleTemp = false;
+    _zones[index].lastDTerm = 0.0f;
 }
 
 float ZoneController::getDuty(size_t index) const {

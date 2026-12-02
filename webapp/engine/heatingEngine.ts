@@ -286,13 +286,15 @@ export function computeTpiBreakdown(
   targetTemp: number,
   outdoorTemp: number,
   weatherValid: boolean,
-  learnedDutyPct: number,
+  dTermPctInput: number,
   hysteresis: number,
 ): TpiBreakdown {
   const errorC = round2(targetTemp - currentTemp);
-  const weatherCompPct =
-    weatherValid && outdoorTemp < 15.0 ? round1(clamp((15.0 - outdoorTemp) * 1.5, 0, 30)) : 0;
-  const baseDutyPct = round1(clamp(learnedDutyPct, 0, 60));
+  const rawMeteoPct =
+    weatherValid && outdoorTemp < 15.0 ? clamp((15.0 - outdoorTemp) * 1.5, 0, 30) : 0;
+  const fade = clamp(1 + errorC / 0.15, 0, 1);
+  const weatherCompPct = round1(rawMeteoPct * fade);
+  const baseDutyPct = round1(clamp(dTermPctInput, -30, 30));
 
   if (currentTemp >= targetTemp + hysteresis) {
     return {
@@ -344,7 +346,7 @@ export function computeTpiDuty(
   targetTemp: number,
   outdoorTemp: number,
   weatherValid: boolean,
-  learnedDutyPct: number,
+  dTermPctInput: number,
   hysteresis: number,
 ): { duty: number; onMinutesPerHour: number; demand: boolean } {
   const err = targetTemp - currentTemp;
@@ -359,10 +361,12 @@ export function computeTpiDuty(
     return { duty: 1.0, onMinutesPerHour: 60, demand: true };
   }
 
-  const outdoorComp =
+  const rawMeteo =
     weatherValid && outdoorTemp < 15.0 ? clamp((15.0 - outdoorTemp) * 0.015, 0, 0.3) : 0;
-  const baseDuty = clamp(learnedDutyPct / 100, 0, 0.6);
-  const rawDuty = clamp(err / 1.5 + outdoorComp + baseDuty, 0, 1.0);
+  const fade = clamp(1 + err / 0.15, 0, 1);
+  const outdoorComp = rawMeteo * fade;
+  const dTerm = clamp(dTermPctInput / 100, -0.3, 0.3);
+  const rawDuty = clamp(err / 1.5 + outdoorComp + dTerm, 0, 1.0);
 
   let onMin = Math.round(rawDuty * 60);
   // Minimum valve pulse: 10 min (600s); if within 10 min of 60 min -> full hour

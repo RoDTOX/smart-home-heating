@@ -18,7 +18,7 @@ static const char* FILE_LAST_ALIVE = "/last_alive.bin";
 static const char* FILE_ALGO_LOG   = "/algo_log.bin";
 static const char* FILE_HEATUP_LOG = "/heatup_log.bin";
 
-static const uint32_t ALGO_LOG_MAGIC   = 0x5348414C; // 'SHAL'
+static const uint32_t ALGO_LOG_MAGIC   = 0x5348414D; // 'SHAM' (P+D+Meteo_trend)
 static const uint32_t HEATUP_LOG_MAGIC = 0x53484855; // 'SHHU'
 static const uint16_t ALGO_LOG_CAP     = 512; // 512 * 18 B + 8 B = 9224 B
 static const uint16_t HEATUP_LOG_CAP   = 96;  // 96 * 16 B + 8 B = 1544 B
@@ -801,12 +801,12 @@ void TelemetryHistoryManager::streamAlgoHistoryJson(WebServer& server, int zone1
                         c.put("%s{\"epoch\":%u,\"band\":%u,\"outdoor\":", written ? "," : "",
                               (unsigned)rec.epoch, (unsigned)rec.band);
                         c.temp(rec.outdoorC10, ',');
-                        c.put("\"error\":%.2f,\"pTerm\":%d,\"weatherComp\":%u,\"learnedBefore\":%.1f,\"learnedAfter\":%.1f,\"duty\":%u,\"flags\":%u}",
+                        c.put("\"error\":%.2f,\"pTerm\":%d,\"weatherComp\":%u,\"dTerm\":%.1f,\"learnedBefore\":0.0,\"learnedAfter\":%.1f,\"duty\":%u,\"flags\":%u}",
                               (double)rec.errorC100 / 100.0,
                               (int)rec.pTermPct,
                               (unsigned)rec.weatherCompPct,
-                              (double)rec.learnedBeforePm / 10.0,
-                              (double)rec.learnedAfterPm / 10.0,
+                              (double)rec.dTermPm / 10.0,
+                              (double)rec.dTermPm / 10.0,
                               (unsigned)rec.totalDutyPct,
                               (unsigned)rec.flags);
                         written++;
@@ -899,19 +899,19 @@ void TelemetryHistoryManager::streamAlgoHistoryCsv(WebServer& server, int zone1B
                         if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
                         if (rec.zoneIndex != zIdx) continue;
                         if (rec.outdoorC10 == -999) {
-                            c.put("%u,%d,%u,,%.2f,%d,%u,%.1f,%.1f,%u,%u\n",
+                            c.put("%u,%d,%u,,%.2f,%d,%u,0.0,%.1f,%u,%u\n",
                                   (unsigned)rec.epoch, clampedZone, (unsigned)rec.band,
                                   (double)rec.errorC100 / 100.0, (int)rec.pTermPct,
                                   (unsigned)rec.weatherCompPct,
-                                  (double)rec.learnedBeforePm / 10.0, (double)rec.learnedAfterPm / 10.0,
+                                  (double)rec.dTermPm / 10.0,
                                   (unsigned)rec.totalDutyPct, (unsigned)rec.flags);
                         } else {
-                            c.put("%u,%d,%u,%.1f,%.2f,%d,%u,%.1f,%.1f,%u,%u\n",
+                            c.put("%u,%d,%u,%.1f,%.2f,%d,%u,0.0,%.1f,%u,%u\n",
                                   (unsigned)rec.epoch, clampedZone, (unsigned)rec.band,
                                   (double)rec.outdoorC10 / 10.0,
                                   (double)rec.errorC100 / 100.0, (int)rec.pTermPct,
                                   (unsigned)rec.weatherCompPct,
-                                  (double)rec.learnedBeforePm / 10.0, (double)rec.learnedAfterPm / 10.0,
+                                  (double)rec.dTermPm / 10.0,
                                   (unsigned)rec.totalDutyPct, (unsigned)rec.flags);
                         }
                     }

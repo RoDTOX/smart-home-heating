@@ -1310,8 +1310,11 @@ void handleApiStatus() {
         thermalZones.isSeasonHeating() ? "HEATING" : "SUMMER",
         em == ThermalZoneManager::EffMode::Manual ? "MANUAL" : em == ThermalZoneManager::EffMode::Off ? "OFF" : "AUTO",
         (unsigned long)thermalZones.manualRemainingSec());
-  o.put("\"outdoorTemp\":%.1f,\"bleScanning\":%s,\"autoMode\":%s,\"boilerDemand\":%s,\"actuatorType\":\"%s\",",
-        (double)timeAndWeather.getOutdoorTemperature(), tf(bleScanner.isScanning()), tf(thermalZones.isAutoMode()),
+  o.put("\"outdoorTemp\":%.1f,\"outdoorForecast2h\":%.1f,\"outdoorEffective\":%.1f,\"bleScanning\":%s,\"autoMode\":%s,\"boilerDemand\":%s,\"actuatorType\":\"%s\",",
+        (double)timeAndWeather.getOutdoorTemperature(),
+        (double)timeAndWeather.getOutdoorForecast2h(),
+        (double)timeAndWeather.getEffectiveOutdoorTemp(),
+        tf(bleScanner.isScanning()), tf(thermalZones.isAutoMode()),
         tf(thermalZones.isBoilerDemanded()), thermalZones.isActuatorNormallyClosed() ? "NC" : "NO");
   o.put("\"pumpEnabled\":%s,\"pumpActive\":%s,\"frostGuardActive\":%s,\"sensorTimeoutSec\":%lu,\"lastAntiSeizeEpoch\":%lu,",
         tf(thermalZones.isPumpControlEnabled()), tf(thermalZones.isPumpActive()), tf(thermalZones.isFrostProtectionActive()),
