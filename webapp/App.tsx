@@ -59,16 +59,49 @@ function loadSavedTheme(): ThemeId {
   return 'smartiva-glass';
 }
 
+const LIVE_CACHE_KEY = 'shh-live-cache-v1';
+
+const isSimForced = (): boolean =>
+  typeof window !== 'undefined' && window.location.search.includes('sim=1');
+
+function loadCachedLiveState(): HeatingSystemState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(LIVE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as HeatingSystemState;
+    if (!parsed || !Array.isArray(parsed.zones) || parsed.zones.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedLiveState(state: HeatingSystemState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export const App: React.FC = () => {
+  const [initialCache] = useState<HeatingSystemState | null>(() =>
+    isSimForced() ? null : loadCachedLiveState(),
+  );
   const [themeId, setThemeId] = useState<ThemeId>(loadSavedTheme);
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [expandedZoneId, setExpandedZoneId] = useState<number | null>(3);
   const [gasModalOpen, setGasModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
-  const [liveMode, setLiveMode] = useState(false);
+  const [liveReady, setLiveReady] = useState<boolean>(() => isSimForced() || initialCache !== null);
+  const [liveMode, setLiveMode] = useState<boolean>(() => !isSimForced() && initialCache !== null);
   const [liveFw, setLiveFw] = useState<string | null>(null);
-  const [system, setSystem] = useState<HeatingSystemState>(() => createInitialSystemState());
+  const [system, setSystem] = useState<HeatingSystemState>(
+    () => initialCache ?? createInitialSystemState(),
+  );
   const [consoleLog, setConsoleLog] = useState<string[]>([
     '[BOOT] Smart Home Heating ESP32 Simulator (FW v1.11.13.10)',
     '[BOOT] NimBLE passive observer ready — 4 sensors detected, 3 zones mapped.',
@@ -155,9 +188,12 @@ export const App: React.FC = () => {
           fetchHeavy,
         });
         if (!cancelled && writeEpochRef.current === startEpoch) {
+          const nextState = applyPendingLocks(res.state);
           setLiveMode(true);
+          setLiveReady(true);
           setLiveFw(`${res.fwVersion} (${res.gitCommit})`);
-          setSystem(applyPendingLocks(res.state));
+          setSystem(nextState);
+          saveCachedLiveState(nextState);
         }
         if (isFirst && !cancelled && writeEpochRef.current === startEpoch) {
           const heavyRes = await fetchLiveSystemState(res.state, {
@@ -165,11 +201,14 @@ export const App: React.FC = () => {
             fetchHeavy: true,
           });
           if (!cancelled && writeEpochRef.current === startEpoch) {
-            setSystem(applyPendingLocks(heavyRes.state));
+            const nextHeavy = applyPendingLocks(heavyRes.state);
+            setSystem(nextHeavy);
+            saveCachedLiveState(nextHeavy);
           }
         }
       } catch {
         // Stay in simulator mode if ESP32 API is unreachable (e.g. localhost dev)
+        if (!cancelled) setLiveReady(true);
       } finally {
         inFlight = false;
       }
@@ -196,9 +235,12 @@ export const App: React.FC = () => {
     })
       .then((res) => {
         if (writeEpochRef.current !== startEpoch) return;
+        const nextState = applyPendingLocks(res.state);
         setLiveMode(true);
+        setLiveReady(true);
         setLiveFw(`${res.fwVersion} (${res.gitCommit})`);
-        setSystem(applyPendingLocks(res.state));
+        setSystem(nextState);
+        saveCachedLiveState(nextState);
       })
       .catch(() => {});
   };
@@ -710,6 +752,15 @@ export const App: React.FC = () => {
         />
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-5">
+          {!liveReady ? (
+            <div className="sh-card mx-auto mt-12 max-w-md p-6 text-center">
+              <div className="text-sm font-bold">Se încarcă datele live de pe ESP32…</div>
+              <div className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+                Conectare la controllerul de încălzire
+              </div>
+            </div>
+          ) : (
+            <>
           {activeView === 'dashboard' && (
             <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_1.55fr_1fr]">
               <div className="order-1 min-w-0 lg:order-1">
@@ -785,6 +836,8 @@ export const App: React.FC = () => {
             }}
           />
         )}
+            </>
+          )}
       </main>
 
       {/* Subtle footer matching docs/ui_dashboard.jpg */}
