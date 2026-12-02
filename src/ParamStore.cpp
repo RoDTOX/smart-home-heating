@@ -47,7 +47,7 @@ static const ParamDef PARAMS[(uint8_t)Param::Count] = {
     P("validMax", "vmax", 45, 35, 50, 10, P_AUTH),
     P("maxJump", "mjump", 2.0, 0.5, 5.0, 10, P_AUTH),
     P("manualTimeout", "mtout", 10800, 3600, 21600, 1, P_NONE),
-    P("boostDuration", "bdur", 10800, 3600, 21600, 1, P_NONE),
+    P("boostDuration", "bdur", 14400, 3600, 21600, 1, P_NONE),
     P("heatLimit", "hlim", 15, 10, 18, 1, P_NONE),
     P("seasonOnDays", "son", 2, 1, 7, 1, P_NONE),
     P("seasonOffDays", "soff", 5, 1, 10, 1, P_NONE),

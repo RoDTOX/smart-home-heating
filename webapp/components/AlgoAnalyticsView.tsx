@@ -25,11 +25,15 @@ import type { HeatingSystemState } from '../engine/types';
 
 interface AlgoAnalyticsViewProps {
   state: HeatingSystemState;
+  liveMode?: boolean;
+  onSelectZone?: (zoneId: number) => void;
   onRunTpiLearningCycle: (zoneId: number) => void;
 }
 
 export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
   state,
+  liveMode = false,
+  onSelectZone,
   onRunTpiLearningCycle,
 }) => {
   const [selectedZoneId, setSelectedZoneId] = useState<number>(state.zones[2]?.id ?? state.zones[0]?.id ?? 1);
@@ -173,12 +177,16 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
   const c4PadB = 28;
   const c4PlotW = c4W - c4PadL - c4PadR;
   const c4PlotH = c4H - c4PadT - c4PadB;
-  const rateMin = Math.max(
-    0.1,
-    Math.floor((Math.min(...heatSamples.map((h) => Math.min(h.measuredRate, h.emaRate))) - 0.1) * 10) / 10,
-  );
-  const rateMax =
-    Math.ceil((Math.max(...heatSamples.map((h) => Math.max(h.measuredRate, h.emaRate))) + 0.1) * 10) / 10;
+  const hasHeatSamples = heatSamples.length > 0;
+  const rateMin = hasHeatSamples
+    ? Math.max(
+        0.1,
+        Math.floor((Math.min(...heatSamples.map((h) => Math.min(h.measuredRate, h.emaRate))) - 0.1) * 10) / 10,
+      )
+    : 0.2;
+  const rateMax = hasHeatSamples
+    ? Math.ceil((Math.max(...heatSamples.map((h) => Math.max(h.measuredRate, h.emaRate))) + 0.1) * 10) / 10
+    : 1.0;
   const rateSpan = Math.max(0.2, rateMax - rateMin);
   const c4X = (i: number) =>
     heatSamples.length <= 1
@@ -212,15 +220,17 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onRunTpiLearningCycle(zone.id)}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-opacity hover:opacity-90"
-              style={{ background: 'var(--heat)', color: '#16171b' }}
-            >
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Simulează ciclu 60m</span>
-            </button>
+            {!liveMode && (
+              <button
+                type="button"
+                onClick={() => onRunTpiLearningCycle(zone.id)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-opacity hover:opacity-90"
+                style={{ background: 'var(--heat)', color: '#16171b' }}
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Simulează ciclu 60m</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleDownloadCsv}
@@ -250,6 +260,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                 aria-checked={active}
                 onClick={() => {
                   setSelectedZoneId(z.id);
+                  onSelectZone?.(z.id);
                   setHoverCycleIdx(null);
                   setHoverBandIdx(null);
                   setHoverStackIdx(null);
@@ -265,15 +276,15 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: color }} />
                 <span>{z.name}</span>
                 <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-                  {z.currentTemp.toFixed(1)}° → {z.targetTemp.toFixed(1)}°
+                  {z.sensorOnline && z.currentTemp > 1 ? `${z.currentTemp.toFixed(1)}°` : '--.-°'} → {z.targetTemp.toFixed(1)}°
                 </span>
               </button>
             );
           })}
         </div>
 
-        {/* 5 Live KPI Summary Tiles */}
-        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+        {/* 6 Live KPI Summary Tiles */}
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           <div
             className="rounded-xl border p-3"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
@@ -302,7 +313,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               {activeBandDuty.toFixed(1)}%
             </div>
             <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-              Salvat NVS: {hist.savedIntegralPct.toFixed(1)}% (prag Δ≥5%)
+              Salvat NVS: {activeBandDuty.toFixed(1)}% (prag Δ≥0.5%)
             </div>
           </div>
 
@@ -343,6 +354,37 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           </div>
 
           <div
+            className="rounded-xl border p-3"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+              <span>Stare &amp; Precizie</span>
+            </div>
+            <div
+              className="mt-1 text-base font-extrabold"
+              style={{
+                color:
+                  Math.abs(zone.targetTemp - zone.currentTemp) <= 0.35
+                    ? 'var(--ok)'
+                    : zone.currentTemp < zone.targetTemp
+                      ? 'var(--heat)'
+                      : 'var(--frost)',
+              }}
+            >
+              {!zone.sensorOnline || zone.currentTemp <= 1
+                ? 'Senzor lipsă'
+                : Math.abs(zone.targetTemp - zone.currentTemp) <= 0.35
+                  ? 'În parametri (±0.3°)'
+                  : zone.currentTemp < zone.targetTemp
+                    ? 'Încălzește activ'
+                    : 'Peste țintă'}
+            </div>
+            <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+              {cycles.length} cicluri în jurnal
+            </div>
+          </div>
+
+          <div
             className="col-span-2 rounded-xl border p-3 sm:col-span-1"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
@@ -351,14 +393,49 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               <span>Compensări secundare</span>
             </div>
             <div className="font-mono-tabular mt-1 flex items-center gap-2 text-xs font-bold">
-              <span>RH {zone.humidity}%:</span>
+              <span>RH {Math.round(zone.humidity)}%:</span>
               <span style={{ color: rhReduction > 0 ? 'var(--frost)' : 'var(--muted)' }}>
                 {rhReduction > 0 ? `−${rhReduction.toFixed(2)}°C` : '0.00°C'}
               </span>
             </div>
             <div className="mt-0.5 flex items-center gap-1 text-[11px]" style={{ color: 'var(--muted)' }}>
               <Sun className="h-3 w-3" style={{ color: solarActive ? 'var(--warn)' : 'var(--muted)' }} aria-hidden="true" />
-              <span>Solar FR-70: {solarActive ? 'activ (senin)' : 'inactiv'}</span>
+              <span>Compensare solară: {solarActive ? 'activă (senin)' : 'inactivă'}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Ghid pas cu pas pentru utilizator (zero jargon) */}
+        <div
+          className="mt-4 rounded-xl border p-3.5 text-xs"
+          style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold" style={{ color: 'var(--fg)' }}>
+              Cum funcționează auto-calibrarea (pas cu pas)
+            </span>
+            <span className="text-[11px]" style={{ color: 'var(--ok)' }}>
+              ✓ Nu necesită calibrare manuală — se ajustează automat la fiecare oră
+            </span>
+          </div>
+          <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-3">
+            <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+              <div className="font-bold" style={{ color: 'var(--frost)' }}>1. Eroarea camerei (P)</div>
+              <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                Compară temperatura actuală cu ținta. Dacă e mai frig, cere mai multă căldură; dacă s-a atins ținta, reduce sau oprește.
+              </p>
+            </div>
+            <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+              <div className="font-bold" style={{ color: 'var(--ok)' }}>2. Compensarea meteo (M)</div>
+              <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                Când afară scade sub 15°C, adaugă automat un avans (+1.5%/°C) ca să compenseze pierderile prin pereți înainte să se răcească casa.
+              </p>
+            </div>
+            <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+              <div className="font-bold" style={{ color: 'var(--heat)' }}>3. Memoria casei (Baza I)</div>
+              <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                După fiecare oră, dacă eroarea nu e zero, ajustează fin baza pentru banda meteo curentă și o salvează în NVS pentru tot sezonul.
+              </p>
             </div>
           </div>
         </div>
@@ -373,8 +450,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
             </h3>
             <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
               Cum ajustează integrala <code className="font-mono-tabular">KI=0.05</code> duty-ul de bază pe fiecare
-              ciclu de 60 min în corelație cu <code className="font-mono-tabular">Tout</code>. Romburile indică
-              scrieri în NVS (Δ ≥ 5%).
+              ciclu de 60 min în corelație cu <code className="font-mono-tabular">Tout</code>. Romburile indică scrieri în NVS (Δ ≥ 0.5%).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px]" style={{ color: 'var(--muted)' }}>
@@ -617,7 +693,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold">
-              2. Curbă de auto-calibrare pe cele 7 benzi meteo (AR-12)
+              2. Curbă de auto-calibrare pe cele 7 benzi meteo
             </h3>
             <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
               Fiecare bandă de temperatură exterioară păstrează propria bază învățată (<code className="font-mono-tabular">learnedBands[0..6]</code>)
@@ -1185,10 +1261,10 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           <div>
             <h3 className="flex items-center gap-2 text-sm font-bold">
               <Database className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-              <span>Persistență Firmware ESP32 (Audit &amp; Propuneri)</span>
+              <span>Memorie &amp; Retenție Sezonieră</span>
             </h3>
             <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-              Diferența dintre ce salvează firmware-ul C++ actual și ce merită adăugat pentru validare în faza de research.
+              Datele învățate supraviețuiesc repornirilor și se păstrează pe tot sezonul rece.
             </p>
 
             <div className="mt-3 space-y-2.5 text-xs">
@@ -1197,52 +1273,35 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
                 <div className="font-bold" style={{ color: 'var(--ok)' }}>
-                  Salvat deja în Flash (LittleFS + NVS)
+                  Permanent în NVS (tot sezonul)
                 </div>
                 <ul className="mt-1 space-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
                   <li>
-                    • <code className="font-mono-tabular">TelemetryHistoryManager</code>: doar T1/T2/T3, Tout și biți de stare (10 B/punct, 24h + 5z).
+                    • Cele 7 benzi <code className="font-mono-tabular">learnedBands[0..6]</code> + contoarele per zonă (salvate la Δ≥0.5% sau la fiecare 4 cicluri).
                   </li>
                   <li>
-                    • <code className="font-mono-tabular">ParamStore (NVS)</code>: un singur scalar <code className="font-mono-tabular">savedIntegral</code> per zonă (scris doar la Δ ≥ 5%).
+                    • Viteza de încălzire a șapei <code className="font-mono-tabular">HeatUpModel</code> EMA (°C/h).
                   </li>
                 </ul>
               </div>
 
               <div
                 className="rounded-xl border p-3"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                style={{ background: 'var(--elev)', borderColor: 'var(--ok)' }}
               >
-                <div className="font-bold" style={{ color: 'var(--warn)' }}>
-                  Doar în RAM acum (se pierde la reboot)
-                </div>
-                <ul className="mt-1 space-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-                  <li>
-                    • Cele 7 benzi individuale <code className="font-mono-tabular">learnedBands[0..6]</code> — la pornire toate 7 primesc aceeași valoare scalară.
-                  </li>
-                  <li>
-                    • Istoricul ciclurilor TPI (P / Meteo / I, eroare) și viteza <code className="font-mono-tabular">HeatUpModel</code> EMA (°C/h).
-                  </li>
-                </ul>
-              </div>
-
-              <div
-                className="rounded-xl border p-3"
-                style={{ background: 'var(--elev)', borderColor: 'var(--heat)' }}
-              >
-                <div className="flex items-center gap-1.5 font-bold" style={{ color: 'var(--heat)' }}>
+                <div className="flex items-center gap-1.5 font-bold" style={{ color: 'var(--ok)' }}>
                   <Info className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Upgrade recomandat (~3 KB Flash/săptămână)</span>
+                  <span>Jurnal circular în Flash (LittleFS)</span>
                 </div>
                 <ol className="mt-1 list-decimal space-y-1 pl-4 text-[11px]" style={{ color: 'var(--fg)' }}>
                   <li>
-                    Fișier circular <code className="font-mono-tabular">/algo_log.bin</code> în LittleFS (16 B/ciclu/zonă: ts, bandă, Tout, err, P, M, I, duty).
+                    <code className="font-mono-tabular">/algo_log.bin</code>: ultimele 512 cicluri TPI (~7 zile pentru toate cele 3 zone).
                   </li>
                   <li>
-                    Salvare în NVS a tuturor celor 7 <code className="font-mono-tabular">learnedBands[7]</code> (14 B/zonă) + <code className="font-mono-tabular">heatRate</code> EMA (4 B/zonă).
+                    <code className="font-mono-tabular">/heatup_log.bin</code>: ultimele 96 de porniri valide (≥60 min).
                   </li>
                   <li>
-                    Endpoint <code className="font-mono-tabular">GET /api/algo-history?zone=N</code> care alimentează direct graficele de mai sus.
+                    Endpoint live <code className="font-mono-tabular">GET /api/algo-history</code> + Export CSV.
                   </li>
                 </ol>
               </div>
@@ -1250,6 +1309,215 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* SECTION 5: Boiler Gas Flow Calibration & Heating vs DHW (ACM) Split */}
+      {(() => {
+        const gas = state.gas;
+        const flowM3h = gas.measuredFlowM3h || state.params.gasFlameRate || 0.6;
+        const flowLmin = (flowM3h * 1000) / 60;
+        const isCalibrated = gas.calibrated ?? gas.readings.length >= 2;
+        const todayHeat = gas.todayHeatM3 ?? gas.todayM3;
+        const todayDhw = gas.todayDhwM3 ?? 0;
+
+        // Build intervals from consecutive gas meter readings
+        const intervals: Array<{
+          label: string;
+          totalM3: number;
+          heatM3: number;
+          dhwM3: number;
+          runtimeMin: number | null;
+          measuredRateH: number | null;
+        }> = [];
+        for (let i = 1; i < gas.readings.length; i++) {
+          const r0 = gas.readings[i - 1];
+          const r1 = gas.readings[i];
+          const dM3 = Math.max(0, r1.index - r0.index);
+          const dRunSec =
+            r1.runtimeSec !== null && r0.runtimeSec !== null && r1.runtimeSec >= r0.runtimeSec
+              ? r1.runtimeSec - r0.runtimeSec
+              : null;
+          const runMin = dRunSec !== null ? Math.round(dRunSec / 60) : null;
+          const estHeat = dRunSec !== null ? Math.min(dM3, (dRunSec / 3600) * flowM3h) : dM3 * 0.7;
+          const dhw = Math.max(0, dM3 - estHeat);
+          const rateH = dRunSec !== null && dRunSec >= 600 ? dM3 / (dRunSec / 3600) : null;
+          const dt = new Date(r1.time * 1000);
+          const label =
+            r1.time > 1000000000
+              ? `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')}`
+              : `#${i}`;
+          intervals.push({
+            label,
+            totalM3: Math.round(dM3 * 100) / 100,
+            heatM3: Math.round(estHeat * 100) / 100,
+            dhwM3: Math.round(dhw * 100) / 100,
+            runtimeMin: runMin,
+            measuredRateH: rateH !== null ? Math.round(rateH * 1000) / 1000 : null,
+          });
+        }
+        const recentIntervals = intervals.slice(-8);
+        const maxBarM3 = Math.max(1, ...recentIntervals.map((iv) => iv.totalM3));
+        const gW = 760;
+        const gH = 195;
+        const gPadL = 44;
+        const gPadR = 16;
+        const gPadT = 22;
+        const gPadB = 34;
+        const gPlotW = gW - gPadL - gPadR;
+        const gPlotH = gH - gPadT - gPadB;
+
+        return (
+          <section className="sh-card p-5" aria-label="Calibrare consum centrală și separare încălzire vs ACM">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold">
+                  <Flame className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                  <span>5. Calibrarea Consumului Centralei (Încălzire vs. Apă Caldă Menajeră)</span>
+                </h3>
+                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  Cum măsoară controller-ul consumul real în m³/min și cum separă gazul ars pentru podea față de ACM.
+                </p>
+              </div>
+              <span
+                className="rounded-lg border px-2.5 py-1 text-[11px] font-bold"
+                style={{
+                  background: 'var(--elev)',
+                  borderColor: isCalibrated ? 'var(--ok)' : 'var(--warn)',
+                  color: isCalibrated ? 'var(--ok)' : 'var(--warn)',
+                }}
+              >
+                {isCalibrated ? '✓ Centrală calibrată (măsurare reală)' : 'Necalibrată (debit implicit)'}
+              </span>
+            </div>
+
+            {/* 4 KPI cards + 2-step guide */}
+            <div className="mt-3.5 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              <div className="rounded-xl border p-3" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>Debit calibrat</div>
+                <div className="font-mono-tabular mt-1 text-base font-extrabold" style={{ color: 'var(--heat)' }}>
+                  {flowM3h.toFixed(3)} m³/h
+                </div>
+                <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {flowLmin.toFixed(1)} L/min ({(flowM3h / 60).toFixed(4)} m³/min)
+                </div>
+              </div>
+
+              <div className="rounded-xl border p-3" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>Încălzire azi</div>
+                <div className="font-mono-tabular mt-1 text-base font-extrabold" style={{ color: 'var(--fg)' }}>
+                  {todayHeat.toFixed(2)} m³
+                </div>
+                <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  ~{(todayHeat * gas.pricePerM3).toFixed(2)} Lei
+                </div>
+              </div>
+
+              <div className="rounded-xl border p-3" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>ACM azi / total</div>
+                <div className="font-mono-tabular mt-1 text-base font-extrabold" style={{ color: 'var(--frost)' }}>
+                  {todayDhw.toFixed(2)} m³
+                </div>
+                <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  Total citit ACM: {(gas.dhwTotalM3 ?? 0).toFixed(2)} m³
+                </div>
+              </div>
+
+              <div className="rounded-xl border p-3" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>Citiri contor salvate</div>
+                <div className="font-mono-tabular mt-1 text-base font-extrabold">
+                  {gas.readings.length} citiri
+                </div>
+                <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  Ultimul: {gas.lastReadingIndex !== null ? `${gas.lastReadingIndex.toFixed(3)} m³` : '—'}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              <div className="rounded-xl border p-3 text-[11px]" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+                <div className="font-bold" style={{ color: 'var(--heat)' }}>Cum calibrezi în 2 pași (seara → dimineața)</div>
+                <p className="mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
+                  Introduci indexul contorului <strong>seara</strong> (când nu se mai folosește apă caldă) și din nou{' '}
+                  <strong>dimineața</strong>. Controller-ul împarte diferența de gaz la minutele exacte de ardere din
+                  timpul nopții → obține consumul real per minut al centralei tale.
+                </p>
+              </div>
+              <div className="rounded-xl border p-3 text-[11px]" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+                <div className="font-bold" style={{ color: 'var(--frost)' }}>Cum separă Încălzirea de ACM</div>
+                <p className="mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
+                  Pe baza debitului calibrat, controller-ul știe exact cât gaz a ars pentru podea (<code className="font-mono-tabular">ore ardere × debit</code>).
+                  Orice consum suplimentar față de indexul real citit pe contor este automat contabilizat ca{' '}
+                  <strong>Apă Caldă Menajeră (ACM)</strong>.
+                </p>
+              </div>
+            </div>
+
+            {/* Stacked Interval Chart: Heating vs ACM per meter reading interval */}
+            <div className="mt-4">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+                <span>Consum măsurat între citirile contorului (m³)</span>
+                <span className="flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1">
+                    <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--heat)' }} /> Încălzire (m³)
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--frost)' }} /> ACM (m³)
+                  </span>
+                </span>
+              </div>
+
+              {recentIntervals.length === 0 ? (
+                <div className="rounded-xl border p-4 text-center text-xs" style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                  Adaugă cel puțin 2 citiri de contor (ex. seara și dimineața) din panoul „Consum gaz → Citire index” pentru a vedea graficul de calibrare.
+                </div>
+              ) : (
+                <svg viewBox={`0 0 ${gW} ${gH}`} className="w-full overflow-visible" role="img" aria-label="Grafic calibrare gaz încălzire vs ACM">
+                  {[0, 0.5, 1].map((f) => {
+                    const y = gPadT + gPlotH * (1 - f);
+                    return (
+                      <g key={f}>
+                        <line x1={gPadL} y1={y} x2={gW - gPadR} y2={y} stroke="var(--border)" strokeDasharray="3 3" />
+                        <text x={gPadL - 6} y={y + 3} textAnchor="end" fill="var(--muted)" fontSize="10" className="font-mono-tabular">
+                          {(maxBarM3 * f).toFixed(1)}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {recentIntervals.map((iv, idx) => {
+                    const slotW = gPlotW / recentIntervals.length;
+                    const barW = Math.min(44, slotW * 0.55);
+                    const x = gPadL + idx * slotW + (slotW - barW) / 2;
+                    const hHeat = (iv.heatM3 / maxBarM3) * gPlotH;
+                    const hDhw = (iv.dhwM3 / maxBarM3) * gPlotH;
+                    const yHeat = gPadT + gPlotH - hHeat;
+                    const yDhw = yHeat - hDhw;
+                    return (
+                      <g key={`${iv.label}-${idx}`}>
+                        {hHeat > 0 && (
+                          <rect x={x} y={yHeat} width={barW} height={hHeat} rx={3} fill="var(--heat)" opacity={0.9} />
+                        )}
+                        {hDhw > 0 && (
+                          <rect x={x} y={yDhw} width={barW} height={hDhw} rx={3} fill="var(--frost)" opacity={0.85} />
+                        )}
+                        <text x={x + barW / 2} y={Math.max(11, yDhw - 4)} textAnchor="middle" fill="var(--fg)" fontSize="9.5" fontWeight="700" className="font-mono-tabular">
+                          {iv.totalM3.toFixed(1)}m³
+                        </text>
+                        <text x={x + barW / 2} y={gH - 14} textAnchor="middle" fill="var(--muted)" fontSize="9.5" className="font-mono-tabular">
+                          {iv.label}
+                        </text>
+                        {iv.measuredRateH !== null && (
+                          <text x={x + barW / 2} y={gH - 3} textAnchor="middle" fill="var(--ok)" fontSize="8.5" className="font-mono-tabular">
+                            {iv.measuredRateH.toFixed(2)}/h
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              )}
+            </div>
+          </section>
+        );
+      })()}
     </div>
   );
 };

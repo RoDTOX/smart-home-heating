@@ -5,6 +5,16 @@ Corelat cu planul activ: [`docs/plan.md`](file:///c:/Users/BSeceleanu/.github_re
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [01.12.2026] - Webapp live ESP32 parity, 0.1 C boost step, and UI/Admin cleanup
+
+- **Who / when / why:** Owner review of the React+Tailwind webapp (`webapp/`): connect the UI to the live ESP32 REST API, restore 0.1 C setpoint granularity with 4 h temporary hold, and remove simulator clutter in live mode.
+- **Changed:**
+  - `src/ThermalZoneManager.cpp`, `src/WebApi.cpp`, `src/ParamStore.cpp`, `docs/requirements_and_features.md`: FR-1.2 boost step updated from 0.5 C to 0.1 C (0.1-2.0 C above schedule); `boostDuration` default set to 14400 s (4 h).
+  - `webapp/engine/esp32Api.ts`, `webapp/App.tsx`: live REST adapter (`api/zones`, `api/boiler/status`, `api/diag/status`, `api/ble/sensors`, `api/schedule`, `api/history?range=24h|5d`, `api/boiler/gas-readings`, `api/algo-history`, `api/diag/events`, `api/config/system`), 250 ms debounced setpoint POSTs without simulator duty overrides, live schedule/gas/console/param writes.
+  - `webapp/components/ZoneCard.tsx`, `webapp/components/LeftColumn.tsx`, `webapp/components/AdminView.tsx`, `webapp/components/AlgoAnalyticsView.tsx`: 0.1 C steppers, removed 4 preset buttons and `Simulare scena Meteo Live`, hid `Simulare & Defecte` in live mode, fixed `-Infinity` on empty HeatUp chart, updated persistence audit card.
+  - `tools/sh_deploy_webapp_esp32.py`: single-file gzipped Vite build & LittleFS upload helper.
+- **Verified:** `pio test -e native` (40/40 PASS), `npm run lint` (0 errors), `npm run test` (14/14 PASS), `pio run` + OTA flash + LittleFS upload (131 KB), Chrome headless multi-view UI verification, `sh_process_check.py` & `board` PASS.
+
 ## [15.11.2026] - Family view of the page as a themed panel; page limit 262 144 B (C-47, C-48, D-63)
 
 - **Who / when / why:** Owner request (chat 15.11.2026): the look generated in Google AI Studio (`design/aistudio/`, React) rebuilt in the plain HTML / CSS / JS of the board, without the values the controller does not have. Light mode of the chain.

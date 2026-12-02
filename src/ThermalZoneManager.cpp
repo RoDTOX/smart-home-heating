@@ -435,13 +435,13 @@ void ThermalZoneManager::setTargetTemperature(size_t index, float target) {
     }
 }
 
-// FR-1.2: a boost is 0.5 - 2.0 C above the schedule level in 0.5 C steps; a target at or below it is a plain hold
+// FR-1.2: a boost is 0.1 - 2.0 C above the schedule level in 0.1 C steps; a target at or below it is a plain hold
 bool ThermalZoneManager::setTargetTemperatureChecked(size_t index, float target) {
     if (index >= MAX_THERMAL_ZONES || target > TARGET_MAX_C + 0.05f) return false;  // C-36: refused, never cut
     float up = target - getScheduleTargetTemp(index);
     if (up > 0.05f) {
-        float steps = up / 0.5f;
-        if (up > 2.05f || fabsf(steps - roundf(steps)) > 0.1f) return false;
+        float steps = up / 0.1f;
+        if (up > 2.05f || fabsf(steps - roundf(steps)) > 0.15f) return false;
     }
     setTargetTemperature(index, target);
     return true;

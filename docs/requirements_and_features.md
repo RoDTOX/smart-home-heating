@@ -124,8 +124,8 @@ one example:
   - Acceptance examples: 0.5 °C below target -> 100 % (deficit rule); 0.2 °C below target with 15 °C outdoor -> 13 % with zero base duty, 25 % with
     a learned base duty of 12 %; 0.2 °C below target with 5 °C outdoor -> 28 % with zero base duty (15 % weather compensation).
 - ~~**FR-1.1 (Hysteresis ON/OFF loop):** retired, replaced by FR-47; hysteresis remains only as overshoot cut.~~
-- **FR-1.2 (Boost):** *[now]* {SW; test} A boost raises one zone's target above its current schedule level by 0.5–2.0 °C in
-  0.5 °C steps; it never lowers the target (to cool use away, FR-44). Firmware enforces the limits for every
+- **FR-1.2 (Boost):** *[now]* {SW; test} A boost raises one zone's target above its current schedule level by 0.1–2.0 °C in
+  0.1 °C steps; it never lowers the target (to cool use away, FR-44). Firmware enforces the limits for every
   source (page, API, console). The boost ends as defined in FR-39.
   - No target of a zone, level or boost, may exceed 28 °C, boost included (C-36): a request above 28 °C is refused (HTTP 400), never cut to a lower value; a stored value above 28 °C is used as 28 °C and does not raise the target.
   - *Fallback:* request outside the limits → rejected, current target kept.
@@ -496,7 +496,7 @@ one example:
     - centre column: one card per room. Collapsed, a card shows the room name, temperature, relative humidity
       (`Umiditate X%`), target, the state text of FR-8.4, the active heating state with TPI cycle minutes and duty
       percentage, the TPI pause status and the boost indicator. A tap expands one card at a time; the expanded card
-      adds a dial with the target on a 270° arc over the range of FR-1.2, the steppers [−] and [+] (0.5 °C), the
+      adds a dial with the target on a 270° arc over the range of FR-1.2, the steppers [−] and [+] (0.1 °C), the
       button `Înapoi la program` while a boost is active (boost reset), the open-window notice with the button
       `Reia încălzirea` (FR-40) and the 24 h chart of the room (room and outdoor temperature, FR-34);
     - right column: the 24 h chart of all rooms and the outdoor temperature (FR-34) and the card `Stare sistem`:
@@ -819,7 +819,7 @@ Set via API and console, stored in NVS (written on change only). A value outside
 | `overrun` | 180 s | 180–600 s | FR-3 |
 | `burnerMinRun` / `burnerMinPause` | 180 s / 180 s | 120–600 s | FR-4 |
 | `hysteresis` | 0.3 °C | 0.1–1.0 °C | FR-47 |
-| `boostDuration` | 3 h | 1–6 h | FR-39 |
+| `boostDuration` | 4 h | 1–6 h | FR-39 |
 | `manualTimeout` | 3 h | 1–6 h | FR-52 |
 | `openLoopBypass` | off | on / off | FR-1.3 |
 | `faultDuty` | 20 % | 0–30 % | FR-51 |

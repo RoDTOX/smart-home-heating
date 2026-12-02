@@ -128,7 +128,7 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
         if (cycleDone && fabsf(err) < 1.0f) {
             z.learnedBands[band] = clampf(z.learnedBands[band] + KI * err, 0.0f, MAX_INTEGRAL);
             if (z.bandSamples[band] < 65535) z.bandSamples[band]++;
-            if (fabsf(z.learnedBands[band] - z.savedBands[band]) >= 0.05f) {
+            if (fabsf(z.learnedBands[band] - z.savedBands[band]) >= 0.005f || (z.bandSamples[band] % 4) == 0) {
                 z.savedBands[band] = z.learnedBands[band];
                 z.bandsDirty = true;
                 nvsSaved = true;

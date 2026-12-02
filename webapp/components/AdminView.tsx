@@ -34,6 +34,7 @@ type AdminTab = 'zones' | 'algo' | 'ble' | 'safety' | 'config' | 'console' | 'si
 
 interface AdminViewProps {
   state: HeatingSystemState;
+  liveMode?: boolean;
   consoleLog: string[];
   onRunConsoleCommand: (cmd: string) => void;
   onClearConsole: () => void;
@@ -58,10 +59,12 @@ interface AdminViewProps {
   onRemoveZone: (zoneId: number) => void;
   onUpdateZoneConfig: (zoneId: number, patch: ZoneConfigPatch) => void;
   onRunTpiLearningCycle: (zoneId: number) => void;
+  onSelectAlgoZone?: (zoneId: number) => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
   state,
+  liveMode = false,
   consoleLog,
   onRunConsoleCommand,
   onClearConsole,
@@ -81,6 +84,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onRemoveZone,
   onUpdateZoneConfig,
   onRunTpiLearningCycle,
+  onSelectAlgoZone,
 }) => {
   const [tab, setTab] = useState<AdminTab>('zones');
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
@@ -180,15 +184,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setTimeout(() => setScanningBle(false), 1200);
   };
 
-  const tabs: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
+  const allTabs: Array<{ id: AdminTab; label: string; icon: React.ReactNode; simOnly?: boolean }> = [
     { id: 'zones', label: 'Configurare Zone', icon: <Layers className="h-3.5 w-3.5" /> },
     { id: 'algo', label: 'Algoritmi & Calibrare', icon: <LineChart className="h-3.5 w-3.5" /> },
     { id: 'safety', label: 'Parametri Siguranță', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
     { id: 'ble', label: 'Senzori BLE & Relee', icon: <Bluetooth className="h-3.5 w-3.5" /> },
-    { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" /> },
+    { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" />, simOnly: true },
     { id: 'console', label: 'Terminal CLI', icon: <Terminal className="h-3.5 w-3.5" /> },
     { id: 'config', label: 'Config JSON', icon: <FileJson className="h-3.5 w-3.5" /> },
   ];
+  const tabs = liveMode ? allTabs.filter((t) => !t.simOnly) : allTabs;
 
   const availableChannels = RELAY_CHANNELS.slice(0, state.boardRelayCount);
   const canAddZone = state.zones.length < state.boardRelayCount;
@@ -520,7 +525,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* TAB 0.5: Algorithm Research & Auto-Calibration Lab */}
       {tab === 'algo' && (
-        <AlgoAnalyticsView state={state} onRunTpiLearningCycle={onRunTpiLearningCycle} />
+        <AlgoAnalyticsView
+          state={state}
+          liveMode={liveMode}
+          onSelectZone={onSelectAlgoZone}
+          onRunTpiLearningCycle={onRunTpiLearningCycle}
+        />
       )}
 
       {/* TAB 1: Safety & Hydraulic Parameters */}
@@ -529,7 +539,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold">
-                Parametri Hidraulici &amp; Siguranță (ParamStore §6)
+                Parametri Hidraulici &amp; Siguranță
               </h2>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
                 Valorile din afara limitelor de siguranță sunt respinse automat fără a modifica
@@ -623,9 +633,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       />
                       <button
                         type="button"
+                        disabled={!dirty}
                         onClick={() => handleParamSave(spec.key)}
-                        className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-bold"
-                        style={{ background: 'var(--heat)', color: '#16171b' }}
+                        className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-bold transition-opacity disabled:opacity-40"
+                        style={
+                          dirty
+                            ? { background: 'var(--heat)', color: '#16171b' }
+                            : { background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--border)' }
+                        }
                       >
                         Aplică
                       </button>
@@ -764,7 +779,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div>
                 <div className="font-bold">Mod operare controler</div>
                 <div style={{ color: 'var(--muted)' }}>
-                  Testul manual al releelor este permis doar în modul MANUAL (FR-43).
+                  Testul manual al releelor este permis doar în modul MANUAL.
                 </div>
               </div>
               <div className="flex gap-1">
@@ -1052,7 +1067,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         <section className="sh-card p-5" aria-label="Export și import configurație JSON">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold">Export / Import Configurație (Format 1 · FR-65)</h2>
+              <h2 className="text-sm font-bold">Export / Import Configurație (JSON)</h2>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
                 Credențialele, contoarele și stările runtime nu sunt incluse niciodată în export.
               </p>
@@ -1099,8 +1114,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="mt-2.5 flex items-center justify-end">
               <button
                 type="button"
+                disabled={!importText.trim()}
                 onClick={handleRunImport}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-40"
                 style={{ background: 'var(--heat)', color: '#16171b' }}
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />

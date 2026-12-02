@@ -29,6 +29,7 @@ import {
   validateNumericParam,
   type ZoneConfigPatch,
 } from './engine/heatingEngine';
+import { apiGet, apiPost, fetchLiveSystemState } from './engine/esp32Api';
 import { applyThemeTokens, THEMES, type ThemeId } from './engine/themes';
 import type { HeatingSystemState, ScheduleState, SystemParams } from './engine/types';
 
@@ -65,6 +66,8 @@ export const App: React.FC = () => {
   const [gasModalOpen, setGasModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+  const [liveMode, setLiveMode] = useState(false);
+  const [liveFw, setLiveFw] = useState<string | null>(null);
   const [system, setSystem] = useState<HeatingSystemState>(() => createInitialSystemState());
   const [consoleLog, setConsoleLog] = useState<string[]>([
     '[BOOT] Smart Home Heating ESP32 Simulator (FW v1.11.13.10)',
@@ -92,50 +95,223 @@ export const App: React.FC = () => {
     }
   }, [themeId]);
 
-  // 1-second real-time clock & physics simulation loop
+  // 1-second real-time clock & simulator loop (paused when connected to live ESP32)
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(new Date());
-      setSystem((prev) => tickSystemState(prev, prev.simSpeed));
+      if (!liveMode) {
+        setSystem((prev) => tickSystemState(prev, prev.simSpeed));
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [liveMode]);
+
+  const systemRef = React.useRef(system);
+  systemRef.current = system;
+  const writeEpochRef = React.useRef(0);
+  const pendingTargetsRef = React.useRef<Record<number, { target: number; holdUntil: number }>>({});
+  const setpointTimerRef = React.useRef<Record<number, number>>({});
+
+  const applyPendingLocks = (nextState: HeatingSystemState): HeatingSystemState => {
+    const nowMs = Date.now();
+    const pending = pendingTargetsRef.current;
+    let changed = false;
+    const zones = nextState.zones.map((z) => {
+      const lock = pending[z.id];
+      if (!lock) return z;
+      if (nowMs >= lock.holdUntil || Math.abs(z.targetTemp - lock.target) < 0.05) {
+        delete pending[z.id];
+        return z;
+      }
+      changed = true;
+      return {
+        ...z,
+        targetTemp: lock.target,
+        isBoost: Math.abs(lock.target - z.scheduleTarget) > 0.05,
+      };
+    });
+    return changed ? { ...nextState, zones } : nextState;
+  };
+
+  // Auto-detect & poll live ESP32 REST API (unless ?sim=1 is forced)
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.search.includes('sim=1')) return;
+    let cancelled = false;
+    let inFlight = false;
+    let pollCount = 0;
+
+    const pull = async (forceHeavy = false) => {
+      if (cancelled || inFlight) return;
+      if (Object.keys(setpointTimerRef.current).length > 0) return;
+      inFlight = true;
+      const startEpoch = writeEpochRef.current;
+      try {
+        // Fast pass first on initial boot so UI switches to Live ESP32 in <1s without flashing simulator defaults
+        const isFirst = pollCount === 0;
+        const fetchHeavy = !isFirst && (forceHeavy || pollCount % 10 === 1);
+        pollCount++;
+        const res = await fetchLiveSystemState(systemRef.current, {
+          selectedZoneId: expandedZoneId ?? 1,
+          fetchHeavy,
+        });
+        if (!cancelled && writeEpochRef.current === startEpoch) {
+          setLiveMode(true);
+          setLiveFw(`${res.fwVersion} (${res.gitCommit})`);
+          setSystem(applyPendingLocks(res.state));
+        }
+        if (isFirst && !cancelled && writeEpochRef.current === startEpoch) {
+          const heavyRes = await fetchLiveSystemState(res.state, {
+            selectedZoneId: expandedZoneId ?? 1,
+            fetchHeavy: true,
+          });
+          if (!cancelled && writeEpochRef.current === startEpoch) {
+            setSystem(applyPendingLocks(heavyRes.state));
+          }
+        }
+      } catch {
+        // Stay in simulator mode if ESP32 API is unreachable (e.g. localhost dev)
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void pull(true);
+    const id = setInterval(() => void pull(false), 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expandedZoneId]);
 
   const clockHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const clockSs = String(now.getSeconds()).padStart(2, '0');
   const dateRo = `${DAYS_RO[now.getDay()]}, ${now.getDate()} ${MONTHS_RO[now.getMonth()]} ${now.getFullYear()}`;
 
+  const triggerLiveRefresh = (fetchHeavy = false, algoZoneId?: number) => {
+    const startEpoch = writeEpochRef.current;
+    void fetchLiveSystemState(systemRef.current, {
+      selectedZoneId: algoZoneId ?? expandedZoneId ?? 1,
+      fetchHeavy,
+    })
+      .then((res) => {
+        if (writeEpochRef.current !== startEpoch) return;
+        setLiveMode(true);
+        setLiveFw(`${res.fwVersion} (${res.gitCommit})`);
+        setSystem(applyPendingLocks(res.state));
+      })
+      .catch(() => {});
+  };
+
   const handleSetZoneTarget = (zoneId: number, target: number) => {
-    setSystem((prev) => setZoneTarget(prev, zoneId, target));
+    const clamped = Math.max(5, Math.min(28, round1(target)));
+    if (!liveMode) {
+      setSystem((prev) => setZoneTarget(prev, zoneId, clamped));
+      return;
+    }
+    writeEpochRef.current++;
+    pendingTargetsRef.current[zoneId] = { target: clamped, holdUntil: Date.now() + 5000 };
+    // Optimistic UI update ONLY on targetTemp & isBoost (never simulate fake duty/valveOpen)
+    setSystem((prev) => ({
+      ...prev,
+      zones: prev.zones.map((z) =>
+        z.id === zoneId
+          ? {
+              ...z,
+              targetTemp: clamped,
+              isBoost: Math.abs(clamped - z.scheduleTarget) > 0.05,
+            }
+          : z,
+      ),
+    }));
+    const prevTimer = setpointTimerRef.current[zoneId];
+    if (prevTimer) window.clearTimeout(prevTimer);
+    setpointTimerRef.current[zoneId] = window.setTimeout(() => {
+      delete setpointTimerRef.current[zoneId];
+      void apiPost('api/zones/setpoint', { id: zoneId, target: clamped.toFixed(1) })
+        .then(() => {
+          pendingTargetsRef.current[zoneId] = { target: clamped, holdUntil: Date.now() + 1000 };
+          triggerLiveRefresh();
+        })
+        .catch((e) => {
+          delete pendingTargetsRef.current[zoneId];
+          showToast(`Eroare setpoint: ${e instanceof Error ? e.message : String(e)}`);
+          triggerLiveRefresh();
+        });
+    }, 350);
   };
 
   const handleClearZoneBoost = (zoneId: number) => {
-    setSystem((prev) => clearZoneBoost(prev, zoneId));
+    if (!liveMode) {
+      setSystem((prev) => clearZoneBoost(prev, zoneId));
+    } else {
+      writeEpochRef.current++;
+      delete pendingTargetsRef.current[zoneId];
+      const prevTimer = setpointTimerRef.current[zoneId];
+      if (prevTimer) {
+        window.clearTimeout(prevTimer);
+        delete setpointTimerRef.current[zoneId];
+      }
+      setSystem((prev) => ({
+        ...prev,
+        zones: prev.zones.map((z) =>
+          z.id === zoneId ? { ...z, targetTemp: z.scheduleTarget, isBoost: false } : z,
+        ),
+      }));
+      void apiPost('api/zones/hold/clear', { id: zoneId })
+        .then(() => triggerLiveRefresh())
+        .catch((e) => showToast(`Eroare revenire program: ${e instanceof Error ? e.message : String(e)}`));
+    }
     showToast('Revenire la temperatura din program.');
   };
 
   const handleResumeWindow = (zoneId: number) => {
-    setSystem((prev) =>
-      tickSystemState(
-        {
-          ...prev,
-          zones: prev.zones.map((z) =>
-            z.id === zoneId ? { ...z, windowOpen: false, windowPauseRemainingSec: 0 } : z,
-          ),
-        },
-        0,
-      ),
-    );
+    if (!liveMode) {
+      setSystem((prev) =>
+        tickSystemState(
+          {
+            ...prev,
+            zones: prev.zones.map((z) =>
+              z.id === zoneId ? { ...z, windowOpen: false, windowPauseRemainingSec: 0 } : z,
+            ),
+          },
+          0,
+        ),
+      );
+    } else {
+      setSystem((prev) => ({
+        ...prev,
+        zones: prev.zones.map((z) =>
+          z.id === zoneId ? { ...z, windowOpen: false, windowPauseRemainingSec: 0 } : z,
+        ),
+      }));
+      void apiPost(`api/zones/window/clear?id=${encodeURIComponent(zoneId)}`)
+        .then(() => triggerLiveRefresh())
+        .catch((e) => showToast(`Eroare reluare: ${e instanceof Error ? e.message : String(e)}`));
+    }
     showToast('Încălzirea zonei a fost reluată.');
   };
 
   const handleToggleAway = () => {
     const nextAway = !system.schedule.away;
-    setSystem((prev) => toggleAwayMode(prev, nextAway));
+    if (!liveMode) {
+      setSystem((prev) => toggleAwayMode(prev, nextAway));
+    } else {
+      writeEpochRef.current++;
+      setSystem((prev) => ({ ...prev, schedule: { ...prev.schedule, away: nextAway } }));
+      void apiPost('api/schedule/enable', { away: nextAway ? 1 : 0 })
+        .then(() => triggerLiveRefresh())
+        .catch((e) => showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`));
+    }
     showToast(nextAway ? 'Mod Plecat activat.' : 'Mod Plecat dezactivat.');
   };
 
   const handleRefreshWeather = () => {
+    if (liveMode) {
+      triggerLiveRefresh(true);
+      showToast('Date actualizate de pe ESP32.');
+      return;
+    }
     setSystem((prev) => ({
       ...prev,
       weather: {
@@ -164,12 +340,24 @@ export const App: React.FC = () => {
     const res = recordGasMeterReading(system, indexM3);
     if (res.ok) {
       setSystem(res.state);
+      if (liveMode) {
+        void apiPost('api/boiler/gas-meter', { index: indexM3.toFixed(3) })
+          .then(() => triggerLiveRefresh(true))
+          .catch((e) => showToast(`Eroare index gaz: ${e instanceof Error ? e.message : String(e)}`));
+      }
       showToast(`Index contor ${indexM3.toFixed(3)} m³ salvat.`);
     }
     return { ok: res.ok, error: res.error };
   };
 
   const handleClearEvents = () => {
+    if (liveMode) {
+      void apiPost('api/diag/events/clear')
+        .then(() => triggerLiveRefresh(true))
+        .catch((e) => showToast(`Eroare curățare jurnal: ${e instanceof Error ? e.message : String(e)}`));
+      showToast('Jurnal curățat pe ESP32 (ultima repornire păstrată, FR-62).');
+      return;
+    }
     setSystem((prev) => {
       const lastReboot = prev.events.find((e) => e.type === 'restart') ?? {
         id: Date.now(),
@@ -188,15 +376,49 @@ export const App: React.FC = () => {
       handleToggleAway();
       return;
     }
+    const nextVal = !system.schedule[flag];
     setSystem((prev) => ({
       ...prev,
-      schedule: { ...prev.schedule, [flag]: !prev.schedule[flag] },
+      schedule: { ...prev.schedule, [flag]: nextVal },
     }));
+    if (liveMode) {
+      writeEpochRef.current++;
+      const payload =
+        flag === 'enabled'
+          ? { enabled: nextVal ? 1 : 0 }
+          : flag === 'preheat'
+            ? { preheat: nextVal ? 1 : 0 }
+            : { window: nextVal ? 1 : 0 };
+      void apiPost('api/schedule/enable', payload)
+        .then(() => triggerLiveRefresh())
+        .catch((e) => showToast(`Eroare program: ${e instanceof Error ? e.message : String(e)}`));
+    }
     showToast('Setare program actualizată.');
   };
 
   const handleUpdateSchedule = (nextSchedule: ScheduleState, toastMsg?: string) => {
     setSystem((prev) => applyScheduleToZones(prev, nextSchedule));
+    if (liveMode) {
+      writeEpochRef.current++;
+      void (async () => {
+        try {
+          await apiPost('api/schedule/mode', { mode: nextSchedule.mode });
+          if (nextSchedule.mode === 'constant') {
+            await apiPost(
+              'api/schedule/moment',
+              { day: 'all', moment: 1, time: '00:00', temps: nextSchedule.constantTemps },
+              true,
+            );
+          }
+          for (const lvl of nextSchedule.levels) {
+            await apiPost('api/schedule/level', { zone: lvl.zoneId, level: 'away', temp: lvl.away });
+          }
+          triggerLiveRefresh();
+        } catch (e) {
+          showToast(`Eroare salvare program: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      })();
+    }
     if (toastMsg) {
       showToast(toastMsg);
     }
@@ -204,6 +426,11 @@ export const App: React.FC = () => {
 
   const handleScheduleFactoryReset = () => {
     setSystem((prev) => resetScheduleFactory(prev));
+    if (liveMode) {
+      void apiPost('api/schedule/reset')
+        .then(() => triggerLiveRefresh())
+        .catch((e) => showToast(`Eroare reset program: ${e instanceof Error ? e.message : String(e)}`));
+    }
     showToast('Program resetat la valorile din fabrică (5+2 · 22 / 21 / 20 / 16 °C).');
   };
 
@@ -280,6 +507,33 @@ export const App: React.FC = () => {
         ].slice(0, 50),
       };
     });
+    if (liveMode) {
+      writeEpochRef.current++;
+      const apiKeyMap: Partial<Record<keyof SystemParams, string>> = {
+        interlockDelay: 'actuatorDelaySec',
+        overrun: 'pumpOverrunSec',
+        burnerMinRun: 'burnerMinRunSec',
+        burnerMinPause: 'burnerMinPauseSec',
+        frostTemp: 'freezeProtectionTemp',
+        sensorTimeout: 'sensorTimeoutSec',
+        hysteresis: 'hysteresis',
+        windowThreshold: 'windowThreshold',
+        hbInterval: 'rfSafetyHeartbeatSec',
+        boilerLinkHeartbeat: 'rfSafetyHeartbeatEnabled',
+        openLoopBypass: 'openLoopBypass',
+        actuatorNormallyClosed: 'actuatorNormallyClosed',
+        pumpControlEnabled: 'pumpControlEnabled',
+        gasPrice: 'gasPrice',
+        gasFlameRate: 'gasFlameRate',
+      };
+      const apiKey = apiKeyMap[key];
+      if (apiKey) {
+        const apiVal = typeof value === 'boolean' ? (value ? 1 : 0) : value;
+        void apiPost('api/config/system', { [apiKey]: apiVal })
+          .then(() => triggerLiveRefresh(true))
+          .catch((e) => showToast(`Eroare salvare NVS: ${e instanceof Error ? e.message : String(e)}`));
+      }
+    }
     showToast('Parametru salvat cu succes.');
     return { ok: true };
   };
@@ -294,6 +548,22 @@ export const App: React.FC = () => {
   };
 
   const handleRunConsoleCommand = (cmd: string) => {
+    if (liveMode) {
+      void apiPost('api/console/send', { cmd })
+        .then(() => fetch('api/console/logs?since=0').then((r) => r.text()))
+        .then((txt) => {
+          const lines = txt.split(/\r?\n/).filter(Boolean).slice(-40);
+          setConsoleLog([`> ${cmd}`, ...lines]);
+        })
+        .catch((e) =>
+          setConsoleLog((logs) => [
+            ...logs,
+            `> ${cmd}`,
+            `[ERR] ${e instanceof Error ? e.message : String(e)}`,
+          ]),
+        );
+      return;
+    }
     const res = executeConsoleCommand(system, cmd);
     setSystem(res.state);
     setConsoleLog((logs) => [...logs, `> ${cmd}`, ...res.lines].slice(-500));
@@ -442,7 +712,7 @@ export const App: React.FC = () => {
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-5">
           {activeView === 'dashboard' && (
             <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_1.55fr_1fr]">
-              <div className="order-2 min-w-0 lg:order-1">
+              <div className="order-1 min-w-0 lg:order-1">
                 <LeftColumn
                   state={system}
                   clockHm={clockHm}
@@ -455,7 +725,7 @@ export const App: React.FC = () => {
                 />
               </div>
 
-            <div className="order-1 flex min-w-0 flex-col gap-3 lg:order-2">
+            <div className="order-2 flex min-w-0 flex-col gap-3 lg:order-2">
               {system.zones.map((zone) => (
                 <ZoneCard
                   key={zone.id}
@@ -490,6 +760,7 @@ export const App: React.FC = () => {
         {activeView === 'admin' && (
           <AdminView
             state={system}
+            liveMode={liveMode}
             consoleLog={consoleLog}
             onRunConsoleCommand={handleRunConsoleCommand}
             onClearConsole={() => setConsoleLog(['[CLI] Ecran curățat.'])}
@@ -509,6 +780,9 @@ export const App: React.FC = () => {
             onRemoveZone={handleRemoveZone}
             onUpdateZoneConfig={handleUpdateZoneConfig}
             onRunTpiLearningCycle={handleRunTpiLearningCycle}
+            onSelectAlgoZone={(zid) => {
+              if (liveMode) triggerLiveRefresh(true, zid);
+            }}
           />
         )}
       </main>
@@ -521,11 +795,11 @@ export const App: React.FC = () => {
         <div className="font-mono-tabular flex flex-wrap items-center gap-2">
           <span>Smart Home Heating</span>
           <span>·</span>
-          <span>FW v{system.firmwareVersion}</span>
+          <span>FW v{liveFw ?? system.firmwareVersion}</span>
           <span>·</span>
           <span>UI v{system.uiVersion}</span>
           <span>·</span>
-          <span>Simulator local (×{system.simSpeed})</span>
+          <span>{liveMode ? 'Live ESP32' : `Simulator local (×${system.simSpeed})`}</span>
         </div>
         <div>
           100% Local · ESP32 ({system.boardRelayCount} relee · {system.zones.length} zone) · Immergas

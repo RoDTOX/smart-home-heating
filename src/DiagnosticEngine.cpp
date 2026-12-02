@@ -313,10 +313,17 @@ void DiagnosticEngine::update() {
 
 void DiagnosticEngine::evaluateSensors() {
   size_t count = bleScanner.getSensorCount();
+  bool anyWeak = false;
+  bool anyValid = false;
+  bool allStrong = true;
+  const char *worstName = "";
+  int8_t worstRssi = 0;
+
   for (size_t i = 0; i < count; i++) {
     const BleSensorData *s = bleScanner.getSensor(i);
     if (!s || !s->valid)
       continue;
+    anyValid = true;
 
     // The sensor timeout (DTC-101) is raised by the zone (one `sensorTimeout`, FR-16.2, FR-18); readings outside the
     // limits and spikes (DTC-103, DTC-104) are judged when they arrive (BleSensorScanner, FR-53).
@@ -328,13 +335,40 @@ void DiagnosticEngine::evaluateSensors() {
       raiseDtc(Dtc::WARN_BATTERY_LOW, buf, SEV_WARNING);
     }
 
-    // Weak sensor signal (FR-72, DTC-105: RSSI < -90 dBm)
+    // Aggregate BLE signal quality across all valid sensors before raising/clearing DTC-105
     if (s->rssi < -90) {
+      if (!anyWeak || s->rssi < worstRssi) {
+        worstRssi = s->rssi;
+        worstName = s->name;
+      }
+      anyWeak = true;
+      allStrong = false;
+    } else if (s->rssi < -88) {
+      allStrong = false;
+    }
+  }
+
+  // Weak sensor signal (FR-72, DTC-105: RSSI < -90 dBm for 1 h; clear when all >= -88 dBm for 1 h)
+  static uint32_t weakSinceMs = 0;
+  static uint32_t strongSinceMs = 0;
+  uint32_t now = millis();
+  if (anyWeak) {
+    strongSinceMs = 0;
+    if (weakSinceMs == 0) weakSinceMs = now;
+    if (now - weakSinceMs >= 3600000UL) {
       char buf[48];
-      snprintf(buf, sizeof(buf), "%s RSSI degraded (%d dBm)", s->name, s->rssi);
+      snprintf(buf, sizeof(buf), "%s RSSI degraded (%d dBm)", worstName, (int)worstRssi);
       raiseDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL, buf, SEV_WARNING);
-    } else if (s->rssi >= -88) {
-      clearDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL);
+    }
+  } else {
+    weakSinceMs = 0;
+    if (anyValid && allStrong) {
+      if (strongSinceMs == 0) strongSinceMs = now;
+      if (now - strongSinceMs >= 3600000UL) {
+        clearDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL);
+      }
+    } else {
+      strongSinceMs = 0;
     }
   }
 }

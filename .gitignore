@@ -43,6 +43,10 @@ skills-lock.json
 # Private & raw local inputs (not pushed to GitHub)
 input/
 docs/bom_hardware_costs.md
+
+# Webapp Node build artifacts
+node_modules/
+dist/
 local/
 design/aistudio/
 

@@ -78,8 +78,8 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </button>
 
-          {/* Compact live strip visible on xl+ */}
-          <div className="hidden min-w-0 items-center gap-2.5 text-xs whitespace-nowrap xl:flex">
+          {/* Compact live strip visible on md+ (never collides with compact theme select) */}
+          <div className="hidden min-w-0 items-center gap-2.5 text-xs whitespace-nowrap md:flex">
             <span className="font-mono-tabular font-semibold">{clockHm}</span>
             <span style={{ color: 'var(--muted)' }}>
               afară{' '}
@@ -110,42 +110,13 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Right controls: Theme pills / select, Away toggle, View switcher */}
+        {/* Right controls: Compact Theme select, Away toggle, View switcher */}
         <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5 sm:w-auto lg:shrink-0 lg:flex-nowrap">
-          {/* Desktop theme switcher */}
-          <div
-            role="group"
-            aria-label="Selector temă vizuală"
-            className="hidden items-center gap-0.5 rounded-xl border p-0.5 lg:flex"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-          >
-            {THEME_ORDER.map((id) => {
-              const active = themeId === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onThemeChange(id)}
-                  className="rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors"
-                  style={
-                    active
-                      ? { background: 'var(--heat)', color: '#16171b' }
-                      : { color: 'var(--muted)' }
-                  }
-                >
-                  {THEMES[id].label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Mobile / tablet theme select */}
           <select
             aria-label="Temă vizuală"
             value={themeId}
             onChange={(e) => onThemeChange(e.target.value as ThemeId)}
-            className="min-h-[36px] rounded-xl border px-2.5 text-xs font-semibold lg:hidden"
+            className="min-h-[36px] rounded-xl border px-2.5 text-xs font-semibold"
             style={{
               background: 'var(--elev)',
               borderColor: 'var(--border)',

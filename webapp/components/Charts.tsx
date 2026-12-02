@@ -92,7 +92,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
     <div className="relative w-full">
       {/* Persistent, always-visible readout bar (zero layout shift on hover) */}
       <div
-        className="font-mono-tabular mb-2 flex h-[30px] items-center justify-between gap-2 overflow-hidden rounded-lg px-2.5 text-[11px] whitespace-nowrap transition-colors duration-200"
+        className="font-mono-tabular mb-2 flex min-h-[30px] flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-1 text-[11px] transition-colors duration-200"
         style={{
           background: 'var(--elev)',
           border: `1px solid ${isHovering ? 'var(--heat)' : 'var(--border)'}`,
@@ -171,12 +171,12 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
           </text>
         ))}
 
-        {[0, 6, 12, 18].map((i) => (
+        {Array.from(new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), Math.max(0, n - 1)])).map((i) => (
           <text
             key={`xl-${i}`}
             x={x(i)}
             y={H - 4}
-            textAnchor="middle"
+            textAnchor={i === n - 1 ? 'end' : i === 0 ? 'start' : 'middle'}
             fontSize="10"
             fill="var(--muted)"
             className="font-mono-tabular"
@@ -363,7 +363,9 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
   const roomTicks = [minRoom, Math.round(((minRoom + maxRoom) / 2) * 10) / 10, maxRoom];
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
   const labelIndices =
-    range === '24h' ? [0, 6, 12, 18, 23] : [0, 8, 16, 24, 32, Math.max(0, n - 1)];
+    range === '24h'
+      ? Array.from(new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), Math.max(0, n - 1)]))
+      : Array.from(new Set([0, Math.floor(n / 3), Math.floor((2 * n) / 3), Math.max(0, n - 1)]));
   const activePoint = hoverIdx !== null ? series[hoverIdx] : series[series.length - 1];
   const isHovering = hoverIdx !== null;
 

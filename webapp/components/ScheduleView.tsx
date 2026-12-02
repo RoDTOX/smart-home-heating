@@ -444,7 +444,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </h1>
               <p className="text-xs" style={{ color: 'var(--muted)' }}>
                 Precizie 0.1°C pe toate cele {zones.length} zone configurate · Pre-încălzire meteo:{' '}
-                <strong className="font-mono-tabular">{preHeatLead} min</strong> (FR-48)
+                <strong className="font-mono-tabular">{preHeatLead} min</strong>
               </p>
             </div>
           </div>

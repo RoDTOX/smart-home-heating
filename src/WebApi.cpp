@@ -566,9 +566,11 @@ void handleApiZones() {
     o.put("\"windowPauseRemainingSec\":%lu,\"windowDropThreshold\":%.1f,\"lastWindowEpoch\":%lu,\"lastWindowDurationSec\":%lu,",
           (unsigned long)thermalZones.getWindowPauseRemainingSec(i), (double)thermalZones.getWindowThreshold(),
           (unsigned long)thermalZones.getWindowLastDetectionEpoch(i), (unsigned long)thermalZones.getWindowLastDetectionDurationSec(i));
-    o.put("\"demand\":%s,\"relayEngaged\":%s,\"openSec\":%lu,\"isManualHold\":%s,\"duty\":%.2f,\"dutyPct\":%d,\"onTimeSec\":%lu,\"learnedDuty\":%.1f,\"tempOffset\":%.1f,\"solarGain\":%s,\"circuits\":%u,\"humidityComp\":%s,\"heatingType\":%u,\"heatingTypeStr\":\"%s\",",
+    o.put("\"demand\":%s,\"relayEngaged\":%s,\"openSec\":%lu,\"isManualHold\":%s,\"duty\":%.2f,\"dutyPct\":%d,\"onTimeSec\":%lu,\"cycleElapsedSec\":%lu,\"learnedDuty\":%.1f,\"tempOffset\":%.1f,\"solarGain\":%s,\"circuits\":%u,\"humidityComp\":%s,\"heatingType\":%u,\"heatingTypeStr\":\"%s\",",
           tf(st.demand), tf(st.relayEngaged), (unsigned long)openSec, tf(st.isManualHold), (double)thermalZones.getDuty(i), (int)(thermalZones.getDuty(i) * 100),
-          (unsigned long)(thermalZones.getZoneOnMs(i) / 1000), (double)thermalZones.getLearnedDutyPct(i), (double)cfg.tempOffset, tf(cfg.solarGain), (unsigned)cfg.circuits, tf(cfg.humidityComp),
+          (unsigned long)(thermalZones.getZoneOnMs(i) / 1000),
+          (unsigned long)(zoneController.getCycleElapsedMs(i, millis()) / 1000),
+          (double)thermalZones.getLearnedDutyPct(i), (double)cfg.tempOffset, tf(cfg.solarGain), (unsigned)cfg.circuits, tf(cfg.humidityComp),
           (unsigned)cfg.heatingType, cfg.heatingType == 0 ? "floor" : "radiators");
     o.put("\"runtimeTodaySec\":%lu,\"runtimeYesterdaySec\":%lu,\"state\":\"%s\"}",
           (unsigned long)thermalZones.getZoneRuntimeTodaySec(i), (unsigned long)thermalZones.getZoneRuntimeYesterdaySec(i),
@@ -596,7 +598,7 @@ void handleApiZoneSetpoint() {
   float target = server.arg("target").toFloat();
   sendCorsHeaders();
   if (!thermalZones.setTargetTemperatureChecked(idx, target)) {  // FR-1.2: boost limits for every source
-    server.send(400, "application/json", F("{\"error\":\"A boost is 0.5 to 2.0 C above the schedule level in 0.5 C steps\"}"));
+    server.send(400, "application/json", F("{\"error\":\"A boost is 0.1 to 2.0 C above the schedule level in 0.1 C steps\"}"));
     return;
   }
   server.send(200, "application/json", F("{\"status\":\"ok\"}"));

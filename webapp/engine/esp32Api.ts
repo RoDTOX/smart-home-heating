@@ -1,0 +1,613 @@
+import type {
+  AlgoCyclePoint,
+  BleSensorInfo,
+  DiagnosticEvent,
+  DtcItem,
+  GlobalHistoryPoint,
+  HeatingSystemState,
+  HeatUpSamplePoint,
+  ScheduleLevelName,
+  ScheduleMode,
+  ScheduleMoment,
+  ZoneAlgoHistory,
+  ZoneHistoryPoint,
+  ZoneState,
+  ZoneStateCode,
+} from './types';
+
+function authHeaders(): Record<string, string> {
+  try {
+    const auth = sessionStorage.getItem('sh_admin_auth');
+    return auth ? { Authorization: auth } : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function apiGet<T = unknown>(path: string): Promise<T> {
+  const res = await fetch(path, { headers: authHeaders() });
+  if (!res.ok) {
+    throw new Error(`${path} HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function apiPost<T = unknown>(
+  path: string,
+  params?: Record<string, string | number | boolean> | unknown,
+  isJson = false,
+): Promise<T> {
+  const headers: Record<string, string> = { ...authHeaders() };
+  let body: string | undefined;
+  if (params !== undefined) {
+    if (isJson) {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(params);
+    } else {
+      const usp = new URLSearchParams();
+      for (const [k, v] of Object.entries(params as Record<string, unknown>)) {
+        if (v !== undefined && v !== null) usp.set(k, String(v));
+      }
+      body = usp.toString();
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    }
+  }
+  const res = await fetch(path, { method: 'POST', headers, body });
+  if (!res.ok) {
+    let msg = `${path} HTTP ${res.status}`;
+    try {
+      const j = (await res.json()) as { message?: string; error?: string };
+      if (j.message) msg = j.message;
+      else if (j.error) msg = j.error;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(msg);
+  }
+  const text = await res.text();
+  if (!text) return {} as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return { status: 'ok', raw: text } as unknown as T;
+  }
+}
+
+function mapZoneStateCode(raw: string | undefined, enabled: boolean, frostActive: boolean, windowPause: boolean, sensorFault: boolean): ZoneStateCode {
+  if (!enabled) return 'DISABLED';
+  if (frostActive || raw === 'FROST') return 'FROST';
+  if (windowPause || raw === 'WINDOW') return 'WINDOW';
+  if (sensorFault || raw === 'FAULT') return 'FAULT';
+  if (raw === 'ACQUIRING') return 'ACQUIRING';
+  if (raw === 'HEATING') return 'HEATING';
+  return 'IDLE';
+}
+
+function formatEpochHm(epochSec: number): string {
+  if (!epochSec || epochSec < 1000000000) return '--:--';
+  const d = new Date(epochSec * 1000);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export interface LiveFetchResult {
+  state: HeatingSystemState;
+  fwVersion: string;
+  gitCommit: string;
+}
+
+export async function fetchLiveSystemState(
+  prev: HeatingSystemState,
+  opts: { selectedZoneId: number; fetchHeavy: boolean },
+): Promise<LiveFetchResult> {
+  // Sequential fetches: ESP32 WebServer serves one client request per loop pass
+  const zJson = await apiGet<Record<string, unknown>>('api/zones');
+  const bJson = await apiGet<Record<string, unknown>>('api/boiler/status');
+  const dJson = await apiGet<Record<string, unknown>>('api/diag/status');
+  const bleJson = await apiGet<Record<string, unknown>>('api/ble/sensors');
+  const sJson = await apiGet<Record<string, unknown>>('api/schedule');
+
+  let hist24Json: Record<string, unknown> | null = null;
+  let hist5dJson: Record<string, unknown> | null = null;
+  let gasReadingsJson: Record<string, unknown> | null = null;
+  const algoJsonList: Record<string, unknown>[] = [];
+  let eventsJson: Record<string, unknown> | null = null;
+  let sysCfgJson: Record<string, unknown> | null = null;
+
+  if (opts.fetchHeavy) {
+    try {
+      hist24Json = await apiGet<Record<string, unknown>>('api/history?range=24h');
+    } catch {
+      // optional on transient error
+    }
+    try {
+      hist5dJson = await apiGet<Record<string, unknown>>('api/history?range=5d');
+    } catch {
+      // optional
+    }
+    try {
+      gasReadingsJson = await apiGet<Record<string, unknown>>('api/boiler/gas-readings');
+    } catch {
+      // optional
+    }
+    // Fetch algo-history for all zones (1..3) so switching tabs in AlgoAnalyticsView is instant
+    const zoneIdsToFetch = Array.from(new Set([opts.selectedZoneId, 1, 2, 3])).filter((z) => z > 0);
+    for (const zid of zoneIdsToFetch) {
+      try {
+        const aj = await apiGet<Record<string, unknown>>(`api/algo-history?zone=${encodeURIComponent(zid)}`);
+        algoJsonList.push(aj);
+      } catch {
+        // optional
+      }
+    }
+    try {
+      eventsJson = await apiGet<Record<string, unknown>>('api/diag/events');
+    } catch {
+      // optional
+    }
+    try {
+      sysCfgJson = await apiGet<Record<string, unknown>>('api/config/system');
+    } catch {
+      // optional
+    }
+  }
+
+  const rawSensors = Array.isArray(bleJson.sensors) ? (bleJson.sensors as Record<string, unknown>[]) : [];
+  const rawZones = Array.isArray(zJson.zones) ? (zJson.zones as Record<string, unknown>[]) : [];
+
+  const bleSensors: BleSensorInfo[] = rawSensors.map((s) => {
+    const mac = String(s.mac ?? '');
+    const matchedZone = rawZones.find((z) => String(z.sensorMac ?? '').toUpperCase() === mac.toUpperCase());
+    return {
+      mac,
+      name: String(s.name ?? mac),
+      temp: Number(s.temp ?? 0),
+      hum: Number(s.hum ?? 0),
+      bat: Number(s.bat ?? 100),
+      rssi: Number(s.rssi ?? -90),
+      ageSec: Number(s.ageSec ?? 0),
+      zoneId: matchedZone ? Number(matchedZone.id ?? 0) : 0,
+    };
+  });
+
+  // Rotate ring buffer chronologically, filter invalid/0C slots, and bucket 24h into 24 hourly points
+  let history5d: GlobalHistoryPoint[] = prev.history5d;
+  const histByZone: Record<number, ZoneHistoryPoint[]> = {};
+  const outdoorTempNow = Number(zJson.outdoorTemp ?? bJson.outdoorTemp ?? prev.weather.temp);
+
+  const rotateRing = (pts: unknown[][], currentSlot: number): unknown[][] => {
+    const n = pts.length;
+    if (n === 0) return [];
+    const bySlot = new Map<number, unknown[]>();
+    for (const p of pts) {
+      if (Array.isArray(p) && p.length >= 6) bySlot.set(Number(p[0]), p);
+    }
+    const maxSlot = Math.max(n - 1, currentSlot);
+    const out: unknown[][] = [];
+    for (let offset = 1; offset <= maxSlot + 1; offset++) {
+      const s = (currentSlot + offset) % (maxSlot + 1);
+      const row = bySlot.get(s);
+      if (row) out.push(row);
+    }
+    return out.length > 0 ? out : pts;
+  };
+
+  if (hist24Json && Array.isArray(hist24Json.points)) {
+    const rawPts = hist24Json.points as unknown[][];
+    const stepSec = Number(hist24Json.stepSec ?? 300);
+    const currentSlot = Number(hist24Json.currentSlot ?? Math.max(0, rawPts.length - 1));
+    const ordered = rotateRing(rawPts, currentSlot);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // Filter out uninitialized (flags & 0x80 == 0) or bogus <= 1.0C readings via carry-forward
+    let lastZ = [
+      Number(rawZones[0]?.currentTemp ?? 22),
+      Number(rawZones[1]?.currentTemp ?? 22),
+      Number(rawZones[2]?.currentTemp ?? 22),
+    ];
+    let lastOut = outdoorTempNow > -90 ? outdoorTempNow : 0;
+
+    // Seed lastZ from first valid >1C point so early slots don't dip to 0
+    for (const p of ordered) {
+      const flags = Number(p[5] ?? 0);
+      if ((flags & 0x80) === 0) continue;
+      if (Number(p[1]) > 1) lastZ[0] = Number(p[1]);
+      if (Number(p[2]) > 1) lastZ[1] = Number(p[2]);
+      if (Number(p[3]) > 1) lastZ[2] = Number(p[3]);
+      if (Number(p[4]) > -90) lastOut = Number(p[4]);
+      if (lastZ[0] > 1 && lastZ[1] > 1 && lastZ[2] > 1) break;
+    }
+
+    const cleanSlots: Array<{ label: string; z: [number, number, number]; out: number; flags: number }> = [];
+    const total = ordered.length;
+    for (let idx = 0; idx < total; idx++) {
+      const p = ordered[idx];
+      const flags = Number(p[5] ?? 0);
+      if ((flags & 0x80) === 0) continue;
+      const z1 = Number(p[1]) > 1 ? Number(p[1]) : lastZ[0];
+      const z2 = Number(p[2]) > 1 ? Number(p[2]) : lastZ[1];
+      const z3 = Number(p[3]) > 1 ? Number(p[3]) : lastZ[2];
+      const out = Number(p[4]) > -90 ? Number(p[4]) : lastOut;
+      lastZ = [z1, z2, z3];
+      lastOut = out;
+      const tEpoch = nowSec - (total - 1 - idx) * stepSec;
+      cleanSlots.push({ label: formatEpochHm(tEpoch), z: [z1, z2, z3], out, flags });
+    }
+
+    // Aggregate into 24 hourly buckets (12 slots/hour) so X-axis [0,6,12,18,23] & per-zone valve bars are clean
+    const buckets = 24;
+    const bucketSize = Math.max(1, Math.floor(cleanSlots.length / buckets));
+    for (const zi of [1, 2, 3]) histByZone[zi] = [];
+
+    if (cleanSlots.length > 0) {
+      const valveBitByZone: Record<number, number> = { 1: 0x04, 2: 0x08, 3: 0x10 };
+      const count = Math.min(buckets, Math.max(1, Math.ceil(cleanSlots.length / bucketSize)));
+      for (let b = 0; b < count; b++) {
+        const start = b * bucketSize;
+        const slice = cleanSlots.slice(start, b === count - 1 ? cleanSlots.length : start + bucketSize);
+        if (slice.length === 0) continue;
+        const label = slice[slice.length - 1].label;
+        const avgOut = slice.reduce((a, s) => a + s.out, 0) / slice.length;
+        for (const zi of [1, 2, 3]) {
+          const avgZ = slice.reduce((a, s) => a + s.z[zi - 1], 0) / slice.length;
+          const vBit = valveBitByZone[zi] ?? 0x01;
+          const onCount = slice.filter((s) => (s.flags & vBit) !== 0).length;
+          const zMeta = rawZones.find((rz) => Number(rz.id) === zi);
+          const zTarget = zMeta ? Number(zMeta.effectiveTarget ?? zMeta.targetTemp ?? 22) : 22;
+          histByZone[zi].push({
+            hourLabel: label,
+            temp: Math.round(avgZ * 10) / 10,
+            target: zTarget,
+            outdoor: Math.round(avgOut * 10) / 10,
+            valve: onCount / slice.length,
+          });
+        }
+      }
+    }
+  }
+
+  if (hist5dJson && Array.isArray(hist5dJson.points)) {
+    const rawPts = hist5dJson.points as unknown[][];
+    const stepSec = Number(hist5dJson.stepSec ?? 1800);
+    const currentSlot = Number(hist5dJson.currentSlot ?? Math.max(0, rawPts.length - 1));
+    const ordered = rotateRing(rawPts, currentSlot);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    let lastZ = [
+      Number(rawZones[0]?.currentTemp ?? 22),
+      Number(rawZones[1]?.currentTemp ?? 22),
+      Number(rawZones[2]?.currentTemp ?? 22),
+    ];
+    let lastOut = outdoorTempNow > -90 ? outdoorTempNow : 0;
+    const valid5d: GlobalHistoryPoint[] = [];
+    const total = ordered.length;
+
+    for (let idx = 0; idx < total; idx++) {
+      const p = ordered[idx];
+      const flags = Number(p[5] ?? 0);
+      if ((flags & 0x80) === 0) continue;
+      const z1 = Number(p[1]) > 1 ? Number(p[1]) : lastZ[0];
+      const z2 = Number(p[2]) > 1 ? Number(p[2]) : lastZ[1];
+      const z3 = Number(p[3]) > 1 ? Number(p[3]) : lastZ[2];
+      const out = Number(p[4]) > -90 ? Number(p[4]) : lastOut;
+      lastZ = [z1, z2, z3];
+      lastOut = out;
+      const tEpoch = nowSec - (total - 1 - idx) * stepSec;
+      const d = new Date(tEpoch * 1000);
+      const label = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}h`;
+      valid5d.push({ label, z1, z2, z3, outdoor: out, boilerOn: (flags & 0x01) !== 0 });
+    }
+
+    if (valid5d.length > 0) {
+      const stride = valid5d.length > 40 ? Math.ceil(valid5d.length / 40) : 1;
+      history5d = valid5d.filter((_, i) => i % stride === 0 || i === valid5d.length - 1);
+    }
+  }
+
+  const zones: ZoneState[] = rawZones.map((rz, idx) => {
+    const id = Number(rz.id ?? idx + 1);
+    const prevZone = prev.zones.find((pz) => pz.id === id);
+    const mac = String(rz.sensorMac ?? '');
+    const ble = bleSensors.find((s) => s.mac.toUpperCase() === mac.toUpperCase());
+    const enabled = Boolean(rz.enabled ?? true);
+    const frostActive = Boolean(rz.frostActive ?? false);
+    const windowOpen = Boolean(rz.windowPauseActive ?? rz.windowDetected ?? false);
+    const sensorFault = Boolean(rz.sensorFault ?? false);
+    const name = String(rz.name ?? `Zona ${id}`);
+    const duty = Number(rz.duty ?? 0);
+
+    const zoneAlgo = algoJsonList.find((a) => Number(a.zone) === id);
+    return {
+      id,
+      key: `z${id}`,
+      name,
+      shortName: name.split(/[\s+]+/)[0] || name,
+      relayLabel: `GPIO${Number(rz.relayPin ?? 32)}`,
+      relayPin: Number(rz.relayPin ?? 32),
+      circuits: Number(rz.circuits ?? 2),
+      sensorName: String(rz.sensor ?? `BLE-${id}`),
+      sensorMac: mac,
+      enabled,
+      currentTemp: Number(rz.currentTemp ?? prevZone?.currentTemp ?? 21.0),
+      humidity: ble ? ble.hum : prevZone?.humidity ?? 55,
+      targetTemp: Number(rz.effectiveTarget ?? rz.targetTemp ?? 22.0),
+      scheduleTarget: Number(rz.scheduleTarget ?? rz.targetTemp ?? 22.0),
+      isBoost: Boolean(rz.isBoost ?? false),
+      tempOffset: Number(rz.tempOffset ?? 0),
+      sensorOnline: Boolean(rz.sensorValid ?? true) && !sensorFault,
+      sensorAgeSec: ble ? ble.ageSec : 0,
+      windowOpen,
+      windowPauseRemainingSec: Number(rz.windowPauseRemainingSec ?? 0),
+      frostActive,
+      valveOpen: Boolean(rz.relayEngaged ?? false),
+      valveEnergisedSec: Number(rz.openSec ?? 0),
+      duty,
+      tpiOnTimeSec: Number(rz.onTimeSec ?? 0),
+      tpiCycleElapsedSec: Number(rz.cycleElapsedSec ?? 0),
+      learnedDuty: Number(rz.learnedDuty ?? 0),
+      heatRateDegPerHour: zoneAlgo
+        ? Number(zoneAlgo.heatRateDegPerHour ?? prevZone?.heatRateDegPerHour ?? 0.5)
+        : prevZone?.heatRateDegPerHour ?? 0.5,
+      heatRateLearned: zoneAlgo
+        ? Boolean(zoneAlgo.heatRateLearned ?? prevZone?.heatRateLearned ?? false)
+        : prevZone?.heatRateLearned ?? false,
+      runtimeTodaySec: Number(rz.runtimeTodaySec ?? 0),
+      runtimeYesterdaySec: Number(rz.runtimeYesterdaySec ?? 0),
+      state: mapZoneStateCode(String(rz.state ?? ''), enabled, frostActive, windowOpen, sensorFault),
+      history24h: histByZone[id] && histByZone[id].length > 0 ? histByZone[id] : prevZone?.history24h ?? [],
+    };
+  });
+
+  const boilerRuntime = (zJson.boilerRuntime as Record<string, unknown>) ?? {};
+  const boilerStateStr = String(zJson.boiler ?? bJson.boiler ?? 'OFF');
+  const pendingStr = String(zJson.pendingAction ?? bJson.pendingAction ?? 'NONE') as
+    | 'NONE'
+    | 'PENDING_ON'
+    | 'PENDING_OFF';
+  const pendingWaitSec = Number(zJson.pendingWaitSec ?? bJson.pendingWaitSec ?? 0);
+  const cooldownSec = Number(zJson.boilerCooldownSec ?? bJson.boilerCooldownSec ?? 0);
+
+  const gasRaw = (bJson.gasMeter as Record<string, unknown>) ?? {};
+  const rawReadings =
+    gasReadingsJson && Array.isArray(gasReadingsJson.readings)
+      ? (gasReadingsJson.readings as Record<string, unknown>[]).map((r) => ({
+          time: Number(r.time ?? 0),
+          index: Number(r.index ?? 0),
+          runtimeSec: r.runtimeSec === null || r.runtimeSec === undefined ? null : Number(r.runtimeSec),
+        }))
+      : prev.gas.readings;
+
+  const rawDtcs = Array.isArray(dJson.dtcs) ? (dJson.dtcs as Record<string, unknown>[]) : [];
+  const dtcs: DtcItem[] = rawDtcs.map((d) => ({
+    code: String(d.code ?? 'DTC'),
+    name: String(d.name ?? d.code ?? 'Diagnostic'),
+    severity: d.severity === 'danger' || d.severity === 'warn' ? d.severity : 'ok',
+    active: Boolean(d.active ?? true),
+    zoneId: d.zone ? Number(d.zone) : undefined,
+    at: String(d.at ?? bJson.time ?? '--:--'),
+    message: String(d.message ?? ''),
+    count: Number(d.count ?? 1),
+  }));
+
+  const dtcLabel = (code: string): string => {
+    const map: Record<string, string> = {
+      'DTC-101': 'Senzor fără semnal',
+      'DTC-102': 'Baterie slabă senzor',
+      'DTC-105': 'Semnal BLE slab',
+      'DTC-401': 'Semnal Wi-Fi slab',
+      'DTC-402': 'Memorie RAM scăzută',
+    };
+    return map[code] ?? code;
+  };
+
+  const events: DiagnosticEvent[] =
+    eventsJson && Array.isArray(eventsJson.events)
+      ? (eventsJson.events as Record<string, unknown>[]).slice(0, 15).map((ev, idx) => {
+          const tRaw = String(ev.type ?? 'safety');
+          const evType: DiagnosticEvent['type'] =
+            tRaw === 'dtc-raised' || tRaw === 'dtc-cleared' || tRaw === 'restart' || tRaw === 'admin'
+              ? tRaw
+              : 'safety';
+          const code = String(ev.code ?? '');
+          const zId = Number(ev.zone ?? 0);
+          const desc = code ? dtcLabel(code) : 'Eveniment';
+          const msg =
+            evType === 'restart'
+              ? 'Pornire sigură ESP32 finalizată.'
+              : evType === 'dtc-raised'
+                ? `${desc} activ${zId > 0 ? ` (Zona ${zId})` : ''}`
+                : evType === 'dtc-cleared'
+                  ? `${desc} rezolvat${zId > 0 ? ` (Zona ${zId})` : ''}`
+                  : `${desc} (${String(ev.value ?? '')})`;
+          return {
+            id: idx + 1,
+            time: formatEpochHm(Number(ev.time ?? 0)),
+            type: evType,
+            code: code || (evType === 'restart' ? 'SYS-REBOOT' : 'INFO'),
+            zone: zId > 0 ? zId : undefined,
+            message: msg,
+          };
+        })
+      : prev.events;
+
+  const params = sysCfgJson
+    ? {
+        ...prev.params,
+        interlockDelay: Number(sysCfgJson.actuatorDelaySec ?? prev.params.interlockDelay),
+        overrun: Number(sysCfgJson.pumpOverrunSec ?? prev.params.overrun),
+        burnerMinRun: Number(sysCfgJson.burnerMinRunSec ?? prev.params.burnerMinRun),
+        burnerMinPause: Number(sysCfgJson.burnerMinPauseSec ?? prev.params.burnerMinPause),
+        frostTemp: Number(sysCfgJson.freezeProtectionTemp ?? prev.params.frostTemp),
+        sensorTimeout: Number(sysCfgJson.sensorTimeoutSec ?? prev.params.sensorTimeout),
+        hysteresis: Number(sysCfgJson.hysteresis ?? prev.params.hysteresis),
+        windowThreshold: Number(sysCfgJson.windowThreshold ?? prev.params.windowThreshold),
+        hbInterval: Number(sysCfgJson.rfSafetyHeartbeatSec ?? prev.params.hbInterval),
+        boilerLinkHeartbeat: Boolean(sysCfgJson.rfSafetyHeartbeatEnabled ?? prev.params.boilerLinkHeartbeat),
+        openLoopBypass: Boolean(sysCfgJson.openLoopBypass ?? prev.params.openLoopBypass),
+        actuatorNormallyClosed: Boolean(sysCfgJson.actuatorNormallyClosed ?? prev.params.actuatorNormallyClosed),
+        pumpControlEnabled: Boolean(sysCfgJson.pumpControlEnabled ?? prev.params.pumpControlEnabled),
+        gasPrice: Number(sysCfgJson.gasPrice ?? prev.params.gasPrice),
+        gasFlameRate: Number(sysCfgJson.gasFlameRate ?? prev.params.gasFlameRate),
+      }
+    : prev.params;
+
+  const rawMode = String(sJson.scheduleMode ?? prev.schedule.mode) as ScheduleMode;
+  const momentNames = Array.isArray(sJson.momentNames)
+    ? (sJson.momentNames as string[])
+    : ['Trezire', 'Muncă', 'Seară', 'Noapte'];
+  const mapMoments = (arr: unknown): ScheduleMoment[] => {
+    if (!Array.isArray(arr)) return [];
+    return (arr as Record<string, unknown>[]).map((m, idx) => ({
+      id: (['P1', 'P2', 'P3', 'P4'][idx] ?? 'P1') as ScheduleMoment['id'],
+      name: momentNames[idx] ?? `Moment ${idx + 1}`,
+      time: String(m.time ?? '00:00'),
+      temps: (m.temps as Record<number, number>) ?? {},
+    }));
+  };
+
+  let algoHistory: Record<number, ZoneAlgoHistory> = prev.algoHistory;
+  for (const algoJson of algoJsonList) {
+    if (Number(algoJson.zone) <= 0) continue;
+    const zid = Number(algoJson.zone);
+    const rawCycles = Array.isArray(algoJson.cycles) ? (algoJson.cycles as Record<string, unknown>[]) : [];
+    const rawHeat = Array.isArray(algoJson.heatUpSamples)
+      ? (algoJson.heatUpSamples as Record<string, unknown>[])
+      : [];
+    const cycles: AlgoCyclePoint[] = rawCycles.map((c, idx) => {
+      const lBefore = Number(c.learnedBefore ?? c.learnedBeforePct ?? 0);
+      const lAfter = Number(c.learnedAfter ?? c.learnedAfterPct ?? 0);
+      const cFlags = Number(c.flags ?? 0);
+      return {
+        id: idx + 1,
+        label: formatEpochHm(Number(c.epoch ?? 0)),
+        outdoorTemp: Number(c.outdoor ?? c.outdoorTemp ?? outdoorTempNow),
+        band: Number(c.band ?? 0),
+        roomTemp: zones.find((z) => z.id === zid)?.currentTemp ?? 22,
+        targetTemp: zones.find((z) => z.id === zid)?.targetTemp ?? 22,
+        errorC: Number(c.error ?? c.errorC ?? 0),
+        pTermPct: Number(c.pTerm ?? c.pTermPct ?? 0),
+        weatherCompPct: Number(c.weatherComp ?? c.weatherCompPct ?? 0),
+        learnedBeforePct: lBefore,
+        learnedAfterPct: lAfter,
+        deltaLearnedPct: Number((lAfter - lBefore).toFixed(2)),
+        totalDutyPct: Number(c.duty ?? c.dutyPct ?? 0),
+        nvsSaved: (cFlags & 0x01) !== 0,
+        reason:
+          (cFlags & 0x04) !== 0
+            ? 'Oprire depășire (+hyst)'
+            : (cFlags & 0x02) !== 0
+              ? 'Deficit ≥0.4°C'
+              : 'Ciclu TPI 60m',
+      };
+    });
+    const heatUpSamples: HeatUpSamplePoint[] = rawHeat.map((h, idx) => ({
+      id: idx + 1,
+      label: formatEpochHm(Number(h.epoch ?? 0)),
+      outdoorTemp: Number(h.outdoor ?? h.outdoorTemp ?? outdoorTempNow),
+      durationMin: Number(h.durationMin ?? 0),
+      riseC: Number(h.rise ?? h.riseC ?? 0),
+      measuredRate: Number(h.measured ?? h.measuredRate ?? 0),
+      emaRate: Number(h.ema ?? h.emaRate ?? 0),
+    }));
+    algoHistory = {
+      ...algoHistory,
+      [zid]: {
+        learnedBands: Array.isArray(algoJson.learnedBands)
+          ? (algoJson.learnedBands as number[]).map(Number)
+          : algoHistory[zid]?.learnedBands ?? [0, 0, 0, 0, 0, 0, 0],
+        bandSamples: Array.isArray(algoJson.bandSamples)
+          ? (algoJson.bandSamples as number[]).map(Number)
+          : algoHistory[zid]?.bandSamples ?? [0, 0, 0, 0, 0, 0, 0],
+        savedIntegralPct: Number(algoJson.savedIntegralPct ?? algoHistory[zid]?.savedIntegralPct ?? 0),
+        cycles,
+        heatUpSamples,
+      },
+    };
+  }
+
+  const nextState: HeatingSystemState = {
+    ...prev,
+    firmwareVersion: String(bJson.firmwareVersion ?? prev.firmwareVersion),
+    zones: zones.length > 0 ? zones : prev.zones,
+    bleSensors,
+    weather: {
+      ...prev.weather,
+      temp: outdoorTempNow,
+      isDay: new Date().getHours() >= 7 && new Date().getHours() < 17,
+      code: outdoorTempNow <= 0 ? 0 : prev.weather.code,
+      valid: outdoorTempNow > -90,
+      updatedAt: 'live ESP32',
+      forecast: [],
+    },
+    boiler: {
+      autoMode: Boolean(zJson.autoMode ?? bJson.autoMode ?? true),
+      on: boilerStateStr === 'ON',
+      pendingAction: pendingStr,
+      interlockRemainingSec: pendingStr === 'PENDING_ON' ? pendingWaitSec : 0,
+      antiCycleRemainingSec: cooldownSec,
+      overrunRemainingSec: pendingStr === 'PENDING_OFF' ? pendingWaitSec : 0,
+      overrunKeeperZoneId: null,
+      currentBurnSec: Number(boilerRuntime.currentBurnSec ?? 0),
+      todaySec: Number(boilerRuntime.todaySec ?? 0),
+      yesterdaySec: Number(boilerRuntime.yesterdaySec ?? 0),
+      monthSec: Number(boilerRuntime.thisMonthSec ?? 0),
+      totalSec: Number(boilerRuntime.totalSec ?? 0),
+      pumpEnabled: Boolean(zJson.pumpEnabled ?? bJson.pumpEnabled ?? false),
+      pumpActive: Boolean(zJson.pumpActive ?? bJson.pumpActive ?? false),
+    },
+    gas: {
+      ...prev.gas,
+      pricePerM3: Number(gasRaw.gasPrice ?? prev.gas.pricePerM3),
+      measuredFlowM3h: Number(gasRaw.gasFlowMeasured ?? gasRaw.gasFlameRate ?? prev.gas.measuredFlowM3h),
+      todayM3: Number(gasRaw.gasTodayM3 ?? prev.gas.todayM3),
+      todayHeatM3: Number(gasRaw.gasTodayHeatM3 ?? gasRaw.gasTodayM3 ?? 0),
+      todayDhwM3: Number(gasRaw.gasTodayDhwM3 ?? 0),
+      dhwTotalM3: Number(gasRaw.gasDhwTotalM3 ?? 0),
+      calibrated: Number(gasRaw.gasFlowMeasured ?? 0) > 0 && rawReadings.length >= 2,
+      yesterdayM3: Number(gasRaw.gasYesterdayM3 ?? prev.gas.yesterdayM3),
+      monthM3: Number(gasRaw.gasThisMonthM3 ?? prev.gas.monthM3),
+      lastReadingIndex:
+        gasRaw.lastReadingIndex !== undefined ? Number(gasRaw.lastReadingIndex) : prev.gas.lastReadingIndex,
+      lastReadingTime:
+        gasRaw.lastReadingTime !== undefined ? Number(gasRaw.lastReadingTime) : prev.gas.lastReadingTime,
+      estimatedIndex:
+        gasRaw.estimatedIndex !== undefined ? Number(gasRaw.estimatedIndex) : prev.gas.estimatedIndex,
+      readings: rawReadings,
+      dailyHistory: [
+        { dayLabel: 'Ieri', m3: Number(gasRaw.gasYesterdayM3 ?? 0), outdoorAvg: outdoorTempNow },
+        { dayLabel: 'Azi', m3: Number(gasRaw.gasTodayM3 ?? 0), outdoorAvg: outdoorTempNow, isToday: true },
+      ],
+    },
+    params,
+    dtcs,
+    events,
+    schedule: {
+      ...prev.schedule,
+      enabled: Boolean(sJson.enabled ?? zJson.scheduleEnabled ?? true),
+      mode: rawMode,
+      preheat: Boolean(sJson.preHeatEnabled ?? true),
+      windowGuard: Boolean(sJson.windowDetectionEnabled ?? true),
+      away: Boolean(sJson.away ?? zJson.away ?? false),
+      activeLevel: (String(sJson.activeLevel ?? 'day') as ScheduleLevelName) || 'day',
+      nextLevel: (String(sJson.nextLevel ?? 'night') as ScheduleLevelName) || 'night',
+      minsToNextSlot: Number(sJson.minsToNextSlot ?? 0),
+      preHeatActive: Boolean(sJson.preHeatActive ?? false),
+      weekdayMoments: mapMoments(sJson.weekday_moments).length
+        ? mapMoments(sJson.weekday_moments)
+        : prev.schedule.weekdayMoments,
+      weekendMoments: mapMoments(sJson.weekend_moments).length
+        ? mapMoments(sJson.weekend_moments)
+        : prev.schedule.weekendMoments,
+    },
+    history5d,
+    algoHistory,
+    freeHeapBytes: Number(bJson.freeHeap ?? 90000),
+    wifiRssi: Number(bJson.rssi ?? -60),
+    uptimeSec: Number(bJson.uptimeSec ?? 0),
+  };
+
+  return {
+    state: nextState,
+    fwVersion: String(bJson.firmwareVersion ?? '1.12.01.01'),
+    gitCommit: String(bJson.gitCommit ?? '3b71377'),
+  };
+}

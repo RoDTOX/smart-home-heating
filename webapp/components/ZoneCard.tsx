@@ -61,11 +61,30 @@ function getStatusVisual(zone: ZoneState): {
   if (zone.valveOpen) {
     const dutyPct = Math.round(zone.duty * 100);
     const onMin = Math.round(zone.duty * 60);
+    let suffix = '';
+    if (
+      (zone.tpiOnTimeSec ?? 0) > 0 &&
+      zone.tpiCycleElapsedSec !== undefined &&
+      zone.tpiCycleElapsedSec < (zone.tpiOnTimeSec ?? 0)
+    ) {
+      const remSec = (zone.tpiOnTimeSec ?? 0) - zone.tpiCycleElapsedSec;
+      const remMin = Math.max(1, Math.ceil(remSec / 60));
+      const d = new Date(Date.now() + remSec * 1000);
+      const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      suffix = ` · mai stă ${remMin}m (până la ${hm})`;
+    }
     return {
       accentVar: 'var(--heat)',
-      label: `Încălzire TPI · ${onMin} min/h (${dutyPct}%)`,
+      label: `Încălzire TPI · ${onMin} min/h (${dutyPct}%)${suffix}`,
       icon: 'flame',
     };
+  }
+  if (zone.duty > 0 && zone.tpiCycleElapsedSec !== undefined && zone.tpiCycleElapsedSec < 3600) {
+    const remSec = 3600 - zone.tpiCycleElapsedSec;
+    const remMin = Math.max(1, Math.ceil(remSec / 60));
+    const d = new Date(Date.now() + remSec * 1000);
+    const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return { accentVar: 'var(--idle)', label: `Pauză TPI · pornește în ${remMin}m (la ${hm})`, icon: 'check' };
   }
   return { accentVar: 'var(--idle)', label: 'Temperatură atinsă', icon: 'check' };
 }
@@ -94,9 +113,33 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   onClearBoost,
   onResumeWindow,
 }) => {
+  const tempValid = zone.sensorOnline && zone.currentTemp > 1;
+  const tempDisplay = tempValid ? zone.currentTemp.toFixed(1) : '--.-';
   const vis = getStatusVisual(zone);
   const eta = computeHeatUpEta(zone, outdoorTemp);
   const dutyPct = Math.round(zone.duty * 100);
+
+  let remOnMin: number | null = null;
+  let stopHm: string | null = null;
+  let remOffMin: number | null = null;
+  let startHm: string | null = null;
+  if (
+    zone.valveOpen &&
+    (zone.tpiOnTimeSec ?? 0) > 0 &&
+    zone.tpiCycleElapsedSec !== undefined &&
+    zone.tpiCycleElapsedSec < (zone.tpiOnTimeSec ?? 0)
+  ) {
+    const remSec = (zone.tpiOnTimeSec ?? 0) - zone.tpiCycleElapsedSec;
+    remOnMin = Math.max(1, Math.ceil(remSec / 60));
+    const d = new Date(Date.now() + remSec * 1000);
+    stopHm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  } else if (!zone.valveOpen && zone.duty > 0 && zone.tpiCycleElapsedSec !== undefined && zone.tpiCycleElapsedSec < 3600) {
+    const remSec = 3600 - zone.tpiCycleElapsedSec;
+    remOffMin = Math.max(1, Math.ceil(remSec / 60));
+    const d = new Date(Date.now() + remSec * 1000);
+    startHm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
   const ringFillPct = zone.frostActive
     ? 100
     : zone.windowOpen
@@ -105,7 +148,9 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         ? Math.max(15, dutyPct)
         : zone.valveOpen
           ? Math.max(8, dutyPct)
-          : 0;
+          : remOffMin !== null
+            ? Math.max(8, dutyPct)
+            : 0;
   const ringCircumference = 149.23;
   const ringDashOffset = ringCircumference * (1 - ringFillPct / 100);
   const marginAboveTarget = round1(zone.currentTemp - zone.targetTemp);
@@ -164,13 +209,13 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         type="button"
         onClick={onToggleExpand}
         aria-expanded={expanded}
-        aria-label={`${zone.name}, ${zone.currentTemp.toFixed(1)} grade Celsius, ${vis.label}`}
+        aria-label={`${zone.name}, ${tempValid ? `${tempDisplay} grade Celsius` : 'senzor indisponibil'}, ${vis.label}`}
         className="relative z-10 flex min-h-[92px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors"
       >
-        <div className="flex min-w-0 items-center gap-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           {/* Functional TPI Duty & Zone State Dial */}
           <div
-            className="relative flex h-[54px] w-[54px] shrink-0 items-center justify-center"
+            className="relative flex h-[46px] w-[46px] shrink-0 items-center justify-center sm:h-[54px] sm:w-[54px]"
             title={
               zone.valveOpen
                 ? `Ciclu TPI activ: ${dutyPct}% (${Math.round(zone.duty * 60)} min/h)`
@@ -232,7 +277,16 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               ) : zone.valveOpen ? (
                 <>
                   <Flame className="h-3 w-3 animate-sh-flick" aria-hidden="true" />
-                  <span className="font-mono-tabular mt-0.5 text-[10.5px] font-bold">{dutyPct}%</span>
+                  <span className="font-mono-tabular mt-0.5 text-[10.5px] font-bold">
+                    {remOnMin !== null ? `${remOnMin}m` : `${dutyPct}%`}
+                  </span>
+                </>
+              ) : remOffMin !== null ? (
+                <>
+                  <span className="font-mono-tabular text-[10.5px] font-bold" style={{ color: 'var(--muted)' }}>
+                    {remOffMin}m
+                  </span>
+                  <span className="text-[8px] uppercase" style={{ color: 'var(--muted)' }}>pauză</span>
                 </>
               ) : (
                 <>
@@ -258,27 +312,47 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               )}
             </div>
             <div
-              className="font-mono-tabular mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
+              className="font-mono-tabular mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs"
               style={{ color: 'var(--muted)' }}
             >
-              <span>Umiditate {zone.humidity}%</span>
-              <span aria-hidden="true">·</span>
-              <span>Țintă {zone.targetTemp.toFixed(1)}°C</span>
-            </div>
-            <div
-              className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold"
-              style={{ color: vis.accentVar }}
-            >
-              <StatusIcon kind={vis.icon} />
-              <span>{vis.label}</span>
+              <span className="whitespace-nowrap">Țintă {zone.targetTemp.toFixed(1)}°</span>
+              <span className="whitespace-nowrap">{Math.round(zone.humidity)}% RH</span>
+              {zone.valveOpen && stopHm && (
+                <span className="whitespace-nowrap font-semibold" style={{ color: 'var(--heat)' }}>
+                  până la {stopHm}
+                </span>
+              )}
+              {!zone.valveOpen && startHm && (
+                <span className="whitespace-nowrap">pornește {startHm}</span>
+              )}
+              {zone.frostActive && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold" style={{ color: 'var(--frost)' }}>Anti-îngheț</span>
+                </>
+              )}
+              {zone.windowOpen && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold" style={{ color: 'var(--frost)' }}>
+                    Fereastră {formatMmSs(zone.windowPauseRemainingSec)}
+                  </span>
+                </>
+              )}
+              {!zone.sensorOnline && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold" style={{ color: 'var(--danger)' }}>Senzor lipsă</span>
+                </>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="font-mono-tabular text-[38px] leading-none font-bold tracking-tight">
-            {zone.currentTemp.toFixed(1)}
-            <span className="ml-0.5 align-top text-lg" style={{ color: 'var(--muted)' }}>
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="font-mono-tabular text-[30px] leading-none font-bold tracking-tight sm:text-[38px]">
+            {tempDisplay}
+            <span className="ml-0.5 align-top text-base sm:text-lg" style={{ color: 'var(--muted)' }}>
               °
             </span>
           </div>
@@ -344,21 +418,19 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="flex items-baseline gap-2.5">
-                  <span className="text-[11px] font-medium uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
-                    Actual
-                  </span>
-                  <span className="font-mono-tabular text-2xl leading-none font-bold">
-                    {zone.currentTemp.toFixed(1)}°C
-                  </span>
+                <div className="flex items-center gap-2">
                   <span
                     className="font-mono-tabular rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
                     style={{
                       background: 'var(--elev)',
-                      color: delta > 0 ? vis.accentVar : 'var(--muted)',
+                      color: delta > 0 || zone.valveOpen ? vis.accentVar : 'var(--ok)',
                     }}
                   >
-                    {delta > 0 ? `+${delta.toFixed(1)}° până la țintă` : 'Țintă atinsă'}
+                    {delta > 0
+                      ? `+${delta.toFixed(1)}° până la țintă`
+                      : zone.valveOpen
+                        ? `Menține TPI (${dutyPct}%)`
+                        : 'Țintă atinsă'}
                   </span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
@@ -367,7 +439,11 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                       ? 'Încălzire suspendată'
                       : !zone.sensorOnline
                         ? 'Fallback fără senzor'
-                        : eta.label}
+                        : delta <= 0 && zone.valveOpen
+                          ? `Menținere automată · ${Math.round(zone.duty * 60)} min/h`
+                          : delta <= 0
+                            ? 'Încălzire oprită'
+                            : eta.label}
                   </span>
                   <span style={{ color: 'var(--muted)' }} aria-hidden="true">
                     ·
@@ -382,7 +458,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 </div>
               </div>
 
-              {/* Fine Stepper Controls (0.1 °C precision — no accidental dial touches) */}
+              {/* Fine Stepper Controls (0.1 °C precision matching ESP32 firmware FR-1.2) */}
               <div className="flex shrink-0 items-center gap-2.5">
                 <button
                   type="button"
@@ -416,7 +492,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             {/* Strictly Read-Only Linear Indicator (Actual vs Setpoint) */}
             <div
               role="img"
-              aria-label={`Temperatură actuală ${zone.currentTemp.toFixed(1)} grade Celsius față de ținta ${zone.targetTemp.toFixed(1)} grade Celsius`}
+              aria-label={`Temperatură actuală ${tempDisplay} grade Celsius față de ținta ${zone.targetTemp.toFixed(1)} grade Celsius`}
               className="pointer-events-none select-none rounded-xl border px-3 py-2.5"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
             >
@@ -450,13 +526,12 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   )}
                 </div>
 
-                {/* Current room temperature dot */}
+                {/* Current room temperature tick (non-interactive indicator) */}
                 <span
-                  className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-sm"
+                  className="absolute top-1/2 h-3.5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-xs"
                   style={{
                     left: `${currentPct}%`,
                     background: 'var(--fg)',
-                    borderColor: 'var(--surface)',
                     transition: 'left 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
                   }}
                 />
@@ -484,7 +559,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                       className="inline-block h-2 w-2 rounded-full"
                       style={{ background: 'var(--fg)' }}
                     />
-                    Actual {zone.currentTemp.toFixed(1)}°
+                    Actual {tempDisplay}°
                   </span>
                   <span className="inline-flex items-center gap-1" style={{ color: vis.accentVar }}>
                     <i
@@ -499,35 +574,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             </div>
           </div>
 
-          {/* Preset Buttons + Clear Boost */}
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            {PRESETS.map((p) => {
-              const active = Math.abs(zone.targetTemp - p.temp) < 0.05 && !zone.windowOpen;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSetTarget(p.temp)}
-                  className="min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
-                  style={
-                    active
-                      ? {
-                          background: p.frost ? 'var(--frost)' : 'var(--heat)',
-                          borderColor: 'transparent',
-                          color: '#16171b',
-                        }
-                      : {
-                          background: 'var(--elev)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--fg)',
-                        }
-                  }
-                >
-                  {p.label} {p.temp.toFixed(1)}°
-                </button>
-              );
-            })}
-            {zone.isBoost && (
+          {zone.isBoost && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={onClearBoost}
@@ -541,8 +589,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Revino la program ({zone.scheduleTarget.toFixed(1)}°)</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Integrated 24h Zone Mini Chart */}
           <div className="border-t pt-3" style={{ borderColor: 'var(--border)' }}>

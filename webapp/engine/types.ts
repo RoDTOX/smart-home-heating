@@ -53,6 +53,8 @@ export interface ZoneState {
   valveOpen: boolean;
   valveEnergisedSec: number;
   duty: number; // 0..1
+  tpiOnTimeSec?: number; // total ON seconds in current 60-min TPI cycle
+  tpiCycleElapsedSec?: number; // elapsed seconds in current 60-min TPI cycle
   learnedDuty: number; // 0..60 %
   heatRateDegPerHour: number;
   heatRateLearned: boolean;
@@ -127,6 +129,10 @@ export interface GasMeterState {
   pricePerM3: number;
   measuredFlowM3h: number;
   todayM3: number;
+  todayHeatM3?: number;
+  todayDhwM3?: number;
+  dhwTotalM3?: number;
+  calibrated?: boolean;
   yesterdayM3: number;
   monthM3: number;
   lastReadingIndex: number | null;
