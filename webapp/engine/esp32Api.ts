@@ -20,6 +20,8 @@ const DAYS_SHORT_RO = ['Dum', 'Lun', 'Mar', 'Mie', 'Joi', 'Vin', 'Sâm'] as cons
 
 let cachedOpenMeteo: {
   fetchedAtMs: number;
+  coords: string;
+  city: string;
   hum: number;
   wind: number;
   code: number;
@@ -32,19 +34,44 @@ export function invalidateWeatherCache(): void {
 }
 
 async function fetchOpenMeteoForecast(coords: string): Promise<void> {
-  if (cachedOpenMeteo && Date.now() - cachedOpenMeteo.fetchedAtMs < 30 * 60 * 1000) return;
+  if (cachedOpenMeteo && cachedOpenMeteo.coords === coords && Date.now() - cachedOpenMeteo.fetchedAtMs < 30 * 60 * 1000) {
+    return;
+  }
   const parts = coords.split(',').map((s) => Number(s.trim()));
   const lat = Number.isFinite(parts[0]) ? parts[0] : 44.43;
   const lon = Number.isFinite(parts[1]) ? parts[1] : 26.1;
   try {
-    const res = await fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-        '&current=relative_humidity_2m,wind_speed_10m,weather_code,is_day' +
-        '&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4&timezone=auto',
-      { signal: AbortSignal.timeout(4000) },
-    );
-    if (!res.ok) return;
-    const j = (await res.json()) as Record<string, unknown>;
+    const [wxRes, geoRes] = await Promise.allSettled([
+      fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+          '&current=relative_humidity_2m,wind_speed_10m,weather_code,is_day' +
+          '&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4&timezone=auto',
+        { signal: AbortSignal.timeout(4000) },
+      ),
+      fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=12&accept-language=ro`,
+        { signal: AbortSignal.timeout(4000) },
+      ),
+    ]);
+
+    let resolvedCity = `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+    if (geoRes.status === 'fulfilled' && geoRes.value.ok) {
+      const geoJson = (await geoRes.value.json()) as Record<string, unknown>;
+      const addr = (geoJson.address as Record<string, unknown>) ?? {};
+      const candidate =
+        addr.city ?? addr.town ?? addr.village ?? addr.municipality ?? addr.suburb ?? addr.county ?? geoJson.name;
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        resolvedCity = candidate.trim();
+      }
+    }
+
+    if (wxRes.status !== 'fulfilled' || !wxRes.value.ok) {
+      if (cachedOpenMeteo && cachedOpenMeteo.coords === coords) {
+        cachedOpenMeteo = { ...cachedOpenMeteo, city: resolvedCity };
+      }
+      return;
+    }
+    const j = (await wxRes.value.json()) as Record<string, unknown>;
     const cur = (j.current as Record<string, unknown>) ?? {};
     const daily = (j.daily as Record<string, unknown>) ?? {};
     const times = Array.isArray(daily.time) ? (daily.time as string[]) : [];
@@ -62,6 +89,8 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
     });
     cachedOpenMeteo = {
       fetchedAtMs: Date.now(),
+      coords,
+      city: resolvedCity,
       hum: Math.round(Number(cur.relative_humidity_2m ?? 70)),
       wind: Math.round(Number(cur.wind_speed_10m ?? 10)),
       code: Number(cur.weather_code ?? 0),
@@ -620,10 +649,9 @@ export async function fetchLiveSystemState(
     };
   }
 
-  if (!cachedOpenMeteo || opts.fetchHeavy) {
-    await fetchOpenMeteoForecast(
-      String((sysCfgJson?.location as string | undefined) ?? prev.weather.coords ?? '44.43,26.10'),
-    );
+  const wxCoords = String((sysCfgJson?.location as string | undefined) ?? prev.weather.coords ?? '44.43,26.10');
+  if (!cachedOpenMeteo || cachedOpenMeteo.coords !== wxCoords || opts.fetchHeavy) {
+    await fetchOpenMeteoForecast(wxCoords);
   }
   const wxCache = cachedOpenMeteo;
 
@@ -634,7 +662,8 @@ export async function fetchLiveSystemState(
     bleSensors,
     weather: {
       ...prev.weather,
-      coords: String((sysCfgJson?.location as string | undefined) ?? prev.weather.coords ?? '44.43,26.10'),
+      coords: wxCoords,
+      city: wxCache?.city ?? prev.weather.city,
       temp: outdoorTempNow,
       hum: wxCache?.hum ?? prev.weather.hum,
       wind: wxCache?.wind ?? prev.weather.wind,

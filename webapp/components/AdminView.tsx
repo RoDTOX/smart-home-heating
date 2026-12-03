@@ -92,6 +92,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
   const [paramError, setParamError] = useState<string | null>(null);
   const [coordsDraft, setCoordsDraft] = useState<string | null>(null);
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityLookupMsg, setCityLookupMsg] = useState<string | null>(null);
   const [importText, setImportText] = useState('');
   const [importReport, setImportReport] = useState<{
     ok: boolean;
@@ -708,9 +710,68 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div className="text-xs font-bold">Locație meteo (Open-Meteo · lat, lon)</div>
               <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
                 Folosită pentru temperatura exterioară, tendința pe +2 h și prognoza pe 4 zile.
+                {cityLookupMsg && (
+                  <span className="ml-1.5 font-semibold" style={{ color: 'var(--heat)' }}>
+                    {cityLookupMsg}
+                  </span>
+                )}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label="Caută oraș meteo"
+                value={cityQuery}
+                onChange={(e) => setCityQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const btn = e.currentTarget.nextElementSibling as HTMLButtonElement | null;
+                    btn?.click();
+                  }
+                }}
+                placeholder="Caută oraș (ex. Otopeni)"
+                className="w-40 rounded-lg border px-2.5 py-1.5 text-xs"
+                style={{
+                  background: 'var(--surface)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--fg)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const q = cityQuery.trim();
+                  if (q.length < 2) {
+                    setCityLookupMsg('Introduceți minim 2 caractere.');
+                    return;
+                  }
+                  setCityLookupMsg('Caut...');
+                  try {
+                    const res = await fetch(
+                      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=ro`,
+                      { signal: AbortSignal.timeout(4000) },
+                    );
+                    if (!res.ok) throw new Error('HTTP');
+                    const data = (await res.json()) as {
+                      results?: Array<{ name: string; country?: string; latitude: number; longitude: number }>;
+                    };
+                    const hit = data.results?.[0];
+                    if (!hit) {
+                      setCityLookupMsg(`Orașul „${q}” nu a fost găsit.`);
+                      return;
+                    }
+                    setCoordsDraft(`${hit.latitude.toFixed(4)},${hit.longitude.toFixed(4)}`);
+                    setCityLookupMsg(`Găsit: ${hit.name}${hit.country ? `, ${hit.country}` : ''} — apăsați Salvează.`);
+                  } catch {
+                    setCityLookupMsg('Eroare la căutarea orașului.');
+                  }
+                }}
+                className="min-h-[32px] rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              >
+                Caută
+              </button>
               <input
                 type="text"
                 aria-label="Coordonate locație meteo (lat,lon)"
@@ -724,15 +785,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   color: 'var(--fg)',
                 }}
               />
-              {typeof navigator !== 'undefined' && 'geolocation' in navigator && (
+              {typeof window !== 'undefined' && window.isSecureContext && 'geolocation' in navigator && (
                 <button
                   type="button"
                   onClick={() => {
                     navigator.geolocation.getCurrentPosition(
                       (pos) => {
                         setCoordsDraft(`${pos.coords.latitude.toFixed(4)},${pos.coords.longitude.toFixed(4)}`);
+                        setCityLookupMsg('Coordonate GPS preluate — apăsați Salvează.');
                       },
-                      () => {},
+                      () => {
+                        setCityLookupMsg('GPS indisponibil; folosiți căutarea după oraș.');
+                      },
                       { timeout: 5000 },
                     );
                   }}
@@ -749,6 +813,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   const val = (coordsDraft ?? state.weather.coords).trim();
                   onSetLocation?.(val);
                   setCoordsDraft(null);
+                  setCityLookupMsg(null);
                 }}
                 className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-bold transition-opacity disabled:opacity-40"
                 style={{ background: 'var(--heat)', color: '#16171b' }}

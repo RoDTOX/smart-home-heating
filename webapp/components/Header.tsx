@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CalendarClock,
+  ChevronDown,
   Flame,
   Home,
   PauseCircle,
@@ -33,6 +34,20 @@ export const Header: React.FC<HeaderProps> = ({
   onViewChange,
   onToggleAway,
 }) => {
+  const [themeOpen, setThemeOpen] = useState(false);
+  const themeMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!themeOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [themeOpen]);
+
   const { boiler, weather, schedule } = state;
   const boilerLabel = boiler.on
     ? 'centrală pornită'
@@ -110,25 +125,64 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Right controls: Compact Theme select, Away toggle, View switcher */}
+        {/* Right controls: Compact Theme selector, Away toggle, View switcher */}
         <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5 sm:w-auto lg:shrink-0 lg:flex-nowrap">
-          <select
-            aria-label="Temă vizuală"
-            value={themeId}
-            onChange={(e) => onThemeChange(e.target.value as ThemeId)}
-            className="min-h-[36px] rounded-xl border px-2.5 text-xs font-semibold"
-            style={{
-              background: 'var(--elev)',
-              borderColor: 'var(--border)',
-              color: 'var(--fg)',
-            }}
-          >
-            {THEME_ORDER.map((id) => (
-              <option key={id} value={id} style={{ background: '#1f2025', color: '#ececf1' }}>
-                {THEMES[id].label}
-              </option>
-            ))}
-          </select>
+          <div className="relative" ref={themeMenuRef}>
+            <button
+              type="button"
+              aria-label="Temă vizuală"
+              aria-expanded={themeOpen}
+              aria-haspopup="listbox"
+              onClick={() => setThemeOpen((o) => !o)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors"
+              style={{
+                background: 'var(--elev)',
+                borderColor: 'var(--border)',
+                color: 'var(--fg)',
+              }}
+            >
+              <span>{THEMES[themeId].label}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${themeOpen ? 'rotate-180' : ''}`}
+                style={{ color: 'var(--muted)' }}
+                aria-hidden="true"
+              />
+            </button>
+            {themeOpen && (
+              <div
+                role="listbox"
+                aria-label="Temă vizuală"
+                className="absolute right-0 z-50 mt-1.5 min-w-[148px] rounded-xl border p-1 shadow-xl"
+                style={{
+                  background: '#1f2025',
+                  borderColor: 'var(--border)',
+                }}
+              >
+                {THEME_ORDER.map((id) => {
+                  const selected = id === themeId;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => {
+                        onThemeChange(id);
+                        setThemeOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition-colors hover:bg-white/10"
+                      style={{
+                        color: selected ? 'var(--heat)' : '#ececf1',
+                        background: selected ? 'rgba(255,255,255,0.06)' : 'transparent',
+                      }}
+                    >
+                      <span>{THEMES[id].label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {/* One-touch Away button */}
           <button

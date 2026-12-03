@@ -243,7 +243,7 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
 
               <div className="text-right">
                 <div className="flex items-center justify-end gap-1.5 text-xs font-medium" style={{ color: 'var(--muted)' }}>
-                  <span>Afară · {weather.city}</span>
+                  <span>Temp. exterioară · {weather.city}</span>
                   <button
                     type="button"
                     onClick={() => setWeatherOpen(false)}
