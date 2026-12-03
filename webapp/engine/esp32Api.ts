@@ -439,11 +439,15 @@ export async function fetchLiveSystemState(
       'DTC-105': 'Semnal BLE slab',
       'DTC-201': 'Comenzi centrală blocate (anti-spam)',
       'DTC-202': 'Zonă fără efect termic',
-      'DTC-203': 'Lipsă încălzire la pornire',
-      'DTC-204': 'Supratemperatură zonă',
-      'DTC-301': 'Resetare învățare TPI',
+      'DTC-203': 'Supratemperatură zonă',
+      'DTC-204': 'Centrală nu încălzește',
+      'DTC-301': 'Resetare parametri TPI',
+      'DTC-302': 'Ceas NTP nesincronizat',
+      'DTC-303': 'Rollback OTA efectuat',
+      'DTC-304': 'Autotest sistem eșuat',
       'DTC-401': 'Semnal Wi-Fi slab',
       'DTC-402': 'Memorie RAM scăzută',
+      'DTC-403': 'Parolă implicită activă',
     };
     return map[code] ?? code;
   };
@@ -482,14 +486,15 @@ export async function fetchLiveSystemState(
               : 'safety';
           const code = String(ev.code ?? '');
           const zId = Number(ev.zone ?? 0);
+          const zName = zId > 0 ? (zones.find((z) => z.id === zId)?.shortName ?? `Zona ${zId}`) : '';
           const desc = code ? dtcLabel(code) : 'Eveniment';
           const msg =
             evType === 'restart'
               ? 'Pornire sigură ESP32 finalizată.'
               : evType === 'dtc-raised'
-                ? `${desc} activ${zId > 0 ? ` (Zona ${zId})` : ''}`
+                ? `${desc} activ${zName ? ` (${zName})` : ''}`
                 : evType === 'dtc-cleared'
-                  ? `${desc} rezolvat${zId > 0 ? ` (Zona ${zId})` : ''}`
+                  ? `${desc} rezolvat${zName ? ` (${zName})` : ''}`
                   : `${desc} (${String(ev.value ?? '')})`;
           return {
             id: idx + 1,
