@@ -40,6 +40,7 @@ interface AdminViewProps {
   onClearConsole: () => void;
   onUpdateParam: (key: keyof SystemParams, value: number | boolean) => { ok: boolean; error?: string };
   onResetSafetyParams: () => void;
+  onSetLocation?: (coords: string) => void;
   onImportConfig: (json: string) => {
     ok: boolean;
     error?: string;
@@ -70,6 +71,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onClearConsole,
   onUpdateParam,
   onResetSafetyParams,
+  onSetLocation,
   onImportConfig,
   onSetSimSpeed,
   onInjectWindow,
@@ -89,6 +91,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [tab, setTab] = useState<AdminTab>('zones');
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
   const [paramError, setParamError] = useState<string | null>(null);
+  const [coordsDraft, setCoordsDraft] = useState<string | null>(null);
   const [importText, setImportText] = useState('');
   const [importReport, setImportReport] = useState<{
     ok: boolean;
@@ -694,6 +697,65 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </span>
               </button>
             ))}
+          </div>
+
+          {/* Outdoor Weather Location (FR-9.2) */}
+          <div
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <div>
+              <div className="text-xs font-bold">Locație meteo (Open-Meteo · lat, lon)</div>
+              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Folosită pentru temperatura exterioară, tendința pe +2 h și prognoza pe 4 zile.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label="Coordonate locație meteo (lat,lon)"
+                value={coordsDraft ?? state.weather.coords}
+                onChange={(e) => setCoordsDraft(e.target.value)}
+                placeholder="44.43,26.10"
+                className="font-mono-tabular w-36 rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+                style={{
+                  background: 'var(--surface)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--fg)',
+                }}
+              />
+              {typeof navigator !== 'undefined' && 'geolocation' in navigator && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.geolocation.getCurrentPosition(
+                      (pos) => {
+                        setCoordsDraft(`${pos.coords.latitude.toFixed(4)},${pos.coords.longitude.toFixed(4)}`);
+                      },
+                      () => {},
+                      { timeout: 5000 },
+                    );
+                  }}
+                  className="min-h-[32px] rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                >
+                  GPS
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={coordsDraft === null || coordsDraft.trim() === state.weather.coords}
+                onClick={() => {
+                  const val = (coordsDraft ?? state.weather.coords).trim();
+                  onSetLocation?.(val);
+                  setCoordsDraft(null);
+                }}
+                className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-bold transition-opacity disabled:opacity-40"
+                style={{ background: 'var(--heat)', color: '#16171b' }}
+              >
+                Salvează locația
+              </button>
+            </div>
           </div>
         </section>
       )}

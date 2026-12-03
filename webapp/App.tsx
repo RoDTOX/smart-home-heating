@@ -29,7 +29,7 @@ import {
   validateNumericParam,
   type ZoneConfigPatch,
 } from './engine/heatingEngine';
-import { apiGet, apiPost, fetchLiveSystemState } from './engine/esp32Api';
+import { apiGet, apiPost, fetchLiveSystemState, invalidateWeatherCache } from './engine/esp32Api';
 import { applyThemeTokens, THEMES, type ThemeId } from './engine/themes';
 import type { HeatingSystemState, ScheduleState, SystemParams } from './engine/types';
 
@@ -817,6 +817,24 @@ export const App: React.FC = () => {
             onClearConsole={() => setConsoleLog(['[CLI] Ecran curățat.'])}
             onUpdateParam={handleUpdateParam}
             onResetSafetyParams={handleResetSafetyParams}
+            onSetLocation={(coords) => {
+              const trimmed = coords.trim();
+              setSystem((prev) => ({
+                ...prev,
+                weather: { ...prev.weather, coords: trimmed },
+              }));
+              if (liveMode) {
+                invalidateWeatherCache();
+                void apiPost('api/setup/location', { coords: trimmed })
+                  .then(() => {
+                    showToast(`Locație meteo salvată (${trimmed}).`);
+                    triggerLiveRefresh(true);
+                  })
+                  .catch((err) => showToast(err instanceof Error ? err.message : 'Format invalid: folosește lat,lon'));
+              } else {
+                showToast(`Locație simulată: ${trimmed}`);
+              }
+            }}
             onImportConfig={handleImportConfig}
             onSetSimSpeed={(sp) => setSystem((prev) => ({ ...prev, simSpeed: sp }))}
             onInjectWindow={handleInjectWindow}

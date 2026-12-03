@@ -27,6 +27,10 @@ let cachedOpenMeteo: {
   forecast: ForecastDay[];
 } | null = null;
 
+export function invalidateWeatherCache(): void {
+  cachedOpenMeteo = null;
+}
+
 async function fetchOpenMeteoForecast(coords: string): Promise<void> {
   if (cachedOpenMeteo && Date.now() - cachedOpenMeteo.fetchedAtMs < 30 * 60 * 1000) return;
   const parts = coords.split(',').map((s) => Number(s.trim()));
@@ -617,6 +621,7 @@ export async function fetchLiveSystemState(
     bleSensors,
     weather: {
       ...prev.weather,
+      coords: String((sysCfgJson?.location as string | undefined) ?? prev.weather.coords ?? '44.43,26.10'),
       temp: outdoorTempNow,
       hum: wxCache?.hum ?? prev.weather.hum,
       wind: wxCache?.wind ?? prev.weather.wind,
