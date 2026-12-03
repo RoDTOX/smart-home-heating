@@ -73,7 +73,11 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
 
         {chartOpen && (
           <>
-            <div className="mt-2 mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+            <div className="mt-2.5">
+              <GlobalTelemetryChart range={range} zones={state.zones} history5d={state.history5d} />
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
               {state.zones.map((z, idx) => (
                 <span key={z.id} className="flex items-center gap-1.5">
                   <i
@@ -92,8 +96,6 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                 Ardere centrală
               </span>
             </div>
-
-            <GlobalTelemetryChart range={range} zones={state.zones} history5d={state.history5d} />
           </>
         )}
       </section>

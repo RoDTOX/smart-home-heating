@@ -779,6 +779,26 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
           </g>
         )}
       </svg>
+
+      <div
+        className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px]"
+        style={{ color: 'var(--muted)' }}
+      >
+        <span className="flex items-center gap-1">
+          <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--idle)', opacity: 0.65 }} />
+          Zile anterioare
+        </span>
+        <span className="flex items-center gap-1">
+          <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--heat)' }} />
+          Azi
+        </span>
+        {hasIndexCurve && (
+          <span className="flex items-center gap-1">
+            <i className="inline-block w-3 border-t-2 border-dashed" style={{ borderColor: 'var(--ok)' }} />
+            Index contor (stânga)
+          </span>
+        )}
+      </div>
     </div>
   );
 };

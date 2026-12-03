@@ -433,7 +433,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                         : 'Țintă atinsă'}
                   </span>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
+                <div className="mt-1 text-xs">
                   <span className="font-medium" style={{ color: vis.accentVar }}>
                     {zone.windowOpen
                       ? 'Încălzire suspendată'
@@ -444,16 +444,6 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                           : delta <= 0
                             ? 'Încălzire oprită'
                             : eta.label}
-                  </span>
-                  <span style={{ color: 'var(--muted)' }} aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                    Azi:{' '}
-                    <span className="font-mono-tabular font-semibold" style={{ color: 'var(--fg)' }}>
-                      {formatDurationRo(zone.runtimeTodaySec)}
-                    </span>{' '}
-                    (ieri {formatDurationRo(zone.runtimeYesterdaySec)})
                   </span>
                 </div>
               </div>
@@ -598,25 +588,31 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               <span className="font-medium" style={{ color: 'var(--muted)' }}>
                 Ultimele 24 h · {zone.shortName}
               </span>
-              <div className="flex flex-wrap items-center gap-3 text-[11px]" style={{ color: 'var(--muted)' }}>
-                <span className="flex items-center gap-1">
-                  <i className="inline-block h-0.5 w-3" style={{ background: 'var(--fg)' }} />
-                  Cameră
-                </span>
-                <span className="flex items-center gap-1">
-                  <i
-                    className="inline-block w-3 border-t border-dashed"
-                    style={{ borderColor: 'var(--heat)' }}
-                  />
-                  Țintă
-                </span>
-                <span className="flex items-center gap-1">
-                  <i className="inline-block h-2 w-1.5 rounded-xs" style={{ background: '#f97316' }} />
-                  Încălzire (min/h)
-                </span>
-              </div>
+              <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                Încălzire azi:{' '}
+                <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                  {formatDurationRo(zone.runtimeTodaySec)}
+                </strong>
+              </span>
             </div>
             <ZoneMiniChart zoneName={zone.name} data={zone.history24h} />
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-3 text-[11px]" style={{ color: 'var(--muted)' }}>
+              <span className="flex items-center gap-1">
+                <i className="inline-block h-0.5 w-3" style={{ background: 'var(--fg)' }} />
+                Cameră
+              </span>
+              <span className="flex items-center gap-1">
+                <i
+                  className="inline-block w-3 border-t border-dashed"
+                  style={{ borderColor: 'var(--heat)' }}
+                />
+                Țintă
+              </span>
+              <span className="flex items-center gap-1">
+                <i className="inline-block h-2 w-1.5 rounded-xs" style={{ background: '#f97316' }} />
+                Încălzire (min/h)
+              </span>
+            </div>
           </div>
         </div>
       )}
