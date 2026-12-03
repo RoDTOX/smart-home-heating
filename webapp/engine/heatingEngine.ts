@@ -41,9 +41,9 @@ export const RELAY_PINS = [32, 33, 25, 26, 27, 14, 12, 23] as const;
 export const ZONE_CHART_COLORS = [
   'var(--heat)',
   'var(--ok)',
-  'var(--frost)',
+  '#c084fc',
   '#f472b6',
-  '#a78bfa',
+  '#38bdf8',
   '#fb923c',
   '#2dd4bf',
   '#facc15',

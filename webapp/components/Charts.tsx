@@ -115,9 +115,9 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
               Afară: <strong style={{ color: 'var(--idle)' }}>{activePoint.outdoor.toFixed(1)}°C</strong>
             </span>
             <span>
-              Vană:{' '}
-              <strong style={{ color: activePoint.valve > 0 ? 'var(--heat)' : 'var(--muted)' }}>
-                {Math.round(activePoint.valve * 100)}% ({Math.round(activePoint.valve * 60)}m/h)
+              Încălzire:{' '}
+              <strong style={{ color: activePoint.valve > 0 ? '#f97316' : 'var(--muted)' }}>
+                {Math.round(activePoint.valve * 60)} min/h
               </strong>
             </span>
           </>
@@ -199,8 +199,8 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
               width={8}
               height={bh}
               rx={2}
-              fill="var(--heat)"
-              opacity={hoverIdx === i ? 0.95 : 0.62}
+              fill="#f97316"
+              opacity={hoverIdx === i ? 0.95 : 0.75}
             />
           );
         })}
@@ -474,8 +474,8 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
               width={segW}
               height={4.5}
               rx={1.5}
-              fill="var(--heat)"
-              opacity={0.85}
+              fill="#f97316"
+              opacity={0.9}
             />
           );
         })}

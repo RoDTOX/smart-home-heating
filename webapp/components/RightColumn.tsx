@@ -88,7 +88,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                 Afară (dreapta)
               </span>
               <span className="flex items-center gap-1.5">
-                <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--heat)' }} />
+                <i className="inline-block h-2 w-2 rounded-xs" style={{ background: '#f97316' }} />
                 Ardere centrală
               </span>
             </div>

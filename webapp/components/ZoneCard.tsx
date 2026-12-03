@@ -611,8 +611,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   Țintă
                 </span>
                 <span className="flex items-center gap-1">
-                  <i className="inline-block h-2 w-1.5 rounded-xs" style={{ background: 'var(--heat)' }} />
-                  Vană (% / oră)
+                  <i className="inline-block h-2 w-1.5 rounded-xs" style={{ background: '#f97316' }} />
+                  Încălzire (min/h)
                 </span>
               </div>
             </div>
