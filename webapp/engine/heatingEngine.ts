@@ -573,9 +573,6 @@ export function computeHeatUpEta(
     zone.heatRateDegPerHour - Math.max(0, zone.currentTemp - outdoorTemp) * 0.008,
   );
   const minutes = Math.max(3, Math.round((diff / effectiveRate) * 60));
-  if (!zone.heatRateLearned) {
-    return { needed: true, minutes, label: `învățare (~${minutes} min)` };
-  }
   return { needed: true, minutes, label: `~${minutes} min până la țintă` };
 }
 

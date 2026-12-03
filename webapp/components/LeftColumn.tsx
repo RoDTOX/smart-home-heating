@@ -121,6 +121,7 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
           ? formatMmSs(boiler.overrunRemainingSec)
           : '';
 
+  const anyValveOpen = state.zones.some((z) => z.valveOpen);
   const hasActiveGuard =
     boiler.interlockRemainingSec > 0 ||
     boiler.antiCycleRemainingSec > 0 ||
@@ -318,13 +319,19 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
               </div>
               <div
                 className="text-base font-bold"
-                style={{ color: boiler.on ? 'var(--heat)' : 'var(--fg)' }}
+                style={{
+                  color: boiler.on ? 'var(--heat)' : anyValveOpen ? 'var(--warn)' : 'var(--fg)',
+                }}
               >
-                {boiler.on ? 'Pornită' : 'Oprită'}
+                {boiler.on
+                  ? 'Pornită'
+                  : anyValveOpen
+                    ? 'Pornire în așteptare'
+                    : 'Oprită'}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
                 <span>{boiler.autoMode ? 'Regim Automat (TPI)' : 'Regim Manual'}</span>
-                {hasActiveGuard && (
+                {hasActiveGuard ? (
                   <span
                     className="font-mono-tabular inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
                     style={{ background: 'var(--elev)', color: 'var(--warn)' }}
@@ -332,6 +339,17 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                     <Timer className="h-3 w-3" aria-hidden="true" />
                     {guardLabel}: {guardValue}
                   </span>
+                ) : (
+                  !boiler.on &&
+                  anyValveOpen && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                      style={{ background: 'var(--elev)', color: 'var(--warn)' }}
+                    >
+                      <Timer className="h-3 w-3" aria-hidden="true" />
+                      Deschidere vane (interlock)
+                    </span>
+                  )
                 )}
               </div>
             </div>

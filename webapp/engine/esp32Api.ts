@@ -683,30 +683,41 @@ export async function fetchLiveSystemState(
         gasRaw.estimatedIndex !== undefined ? Number(gasRaw.estimatedIndex) : prev.gas.estimatedIndex,
       readings: rawReadings,
       dailyHistory: (() => {
-        const pts: { dayLabel: string; m3: number; outdoorAvg: number; isToday?: boolean }[] = [];
-        // Aggregate meter reading intervals by calendar day over the last ~30 days
-        const dayMap = new Map<string, number>();
+        // Distribute each meter reading interval evenly across calendar days so every bar is a true daily value
+        const dayMap = new Map<string, { ts: number; m3: number }>();
         for (let i = 1; i < rawReadings.length; i += 1) {
           const r0 = rawReadings[i - 1];
           const r1 = rawReadings[i];
           const dm3 = Math.max(0, r1.index - r0.index);
-          if (dm3 <= 0 || !r1.time) continue;
-          const d = new Date(r1.time * 1000);
-          const lbl = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
-          dayMap.set(lbl, (dayMap.get(lbl) ?? 0) + dm3);
+          if (dm3 <= 0 || !r0.time || !r1.time || r1.time <= r0.time) continue;
+          const d0 = new Date(r0.time * 1000);
+          const d1 = new Date(r1.time * 1000);
+          const startDay = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime();
+          const endDay = new Date(d1.getFullYear(), d1.getMonth(), d1.getDate()).getTime();
+          const spanDays = Math.max(1, Math.round((endDay - startDay) / 86400000) + 1);
+          const perDay = dm3 / spanDays;
+          for (let k = 0; k < spanDays; k += 1) {
+            const dk = new Date(startDay + k * 86400000);
+            const lbl = `${String(dk.getDate()).padStart(2, '0')}.${String(dk.getMonth() + 1).padStart(2, '0')}`;
+            const cur = dayMap.get(lbl);
+            dayMap.set(lbl, { ts: dk.getTime(), m3: (cur?.m3 ?? 0) + perDay });
+          }
         }
         const now = new Date();
-        const todayLbl = `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const yest = new Date(now.getTime() - 86400000);
-        const yestLbl = `${String(yest.getDate()).padStart(2, '0')}.${String(yest.getMonth() + 1).padStart(2, '0')}`;
-        for (const [lbl, m3] of dayMap.entries()) {
-          if (lbl === todayLbl || lbl === yestLbl) continue;
-          pts.push({ dayLabel: lbl, m3: Number(m3.toFixed(2)), outdoorAvg: outdoorTempNow });
-        }
-        const tail = pts.slice(-8);
-        tail.push({ dayLabel: 'Ieri', m3: Number(gasRaw.gasYesterdayM3 ?? 0), outdoorAvg: outdoorTempNow });
-        tail.push({ dayLabel: 'Azi', m3: Number(gasRaw.gasTodayM3 ?? 0), outdoorAvg: outdoorTempNow, isToday: true });
-        return tail;
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const yestStart = todayStart - 86400000;
+        const pts: { dayLabel: string; m3: number; outdoorAvg: number; isToday?: boolean }[] = Array.from(dayMap.entries())
+          .filter(([, v]) => v.ts < yestStart)
+          .sort((a, b) => a[1].ts - b[1].ts)
+          .slice(-12)
+          .map(([dayLabel, v]) => ({
+            dayLabel,
+            m3: Number(v.m3.toFixed(2)),
+            outdoorAvg: outdoorTempNow,
+          }));
+        pts.push({ dayLabel: 'Ieri', m3: Number(gasRaw.gasYesterdayM3 ?? 0), outdoorAvg: outdoorTempNow });
+        pts.push({ dayLabel: 'Azi', m3: Number(gasRaw.gasTodayM3 ?? 0), outdoorAvg: outdoorTempNow, isToday: true });
+        return pts;
       })(),
       monthlyHistory: (() => {
         const MONTHS_SHORT = ['Ian', 'Feb', 'Mar', 'Apr', 'Mai', 'Iun', 'Iul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

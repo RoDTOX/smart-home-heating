@@ -546,8 +546,8 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
   const hasIndexCurve = estimatedIndex !== null && estimatedIndex > 0 && dailyHistory.length > 0;
   const W = 340;
   const H = 108;
-  const L = 34;
-  const R = hasIndexCurve ? 46 : 8;
+  const L = hasIndexCurve ? 44 : 8;
+  const R = 32;
   const T = 10;
   const B = 20;
   const pw = W - L - R;
@@ -655,10 +655,10 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
                 strokeDasharray={idx === 0 ? undefined : '3 3'}
               />
               <text
-                x={L - 5}
+                x={W - R + 5}
                 y={yy + 3.5}
-                textAnchor="end"
-                fontSize="9.5"
+                textAnchor="start"
+                fontSize="9"
                 fill="var(--muted)"
                 className="font-mono-tabular"
               >
@@ -671,9 +671,9 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
         {hasIndexCurve && (
           <>
             <text
-              x={W - R + 5}
+              x={L - 5}
               y={T + 6}
-              textAnchor="start"
+              textAnchor="end"
               fontSize="8.5"
               fill="var(--ok)"
               className="font-mono-tabular"
@@ -681,9 +681,19 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
               {maxIdxVal.toFixed(1)}
             </text>
             <text
-              x={W - R + 5}
+              x={L - 5}
+              y={T + ph / 2 + 3}
+              textAnchor="end"
+              fontSize="8.5"
+              fill="var(--ok)"
+              className="font-mono-tabular"
+            >
+              {((minIdxVal + maxIdxVal) / 2).toFixed(1)}
+            </text>
+            <text
+              x={L - 5}
               y={T + ph + 2}
-              textAnchor="start"
+              textAnchor="end"
               fontSize="8.5"
               fill="var(--ok)"
               className="font-mono-tabular"
