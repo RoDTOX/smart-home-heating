@@ -430,28 +430,47 @@ export async function fetchLiveSystemState(
         }))
       : prev.gas.readings;
 
-  const rawDtcs = Array.isArray(dJson.dtcs) ? (dJson.dtcs as Record<string, unknown>[]) : [];
-  const dtcs: DtcItem[] = rawDtcs.map((d) => ({
-    code: String(d.code ?? 'DTC'),
-    name: String(d.name ?? d.code ?? 'Diagnostic'),
-    severity: d.severity === 'danger' || d.severity === 'warn' ? d.severity : 'ok',
-    active: Boolean(d.active ?? true),
-    zoneId: d.zone ? Number(d.zone) : undefined,
-    at: String(d.at ?? bJson.time ?? '--:--'),
-    message: String(d.message ?? ''),
-    count: Number(d.count ?? 1),
-  }));
-
   const dtcLabel = (code: string): string => {
     const map: Record<string, string> = {
       'DTC-101': 'Senzor fără semnal',
       'DTC-102': 'Baterie slabă senzor',
+      'DTC-103': 'Temperatură în afara limitelor',
+      'DTC-104': 'Senzor instabil (salturi)',
       'DTC-105': 'Semnal BLE slab',
+      'DTC-201': 'Comenzi centrală blocate (anti-spam)',
+      'DTC-202': 'Zonă fără efect termic',
+      'DTC-203': 'Lipsă încălzire la pornire',
+      'DTC-204': 'Supratemperatură zonă',
+      'DTC-301': 'Resetare învățare TPI',
       'DTC-401': 'Semnal Wi-Fi slab',
       'DTC-402': 'Memorie RAM scăzută',
     };
     return map[code] ?? code;
   };
+
+  const mapDtcSeverity = (raw: unknown): 'ok' | 'warn' | 'danger' => {
+    const s = String(raw ?? '').toUpperCase();
+    if (s === 'DANGER' || s === 'ERROR' || s === 'CRITICAL') return 'danger';
+    if (s === 'WARN' || s === 'WARNING') return 'warn';
+    return 'ok';
+  };
+
+  const rawDtcs = Array.isArray(dJson.dtcs) ? (dJson.dtcs as Record<string, unknown>[]) : [];
+  const dtcs: DtcItem[] = rawDtcs.map((d) => {
+    const code = String(d.code ?? 'DTC');
+    const rawName = d.name ? String(d.name) : '';
+    const friendly = dtcLabel(code);
+    return {
+      code,
+      name: rawName && rawName !== code ? rawName : friendly,
+      severity: mapDtcSeverity(d.severity),
+      active: Boolean(d.active ?? true),
+      zoneId: d.zone ? Number(d.zone) : undefined,
+      at: String(d.at ?? bJson.time ?? '--:--'),
+      message: String(d.message ?? ''),
+      count: Number(d.count ?? 1),
+    };
+  });
 
   const events: DiagnosticEvent[] =
     eventsJson && Array.isArray(eventsJson.events)
@@ -640,10 +659,57 @@ export async function fetchLiveSystemState(
       estimatedIndex:
         gasRaw.estimatedIndex !== undefined ? Number(gasRaw.estimatedIndex) : prev.gas.estimatedIndex,
       readings: rawReadings,
-      dailyHistory: [
-        { dayLabel: 'Ieri', m3: Number(gasRaw.gasYesterdayM3 ?? 0), outdoorAvg: outdoorTempNow },
-        { dayLabel: 'Azi', m3: Number(gasRaw.gasTodayM3 ?? 0), outdoorAvg: outdoorTempNow, isToday: true },
-      ],
+      dailyHistory: (() => {
+        const pts: { dayLabel: string; m3: number; outdoorAvg: number; isToday?: boolean }[] = [];
+        // Aggregate meter reading intervals by calendar day over the last ~30 days
+        const dayMap = new Map<string, number>();
+        for (let i = 1; i < rawReadings.length; i += 1) {
+          const r0 = rawReadings[i - 1];
+          const r1 = rawReadings[i];
+          const dm3 = Math.max(0, r1.index - r0.index);
+          if (dm3 <= 0 || !r1.time) continue;
+          const d = new Date(r1.time * 1000);
+          const lbl = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+          dayMap.set(lbl, (dayMap.get(lbl) ?? 0) + dm3);
+        }
+        const now = new Date();
+        const todayLbl = `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const yest = new Date(now.getTime() - 86400000);
+        const yestLbl = `${String(yest.getDate()).padStart(2, '0')}.${String(yest.getMonth() + 1).padStart(2, '0')}`;
+        for (const [lbl, m3] of dayMap.entries()) {
+          if (lbl === todayLbl || lbl === yestLbl) continue;
+          pts.push({ dayLabel: lbl, m3: Number(m3.toFixed(2)), outdoorAvg: outdoorTempNow });
+        }
+        const tail = pts.slice(-8);
+        tail.push({ dayLabel: 'Ieri', m3: Number(gasRaw.gasYesterdayM3 ?? 0), outdoorAvg: outdoorTempNow });
+        tail.push({ dayLabel: 'Azi', m3: Number(gasRaw.gasTodayM3 ?? 0), outdoorAvg: outdoorTempNow, isToday: true });
+        return tail;
+      })(),
+      monthlyHistory: (() => {
+        const MONTHS_SHORT = ['Ian', 'Feb', 'Mar', 'Apr', 'Mai', 'Iun', 'Iul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const now = new Date();
+        const curM = now.getMonth();
+        const prevM = (curM + 11) % 12;
+        const prev2M = (curM + 10) % 12;
+        const flow = Number(gasRaw.gasFlowMeasured ?? gasRaw.gasFlameRate ?? 0.6);
+        const lastMonthM3 = Number(((Number(boilerRuntime.lastMonthSec ?? 0) / 3600) * flow).toFixed(2));
+        const thisMonthM3 = Number(gasRaw.gasThisMonthM3 ?? 0);
+        // Check if rawReadings has older month data (2 months ago)
+        let prev2M3 = 0;
+        for (let i = 1; i < rawReadings.length; i += 1) {
+          const r0 = rawReadings[i - 1];
+          const r1 = rawReadings[i];
+          const d = new Date(r1.time * 1000);
+          if (d.getMonth() === prev2M) prev2M3 += Math.max(0, r1.index - r0.index);
+        }
+        const out: { dayLabel: string; m3: number; outdoorAvg: number; isToday?: boolean }[] = [];
+        if (prev2M3 > 0) {
+          out.push({ dayLabel: MONTHS_SHORT[prev2M], m3: Number(prev2M3.toFixed(2)), outdoorAvg: outdoorTempNow });
+        }
+        out.push({ dayLabel: MONTHS_SHORT[prevM], m3: lastMonthM3, outdoorAvg: outdoorTempNow });
+        out.push({ dayLabel: MONTHS_SHORT[curM], m3: thisMonthM3, outdoorAvg: outdoorTempNow, isToday: true });
+        return out;
+      })(),
     },
     params,
     dtcs,

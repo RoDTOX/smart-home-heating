@@ -144,6 +144,7 @@ export interface GasMeterState {
   estimatedIndex: number | null;
   readings: GasReading[];
   dailyHistory: GasDailyPoint[];
+  monthlyHistory?: GasDailyPoint[];
 }
 
 export interface DtcItem {

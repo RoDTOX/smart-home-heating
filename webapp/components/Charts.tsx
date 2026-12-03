@@ -52,17 +52,19 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
   const n = Math.max(1, data.length);
 
   const { minRoom, maxRoom, minOut, maxOut } = useMemo(() => {
-    const temps = data.flatMap((d) => [d.temp, d.target]);
-    const outs = data.map((d) => d.outdoor);
-    const rMin = Math.floor(Math.min(...temps, 18) - 1);
-    const rMax = Math.ceil(Math.max(...temps, 25) + 1);
-    const oMin = Math.floor(Math.min(...outs, 0) - 1);
-    const oMax = Math.ceil(Math.max(...outs, 10) + 1);
+    const temps = data.flatMap((d) => [d.temp, d.target]).filter((v) => Number.isFinite(v) && v > 0);
+    const outs = data.map((d) => d.outdoor).filter((v) => Number.isFinite(v) && v > -90);
+    const tMin = temps.length > 0 ? Math.min(...temps) : 20;
+    const tMax = temps.length > 0 ? Math.max(...temps) : 23;
+    const rMin = Math.floor((tMin - 0.5) * 2) / 2;
+    const rMax = Math.max(rMin + 2, Math.ceil((tMax + 0.5) * 2) / 2);
+    const oMin = outs.length > 0 ? Math.floor(Math.min(...outs) - 1) : -5;
+    const oMax = outs.length > 0 ? Math.max(oMin + 2, Math.ceil(Math.max(...outs) + 1)) : 10;
     return {
       minRoom: rMin,
-      maxRoom: Math.max(rMin + 2, rMax),
+      maxRoom: rMax,
       minOut: oMin,
-      maxOut: Math.max(oMin + 2, oMax),
+      maxOut: oMax,
     };
   }, [data]);
 
@@ -326,17 +328,19 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
   const n = Math.max(1, series.length);
 
   const { minRoom, maxRoom, minOut, maxOut } = useMemo(() => {
-    const rooms = series.flatMap((p) => Object.values(p.zoneTemps));
-    const outs = series.map((p) => p.outdoor);
-    const rMin = Math.floor((Math.min(...rooms, 20) - 0.5) * 2) / 2;
-    const rMax = Math.ceil((Math.max(...rooms, 24.5) + 0.5) * 2) / 2;
-    const oMin = Math.floor(Math.min(...outs, -1));
-    const oMax = Math.ceil(Math.max(...outs, 8));
+    const rooms = series.flatMap((p) => Object.values(p.zoneTemps)).filter((v) => Number.isFinite(v) && v > 0);
+    const outs = series.map((p) => p.outdoor).filter((v) => Number.isFinite(v) && v > -90);
+    const tMin = rooms.length > 0 ? Math.min(...rooms) : 20;
+    const tMax = rooms.length > 0 ? Math.max(...rooms) : 24;
+    const rMin = Math.floor((tMin - 0.5) * 2) / 2;
+    const rMax = Math.max(rMin + 2, Math.ceil((tMax + 0.5) * 2) / 2);
+    const oMin = outs.length > 0 ? Math.floor(Math.min(...outs) - 1) : -5;
+    const oMax = outs.length > 0 ? Math.max(oMin + 2, Math.ceil(Math.max(...outs) + 1)) : 10;
     return {
       minRoom: rMin,
-      maxRoom: Math.max(rMin + 2, rMax),
+      maxRoom: rMax,
       minOut: oMin,
-      maxOut: Math.max(oMin + 2, oMax),
+      maxOut: oMax,
     };
   }, [series]);
 
@@ -720,17 +724,19 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
                 opacity={active ? 1 : d.isToday ? 0.92 : 0.58}
                 style={{ transition: 'opacity 0.15s ease' }}
               />
-              <text
-                x={cx}
-                y={H - 5}
-                textAnchor="middle"
-                fontSize="9.5"
-                fontWeight={d.isToday || active ? 700 : 500}
-                fill={d.isToday || active ? 'var(--fg)' : 'var(--muted)'}
-                className="font-mono-tabular"
-              >
-                {d.dayLabel}
-              </text>
+              {(n <= 6 || i === 0 || i === n - 1 || (i % Math.ceil(n / 3) === 0 && i < n - 1)) && (
+                <text
+                  x={cx}
+                  y={H - 5}
+                  textAnchor="middle"
+                  fontSize="9"
+                  fontWeight={d.isToday || active ? 700 : 500}
+                  fill={d.isToday || active ? 'var(--fg)' : 'var(--muted)'}
+                  className="font-mono-tabular"
+                >
+                  {d.dayLabel}
+                </text>
+              )}
             </g>
           );
         })}

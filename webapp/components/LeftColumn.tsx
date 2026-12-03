@@ -91,6 +91,7 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
   onOpenGasModal,
 }) => {
   const [gasMetric, setGasMetric] = useState<'cost' | 'm3'>('cost');
+  const [gasRange, setGasRange] = useState<'days' | 'months'>('days');
   const [weatherOpen, setWeatherOpen] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 1024,
   );
@@ -415,38 +416,75 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
             />
           </button>
           {gasOpen && (
-            <div
-              role="group"
-              aria-label="Unitate grafic consum gaz"
-              className="flex items-center gap-0.5 rounded-lg border p-0.5"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-            >
-              <button
-                type="button"
-                aria-pressed={gasMetric === 'cost'}
-                onClick={() => setGasMetric('cost')}
-                className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
-                style={
-                  gasMetric === 'cost'
-                    ? { background: 'var(--heat)', color: '#16171b' }
-                    : { color: 'var(--muted)' }
-                }
+            <div className="flex items-center gap-1.5">
+              {gas.monthlyHistory && gas.monthlyHistory.length > 0 && (
+                <div
+                  role="group"
+                  aria-label="Interval grafic consum gaz"
+                  className="flex items-center gap-0.5 rounded-lg border p-0.5"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={gasRange === 'days'}
+                    onClick={() => setGasRange('days')}
+                    className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
+                    style={
+                      gasRange === 'days'
+                        ? { background: 'var(--heat)', color: '#16171b' }
+                        : { color: 'var(--muted)' }
+                    }
+                  >
+                    Zile
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={gasRange === 'months'}
+                    onClick={() => setGasRange('months')}
+                    className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
+                    style={
+                      gasRange === 'months'
+                        ? { background: 'var(--heat)', color: '#16171b' }
+                        : { color: 'var(--muted)' }
+                    }
+                  >
+                    Luni
+                  </button>
+                </div>
+              )}
+              <div
+                role="group"
+                aria-label="Unitate grafic consum gaz"
+                className="flex items-center gap-0.5 rounded-lg border p-0.5"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
-                Lei
-              </button>
-              <button
-                type="button"
-                aria-pressed={gasMetric === 'm3'}
-                onClick={() => setGasMetric('m3')}
-                className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
-                style={
-                  gasMetric === 'm3'
-                    ? { background: 'var(--heat)', color: '#16171b' }
-                    : { color: 'var(--muted)' }
-                }
-              >
-                m³
-              </button>
+                <button
+                  type="button"
+                  aria-pressed={gasMetric === 'cost'}
+                  onClick={() => setGasMetric('cost')}
+                  className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
+                  style={
+                    gasMetric === 'cost'
+                      ? { background: 'var(--heat)', color: '#16171b' }
+                      : { color: 'var(--muted)' }
+                  }
+                >
+                  Lei
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={gasMetric === 'm3'}
+                  onClick={() => setGasMetric('m3')}
+                  className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
+                  style={
+                    gasMetric === 'm3'
+                      ? { background: 'var(--heat)', color: '#16171b' }
+                      : { color: 'var(--muted)' }
+                  }
+                >
+                  m³
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -478,10 +516,14 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
               </div>
             </div>
 
-            {/* 7-day Gas Consumption / Cost Bar Chart + Estimated Index Curve */}
+            {/* Gas Consumption / Cost Bar Chart + Estimated Index Curve */}
             <div className="mt-3">
               <GasConsumptionChart
-                dailyHistory={gas.dailyHistory}
+                dailyHistory={
+                  gasRange === 'months' && gas.monthlyHistory && gas.monthlyHistory.length > 0
+                    ? gas.monthlyHistory
+                    : gas.dailyHistory
+                }
                 pricePerM3={gas.pricePerM3}
                 metric={gasMetric}
                 estimatedIndex={gas.estimatedIndex}
