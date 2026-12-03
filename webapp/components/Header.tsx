@@ -205,7 +205,18 @@ export const Header: React.FC<HeaderProps> = ({
             }
           >
             <Plane className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{schedule.away ? 'Plecat · revino' : 'Plecat'}</span>
+            <span>
+              {schedule.away
+                ? schedule.awayUntilEpoch && schedule.awayUntilEpoch > 0
+                  ? `Plecat · ${new Date(schedule.awayUntilEpoch * 1000).toLocaleString('ro-RO', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })} · revino`
+                  : 'Plecat · revino'
+                : 'Plecat'}
+            </span>
           </button>
 
           {/* Navigation segmented control */}

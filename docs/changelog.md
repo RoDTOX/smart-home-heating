@@ -5,6 +5,15 @@ Corelat cu planul activ: [`docs/plan.md`](file:///c:/Users/BSeceleanu/.github_re
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [03.12.2026] - Away mode return timer with pre-heat, monthly BLE battery history (36m), and Admin tab reorganization
+
+- **Who / when / why:** Owner review (chat 03.12.2026) requesting: (1) `Plecat` modal asking global away temperature and return date/time so heating resumes early via `HeatUpModel`, (2) 2–3 year monthly BLE sensor battery history chart in Admin, and (3) removing the `Parametri Siguranță` tab by moving parameters into `Zone & Parametri`, `Senzori BLE & Relee`, and `Algoritmi & Calibrare` (along with `Zi factură` and clearer `Peste 2h` weather forecast text).
+- **Changed:**
+  - `include/ParamStore.h`, `src/ParamStore.cpp`, `include/ThermalZoneManager.h`, `src/ThermalZoneManager.cpp`, `src/StatusModel.cpp`, `src/WebApi.cpp`: added `StateKey::AwayUntilEpoch` (`aw_until`), `setAway(away, untilEpoch)`, automatic pre-heat resume before `awayUntilEpoch` in `evaluateSchedule()`, and `temp`/`until` args on `/api/schedule/enable`.
+  - `include/TelemetryHistoryManager.h`, `src/TelemetryHistoryManager.cpp`, `src/WebApi.cpp`: added `/ble_bat.bin` monthly BLE battery logger (1 sample/month/sensor, 36 months retention) and `GET /api/ble/battery-history`.
+  - `webapp/App.tsx`, `webapp/components/Header.tsx`, `webapp/components/LeftColumn.tsx`, `webapp/components/AdminView.tsx`, `webapp/engine/types.ts`, `webapp/engine/esp32Api.ts`: added `AwayModal` (`Plecat`), `Peste 2h` label, moved `Zi factură` into `Algoritmi & Calibrare`, removed `Parametri Siguranță` tab, and added 36-month SVG BLE battery chart in `Senzori BLE & Relee`.
+- **Verified:** `pio test -e native` (40/40 PASS), `pio run` (1 294 645 B), `npm run lint` (0 errors), `npm run test` (14/14 PASS), `npm run build` (SUCCESS).
+
 ## [02.12.2026] - P + D + Meteo_trend TPI control, Open-Meteo 2h forecast, and gas/cache UI updates
 
 - **Who / when / why:** Owner review (chat 02.12.2026) after observing overshoot (`+0.4..+0.5 C`) on rooms with low heat loss (`Adults`) caused by fixed `+30%` outdoor feedforward above target and overly complex 7-band NVS learning; rollback safety tag `v1.12.02.01-stable-tpi` created on `4d1ea42`.

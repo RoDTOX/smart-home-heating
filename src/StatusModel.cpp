@@ -55,12 +55,13 @@ const char* StatusModel::buildScheduleJson() {
     const ScheduleConfig& cfg = thermalZones.getScheduleConfig();
     char wkBuf[160];
 
-    append("{\"status\":\"ok\",\"enabled\":%s,\"away\":%s,\"scheduleMode\":\"%s\","
+    append("{\"status\":\"ok\",\"enabled\":%s,\"away\":%s,\"awayUntilEpoch\":%lu,\"scheduleMode\":\"%s\","
            "\"activeMoment\":%u,\"nextMoment\":%u,\"preHeatEnabled\":%s,\"windowDetectionEnabled\":%s,"
            "\"activeLevel\":\"%s\",\"nextLevel\":\"%s\",\"minsToNextSlot\":%lu,"
            "\"preHeatActive\":%s,\"isWeekend\":%s,\"dayOfWeek\":%d,",
            cfg.enabled ? "true" : "false",
            cfg.away ? "true" : "false",
+           (unsigned long)thermalZones.getAwayUntilEpoch(),
            thermalZones.getScheduleModeName(),
            (unsigned)(thermalZones.getActiveMomentIdx() + 1),
            (unsigned)(thermalZones.getNextMomentIdx() + 1),

@@ -186,6 +186,7 @@ export interface ScheduleState {
   preheat: boolean;
   windowGuard: boolean;
   away: boolean;
+  awayUntilEpoch?: number;
   activeLevel: ScheduleLevelName;
   nextLevel: ScheduleLevelName;
   nextSlotTime: string;
@@ -200,6 +201,12 @@ export interface ScheduleState {
   daysMoments: Record<DayOfWeek, ScheduleMoment[]>;
   constantTemps: Record<number, number>;
   awayTemps: Record<number, number>;
+}
+
+export interface BleBatteryRecord {
+  mac: string;
+  month: string;
+  pct: number;
 }
 
 export interface SystemParams {

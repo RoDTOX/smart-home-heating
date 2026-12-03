@@ -747,6 +747,11 @@ void handleApiZoneSensor() {
   }
 }
 
+void handleApiBleBatteryHistory() {
+  sendCorsHeaders();
+  telemetryHistory.streamBleBatteryHistoryJson(server);
+}
+
 void handleApiBleSensors() {
   if (!bleScanner.isSearching()) bleScanner.prune();
   JsonOut o;
@@ -1320,8 +1325,9 @@ void handleApiStatus() {
   o.put("\"pumpEnabled\":%s,\"pumpActive\":%s,\"frostGuardActive\":%s,\"sensorTimeoutSec\":%lu,\"lastAntiSeizeEpoch\":%lu,",
         tf(thermalZones.isPumpControlEnabled()), tf(thermalZones.isPumpActive()), tf(thermalZones.isFrostProtectionActive()),
         (unsigned long)thermalZones.getSensorTimeoutSec(), (unsigned long)thermalZones.getLastAntiSeizeEpoch());
-  o.put("\"scheduleEnabled\":%s,\"away\":%s,\"activeLevel\":\"%s\",\"minsToNextSlot\":%ld,\"preHeatActive\":%s,",
+  o.put("\"scheduleEnabled\":%s,\"away\":%s,\"awayUntilEpoch\":%lu,\"activeLevel\":\"%s\",\"minsToNextSlot\":%ld,\"preHeatActive\":%s,",
         tf(thermalZones.isScheduleEnabled()), tf(thermalZones.isAway()),
+        (unsigned long)thermalZones.getAwayUntilEpoch(),
         ThermalZoneManager::getLevelName(thermalZones.getActiveLevel()), (long)thermalZones.getMinutesToNextSlot(),
         tf(thermalZones.isPreHeatActive()));
   o.put("\"boilerRuntime\":{\"totalSec\":%lu,\"todaySec\":%lu,\"yesterdaySec\":%lu,\"thisMonthSec\":%lu,\"lastMonthSec\":%lu,\"currentBurnSec\":%lu},",
@@ -1367,8 +1373,19 @@ void handleApiScheduleEnable() {
     bool win = (server.arg("window") == "true" || server.arg("window") == "1");
     thermalZones.setWindowDetectionEnabled(win);
   }
+  if (server.hasArg("temp")) {
+    float awayTemp = server.arg("temp").toFloat();
+    if (awayTemp >= 5.0f && awayTemp <= 25.0f) {
+      size_t zCount = thermalZones.getZoneCount();
+      for (size_t i = 0; i < zCount; i++) {
+        thermalZones.setAwayTemp(i, awayTemp);
+      }
+    }
+  }
   if (server.hasArg("away")) {
-    thermalZones.setAway(server.arg("away") == "true" || server.arg("away") == "1");
+    bool awayOn = (server.arg("away") == "true" || server.arg("away") == "1");
+    uint32_t untilEpoch = server.hasArg("until") ? (uint32_t)strtoul(server.arg("until").c_str(), nullptr, 10) : 0u;
+    thermalZones.setAway(awayOn, untilEpoch);
   }
   sendScheduleJson();
 }
@@ -1917,6 +1934,7 @@ void registerWebRoutes() {
   server.on("/api/mode", HTTP_POST, handleApiMode);
   server.on("/api/season", HTTP_POST, handleApiSeason);
   server.on("/api/ble/sensors", HTTP_GET, handleApiBleSensors);
+  server.on("/api/ble/battery-history", HTTP_GET, handleApiBleBatteryHistory);
   server.on("/api/diag/status", HTTP_GET, handleApiDiagStatus);
   server.on("/api/diag/inject", HTTP_GET, handleApiDiagInjectGet);
   server.on("/api/diag/inject", HTTP_POST, handleApiDiagInjectPost);

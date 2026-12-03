@@ -784,6 +784,7 @@ export async function fetchLiveSystemState(
       preheat: Boolean(sJson.preHeatEnabled ?? true),
       windowGuard: Boolean(sJson.windowDetectionEnabled ?? true),
       away: Boolean(sJson.away ?? zJson.away ?? false),
+      awayUntilEpoch: Number(sJson.awayUntilEpoch ?? zJson.awayUntilEpoch ?? 0),
       activeLevel: (String(sJson.activeLevel ?? 'day') as ScheduleLevelName) || 'day',
       nextLevel: (String(sJson.nextLevel ?? 'night') as ScheduleLevelName) || 'night',
       minsToNextSlot: Number(sJson.minsToNextSlot ?? 0),
@@ -807,4 +808,14 @@ export async function fetchLiveSystemState(
     fwVersion: String(bJson.firmwareVersion ?? '1.12.01.01'),
     gitCommit: String(bJson.gitCommit ?? '3b71377'),
   };
+}
+
+export async function fetchBleBatteryHistory(): Promise<Array<{ mac: string; month: string; pct: number }>> {
+  const data = await apiGet<{ records?: Array<{ mac?: string; month?: string; pct?: number }> }>(
+    'api/ble/battery-history',
+  );
+  if (!Array.isArray(data.records)) return [];
+  return data.records
+    .filter((r) => typeof r.mac === 'string' && typeof r.month === 'string' && typeof r.pct === 'number')
+    .map((r) => ({ mac: r.mac!, month: r.month!, pct: r.pct! }));
 }

@@ -94,6 +94,15 @@ export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [expandedZoneId, setExpandedZoneId] = useState<number | null>(3);
   const [gasModalOpen, setGasModalOpen] = useState(false);
+  const [awayModalOpen, setAwayModalOpen] = useState(false);
+  const [awayTempDraft, setAwayTempDraft] = useState(16.0);
+  const [awayNoReturnDate, setAwayNoReturnDate] = useState(false);
+  const [awayReturnLocal, setAwayReturnLocal] = useState(() => {
+    const d = new Date(Date.now() + 2 * 24 * 3600 * 1000);
+    d.setHours(18, 0, 0, 0);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  });
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const [liveReady, setLiveReady] = useState<boolean>(() => isSimForced() || initialCache !== null);
@@ -335,17 +344,75 @@ export const App: React.FC = () => {
   };
 
   const handleToggleAway = () => {
-    const nextAway = !system.schedule.away;
+    if (system.schedule.away) {
+      // Currently away -> return immediately
+      if (!liveMode) {
+        setSystem((prev) => ({
+          ...toggleAwayMode(prev, false),
+          schedule: { ...toggleAwayMode(prev, false).schedule, awayUntilEpoch: 0 },
+        }));
+      } else {
+        writeEpochRef.current++;
+        setSystem((prev) => ({
+          ...prev,
+          schedule: { ...prev.schedule, away: false, awayUntilEpoch: 0 },
+        }));
+        void apiPost('api/schedule/enable', { away: 0, until: 0 })
+          .then(() => triggerLiveRefresh())
+          .catch((e) => showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`));
+      }
+      showToast('Mod Plecat dezactivat.');
+      return;
+    }
+    const firstAway = Object.values(system.schedule.awayTemps)[0];
+    setAwayTempDraft(typeof firstAway === 'number' ? firstAway : 16.0);
+    setAwayModalOpen(true);
+  };
+
+  const handleActivateAway = () => {
+    const clampedTemp = round1(Math.min(25, Math.max(5, awayTempDraft)));
+    let untilEpoch = 0;
+    if (!awayNoReturnDate && awayReturnLocal) {
+      const ms = new Date(awayReturnLocal).getTime();
+      if (Number.isFinite(ms) && ms > Date.now()) {
+        untilEpoch = Math.floor(ms / 1000);
+      }
+    }
     if (!liveMode) {
-      setSystem((prev) => toggleAwayMode(prev, nextAway));
+      setSystem((prev) => {
+        const nextAwayTemps = { ...prev.schedule.awayTemps };
+        for (const z of prev.zones) nextAwayTemps[z.id] = clampedTemp;
+        const withTemps: HeatingSystemState = {
+          ...prev,
+          schedule: {
+            ...prev.schedule,
+            awayTemps: nextAwayTemps,
+            awayUntilEpoch: untilEpoch,
+            levels: prev.schedule.levels.map((l) => ({ ...l, away: clampedTemp })),
+          },
+        };
+        return toggleAwayMode(withTemps, true);
+      });
     } else {
       writeEpochRef.current++;
-      setSystem((prev) => ({ ...prev, schedule: { ...prev.schedule, away: nextAway } }));
-      void apiPost('api/schedule/enable', { away: nextAway ? 1 : 0 })
+      setSystem((prev) => ({
+        ...prev,
+        schedule: { ...prev.schedule, away: true, awayUntilEpoch: untilEpoch },
+      }));
+      void apiPost('api/schedule/enable', {
+        away: 1,
+        temp: clampedTemp.toFixed(1),
+        until: untilEpoch,
+      })
         .then(() => triggerLiveRefresh())
         .catch((e) => showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`));
     }
-    showToast(nextAway ? 'Mod Plecat activat.' : 'Mod Plecat dezactivat.');
+    setAwayModalOpen(false);
+    showToast(
+      untilEpoch > 0
+        ? `Mod Plecat activat (${clampedTemp.toFixed(1)}°C) până la întoarcere.`
+        : `Mod Plecat activat (${clampedTemp.toFixed(1)}°C).`,
+    );
   };
 
   const handleRefreshWeather = () => {
@@ -884,6 +951,99 @@ export const App: React.FC = () => {
         onClose={() => setGasModalOpen(false)}
         onSubmit={handleGasReadingSubmit}
       />
+
+      {awayModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Configurare Mod Plecat"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border p-5 shadow-2xl"
+            style={{ background: '#1c1f26', borderColor: 'var(--border)', color: 'var(--fg)' }}
+          >
+            <h2 className="text-base font-bold">Mod Plecat</h2>
+            <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+              Setează temperatura de economisire și când te întorci. Încălzirea va porni automat din timp
+              (conform modelului termic), ca la sosire casa să fie deja la temperatura din program.
+            </p>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <div className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+                  Temperatură pe durata plecării (toate zonele)
+                </div>
+                <div className="mt-2 flex items-center gap-3">
+                  <button
+                    type="button"
+                    aria-label="Scade temperatura de plecare"
+                    onClick={() => setAwayTempDraft((t) => round1(Math.max(5, t - 0.5)))}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border text-base font-bold"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  >
+                    −
+                  </button>
+                  <div className="font-mono-tabular min-w-[84px] text-center text-2xl font-bold" style={{ color: 'var(--frost)' }}>
+                    {awayTempDraft.toFixed(1)}°C
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Crește temperatura de plecare"
+                    onClick={() => setAwayTempDraft((t) => round1(Math.min(25, t + 0.5)))}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border text-base font-bold"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+                  Data și ora întoarcerii
+                </label>
+                <input
+                  type="datetime-local"
+                  disabled={awayNoReturnDate}
+                  value={awayReturnLocal}
+                  onChange={(e) => setAwayReturnLocal(e.target.value)}
+                  className="font-mono-tabular mt-1.5 w-full rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-40"
+                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                />
+                <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
+                  <input
+                    type="checkbox"
+                    checked={awayNoReturnDate}
+                    onChange={(e) => setAwayNoReturnDate(e.target.checked)}
+                    className="h-4 w-4 rounded"
+                  />
+                  <span>Fără dată fixă (revin manual)</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAwayModalOpen(false)}
+                className="min-h-[36px] rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              >
+                Anulează
+              </button>
+              <button
+                type="button"
+                onClick={handleActivateAway}
+                className="min-h-[36px] rounded-xl px-4 py-1.5 text-xs font-bold"
+                style={{ background: 'var(--frost)', color: '#16171b' }}
+              >
+                Activează Mod Plecat
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast notification */}
       {toast && (

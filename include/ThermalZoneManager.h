@@ -229,8 +229,9 @@ public:
     bool isPreHeatEnabled() const { return _schedule.isPreHeatEnabled(); }
     void setWindowDetectionEnabled(bool enabled);
     bool isWindowDetectionEnabled() const { return _schedule.isWindowDetectionEnabled(); }
-    void setAway(bool away);
+    void setAway(bool away, uint32_t untilEpoch = 0);
     bool isAway() const { return _schedule.isAway(); }
+    uint32_t getAwayUntilEpoch() const { return paramStore.state(StateKey::AwayUntilEpoch); }
     bool setLevelTemp(size_t index, ComfortLevel level, float temp);
     bool setSlots(bool weekend, const char* spec);  // e.g. "06:30=day,22:30=night"
     void getSlotsString(bool weekend, char* out, size_t cap) const;

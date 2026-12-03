@@ -104,6 +104,11 @@ public:
     uint8_t getBootRecordCount() const { return _bootRecordCount; }
     const BootRecord* getBootRecords() const { return _bootRecords; }
 
+    // Monthly BLE battery history (1 sample/month per sensor, 36 months retention in /ble_bat.bin)
+    void bleBatteryBegin();
+    void checkBleBatteryMonthly();
+    void streamBleBatteryHistoryJson(class WebServer& server);
+
 private:
     bool _fsMounted;
     TelemetryPoint _ring1h[TELEMETRY_1H_POINTS];

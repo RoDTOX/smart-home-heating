@@ -10,6 +10,7 @@
 #include "ParamStore.h"
 #include "ZoneController.h"
 #include "HeatUpModel.h"
+#include "BleSensorScanner.h"
 
 static const char* FILE_24H = "/telemetry_24h.bin";
 static const char* FILE_5D  = "/telemetry_5d.bin";
@@ -302,6 +303,7 @@ void TelemetryHistoryManager::begin() {
         initFlashFiles();
         loadFromFlash();
         gasReadingsBegin();
+        bleBatteryBegin();
     }
 }
 
@@ -640,6 +642,7 @@ void TelemetryHistoryManager::updateLiveSample(bool forceNewSlot) {
 void TelemetryHistoryManager::update() {
     // Non-blocking drain of TPI cycle and HeatUpModel RAM queues to LittleFS (Rule R-A8)
     drainAlgoLogs();
+    checkBleBatteryMonthly();
 
     // Check every 10 seconds to update ongoing slot in live cache and commit on 5-minute boundaries
     if (millis() - _lastSampleMs < 10000UL && _lastSampleMs > 0) {
@@ -1462,4 +1465,174 @@ bool TelemetryHistoryManager::gasDhwFromReadings(float flameRate, float& dhwToda
     dhwToday = c.dhwToday;
     dhwTotal = c.dhwTotal;
     return true;
+}
+
+// ── Monthly BLE battery history (/ble_bat.bin, 24 B/record, 36 months/sensor) ───────────────
+static const char* FILE_BLE_BAT = "/ble_bat.bin";
+static const char* FILE_BLE_BAT_TMP = "/ble_bat.tmp";
+static const uint16_t BLE_BAT_MAX_MONTHS = 36;
+
+#pragma pack(push, 1)
+struct BleBatteryRecord {
+    uint16_t yearMonth; // YYYY * 12 + (MM - 1)
+    uint8_t  batteryPct;
+    uint8_t  reserved;
+    char     mac[18];   // "AA:BB:CC:DD:EE:FF\0"
+    uint8_t  pad[2];
+};
+#pragma pack(pop)
+
+struct BleBatCacheEntry {
+    char     mac[18];
+    uint16_t lastYearMonth;
+};
+
+static BleBatCacheEntry s_batCache[16];
+static size_t           s_batCacheCount = 0;
+static uint32_t         s_lastBatCheckMs = 0;
+
+static void updateBatCache(const char* mac, uint16_t ym) {
+    for (size_t i = 0; i < s_batCacheCount; i++) {
+        if (strcmp(s_batCache[i].mac, mac) == 0) {
+            if (ym > s_batCache[i].lastYearMonth) s_batCache[i].lastYearMonth = ym;
+            return;
+        }
+    }
+    if (s_batCacheCount < 16) {
+        strncpy(s_batCache[s_batCacheCount].mac, mac, sizeof(s_batCache[s_batCacheCount].mac) - 1);
+        s_batCache[s_batCacheCount].mac[17] = '\0';
+        s_batCache[s_batCacheCount].lastYearMonth = ym;
+        s_batCacheCount++;
+    }
+}
+
+static uint16_t getBatCacheYm(const char* mac) {
+    for (size_t i = 0; i < s_batCacheCount; i++) {
+        if (strcmp(s_batCache[i].mac, mac) == 0) return s_batCache[i].lastYearMonth;
+    }
+    return 0;
+}
+
+void TelemetryHistoryManager::bleBatteryBegin() {
+    s_batCacheCount = 0;
+    s_lastBatCheckMs = 0;
+    if (!_fsMounted || !LittleFS.exists(FILE_BLE_BAT)) return;
+    File f = LittleFS.open(FILE_BLE_BAT, "r");
+    if (!f) return;
+    BleBatteryRecord rec;
+    while (f.read((uint8_t*)&rec, sizeof(rec)) == sizeof(rec)) {
+        rec.mac[17] = '\0';
+        updateBatCache(rec.mac, rec.yearMonth);
+    }
+    f.close();
+}
+
+static bool appendBleBatteryRecord(const BleBatteryRecord& newRec) {
+    uint16_t countForMac = 0;
+    uint16_t oldestYm = 0xFFFF;
+    if (LittleFS.exists(FILE_BLE_BAT)) {
+        File in = LittleFS.open(FILE_BLE_BAT, "r");
+        if (in) {
+            BleBatteryRecord rec;
+            while (in.read((uint8_t*)&rec, sizeof(rec)) == sizeof(rec)) {
+                rec.mac[17] = '\0';
+                if (strcmp(rec.mac, newRec.mac) == 0) {
+                    countForMac++;
+                    if (rec.yearMonth < oldestYm) oldestYm = rec.yearMonth;
+                }
+            }
+            in.close();
+        }
+    }
+    if (countForMac < BLE_BAT_MAX_MONTHS) {
+        File out = LittleFS.open(FILE_BLE_BAT, LittleFS.exists(FILE_BLE_BAT) ? "a" : "w");
+        if (!out) return false;
+        size_t w = out.write((const uint8_t*)&newRec, sizeof(newRec));
+        out.close();
+        return w == sizeof(newRec);
+    }
+    // Compact: drop the oldest record for this MAC so retention stays 36 months
+    File in = LittleFS.open(FILE_BLE_BAT, "r");
+    File out = LittleFS.open(FILE_BLE_BAT_TMP, "w");
+    if (!in || !out) {
+        if (in) in.close();
+        if (out) out.close();
+        return false;
+    }
+    bool dropped = false;
+    bool ok = true;
+    BleBatteryRecord rec;
+    while (in.read((uint8_t*)&rec, sizeof(rec)) == sizeof(rec)) {
+        rec.mac[17] = '\0';
+        if (!dropped && strcmp(rec.mac, newRec.mac) == 0 && rec.yearMonth == oldestYm) {
+            dropped = true;
+            continue;
+        }
+        if (out.write((const uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) {
+            ok = false;
+            break;
+        }
+    }
+    if (ok && out.write((const uint8_t*)&newRec, sizeof(newRec)) != sizeof(newRec)) ok = false;
+    in.close();
+    out.close();
+    if (ok && LittleFS.rename(FILE_BLE_BAT_TMP, FILE_BLE_BAT)) return true;
+    LittleFS.remove(FILE_BLE_BAT_TMP);
+    return false;
+}
+
+void TelemetryHistoryManager::checkBleBatteryMonthly() {
+    uint32_t nowMs = millis();
+    if (s_lastBatCheckMs > 0 && nowMs - s_lastBatCheckMs < 60000UL) return;
+    s_lastBatCheckMs = nowMs;
+    if (!_fsMounted || !timeAndWeather.isTimeSynced()) return;
+
+    time_t nowSec = time(nullptr);
+    if (nowSec < 1700000000L) return;
+    struct tm tmNow;
+    localtime_r(&nowSec, &tmNow);
+    uint16_t curYm = (uint16_t)((tmNow.tm_year + 1900) * 12 + tmNow.tm_mon);
+
+    size_t count = bleScanner.getSensorCount();
+    for (size_t i = 0; i < count; i++) {
+        const BleSensorData* sd = bleScanner.getSensor(i);
+        if (!sd || !sd->valid || sd->battery == 0 || sd->battery > 100) continue;
+        if (getBatCacheYm(sd->mac) >= curYm) continue;
+
+        BleBatteryRecord rec;
+        memset(&rec, 0, sizeof(rec));
+        rec.yearMonth = curYm;
+        rec.batteryPct = sd->battery;
+        strncpy(rec.mac, sd->mac, sizeof(rec.mac) - 1);
+        if (appendBleBatteryRecord(rec)) {
+            updateBatCache(sd->mac, curYm);
+            netConsole.printf("[BLE][BAT] Saved monthly battery %s: %u%% (%04d-%02d)\n",
+                              sd->mac, (unsigned)sd->battery, tmNow.tm_year + 1900, tmNow.tm_mon + 1);
+        }
+    }
+}
+
+void TelemetryHistoryManager::streamBleBatteryHistoryJson(WebServer& server) {
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    Chunker c(server);
+    c.put("{\"status\":\"ok\",\"maxMonths\":%u,\"records\":[", (unsigned)BLE_BAT_MAX_MONTHS);
+    bool first = true;
+    if (_fsMounted && LittleFS.exists(FILE_BLE_BAT)) {
+        File f = LittleFS.open(FILE_BLE_BAT, "r");
+        if (f) {
+            BleBatteryRecord rec;
+            while (f.read((uint8_t*)&rec, sizeof(rec)) == sizeof(rec)) {
+                rec.mac[17] = '\0';
+                uint16_t yr = rec.yearMonth / 12;
+                uint16_t mo = (rec.yearMonth % 12) + 1;
+                c.put("%s{\"mac\":\"%s\",\"month\":\"%04u-%02u\",\"pct\":%u}",
+                      first ? "" : ",", rec.mac, (unsigned)yr, (unsigned)mo, (unsigned)rec.batteryPct);
+                first = false;
+            }
+            f.close();
+        }
+    }
+    c.put("]}");
+    c.flush();
 }

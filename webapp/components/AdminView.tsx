@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Battery,
   Bluetooth,
   Cpu,
   Download,
@@ -12,7 +13,6 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
   Snowflake,
   Terminal,
   Trash2,
@@ -20,6 +20,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { AlgoAnalyticsView } from './AlgoAnalyticsView';
+import { fetchBleBatteryHistory } from '../engine/esp32Api';
 import {
   buildConfigExport,
   PARAM_SPECS,
@@ -28,9 +29,9 @@ import {
   ZONE_CHART_COLORS,
   type ZoneConfigPatch,
 } from '../engine/heatingEngine';
-import type { HeatingSystemState, SystemParams } from '../engine/types';
+import type { BleBatteryRecord, HeatingSystemState, SystemParams } from '../engine/types';
 
-type AdminTab = 'zones' | 'algo' | 'ble' | 'safety' | 'config' | 'console' | 'sim';
+type AdminTab = 'zones' | 'algo' | 'ble' | 'config' | 'console' | 'sim';
 
 interface AdminViewProps {
   state: HeatingSystemState;
@@ -94,6 +95,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [coordsDraft, setCoordsDraft] = useState<string | null>(null);
   const [cityQuery, setCityQuery] = useState('');
   const [cityLookupMsg, setCityLookupMsg] = useState<string | null>(null);
+  const [batteryHistory, setBatteryHistory] = useState<BleBatteryRecord[]>([]);
+  const [billingDay, setBillingDay] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('shh-billing-day'));
+      return Number.isFinite(saved) && saved >= 1 && saved <= 28 ? saved : 1;
+    } catch {
+      return 1;
+    }
+  });
   const [importText, setImportText] = useState('');
   const [importReport, setImportReport] = useState<{
     ok: boolean;
@@ -189,10 +199,39 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setTimeout(() => setScanningBle(false), 1200);
   };
 
+  useEffect(() => {
+    if (tab !== 'ble') return;
+    if (!liveMode) {
+      // Demo synthetic 12-month battery trend for local simulator
+      const now = new Date();
+      const demo: BleBatteryRecord[] = [];
+      state.bleSensors.forEach((s, idx) => {
+        for (let m = 11; m >= 0; m--) {
+          const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
+          const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+          const pct = Math.min(100, Math.max(12, Math.round(s.bat + m * (1.2 + idx * 0.3))));
+          demo.push({ mac: s.mac, month: ym, pct });
+        }
+      });
+      setBatteryHistory(demo);
+      return;
+    }
+    let cancelled = false;
+    void fetchBleBatteryHistory()
+      .then((recs) => {
+        if (!cancelled) setBatteryHistory(recs);
+      })
+      .catch(() => {
+        // ignore transient offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, liveMode, state.bleSensors]);
+
   const allTabs: Array<{ id: AdminTab; label: string; icon: React.ReactNode; simOnly?: boolean }> = [
-    { id: 'zones', label: 'Configurare Zone', icon: <Layers className="h-3.5 w-3.5" /> },
+    { id: 'zones', label: 'Zone & Parametri', icon: <Layers className="h-3.5 w-3.5" /> },
     { id: 'algo', label: 'Algoritmi & Calibrare', icon: <LineChart className="h-3.5 w-3.5" /> },
-    { id: 'safety', label: 'Parametri Siguranță', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
     { id: 'ble', label: 'Senzori BLE & Relee', icon: <Bluetooth className="h-3.5 w-3.5" /> },
     { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" />, simOnly: true },
     { id: 'console', label: 'Terminal CLI', icon: <Terminal className="h-3.5 w-3.5" /> },
@@ -202,6 +241,246 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const availableChannels = RELAY_CHANNELS.slice(0, state.boardRelayCount);
   const canAddZone = state.zones.length < state.boardRelayCount;
+
+  const renderParamGrid = (keys: ReadonlyArray<keyof SystemParams>) => (
+    <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+      {PARAM_SPECS.filter((spec) => keys.includes(spec.key)).map((spec) => {
+        const currentVal = state.params[spec.key] as number;
+        const draftVal = paramDraft[spec.key] ?? String(currentVal);
+        const dirty = paramDraft[spec.key] !== undefined && Number(draftVal) !== currentVal;
+
+        return (
+          <div
+            key={spec.key}
+            className="flex flex-col justify-between gap-2 rounded-2xl border p-3.5"
+            style={{
+              background: 'var(--elev)',
+              borderColor: dirty ? 'var(--heat)' : 'var(--border)',
+            }}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor={`param-${spec.key}`} className="text-xs font-bold">
+                  {spec.label}
+                </label>
+                {spec.safetyCritical && (
+                  <span
+                    className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase"
+                    style={{ background: 'var(--surface)', color: 'var(--warn)' }}
+                  >
+                    Siguranță
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                {spec.description}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+                Interval: {spec.min} – {spec.max} {spec.unit}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id={`param-${spec.key}`}
+                  type="number"
+                  step={spec.step}
+                  value={draftVal}
+                  onChange={(e) => {
+                    setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }));
+                    setParamError(null);
+                  }}
+                  className="font-mono-tabular w-24 rounded-lg border px-2.5 py-1.5 text-right text-xs font-bold"
+                  style={{
+                    background: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--fg)',
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={!dirty}
+                  onClick={() => handleParamSave(spec.key)}
+                  className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-bold transition-opacity disabled:opacity-40"
+                  style={
+                    dirty
+                      ? { background: 'var(--heat)', color: '#16171b' }
+                      : { background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--border)' }
+                  }
+                >
+                  Aplică
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const renderSwitch = (sw: { key: 'boilerLinkHeartbeat' | 'openLoopBypass' | 'pumpControlEnabled'; label: string; val: boolean }) => (
+    <button
+      key={sw.key}
+      type="button"
+      role="switch"
+      aria-checked={sw.val}
+      onClick={() => onUpdateParam(sw.key, !sw.val)}
+      className="flex items-center justify-between rounded-xl border p-3 text-left text-xs font-semibold"
+      style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+    >
+      <span>{sw.label}</span>
+      <span
+        className="font-mono-tabular rounded-md px-2 py-0.5 text-[11px] font-bold"
+        style={
+          sw.val
+            ? { background: 'var(--ok)', color: '#16171b' }
+            : { background: 'var(--surface)', color: 'var(--muted)' }
+        }
+      >
+        {sw.val ? 'ACTIV' : 'OPRIT'}
+      </span>
+    </button>
+  );
+
+  const renderBatteryChart = () => {
+    // Group monthly records by MAC and sort months chronologically
+    const allMonths = Array.from(new Set(batteryHistory.map((r) => r.month))).sort();
+    const byMac = new Map<string, Map<string, number>>();
+    for (const r of batteryHistory) {
+      if (!byMac.has(r.mac)) byMac.set(r.mac, new Map());
+      byMac.get(r.mac)!.set(r.month, r.pct);
+    }
+    const series = Array.from(byMac.entries()).map(([mac, map], idx) => {
+      const zone = state.zones.find((z) => z.sensorMac.toUpperCase() === mac.toUpperCase());
+      const ble = state.bleSensors.find((s) => s.mac.toUpperCase() === mac.toUpperCase());
+      const shortMac = mac.replace(/:/g, '').slice(-4);
+      const label = zone ? `${zone.name} (${shortMac})` : ble ? `${ble.name} (${shortMac})` : `BLE-${shortMac}`;
+      return { mac, label, color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length], map };
+    });
+
+    const W = 720;
+    const H = 200;
+    const padL = 38;
+    const padR = 14;
+    const padT = 14;
+    const padB = 28;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const yOf = (pct: number) => padT + ((100 - Math.min(100, Math.max(0, pct))) / 100) * plotH;
+    const xOf = (i: number) => (allMonths.length <= 1 ? padL + plotW / 2 : padL + (i / (allMonths.length - 1)) * plotW);
+
+    return (
+      <section className="sh-card p-5 lg:col-span-2" aria-label="Istoric baterie senzori BLE">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-bold">
+              <Battery className="h-4 w-4" style={{ color: 'var(--ok)' }} aria-hidden="true" />
+              <span>Istoric baterie senzori BLE (1 dată / lună · max 36 luni)</span>
+            </h2>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+              Evoluția lunară salvată în flash pentru fiecare senzor Xiaomi BLE. Prag avertizare baterie slabă: 20%.
+            </p>
+          </div>
+        </div>
+
+        {allMonths.length === 0 ? (
+          <div
+            className="mt-4 rounded-xl border p-4 text-center text-xs"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+          >
+            Încă nu există eșantioane lunare salvate. Primul eșantion se înregistrează automat după sincronizarea orei și recepția senzorilor BLE.
+          </div>
+        ) : (
+          <div className="mt-4">
+            <svg viewBox={`0 0 ${W} ${H}`} className="w-full overflow-visible" role="img" aria-label="Grafic evoluție baterie senzori BLE">
+              {[100, 60, 20, 0].map((v) => {
+                const y = yOf(v);
+                return (
+                  <g key={v}>
+                    <line
+                      x1={padL}
+                      y1={y}
+                      x2={W - padR}
+                      y2={y}
+                      stroke={v === 20 ? 'var(--warn)' : 'var(--border)'}
+                      strokeDasharray={v === 20 ? '4 4' : '2 3'}
+                      strokeOpacity={v === 20 ? 0.75 : 0.6}
+                    />
+                    <text
+                      x={padL - 6}
+                      y={y + 3.5}
+                      textAnchor="end"
+                      fontSize="10"
+                      fill={v === 20 ? 'var(--warn)' : 'var(--muted)'}
+                      className="font-mono-tabular"
+                    >
+                      {v}%
+                    </text>
+                  </g>
+                );
+              })}
+
+              {allMonths.map((mo, i) => {
+                const step = Math.max(1, Math.ceil(allMonths.length / 8));
+                if (i % step !== 0 && i !== allMonths.length - 1) return null;
+                const [yr, m] = mo.split('-');
+                return (
+                  <text
+                    key={mo}
+                    x={xOf(i)}
+                    y={H - 8}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fill="var(--muted)"
+                    className="font-mono-tabular"
+                  >
+                    {m}.{yr?.slice(2)}
+                  </text>
+                );
+              })}
+
+              {series.map((s) => {
+                const pts = allMonths
+                  .map((m, i) => {
+                    const v = s.map.get(m);
+                    return v !== undefined ? { x: xOf(i), y: yOf(v), v, m } : null;
+                  })
+                  .filter((p): p is { x: number; y: number; v: number; m: string } => p !== null);
+                const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+                return (
+                  <g key={s.mac}>
+                    {pts.length > 1 && (
+                      <path d={d} fill="none" stroke={s.color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                    )}
+                    {pts.map((p) => (
+                      <circle key={p.m} cx={p.x} cy={p.y} r="3.2" fill={s.color}>
+                        <title>{`${s.label} · ${p.m}: ${p.v}%`}</title>
+                      </circle>
+                    ))}
+                  </g>
+                );
+              })}
+            </svg>
+
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-[11px]" style={{ color: 'var(--muted)' }}>
+              {series.map((s) => {
+                const lastMonth = allMonths[allMonths.length - 1];
+                const lastPct = s.map.get(lastMonth);
+                return (
+                  <span key={s.mac} className="inline-flex items-center gap-1.5 font-medium">
+                    <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
+                    <span style={{ color: 'var(--fg)' }}>{s.label}</span>
+                    {lastPct !== undefined && <span className="font-mono-tabular">({lastPct}%)</span>}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -248,6 +527,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* TAB 0: Dynamic Zone Configuration (2 / 4 / 6 / 8 relay boards) */}
       {tab === 'zones' && (
+        <>
         <section className="sh-card p-5" aria-label="Configurare zone și placă de relee">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
@@ -526,29 +806,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
             ))}
           </div>
         </section>
-      )}
 
-      {/* TAB 0.5: Algorithm Research & Auto-Calibration Lab */}
-      {tab === 'algo' && (
-        <AlgoAnalyticsView
-          state={state}
-          liveMode={liveMode}
-          onSelectZone={onSelectAlgoZone}
-          onRunTpiLearningCycle={onRunTpiLearningCycle}
-        />
-      )}
-
-      {/* TAB 1: Safety & Hydraulic Parameters */}
-      {tab === 'safety' && (
-        <section className="sh-card p-5" aria-label="Parametri hidraulici și de siguranță">
+        <section className="sh-card mt-4 p-5" aria-label="Locație, ferestre și protecții hidraulice">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold">
-                Parametri Hidraulici &amp; Siguranță
-              </h2>
+              <h2 className="text-sm font-bold">Locație Meteo, Ferestre &amp; Protecții Hidraulice</h2>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                Valorile din afara limitelor de siguranță sunt respinse automat fără a modifica
-                configurația activă.
+                Valorile din afara limitelor de siguranță sunt respinse automat fără a modifica configurația activă.
               </p>
             </div>
             <button
@@ -580,126 +844,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <span>{paramError}</span>
             </div>
           )}
-
-          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-            {PARAM_SPECS.map((spec) => {
-              const currentVal = state.params[spec.key] as number;
-              const draftVal = paramDraft[spec.key] ?? String(currentVal);
-              const dirty = paramDraft[spec.key] !== undefined && Number(draftVal) !== currentVal;
-
-              return (
-                <div
-                  key={spec.key}
-                  className="flex flex-col justify-between gap-2 rounded-2xl border p-3.5"
-                  style={{
-                    background: 'var(--elev)',
-                    borderColor: dirty ? 'var(--heat)' : 'var(--border)',
-                  }}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <label htmlFor={`param-${spec.key}`} className="text-xs font-bold">
-                        {spec.label}
-                      </label>
-                      {spec.safetyCritical && (
-                        <span
-                          className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase"
-                          style={{ background: 'var(--surface)', color: 'var(--warn)' }}
-                        >
-                          Siguranță
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                      {spec.description}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-                      Interval: {spec.min} – {spec.max} {spec.unit}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        id={`param-${spec.key}`}
-                        type="number"
-                        step={spec.step}
-                        value={draftVal}
-                        onChange={(e) => {
-                          setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }));
-                          setParamError(null);
-                        }}
-                        className="font-mono-tabular w-24 rounded-lg border px-2.5 py-1.5 text-right text-xs font-bold"
-                        style={{
-                          background: 'var(--surface)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--fg)',
-                        }}
-                      />
-                      <button
-                        type="button"
-                        disabled={!dirty}
-                        onClick={() => handleParamSave(spec.key)}
-                        className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-bold transition-opacity disabled:opacity-40"
-                        style={
-                          dirty
-                            ? { background: 'var(--heat)', color: '#16171b' }
-                            : { background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--border)' }
-                        }
-                      >
-                        Aplică
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Boolean switches */}
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {(
-              [
-                {
-                  key: 'boilerLinkHeartbeat',
-                  label: 'Heartbeat RF 433 MHz',
-                  val: state.params.boilerLinkHeartbeat,
-                },
-                {
-                  key: 'openLoopBypass',
-                  label: 'Bypass buclă deschisă',
-                  val: state.params.openLoopBypass,
-                },
-                {
-                  key: 'pumpControlEnabled',
-                  label: 'Pompă auxiliară (Releu 4)',
-                  val: state.params.pumpControlEnabled,
-                },
-              ] as const
-            ).map((sw) => (
-              <button
-                key={sw.key}
-                type="button"
-                role="switch"
-                aria-checked={sw.val}
-                onClick={() => onUpdateParam(sw.key, !sw.val)}
-                className="flex items-center justify-between rounded-xl border p-3 text-left text-xs font-semibold"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <span>{sw.label}</span>
-                <span
-                  className="font-mono-tabular rounded-md px-2 py-0.5 text-[11px] font-bold"
-                  style={
-                    sw.val
-                      ? { background: 'var(--ok)', color: '#16171b' }
-                      : { background: 'var(--surface)', color: 'var(--muted)' }
-                  }
-                >
-                  {sw.val ? 'ACTIV' : 'OPRIT'}
-                </span>
-              </button>
-            ))}
-          </div>
 
           {/* Outdoor Weather Location (FR-9.2) */}
           <div
@@ -822,7 +966,103 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </button>
             </div>
           </div>
+
+          {renderParamGrid([
+            'windowThreshold',
+            'frostTemp',
+            'interlockDelay',
+            'overrun',
+            'burnerMinRun',
+            'burnerMinPause',
+          ])}
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {renderSwitch({
+              key: 'openLoopBypass',
+              label: 'Bypass buclă deschisă',
+              val: state.params.openLoopBypass,
+            })}
+            {renderSwitch({
+              key: 'pumpControlEnabled',
+              label: 'Pompă auxiliară (Releu 4)',
+              val: state.params.pumpControlEnabled,
+            })}
+          </div>
         </section>
+        </>
+      )}
+
+      {/* TAB 0.5: Algorithm Research & Auto-Calibration Lab */}
+      {tab === 'algo' && (
+        <div className="space-y-4">
+          <AlgoAnalyticsView
+            state={state}
+            liveMode={liveMode}
+            onSelectZone={onSelectAlgoZone}
+            onRunTpiLearningCycle={onRunTpiLearningCycle}
+          />
+
+          <section className="sh-card p-5" aria-label="Gaze, facturare și reglare TPI">
+            <h2 className="text-sm font-bold">Gaze, Facturare &amp; Reglare TPI</h2>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+              Tariful gazului, ziua de facturare lunară și parametrii de reglare ai algoritmului.
+            </p>
+
+            {paramError && (
+              <div
+                role="alert"
+                className="mt-3 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold"
+                style={{
+                  background: 'var(--elev)',
+                  borderColor: 'var(--danger)',
+                  color: 'var(--danger)',
+                }}
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{paramError}</span>
+              </div>
+            )}
+
+            <div
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            >
+              <div>
+                <div className="text-xs font-bold">Ziua de facturare lunară a gazului</div>
+                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  Folosită în panou pentru calculul consumului și costului pe factura curentă (ziua 1–28).
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold">
+                <span style={{ color: 'var(--muted)' }}>Zi factură:</span>
+                <select
+                  aria-label="Ziua de facturare a gazului"
+                  value={billingDay}
+                  onChange={(e) => {
+                    const d = Number(e.target.value);
+                    setBillingDay(d);
+                    try {
+                      localStorage.setItem('shh-billing-day', String(d));
+                      window.dispatchEvent(new Event('shh-billing-day-change'));
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="font-mono-tabular rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                >
+                  {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d} style={{ background: '#1f2025', color: '#ececf1' }}>
+                      Ziua {d}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {renderParamGrid(['gasPrice', 'gasFlameRate', 'hysteresis'])}
+          </section>
+        </div>
       )}
 
       {/* TAB 2: BLE Sensors & Relays */}
@@ -972,6 +1212,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </button>
                 </div>
               ))}
+            </div>
+          </section>
+
+          {renderBatteryChart()}
+
+          <section className="sh-card p-5 lg:col-span-2" aria-label="Parametri senzori și comunicație">
+            <h2 className="text-sm font-bold">Parametri Senzori BLE &amp; Comunicație RF</h2>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+              Timeout-ul pentru pierderea semnalului BLE (DTC-101) și intervalul heartbeat RF 433 MHz.
+            </p>
+            {renderParamGrid(['sensorTimeout', 'hbInterval'])}
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {renderSwitch({
+                key: 'boilerLinkHeartbeat',
+                label: 'Heartbeat RF 433 MHz',
+                val: state.params.boilerLinkHeartbeat,
+              })}
             </div>
           </section>
         </div>

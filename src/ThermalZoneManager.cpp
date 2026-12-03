@@ -853,14 +853,22 @@ void ThermalZoneManager::getSlotsString(bool weekend, char* out, size_t cap) con
     _schedule.formatSlots(weekend, out, cap);
 }
 
-void ThermalZoneManager::setAway(bool away) {
-    if (!_schedule.setAway(away)) return;
+void ThermalZoneManager::setAway(bool away, uint32_t untilEpoch) {
+    uint32_t nextUntil = away ? untilEpoch : 0u;
+    paramStore.saveState(StateKey::AwayUntilEpoch, nextUntil);
+    bool changed = _schedule.setAway(away);
+    if (!changed) {
+        evaluateSchedule(millis());
+        return;
+    }
     for (size_t i = 0; i < MAX_THERMAL_ZONES; i++) {
         _statuses[i].isManualHold = false;
     }
     saveSchedule();
     evaluateSchedule(millis());
-    netConsole.printf("[Thermal] Away mode %s\n", away ? "ON (all zones at away level)" : "OFF (back to schedule)");
+    netConsole.printf("[Thermal] Away mode %s (until=%lu)\n",
+                      away ? "ON (all zones at away level)" : "OFF (back to schedule)",
+                      (unsigned long)nextUntil);
 }
 
 void ThermalZoneManager::resetScheduleToDefault() {
@@ -895,6 +903,19 @@ void ThermalZoneManager::setWindowDetectionEnabled(bool enabled) {
 
 void ThermalZoneManager::evaluateSchedule(uint32_t now) {
     (void)now;
+    if (_schedule.isAway()) {
+        uint32_t untilEpoch = paramStore.state(StateKey::AwayUntilEpoch);
+        if (untilEpoch > 0 && timeAndWeather.isTimeSynced()) {
+            uint32_t nowEpoch = (uint32_t)time(nullptr);
+            uint32_t leadSec = (_schedule.isPreHeatEnabled() ? getPreHeatLeadMinutes() : 0u) * 60u;
+            if (nowEpoch > 1700000000UL && nowEpoch + leadSec >= untilEpoch) {
+                netConsole.printf("[Thermal] Away return pre-heat reached (now=%lu, until=%lu, lead=%lum) -> resuming schedule\n",
+                                  (unsigned long)nowEpoch, (unsigned long)untilEpoch, (unsigned long)(leadSec / 60u));
+                setAway(false, 0);
+                return;
+            }
+        }
+    }
     ScheduleEvalInput in;
     in.timeSynced = timeAndWeather.isTimeSynced();
     in.weekend = timeAndWeather.isWeekend();

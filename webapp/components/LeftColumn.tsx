@@ -100,6 +100,23 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
       return 1;
     }
   });
+
+  React.useEffect(() => {
+    const syncBillingDay = () => {
+      try {
+        const saved = Number(localStorage.getItem('shh-billing-day'));
+        if (Number.isFinite(saved) && saved >= 1 && saved <= 28) setBillingDay(saved);
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('shh-billing-day-change', syncBillingDay);
+    window.addEventListener('storage', syncBillingDay);
+    return () => {
+      window.removeEventListener('shh-billing-day-change', syncBillingDay);
+      window.removeEventListener('storage', syncBillingDay);
+    };
+  }, []);
   const [weatherOpen, setWeatherOpen] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 1024,
   );
@@ -262,7 +279,7 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                   <MapPin className="h-3 w-3" style={{ color: 'var(--heat)' }} aria-hidden="true" />
                   <span>
                     {WMO_RO[weather.code] ?? 'Variabil'}
-                    {weather.forecast2h !== undefined ? ` · +2h: ${weather.forecast2h.toFixed(1)}°` : ''}
+                    {weather.forecast2h !== undefined ? ` · Peste 2h: ${weather.forecast2h.toFixed(1)}°` : ''}
                   </span>
                 </div>
               </div>
@@ -588,33 +605,9 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
             </div>
 
             <div
-              className="mt-2.5 flex items-center justify-between gap-2 border-t pt-3"
+              className="mt-2.5 flex items-center justify-end gap-2 border-t pt-3"
               style={{ borderColor: 'var(--border)' }}
             >
-              <label className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                <span>Zi factură:</span>
-                <select
-                  aria-label="Ziua de facturare a gazului"
-                  value={billingDay}
-                  onChange={(e) => {
-                    const d = Number(e.target.value);
-                    setBillingDay(d);
-                    try {
-                      localStorage.setItem('shh-billing-day', String(d));
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  className="font-mono-tabular rounded-lg border px-1.5 py-1 text-[11px] font-bold"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                >
-                  {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </label>
               <button
                 type="button"
                 onClick={onOpenGasModal}

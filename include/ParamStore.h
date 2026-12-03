@@ -79,6 +79,7 @@ enum class StateKey : uint8_t {
     SeasonDaysOn,       // days in a row below heatLimit (FR-12.2)
     SeasonDaysOff,      // days in a row above heatLimit + 2 C (FR-12.2)
     SeasonDayKey,       // last day whose mean was counted (FR-12.2)
+    AwayUntilEpoch,     // 0 = manual away, >0 = epoch UTC when user returns
     Count
 };
 
