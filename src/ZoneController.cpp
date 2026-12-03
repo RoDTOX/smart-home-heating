@@ -45,6 +45,8 @@ ZoneController::ZoneController() {
         _zones[i].onMs = 0;
         _zones[i].target = 21.0f;
         _zones[i].duty = 0.0f;
+        _zones[i].inDeficit = false;
+        _zones[i].iTerm = 0.0f;
         _zones[i].savedIntegral = 0.0f;
         _zones[i].bandsDirty = false;
         for (size_t b = 0; b < NUM_OUTDOOR_BANDS; b++) {
@@ -109,8 +111,10 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
     float err = target - currentTemp;
     bool cycleDone = z.cycleStartMs != 0 && now - z.cycleStartMs >= CYCLE_MS;
 
-    // Deficit rule (FR-47): 100% duty when error >= 0.4 C
-    if (err >= 0.4f) {
+    // Deficit rule with hysteresis (FR-47): enter 100% continuous heating at err >= 0.40 C,
+    // hold until err <= 0.15 C so cold walls/screed recharge after airing before pulsed TPI.
+    if (err >= DEFICIT_ENTER_C || (z.inDeficit && err > DEFICIT_EXIT_C)) {
+        z.inDeficit = true;
         z.duty = 1.0f;
         z.onMs = CYCLE_MS;
         z.cycleStartMs = now;
@@ -121,27 +125,46 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
         return true;
     }
 
+    bool leavingDeficit = z.inDeficit;
+    z.inDeficit = false;
+
     uint8_t band = weatherValid ? getOutdoorBand(outdoorTemp) : 3;
 
     // Start a new cycle every 60 min, when leaving deficit, or when target moves > 0.4 C
-    if (z.cycleStartMs == 0 || cycleDone || z.duty >= 1.0f || fabsf(target - z.target) > 0.4f) {
+    if (z.cycleStartMs == 0 || cycleDone || leavingDeficit || z.duty >= 1.0f || fabsf(target - z.target) > 0.4f) {
         float dTerm = 0.0f;
         if (cycleDone && z.hasLastCycleTemp) {
             float rateCPerHr = currentTemp - z.lastCycleTemp;
             dTerm = clampf(-rateCPerHr * KD, -MAX_D_TERM, MAX_D_TERM);
+            // Gate negative D braking so warming recovery is never suppressed while err >= 0.15 C
+            if (dTerm < 0.0f && err >= D_BRAKE_MAX_ERR_C) {
+                dTerm = 0.0f;
+            }
         }
         z.lastDTerm = dTerm;
         z.lastCycleTemp = currentTemp;
         z.hasLastCycleTemp = true;
 
+        // Bounded anti-windup I-term (0..25%) updated on completed cycles outside deficit recovery
+        if (cycleDone && !leavingDeficit) {
+            if (currentTemp >= target + hysteresis) {
+                z.iTerm = clampf(z.iTerm - 0.05f, 0.0f, MAX_I_TERM);
+            } else if (err > I_DEADBAND_C && z.duty < 1.0f) {
+                z.iTerm = clampf(z.iTerm + err * I_GAIN, 0.0f, MAX_I_TERM);
+            } else if (err < -I_DEADBAND_C) {
+                z.iTerm = clampf(z.iTerm + err * (I_GAIN * 2.0f), 0.0f, MAX_I_TERM);
+            }
+        }
+
+        float fade = clampf(1.0f + err / METEO_FADE_C, 0.0f, 1.0f);
         float outdoorComp = 0.0f;
         if (weatherValid && outdoorTemp < 15.0f) {
             float rawMeteo = clampf((15.0f - outdoorTemp) * 0.015f, 0.0f, 0.30f);
-            float fade = clampf(1.0f + err / METEO_FADE_C, 0.0f, 1.0f);
             outdoorComp = rawMeteo * fade;
         }
+        float effectiveITerm = z.iTerm * fade;
 
-        z.duty = clampf(err / BAND_C + dTerm + outdoorComp, 0.0f, 1.0f);
+        z.duty = clampf(err / BAND_C + effectiveITerm + dTerm + outdoorComp, 0.0f, 1.0f);
         uint32_t onMs = (uint32_t)(z.duty * CYCLE_MS);
         if (onMs < MIN_ON_MS) onMs = 0;
         else if (CYCLE_MS - onMs < MIN_ON_MS) onMs = CYCLE_MS;
@@ -158,7 +181,7 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
             rec.pTermPct = (int8_t)lroundf(pPct);
             rec.weatherCompPct = (uint8_t)lroundf(outdoorComp * 100.0f);
             rec.dTermPm = (int16_t)lroundf(dTerm * 1000.0f);
-            rec.reservedPm = 0;
+            rec.iTermPm = (uint16_t)lroundf(effectiveITerm * 1000.0f);
             rec.totalDutyPct = (uint8_t)lroundf(((float)onMs / (float)CYCLE_MS) * 100.0f);
             rec.flags = (weatherValid ? ALGO_FLAG_WEATHER_VALID : 0) |
                         (currentTemp >= target + hysteresis ? ALGO_FLAG_OVERSHOOT_CUT : 0);
@@ -175,6 +198,7 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
     if (currentTemp >= target + hysteresis && elapsed < z.onMs) {
         z.onMs = elapsed;
         z.duty = 0.0f;
+        z.inDeficit = false;
     }
 
     return elapsed < z.onMs;
@@ -224,6 +248,7 @@ void ZoneController::stopCycle(size_t index, uint32_t now) {
     _zones[index].onMs = 0;
     _zones[index].duty = 0.0f;
     _zones[index].hasLastCycleTemp = false;
+    _zones[index].inDeficit = false;
     _zones[index].lastDTerm = 0.0f;
 }
 
@@ -240,6 +265,16 @@ uint32_t ZoneController::getOnMs(size_t index) const {
 uint32_t ZoneController::getCycleElapsedMs(size_t index, uint32_t now) const {
     if (index >= MAX_ZONES || _zones[index].cycleStartMs == 0) return 0;
     return now - _zones[index].cycleStartMs;
+}
+
+float ZoneController::getITerm(size_t index) const {
+    if (index >= MAX_ZONES) return 0.0f;
+    return _zones[index].iTerm;
+}
+
+bool ZoneController::isInDeficit(size_t index) const {
+    if (index >= MAX_ZONES) return false;
+    return _zones[index].inDeficit;
 }
 
 float ZoneController::getLearnedDuty(size_t index, uint8_t band) const {

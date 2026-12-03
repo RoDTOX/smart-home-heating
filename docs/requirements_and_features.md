@@ -111,16 +111,17 @@ one example:
 
 - **FR-47 (Time-proportional valve control):** *[now]* {SW; test, board} Each zone is controlled by time-proportional control (TPI):
   - TPI cycle (§0) 60 min; ON time per TPI cycle = duty × TPI cycle;
-  - when (target − room temperature) >= 0.4 °C, duty = 100 % (underfloor heating deficit: continuous heating without TPI pause to overcome thermal inertia, C-14, PB-67);
-  - when (target − room temperature) < 0.4 °C, duty = P + D + outdoor compensation, limited to 0–100 %:
+  - deficit rule with hysteresis: enters 100 % continuous heating when (target − room temperature) >= 0.40 °C and holds 100 % until (target − room temperature) <= 0.15 °C so underfloor screed and walls recharge after airing (C-14, PB-67);
+  - outside deficit recovery, duty = P + I_eff + D + outdoor compensation, limited to 0–100 %:
     - P = (target − room temperature) / 1.5 °C;
-    - D = clamp(−(room temperature − previous cycle room temperature) × 0.50, −0.25, +0.25) on completed 60 min cycles when previous cycle temperature is valid (reset to 0 after `stopCycle` / open-window pause);
+    - I = bounded anti-windup integral term (0–25 %, RAM-only, no NVS wear) updated on completed 60 min cycles outside deficit: `+0.15 × err` when `err > 0.05 °C` and previous duty < 100 %, `+0.30 × err` (2× faster decay) when `err < -0.05 °C`, and `-5 %` on overshoot cut; attenuated above target with the same fade factor as outdoor compensation (`I_eff = I × fade`);
+    - D = clamp(−(room temperature − previous cycle room temperature) × 0.50, −0.30, +0.30) on completed 60 min cycles when previous cycle temperature is valid (reset to 0 after `stopCycle` / open-window pause); negative D braking (`D < 0`) is gated OFF while `err >= 0.15 °C` so warming recovery is never prematurely suppressed;
     - outdoor compensation = min(0.30, max(0, (15 °C − effective outdoor temperature) × 0.015)) × clamp(1 + (target − room temperature) / 0.15 °C, 0, 1) when outdoor temperature is valid (FR-9), where effective outdoor temperature = 0.5 × current outdoor + 0.5 × 2 h Open-Meteo forecast (fallback: current outdoor);
   - minimum valve ON time and OFF time 10 min each (wax actuators need 3–5 min to open);
-  - a new TPI cycle starts when the target changes by more than 0.4 °C;
+  - a new TPI cycle starts when leaving deficit or when the target changes by more than 0.4 °C;
   - the valve closes when the room exceeds target + `hysteresis`.
-  - *Inputs:* room temperature (accepted readings, §0, FR-53), target, outdoor temperature and 2 h trend (FR-9). *Fallback:* sensor lost -> FR-51; weather lost -> outdoor compensation 0. *Reports:* duty and P/D/Meteo breakdown per zone in the admin view (FR-8.1).
-  - Acceptance examples: 0.5 °C below target -> 100 % (deficit rule); 0.3 °C below target with 5 °C effective outdoor and steady room (D = 0) -> 20 % P + 15 % Meteo = 35 %; 0.15 °C above target -> Meteo fades to 0 % -> duty = 0 %.
+  - *Inputs:* room temperature (accepted readings, §0, FR-53), target, outdoor temperature and 2 h trend (FR-9). *Fallback:* sensor lost -> FR-51; weather lost -> outdoor compensation 0. *Reports:* duty and P/I/D/Meteo breakdown per zone in the admin view (FR-8.1).
+  - Acceptance examples: 0.5 °C below target -> 100 % (deficit rule, held until 0.15 °C below target); 0.3 °C below target with 5 °C effective outdoor and steady room (I = 0, D = 0) -> 20 % P + 15 % Meteo = 35 %; 0.15 °C above target -> Meteo and I fade to 0 % -> duty = 0 %.
 - ~~**FR-1.1 (Hysteresis ON/OFF loop):** retired, replaced by FR-47; hysteresis remains only as overshoot cut.~~
 - **FR-1.2 (Boost):** *[now]* {SW; test} A boost raises one zone's target above its current schedule level by 0.1–2.0 °C in
   0.1 °C steps; it never lowers the target (to cool use away, FR-44). Firmware enforces the limits for every

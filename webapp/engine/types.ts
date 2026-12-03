@@ -258,6 +258,7 @@ export interface AlgoCyclePoint {
   errorC: number; // target - room
   pTermPct: number;
   dTermPct?: number;
+  iTermPct?: number;
   weatherCompPct: number;
   learnedBeforePct: number;
   learnedAfterPct: number;

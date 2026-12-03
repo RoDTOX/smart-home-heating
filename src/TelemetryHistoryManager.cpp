@@ -804,11 +804,13 @@ void TelemetryHistoryManager::streamAlgoHistoryJson(WebServer& server, int zone1
                         c.put("%s{\"epoch\":%u,\"band\":%u,\"outdoor\":", written ? "," : "",
                               (unsigned)rec.epoch, (unsigned)rec.band);
                         c.temp(rec.outdoorC10, ',');
-                        c.put("\"error\":%.2f,\"pTerm\":%d,\"weatherComp\":%u,\"dTerm\":%.1f,\"learnedBefore\":0.0,\"learnedAfter\":%.1f,\"duty\":%u,\"flags\":%u}",
+                        c.put("\"error\":%.2f,\"pTerm\":%d,\"weatherComp\":%u,\"dTerm\":%.1f,\"iTerm\":%.1f,\"learnedBefore\":%.1f,\"learnedAfter\":%.1f,\"duty\":%u,\"flags\":%u}",
                               (double)rec.errorC100 / 100.0,
                               (int)rec.pTermPct,
                               (unsigned)rec.weatherCompPct,
                               (double)rec.dTermPm / 10.0,
+                              (double)rec.iTermPm / 10.0,
+                              (double)rec.iTermPm / 10.0,
                               (double)rec.dTermPm / 10.0,
                               (unsigned)rec.totalDutyPct,
                               (unsigned)rec.flags);
@@ -902,18 +904,20 @@ void TelemetryHistoryManager::streamAlgoHistoryCsv(WebServer& server, int zone1B
                         if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
                         if (rec.zoneIndex != zIdx) continue;
                         if (rec.outdoorC10 == -999) {
-                            c.put("%u,%d,%u,,%.2f,%d,%u,0.0,%.1f,%u,%u\n",
+                            c.put("%u,%d,%u,,%.2f,%d,%u,%.1f,%.1f,%u,%u\n",
                                   (unsigned)rec.epoch, clampedZone, (unsigned)rec.band,
                                   (double)rec.errorC100 / 100.0, (int)rec.pTermPct,
                                   (unsigned)rec.weatherCompPct,
+                                  (double)rec.iTermPm / 10.0,
                                   (double)rec.dTermPm / 10.0,
                                   (unsigned)rec.totalDutyPct, (unsigned)rec.flags);
                         } else {
-                            c.put("%u,%d,%u,%.1f,%.2f,%d,%u,0.0,%.1f,%u,%u\n",
+                            c.put("%u,%d,%u,%.1f,%.2f,%d,%u,%.1f,%.1f,%u,%u\n",
                                   (unsigned)rec.epoch, clampedZone, (unsigned)rec.band,
                                   (double)rec.outdoorC10 / 10.0,
                                   (double)rec.errorC100 / 100.0, (int)rec.pTermPct,
                                   (unsigned)rec.weatherCompPct,
+                                  (double)rec.iTermPm / 10.0,
                                   (double)rec.dTermPm / 10.0,
                                   (unsigned)rec.totalDutyPct, (unsigned)rec.flags);
                         }

@@ -134,24 +134,80 @@ void test_fr47_target_shift_restarts_cycle(void) {
     TEST_ASSERT_EQUAL_UINT32(0UL, zc.getCycleElapsedMs(0, t2));
 }
 
-// FR-47: D term brakes rising temperature, boosts falling temperature, and resets on stopCycle()
+// FR-47: D term brakes rising temperature near target, boosts falling temperature, and resets on stopCycle()
 void test_fr47_d_term_slope_and_stop_reset(void) {
-    // Cycle 0 at 21.7 C (target 22.0, outdoor 15.0 -> Meteo 0): P = 0.20, D = 0 -> 20%
+    // Cycle 0 at 21.7 C (target 22.0, outdoor 15.0 -> Meteo 0): P = 0.20, I = 0, D = 0 -> 20%
     zc.evaluateTpi(0, 21.7f, 22.0f, T0, 15.0f, true, 0.3f);
     TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.20f, zc.getDuty(0));
 
-    // Cycle 1: room rose +0.20 C in 1 h (21.7 -> 21.9, err = 0.10 -> P = 6.7%, D = -0.20*0.50 = -10% -> 0% < MIN_ON)
+    // Cycle 1: room rose +0.20 C in 1 h (21.7 -> 21.9, err = 0.10 < 0.15 -> negative D active):
+    // P = 6.7%, I = +1.5%, D = -10% -> 0% < MIN_ON
     zc.evaluateTpi(0, 21.9f, 22.0f, T0 + TPI_CYCLE_MS, 15.0f, true, 0.3f);
     TEST_ASSERT_EQUAL_UINT32(0, zc.getOnMs(0));
 
-    // Cycle 2: room dropped -0.20 C in 1 h (21.9 -> 21.7, err = 0.30 -> P = 20%, D = +10% -> 30%)
+    // Cycle 2: room dropped -0.20 C in 1 h (21.9 -> 21.7, err = 0.30):
+    // P = 20%, I = 1.5% + 4.5% = 6%, D = +10% -> 36%
     zc.evaluateTpi(0, 21.7f, 22.0f, T0 + 2 * TPI_CYCLE_MS, 15.0f, true, 0.3f);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.30f, zc.getDuty(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.36f, zc.getDuty(0));
 
     // stopCycle (e.g. open window pause) resets previous temperature memory so next cycle has D = 0
+    // while retaining bounded I = 6% -> P(20%) + I(6%) = 26%
     zc.stopCycle(0, T0 + 2 * TPI_CYCLE_MS + 1000UL);
     zc.evaluateTpi(0, 21.7f, 22.0f, T0 + 2 * TPI_CYCLE_MS + 2000UL, 15.0f, true, 0.3f);
-    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.20f, zc.getDuty(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.26f, zc.getDuty(0));
+}
+
+// FR-47: deficit rule enters at err >= 0.40 C and holds 100% duty until err <= 0.15 C (post-window recovery)
+void test_fr47_deficit_hysteresis_recharges_after_window(void) {
+    // Open window cooled room to 19.5 C (target 22.0 C, outdoor 6.0 C -> Meteo 13.5%)
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 19.5f, 22.0f, T0, 6.0f, true, 0.3f));
+    TEST_ASSERT_TRUE(zc.isInDeficit(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, zc.getDuty(0));
+
+    // Room warms to 21.65 C (err = 0.35 C, previously exited too early): still 100% due to hysteresis
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.65f, 22.0f, T0 + 600000UL, 6.0f, true, 0.3f));
+    TEST_ASSERT_TRUE(zc.isInDeficit(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, zc.getDuty(0));
+
+    // Room reaches 21.85 C (err = 0.15 C <= DEFICIT_EXIT_C): exits deficit into pulsed TPI (P 10% + Meteo 13.5% = 23.5% > MIN_ON)
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.85f, 22.0f, T0 + 1200000UL, 6.0f, true, 0.3f));
+    TEST_ASSERT_FALSE(zc.isInDeficit(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.235f, zc.getDuty(0));
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(MIN_VALVE_MS, zc.getOnMs(0));
+}
+
+// FR-47: negative D braking is gated OFF while err >= 0.15 C so slow warming never shuts the valve OFF
+void test_fr47_negative_d_gated_during_recovery(void) {
+    // Cycle 0 at 21.62 C (err = 0.38 C, outdoor 9.0 C -> Meteo 9%)
+    zc.evaluateTpi(0, 21.62f, 22.0f, T0, 9.0f, true, 0.3f);
+
+    // 1h later: room warmed +0.22 C/h to 21.84 C (err = 0.16 C >= 0.15 C).
+    // Without gating, D = -11% would crush P(10.7%) + Meteo(9%) - 11% = 8.7% -> cut to 0%!
+    // With gating: D = 0%, I = +2.4%, P = 10.7%, Meteo = 9% -> 22.1% (> 16.7% MIN_ON_MS -> valve stays ON)
+    bool demand = zc.evaluateTpi(0, 21.84f, 22.0f, T0 + TPI_CYCLE_MS, 9.0f, true, 0.3f);
+    TEST_ASSERT_TRUE(demand);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(MIN_VALVE_MS, zc.getOnMs(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.015f, 0.221f, zc.getDuty(0));
+}
+
+// FR-47: bounded anti-windup I-term eliminates steady-state droop when T_eff > 3.9 C and fades to 0 above target
+void test_fr47_bounded_i_eliminates_droop_and_fades_above_target(void) {
+    // Mild outdoor 9.0 C -> Meteo = 9% (< 16.7% MIN_ON_MS). Steady err = 0.20 C (21.80 vs 22.00)
+    zc.evaluateTpi(0, 21.80f, 22.0f, T0, 9.0f, true, 0.3f);
+    for (uint32_t k = 1; k <= 12; k++) {
+        zc.evaluateTpi(0, 21.80f, 22.0f, T0 + k * TPI_CYCLE_MS, 9.0f, true, 0.3f);
+    }
+    // Bounded at MAX_I_TERM = 0.25
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, ZoneController::MAX_I_TERM, zc.getITerm(0));
+    // P(13.3%) + I(25%) + Meteo(9%) = 47.3% -> solidly heats instead of dropping to 0%
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.473f, zc.getDuty(0));
+
+    // Once room crosses target + 0.15 C (22.15 C), fade = 0 -> BOTH Meteo and I fade to 0%, zero heating!
+    bool above = zc.evaluateTpi(0, 22.15f, 22.0f, T0 + 13 * TPI_CYCLE_MS, 9.0f, true, 0.3f);
+    TEST_ASSERT_FALSE(above);
+    TEST_ASSERT_EQUAL_UINT32(0, zc.getOnMs(0));
+    // And I-term winds down when above target
+    TEST_ASSERT_LESS_THAN_FLOAT(ZoneController::MAX_I_TERM, zc.getITerm(0));
 }
 
 // FR-47: outdoor compensation fades linearly to 0 as room rises from target to target + 0.15 C
@@ -165,7 +221,7 @@ void test_fr47_meteo_attenuates_above_target(void) {
     TEST_ASSERT_EQUAL_UINT32(0, zc.getOnMs(1));
 }
 
-// FR-47: completed TPI cycles push an 18-byte AlgoCycleRecord with P, D, and Meteo breakdown
+// FR-47: completed TPI cycles push an 18-byte AlgoCycleRecord with P, I, D, and Meteo breakdown
 void test_algo_cycle_log_record_fields(void) {
     TEST_ASSERT_EQUAL_UINT32(18, sizeof(AlgoCycleRecord));
 
@@ -175,8 +231,8 @@ void test_algo_cycle_log_record_fields(void) {
     AlgoCycleRecord rec;
     TEST_ASSERT_FALSE(zc.popCycleLog(rec));  // nothing queued until a cycle completes
 
-    // Complete cycle with +0.10 C rise (21.7 -> 21.8, err = 0.20 C):
-    // P = +13%, D = -5% (-50 pm), Meteo = +20% -> total = 28%
+    // Cycle 1: +0.10 C rise (21.7 -> 21.8, err = 0.20 C >= 0.15 C -> negative D gated to 0, I = +3.0% = 30 pm):
+    // P = +13%, I = +3%, D = 0%, Meteo = +20% -> total = 36%
     zc.evaluateTpi(0, 21.8f, 22.0f, T0 + TPI_CYCLE_MS, 2.0f, true, 0.3f);
     TEST_ASSERT_TRUE(zc.popCycleLog(rec));
     TEST_ASSERT_EQUAL_UINT8(0, rec.zoneIndex);
@@ -185,9 +241,15 @@ void test_algo_cycle_log_record_fields(void) {
     TEST_ASSERT_INT16_WITHIN(1, 20, rec.errorC100);
     TEST_ASSERT_EQUAL_INT8(13, rec.pTermPct);
     TEST_ASSERT_EQUAL_UINT8(20, rec.weatherCompPct);
-    TEST_ASSERT_EQUAL_INT16(-50, rec.dTermPm);
+    TEST_ASSERT_EQUAL_INT16(0, rec.dTermPm);
+    TEST_ASSERT_UINT16_WITHIN(2, 30, rec.iTermPm);
     TEST_ASSERT_TRUE((rec.flags & ALGO_FLAG_WEATHER_VALID) != 0);
     TEST_ASSERT_FALSE(zc.popCycleLog(rec));  // queue drained
+
+    // Cycle 2: +0.10 C rise (21.8 -> 21.9, err = 0.10 C < 0.15 C -> negative D active = -50 pm):
+    zc.evaluateTpi(0, 21.9f, 22.0f, T0 + 2 * TPI_CYCLE_MS, 2.0f, true, 0.3f);
+    TEST_ASSERT_TRUE(zc.popCycleLog(rec));
+    TEST_ASSERT_EQUAL_INT16(-50, rec.dTermPm);
 }
 
 int main(int argc, char** argv) {
@@ -200,6 +262,9 @@ int main(int argc, char** argv) {
     RUN_TEST(test_fr47_overshoot_cut_stops_valve);
     RUN_TEST(test_fr47_target_shift_restarts_cycle);
     RUN_TEST(test_fr47_d_term_slope_and_stop_reset);
+    RUN_TEST(test_fr47_deficit_hysteresis_recharges_after_window);
+    RUN_TEST(test_fr47_negative_d_gated_during_recovery);
+    RUN_TEST(test_fr47_bounded_i_eliminates_droop_and_fades_above_target);
     RUN_TEST(test_fr47_meteo_attenuates_above_target);
     RUN_TEST(test_algo_cycle_log_record_fields);
     return UNITY_END();

@@ -74,4 +74,14 @@
 #define BLE_SCAN_WINDOW_MS    90    // BLE scan window (90% duty cycle for high-sensitivity capture through multiple walls)
 // Sensor MACs and names are set at commissioning and stored in NVS (FR-11.1), never compiled in.
 
+// ==========================================
+// 6. Optional Gemini Assistant Relay (Chat Text)
+// ==========================================
+// Define GEMINI_API_KEY in gitignored include/secrets.h to enable on-device
+// POST /api/assistant/chat without an external Node server. Leaving
+// GEMINI_API_KEY undefined keeps WiFiClientSecure / HTTPClient out of the binary.
+#ifndef GEMINI_MODEL
+#define GEMINI_MODEL "gemini-4-hydrogen"
+#endif
+
 #endif // CONFIG_H

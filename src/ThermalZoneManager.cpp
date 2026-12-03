@@ -973,7 +973,9 @@ bool ThermalZoneManager::evaluateTpi(size_t index, float target, uint32_t now) {
     float solarFactor = solarThrottle.getThrottleFactor(index);
     duty *= solarFactor;
     _tpi[index].duty = duty;
-    _tpi[index].onMs = (uint32_t)(duty * 1800000.0f); // TPI cycle is 30 min (1800 s)
+    _tpi[index].onMs = (solarFactor >= 0.999f)
+        ? zoneController.getOnMs(index)
+        : (uint32_t)((float)zoneController.getOnMs(index) * solarFactor); // TPI cycle is 60 min (ZoneController::CYCLE_MS)
     _tpi[index].target = target;
     return demand;
 }
@@ -1444,6 +1446,9 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
             // Time-proportional control (only if autoMode and not forced by frost guard)
             if (_mode.isAutoMode() && !_statuses[i].frostActive) {
                 if (_windowStates[i].pauseActive && _heatingType == HEATING_TYPE_RADIATORS) {
+                    if (_statuses[i].state != ZONE_WINDOW_PAUSE) {
+                        zoneController.stopCycle(i, now);
+                    }
                     _statuses[i].demand = false;
                     _statuses[i].state = ZONE_WINDOW_PAUSE;
                 } else {

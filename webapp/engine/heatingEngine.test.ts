@@ -240,17 +240,29 @@ test('TPI breakdown, humidity compensation, and 60-min learning cycle match Zone
   assert.equal(computeHumidityCompReduction(70), 0.25);
   assert.equal(computeHumidityCompReduction(85), 0.5);
 
-  // Breakdown checks P + Meteo + D (and Meteo attenuation above target)
-  const bd = computeTpiBreakdown(22.8, 23.0, 5.0, true, -5.0, 0.3);
-  assert.equal(bd.errorC, 0.2);
-  assert.equal(bd.pTermPct, 13.3);
-  assert.equal(bd.weatherCompPct, 15.0);
-  assert.equal(bd.baseDutyPct, -5.0);
-  assert.equal(bd.deficitRule, false);
-  assert.equal(bd.overshootCut, false);
+  // Breakdown checks P + I_eff + Meteo + gated D (negative D gated OFF when err >= 0.15 C)
+  const bdGated = computeTpiBreakdown(22.8, 23.0, 5.0, true, -5.0, 0.3, 6.0);
+  assert.equal(bdGated.errorC, 0.2);
+  assert.equal(bdGated.pTermPct, 13.3);
+  assert.equal(bdGated.weatherCompPct, 15.0);
+  assert.equal(bdGated.iTermPct, 6.0);
+  assert.equal(bdGated.baseDutyPct, 0);
+  assert.equal(bdGated.deficitRule, false);
+  assert.equal(bdGated.overshootCut, false);
 
-  const bdAbove = computeTpiBreakdown(23.15, 23.0, -5.0, true, 0, 0.3);
+  // Near target (err = 0.10 C < 0.15 C): negative D braking engages
+  const bdNear = computeTpiBreakdown(22.9, 23.0, 5.0, true, -5.0, 0.3, 6.0);
+  assert.equal(bdNear.baseDutyPct, -5.0);
+
+  // Deficit hysteresis: holds 100% duty at err = 0.25 C when already in deficit
+  const bdHyst = computeTpiBreakdown(22.75, 23.0, 5.0, true, -10.0, 0.3, 0, true);
+  assert.equal(bdHyst.deficitRule, true);
+  assert.equal(bdHyst.totalDutyPct, 100);
+
+  // Above target + 0.15 C: BOTH Meteo and I fade to 0%
+  const bdAbove = computeTpiBreakdown(23.15, 23.0, -5.0, true, 0, 0.3, 18.0);
   assert.equal(bdAbove.weatherCompPct, 0);
+  assert.equal(bdAbove.iTermPct, 0);
   assert.equal(bdAbove.totalDutyPct, 0);
 
   // Run one 60-min learning cycle for zone 3 (22.8 C -> target 23.5 C, error = +0.7 C, outdoor = 5.2 C -> band 4)

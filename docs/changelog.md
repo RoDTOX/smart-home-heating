@@ -5,6 +5,16 @@ Corelat cu planul activ: [`docs/plan.md`](file:///c:/Users/BSeceleanu/.github_re
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [03.12.2026] - FR-47 TPI post-window recovery fix (deficit hysteresis, gated negative D, bounded I) and Text/Voice AI Assistant
+
+- **Who / when / why:** Owner review (03.12.2026) reporting that after ~1 h open window on `Adults`, the room failed to reach target even after 6 h because deficit exited early at `err < 0.4 °C`, negative D-term braked recovery while still cold, `MIN_ON_MS` (10 min = 16.7%) truncated low duties to 0% for a full hour, and removing `I` caused steady-state droop when `T_eff > 3.9 °C`; owner also requested an integrated text & voice AI assistant.
+- **Changed:**
+  - `include/ZoneController.h`, `src/ZoneController.cpp`, `docs/requirements_and_features.md` (FR-47): added deficit rule hysteresis (`DEFICIT_ENTER_C = 0.40 °C`, `DEFICIT_EXIT_C = 0.15 °C`), gated negative D braking to `err < 0.15 °C` (`D_BRAKE_MAX_ERR_C`), added bounded RAM-only anti-windup I-term (`0..25 %`, `I_GAIN = 0.15`, 2× faster decay above target, faded to 0% at `target + 0.15 °C`), and stored `iTermPm` in the existing 18-byte `AlgoCycleRecord`.
+  - `src/ThermalZoneManager.cpp`, `src/TelemetryHistoryManager.cpp`: fixed `_tpi[i].onMs` from 30 min (`1800000`) to `zoneController.getOnMs(i)` (60 min cycle), called `zoneController.stopCycle()` on entering `ZONE_WINDOW_PAUSE`, and exported `iTerm` in `/api/algo-history` JSON/CSV.
+  - `test/test_zone_controller/test_zone_controller.cpp`: updated FR-47 tests and added regression tests for deficit hysteresis, gated negative D, and bounded faded I-term.
+  - `server.ts`, `webapp/engine/assistantTools.ts`, `webapp/engine/assistantTools.test.ts`, `webapp/components/AssistantDrawer.tsx`, `webapp/components/Header.tsx`, `webapp/App.tsx`: added server-side Gemini Text + Live Voice assistant with function calling for telemetry inspection, TPI diagnostics, zone/schedule/param control, and CLI execution.
+  - `include/Config.h`, `src/WebApi.cpp`, `webapp/components/AssistantDrawer.tsx`: added optional ESP32 direct Gemini chat relay (`GET /api/assistant/health`, `POST /api/assistant/chat`) compiled only when `GEMINI_API_KEY` is defined in gitignored `include/secrets.h`, with 48 KB free-heap guard, 16 KB body limit, and graceful HTTP-only voice notice in the UI.
+
 ## [03.12.2026] - Away mode return timer with pre-heat, monthly BLE battery history (36m), and Admin tab reorganization
 
 - **Who / when / why:** Owner review (chat 03.12.2026) requesting: (1) `Plecat` modal asking global away temperature and return date/time so heating resumes early via `HeatUpModel`, (2) 2–3 year monthly BLE sensor battery history chart in Admin, and (3) removing the `Parametri Siguranță` tab by moving parameters into `Zone & Parametri`, `Senzori BLE & Relee`, and `Algoritmi & Calibrare` (along with `Zi factură` and clearer `Peste 2h` weather forecast text).

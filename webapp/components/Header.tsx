@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Flame,
   Home,
+  MessageSquare,
   PauseCircle,
   Plane,
   Settings,
@@ -23,6 +24,9 @@ interface HeaderProps {
   onThemeChange: (id: ThemeId) => void;
   onViewChange: (view: ActiveView) => void;
   onToggleAway: () => void;
+  assistantOpen: boolean;
+  voiceActive: boolean;
+  onToggleAssistant: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -33,6 +37,9 @@ export const Header: React.FC<HeaderProps> = ({
   onThemeChange,
   onViewChange,
   onToggleAway,
+  assistantOpen,
+  voiceActive,
+  onToggleAssistant,
 }) => {
   const [themeOpen, setThemeOpen] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement>(null);
@@ -217,6 +224,38 @@ export const Header: React.FC<HeaderProps> = ({
                   : 'Plecat · revino'
                 : 'Plecat'}
             </span>
+          </button>
+
+          {/* AI Assistant (Text + Voice Live) button */}
+          <button
+            type="button"
+            aria-expanded={assistantOpen}
+            aria-label="Deschide Asistentul text și vocal"
+            onClick={onToggleAssistant}
+            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors"
+            style={
+              assistantOpen
+                ? {
+                    background: 'var(--heat)',
+                    borderColor: 'transparent',
+                    color: '#16171b',
+                  }
+                : {
+                    background: 'var(--elev)',
+                    borderColor: voiceActive ? 'var(--ok)' : 'var(--border)',
+                    color: 'var(--fg)',
+                  }
+            }
+          >
+            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Asistent</span>
+            {voiceActive && (
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ background: assistantOpen ? '#16171b' : 'var(--ok)' }}
+                aria-hidden="true"
+              />
+            )}
           </button>
 
           {/* Navigation segmented control */}

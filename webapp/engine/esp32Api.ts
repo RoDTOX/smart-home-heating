@@ -599,6 +599,7 @@ export async function fetchLiveSystemState(
     const cycles: AlgoCyclePoint[] = rawCycles.map((c, idx) => {
       const lBefore = Number(c.learnedBefore ?? c.learnedBeforePct ?? 0);
       const dTerm = Number(c.dTerm ?? c.learnedAfter ?? c.learnedAfterPct ?? 0);
+      const iTerm = Number(c.iTerm ?? lBefore ?? 0);
       const cFlags = Number(c.flags ?? 0);
       return {
         id: idx + 1,
@@ -610,6 +611,7 @@ export async function fetchLiveSystemState(
         errorC: Number(c.error ?? c.errorC ?? 0),
         pTermPct: Number(c.pTerm ?? c.pTermPct ?? 0),
         dTermPct: dTerm,
+        iTermPct: iTerm,
         weatherCompPct: Number(c.weatherComp ?? c.weatherCompPct ?? 0),
         learnedBeforePct: lBefore,
         learnedAfterPct: dTerm,

@@ -274,6 +274,7 @@ export interface TpiBreakdown {
   pTermPct: number;
   weatherCompPct: number;
   baseDutyPct: number;
+  iTermPct: number;
   totalDutyPct: number;
   onMinutesPerHour: number;
   deficitRule: boolean;
@@ -288,13 +289,18 @@ export function computeTpiBreakdown(
   weatherValid: boolean,
   dTermPctInput: number,
   hysteresis: number,
+  iTermPctInput = 0,
+  wasInDeficit = false,
 ): TpiBreakdown {
   const errorC = round2(targetTemp - currentTemp);
   const rawMeteoPct =
     weatherValid && outdoorTemp < 15.0 ? clamp((15.0 - outdoorTemp) * 1.5, 0, 30) : 0;
   const fade = clamp(1 + errorC / 0.15, 0, 1);
   const weatherCompPct = round1(rawMeteoPct * fade);
-  const baseDutyPct = round1(clamp(dTermPctInput, -30, 30));
+  const iTermPct = round1(clamp(iTermPctInput, 0, 25) * fade);
+  const rawD = clamp(dTermPctInput, -30, 30);
+  // Gate negative D braking to err < 0.15 C (FR-47)
+  const baseDutyPct = round1(rawD < 0 && errorC >= 0.15 ? 0 : rawD);
 
   if (currentTemp >= targetTemp + hysteresis) {
     return {
@@ -302,6 +308,7 @@ export function computeTpiBreakdown(
       pTermPct: 0,
       weatherCompPct,
       baseDutyPct,
+      iTermPct,
       totalDutyPct: 0,
       onMinutesPerHour: 0,
       deficitRule: false,
@@ -309,12 +316,13 @@ export function computeTpiBreakdown(
     };
   }
 
-  if (errorC >= 0.4) {
+  if (errorC >= 0.4 || (wasInDeficit && errorC > 0.15)) {
     return {
       errorC,
       pTermPct: round1((errorC / 1.5) * 100),
       weatherCompPct,
-      baseDutyPct,
+      baseDutyPct: 0,
+      iTermPct,
       totalDutyPct: 100,
       onMinutesPerHour: 60,
       deficitRule: true,
@@ -323,7 +331,7 @@ export function computeTpiBreakdown(
   }
 
   const pTermPct = round1((errorC / 1.5) * 100);
-  const rawDuty = clamp((pTermPct + weatherCompPct + baseDutyPct) / 100, 0, 1.0);
+  const rawDuty = clamp((pTermPct + iTermPct + weatherCompPct + baseDutyPct) / 100, 0, 1.0);
   let onMin = Math.round(rawDuty * 60);
   if (onMin < 10) onMin = 0;
   else if (60 - onMin < 10) onMin = 60;
@@ -333,6 +341,7 @@ export function computeTpiBreakdown(
     pTermPct,
     weatherCompPct,
     baseDutyPct,
+    iTermPct,
     totalDutyPct: round1((onMin / 60) * 100),
     onMinutesPerHour: onMin,
     deficitRule: false,
@@ -348,6 +357,8 @@ export function computeTpiDuty(
   weatherValid: boolean,
   dTermPctInput: number,
   hysteresis: number,
+  iTermPctInput = 0,
+  wasInDeficit = false,
 ): { duty: number; onMinutesPerHour: number; demand: boolean } {
   const err = targetTemp - currentTemp;
 
@@ -356,8 +367,8 @@ export function computeTpiDuty(
     return { duty: 0, onMinutesPerHour: 0, demand: false };
   }
 
-  // Deficit rule (FR-47): 100% duty when error >= 0.4 C
-  if (err >= 0.4) {
+  // Deficit rule with hysteresis (FR-47): enter at err >= 0.40 C, hold until err <= 0.15 C
+  if (err >= 0.4 || (wasInDeficit && err > 0.15)) {
     return { duty: 1.0, onMinutesPerHour: 60, demand: true };
   }
 
@@ -365,8 +376,10 @@ export function computeTpiDuty(
     weatherValid && outdoorTemp < 15.0 ? clamp((15.0 - outdoorTemp) * 0.015, 0, 0.3) : 0;
   const fade = clamp(1 + err / 0.15, 0, 1);
   const outdoorComp = rawMeteo * fade;
-  const dTerm = clamp(dTermPctInput / 100, -0.3, 0.3);
-  const rawDuty = clamp(err / 1.5 + outdoorComp + dTerm, 0, 1.0);
+  const effectiveI = clamp(iTermPctInput / 100, 0, 0.25) * fade;
+  const rawD = clamp(dTermPctInput / 100, -0.3, 0.3);
+  const dTerm = rawD < 0 && err >= 0.15 ? 0 : rawD;
+  const rawDuty = clamp(err / 1.5 + effectiveI + outdoorComp + dTerm, 0, 1.0);
 
   let onMin = Math.round(rawDuty * 60);
   // Minimum valve pulse: 10 min (600s); if within 10 min of 60 min -> full hour

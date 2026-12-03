@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AdminView } from './components/AdminView';
+import { AssistantDrawer } from './components/AssistantDrawer';
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, type ActiveView } from './components/Header';
 import { LeftColumn } from './components/LeftColumn';
@@ -7,6 +8,7 @@ import { RightColumn } from './components/RightColumn';
 import { ScheduleView } from './components/ScheduleView';
 import { WeatherBackdrop } from './components/WeatherBackdrop';
 import { ZoneCard } from './components/ZoneCard';
+import type { AssistantToolContext } from './engine/assistantTools';
 import {
   addZone,
   applyConfigImport,
@@ -93,6 +95,8 @@ export const App: React.FC = () => {
   const [themeId, setThemeId] = useState<ThemeId>(loadSavedTheme);
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [expandedZoneId, setExpandedZoneId] = useState<number | null>(3);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
   const [gasModalOpen, setGasModalOpen] = useState(false);
   const [awayModalOpen, setAwayModalOpen] = useState(false);
   const [awayTempDraft, setAwayTempDraft] = useState(16.0);
@@ -801,6 +805,121 @@ export const App: React.FC = () => {
     showToast('Scanare pasivă NimBLE finalizată.');
   };
 
+  const handleSetAwayDirect = (enabled: boolean, tempC?: number, hoursUntilReturn?: number) => {
+    if (!enabled) {
+      if (!liveMode) {
+        setSystem((prev) => ({
+          ...toggleAwayMode(prev, false),
+          schedule: { ...toggleAwayMode(prev, false).schedule, awayUntilEpoch: 0 },
+        }));
+      } else {
+        writeEpochRef.current++;
+        setSystem((prev) => ({
+          ...prev,
+          schedule: { ...prev.schedule, away: false, awayUntilEpoch: 0 },
+        }));
+        void apiPost('api/schedule/enable', { away: 0, until: 0 })
+          .then(() => triggerLiveRefresh())
+          .catch((e) => showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`));
+      }
+      showToast('Mod Plecat dezactivat.');
+      return;
+    }
+
+    const clampedTemp = round1(Math.min(25, Math.max(5, tempC ?? 16.0)));
+    const untilEpoch =
+      hoursUntilReturn && hoursUntilReturn > 0
+        ? Math.floor((Date.now() + hoursUntilReturn * 3600 * 1000) / 1000)
+        : 0;
+    if (!liveMode) {
+      setSystem((prev) => {
+        const nextAwayTemps = { ...prev.schedule.awayTemps };
+        for (const z of prev.zones) nextAwayTemps[z.id] = clampedTemp;
+        const withTemps: HeatingSystemState = {
+          ...prev,
+          schedule: {
+            ...prev.schedule,
+            awayTemps: nextAwayTemps,
+            awayUntilEpoch: untilEpoch,
+            levels: prev.schedule.levels.map((l) => ({ ...l, away: clampedTemp })),
+          },
+        };
+        return toggleAwayMode(withTemps, true);
+      });
+    } else {
+      writeEpochRef.current++;
+      setSystem((prev) => ({
+        ...prev,
+        schedule: { ...prev.schedule, away: true, awayUntilEpoch: untilEpoch },
+      }));
+      void apiPost('api/schedule/enable', {
+        away: 1,
+        temp: clampedTemp.toFixed(1),
+        until: untilEpoch,
+      })
+        .then(() => triggerLiveRefresh())
+        .catch((e) => showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`));
+    }
+    showToast(`Mod Plecat activat (${clampedTemp.toFixed(1)}°C).`);
+  };
+
+  const handleSetScheduleFlagDirect = (
+    flag: 'enabled' | 'preheat' | 'windowGuard',
+    value: boolean,
+  ) => {
+    setSystem((prev) => ({
+      ...prev,
+      schedule: { ...prev.schedule, [flag]: value },
+    }));
+    if (liveMode) {
+      writeEpochRef.current++;
+      const payload =
+        flag === 'enabled'
+          ? { enabled: value ? 1 : 0 }
+          : flag === 'preheat'
+            ? { preheat: value ? 1 : 0 }
+            : { window: value ? 1 : 0 };
+      void apiPost('api/schedule/enable', payload)
+        .then(() => triggerLiveRefresh())
+        .catch((e) => showToast(`Eroare program: ${e instanceof Error ? e.message : String(e)}`));
+    }
+    showToast('Setare program actualizată.');
+  };
+
+  const handleRunConsoleCommandForAssistant = async (cmd: string): Promise<string[]> => {
+    if (liveMode) {
+      await apiPost('api/console/send', { cmd });
+      const txt = await fetch('api/console/logs?since=0').then((r) => r.text());
+      const lines = txt.split(/\r?\n/).filter(Boolean).slice(-30);
+      setConsoleLog([`> ${cmd}`, ...lines]);
+      return lines;
+    }
+    const res = executeConsoleCommand(systemRef.current, cmd);
+    setSystem(res.state);
+    setConsoleLog((logs) => [...logs, `> ${cmd}`, ...res.lines].slice(-500));
+    return res.lines;
+  };
+
+  const assistantToolContext: AssistantToolContext = {
+    getState: () => systemRef.current,
+    liveMode,
+    liveFw,
+    onSetZoneTarget: handleSetZoneTarget,
+    onClearZoneBoost: handleClearZoneBoost,
+    onSetAwayMode: handleSetAwayDirect,
+    onResumeWindow: handleResumeWindow,
+    onSetScheduleFlag: handleSetScheduleFlagDirect,
+    onUpdateParam: handleUpdateParam,
+    onRunConsoleCommand: handleRunConsoleCommandForAssistant,
+    onNavigateView: (view, expandZoneId) => {
+      setActiveView(view);
+      if (expandZoneId !== undefined) setExpandedZoneId(expandZoneId);
+    },
+    onInjectWindow: handleInjectWindow,
+    onInjectSensorFault: handleInjectSensorFault,
+    onInjectFrostTest: handleInjectFrostTest,
+  };
+
   return (
     <div className="relative flex min-h-screen flex-col">
       {themeId === 'meteo-live' && (
@@ -816,6 +935,9 @@ export const App: React.FC = () => {
           onThemeChange={setThemeId}
           onViewChange={setActiveView}
           onToggleAway={handleToggleAway}
+          assistantOpen={assistantOpen}
+          voiceActive={voiceActive}
+          onToggleAssistant={() => setAssistantOpen((o) => !o)}
         />
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-5">
@@ -1044,6 +1166,13 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      <AssistantDrawer
+        open={assistantOpen}
+        onClose={() => setAssistantOpen(false)}
+        toolContext={assistantToolContext}
+        onVoiceActiveChange={setVoiceActive}
+      />
 
       {/* Toast notification */}
       {toast && (

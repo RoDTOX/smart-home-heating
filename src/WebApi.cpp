@@ -25,6 +25,10 @@
 #include <ArduinoJson.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#ifdef GEMINI_API_KEY
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#endif
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -1896,6 +1900,182 @@ void handleApiWindowStatus() {
   server.send(200, "application/json", getSmartWindowStatusJson());
 }
 
+void handleApiAssistantHealth() {
+  sendCorsHeaders();
+  JsonDocument doc;
+  doc["ok"] = true;
+#ifdef GEMINI_API_KEY
+  doc["configured"] = (strlen(GEMINI_API_KEY) >= 10);
+#else
+  doc["configured"] = false;
+#endif
+  doc["voiceSupported"] = false;
+  doc["textModel"] = GEMINI_MODEL;
+  doc["backend"] = "esp32";
+  String out;
+  serializeJson(doc, out);
+  server.send(200, "application/json", out);
+}
+
+void handleApiAssistantChat() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+#ifndef GEMINI_API_KEY
+  server.send(503, "application/json",
+              "{\"error\":\"GEMINI_API_KEY nu este definit in include/secrets.h la compilarea firmware-ului.\"}");
+  return;
+#else
+  if (strlen(GEMINI_API_KEY) < 10) {
+    server.send(503, "application/json",
+                "{\"error\":\"GEMINI_API_KEY este gol in include/secrets.h.\"}");
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    server.send(503, "application/json",
+                "{\"error\":\"ESP32 nu este conectat la Wi-Fi.\"}");
+    return;
+  }
+  // Protect heating loop & mbedTLS from out-of-memory conditions
+  if (ESP.getFreeHeap() < 48000) {
+    server.send(503, "application/json",
+                "{\"error\":\"RAM liber insuficient pe ESP32 pentru apel HTTPS sigur.\"}");
+    return;
+  }
+
+  const String& body = server.arg("plain");
+  if (body.length() == 0) {
+    server.send(400, "application/json", "{\"error\":\"Cerere JSON goala.\"}");
+    return;
+  }
+  if (body.length() > 24576) {
+    server.send(413, "application/json",
+                "{\"error\":\"Istoricul conversatiei depaseste limita ESP32 (24 KB). Sterge conversatia si incearca din nou.\"}");
+    return;
+  }
+
+  String reqPayload;
+  {
+    JsonDocument inDoc;
+    DeserializationError inErr = deserializeJson(inDoc, body);
+    if (inErr || !inDoc["contents"].is<JsonArray>() ||
+        inDoc["contents"].as<JsonArray>().size() == 0) {
+      server.send(400, "application/json",
+                  "{\"error\":\"Campul contents trebuie sa fie o lista nevida de mesaje.\"}");
+      return;
+    }
+
+    String snapshotStr = "{}";
+    if (!inDoc["systemSnapshot"].isNull()) {
+      snapshotStr = "";
+      serializeJson(inDoc["systemSnapshot"], snapshotStr);
+    }
+
+    String sysPrompt =
+        "Esti asistentul tehnic integrat al sistemului Smart Home Heating "
+        "(ESP32-Relay X4 + senzori Xiaomi BLE + centrala Immergas Victrix Tera 24 pe 433.92 MHz OOK + Open-Meteo). "
+        "Raspunde concis si precis in limba romana folosind date concrete din telemetrie. "
+        "Foloseste tool-urile disponibile pentru a citi statusul, a rula diagnoza TPI/CLI sau a modifica setari. "
+        "Respecta strict siguranta termica: interlock (FR-2), overrun (FR-3), anti-short-cycling (FR-4), anti-inghet (FR-16.1), DTC-101 (FR-51). "
+        "TPI FR-47: P + I_eff + D + Meteo_trend pe ciclu 60 min (BAND=1.5C, deficit histerezis >=0.40C/<=0.15C, "
+        "D negativ activ doar la err<0.15C, I limitat 0..25% anti-windup atenuat la 0% peste target+0.15C, MIN_ON=10m). "
+        "Snapshot curent: " + snapshotStr;
+
+    JsonDocument reqDoc;
+    reqDoc["systemInstruction"]["parts"][0]["text"] = sysPrompt;
+    reqDoc["contents"] = inDoc["contents"];
+    if (inDoc["tools"].is<JsonArray>() && inDoc["tools"].as<JsonArray>().size() > 0) {
+      reqDoc["tools"][0]["functionDeclarations"] = inDoc["tools"];
+    }
+    serializeJson(reqDoc, reqPayload);
+  }  // Free inDoc/reqDoc before opening mbedTLS socket
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  String url = String("https://generativelanguage.googleapis.com/v1beta/models/") +
+               GEMINI_MODEL + ":generateContent";
+  http.setTimeout(20000);
+  http.setReuse(false);
+  if (!http.begin(client, url)) {
+    server.send(502, "application/json",
+                "{\"error\":\"Nu s-a putut initializa conexiunea HTTPS catre Gemini API.\"}");
+    return;
+  }
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("x-goog-api-key", GEMINI_API_KEY);
+  http.addHeader("User-Agent", "aistudio-build");
+
+  int httpCode = http.POST(reqPayload);
+  reqPayload = String();  // Release request buffer before reading response
+  String respBody = httpCode > 0 ? http.getString() : String();
+  http.end();
+
+  if (httpCode <= 0) {
+    JsonDocument errDoc;
+    errDoc["error"] = String("Eroare retea HTTPS catre Gemini: ") + HTTPClient::errorToString(httpCode);
+    String errOut;
+    serializeJson(errDoc, errOut);
+    server.send(502, "application/json", errOut);
+    return;
+  }
+
+  JsonDocument respDoc;
+  DeserializationError respErr = deserializeJson(respDoc, respBody);
+  respBody = String();  // Release raw string immediately after parse
+
+  if (httpCode < 200 || httpCode >= 300) {
+    int statusOut = (httpCode >= 400 && httpCode < 600) ? httpCode : 502;
+    JsonDocument errDoc;
+    const char* apiMsg = respDoc["error"]["message"] | "Eroare la apelul Gemini API.";
+    errDoc["error"] = apiMsg;
+    String errOut;
+    serializeJson(errDoc, errOut);
+    server.send(statusOut, "application/json", errOut);
+    return;
+  }
+
+  if (respErr) {
+    server.send(502, "application/json",
+                "{\"error\":\"Raspuns JSON invalid de la Gemini API.\"}");
+    return;
+  }
+
+  JsonDocument outDoc;
+  String replyText;
+  JsonArray fcs = outDoc["functionCalls"].to<JsonArray>();
+  JsonObject content = respDoc["candidates"][0]["content"];
+
+  if (!content.isNull() && content["parts"].is<JsonArray>()) {
+    for (JsonObject part : content["parts"].as<JsonArray>()) {
+      if (part["text"].is<const char*>() && !(part["thought"] | false)) {
+        replyText += part["text"].as<const char*>();
+      }
+      if (part["functionCall"].is<JsonObject>()) {
+        JsonObject srcFc = part["functionCall"];
+        JsonObject dstFc = fcs.add<JsonObject>();
+        if (srcFc["id"].is<const char*>()) {
+          dstFc["id"] = srcFc["id"];
+        }
+        dstFc["name"] = srcFc["name"] | "";
+        if (srcFc["args"].is<JsonObject>()) {
+          dstFc["args"] = srcFc["args"];
+        } else {
+          dstFc["args"].to<JsonObject>();
+        }
+      }
+    }
+    outDoc["modelContent"] = content;
+  } else {
+    outDoc["modelContent"] = nullptr;
+  }
+  outDoc["text"] = replyText;
+
+  String outStr;
+  serializeJson(outDoc, outStr);
+  server.send(200, "application/json", outStr);
+#endif
+}
+
 void registerWebRoutes() {
   static const char* headerKeys[] = {"Content-Type", "Authorization", "Origin"};  // FR-58, FR-65.7, FR-75.1
   server.collectHeaders(headerKeys, 2);
@@ -1980,4 +2160,6 @@ void registerWebRoutes() {
   server.on("/api/cycles/status", HTTP_GET, handleApiCyclesStatus);
   server.on("/api/humidity/status", HTTP_GET, handleApiHumidityStatus);
   server.on("/api/window/status", HTTP_GET, handleApiWindowStatus);
+  server.on("/api/assistant/health", HTTP_GET, handleApiAssistantHealth);
+  server.on("/api/assistant/chat", HTTP_POST, handleApiAssistantChat);
 }

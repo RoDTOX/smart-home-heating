@@ -6,7 +6,8 @@
  * ZoneController (L4 Control Layer, Step 7, FR-47, FR-51, AR-12)
  *
  * Implements:
- * 1. TPI control law (60 min cycle, 1.5 C band, deficit rule >= 0.4 C -> 100% duty, min valve ON/OFF 10 min)
+ * 1. TPI control law (60 min cycle, 1.5 C band, deficit rule enter >= 0.40 C / exit <= 0.15 C -> 100% duty,
+ *    gated negative D braking only when err < 0.15 C, bounded anti-windup I-term 0..25%, min valve ON/OFF 10 min)
  * 2. Learned duty table per outdoor temperature band (7 bands of 5 C, AR-12)
  * 3. FR-51 fallback duty upon sensor loss (fixes PB-23, PB-61)
  * 4. Zone control state tracking (DISABLED, ACQUIRING, NORMAL, FAULT, WINDOW)
@@ -51,7 +52,7 @@ struct AlgoCycleRecord {
     int8_t   pTermPct;        // -100..+100 %
     uint8_t  weatherCompPct;  // 0..30 %
     int16_t  dTermPm;         // -300..+300 per mille (-30.0..+30.0%)
-    uint16_t reservedPm;      // reserved (keeps 18-byte packed record)
+    uint16_t iTermPm;         // 0..250 per mille (0.0..25.0%, keeps 18-byte packed record)
     uint8_t  totalDutyPct;    // 0..100 %
     uint8_t  flags;           // AlgoCycleFlags bitmask
 };
@@ -64,9 +65,15 @@ public:
     static constexpr uint32_t CYCLE_MS = 3600000UL;      // 60 min
     static constexpr uint32_t MIN_ON_MS = 600000UL;       // 10 min min valve ON time
     static constexpr float BAND_C = 1.5f;                 // 1.5 C proportional band
+    static constexpr float DEFICIT_ENTER_C = 0.40f;       // Enter 100% continuous recovery at err >= 0.40 C
+    static constexpr float DEFICIT_EXIT_C = 0.15f;        // Exit 100% recovery once err <= 0.15 C (hysteresis)
     static constexpr float KD = 0.50f;                    // Derivative gain (% duty per C/h)
     static constexpr float MAX_D_TERM = 0.30f;            // Max D term (+/- 30%)
-    static constexpr float METEO_FADE_C = 0.15f;          // Attenuate outdoor comp to 0 at target + 0.15 C
+    static constexpr float D_BRAKE_MAX_ERR_C = 0.15f;     // Gate negative D braking to err < 0.15 C
+    static constexpr float I_GAIN = 0.15f;                // Slow integral gain (duty per C error / 60m cycle)
+    static constexpr float MAX_I_TERM = 0.25f;            // Bounded I-term ceiling (25%)
+    static constexpr float I_DEADBAND_C = 0.05f;          // Deadband where I-term holds steady (+/- 0.05 C)
+    static constexpr float METEO_FADE_C = 0.15f;          // Attenuate outdoor comp & I-term to 0 at target + 0.15 C
     static constexpr float KI = 0.05f;                    // Legacy constant kept for API compatibility
     static constexpr float MAX_INTEGRAL = 0.60f;          // Legacy max learned base duty 60%
 
@@ -91,6 +98,8 @@ public:
     float getDuty(size_t index) const;
     uint32_t getOnMs(size_t index) const;
     uint32_t getCycleElapsedMs(size_t index, uint32_t now) const;
+    float getITerm(size_t index) const;
+    bool isInDeficit(size_t index) const;
     float getLearnedDuty(size_t index, uint8_t band) const;
     void setLearnedDuty(size_t index, uint8_t band, float duty);
     uint16_t getBandSamples(size_t index, uint8_t band) const;
@@ -110,7 +119,9 @@ private:
         float duty = 0.0f;
         float lastCycleTemp = 0.0f;
         bool hasLastCycleTemp = false;
+        bool inDeficit = false;
         float lastDTerm = 0.0f;
+        float iTerm = 0.0f;
         float savedIntegral = 0.0f;
         float learnedBands[NUM_OUTDOOR_BANDS] = {0.0f};
         float savedBands[NUM_OUTDOOR_BANDS] = {0.0f};

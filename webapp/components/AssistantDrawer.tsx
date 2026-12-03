@@ -1,0 +1,1085 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  MessageSquare,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Send,
+  Trash2,
+  Volume2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  ASSISTANT_TOOL_DECLARATIONS,
+  buildSystemSnapshot,
+  executeAssistantTool,
+  type AssistantToolContext,
+} from '../engine/assistantTools';
+
+interface AssistantDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  toolContext: AssistantToolContext;
+  onVoiceActiveChange?: (active: boolean) => void;
+}
+
+type DrawerTab = 'chat' | 'voice';
+
+interface ToolExecutionRecord {
+  id: string;
+  name: string;
+  summary: string;
+  ok: boolean;
+}
+
+interface ChatMessageItem {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  tools?: ToolExecutionRecord[];
+  time: string;
+}
+
+interface VoiceFeedItem {
+  id: string;
+  role: 'user' | 'assistant' | 'tool';
+  text: string;
+  ok?: boolean;
+  time: string;
+}
+
+interface GeminiContent {
+  role: 'user' | 'model';
+  parts: Array<Record<string, unknown>>;
+}
+
+const QUICK_PROMPTS = [
+  'Care e statusul casei și al centralei acum?',
+  'Analizează TPI pe Adults — de ce recuperează greu?',
+  'Ridică temperatura în Living cu 0.5°C',
+  'Rulează DIAG și verifică erorile DTC',
+];
+
+function nowHm(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function float32ToBase64Pcm16(input: Float32Array): string {
+  const buf = new ArrayBuffer(input.length * 2);
+  const view = new DataView(buf);
+  for (let i = 0; i < input.length; i++) {
+    const s = Math.max(-1, Math.min(1, input[i]));
+    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64Pcm16ToFloat32(base64: string): Float32Array {
+  const binary = atob(base64);
+  const byteLen = binary.length;
+  const bytes = new Uint8Array(byteLen);
+  for (let i = 0; i < byteLen; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const sampleCount = Math.floor(byteLen / 2);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
+  const out = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    out[i] = view.getInt16(i * 2, true) / 32768;
+  }
+  return out;
+}
+
+function renderInlineFormatting(line: string): React.ReactNode[] {
+  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((tok, idx) => {
+    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      return (
+        <strong key={idx} className="font-bold">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="font-mono-tabular rounded px-1 py-0.5 text-[11px]"
+          style={{ background: 'var(--elev)' }}
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{tok}</React.Fragment>;
+  });
+}
+
+function FormattedReply({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-1.5 text-[13px] leading-relaxed">
+      {lines.map((raw, i) => {
+        const trimmed = raw.trim();
+        if (!trimmed) return <div key={i} className="h-1" />;
+        if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
+          return (
+            <div key={i} className="flex items-start gap-2 pl-1">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: 'var(--heat)' }} />
+              <span>{renderInlineFormatting(trimmed.slice(2))}</span>
+            </div>
+          );
+        }
+        return <p key={i}>{renderInlineFormatting(raw)}</p>;
+      })}
+    </div>
+  );
+}
+
+export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
+  open,
+  onClose,
+  toolContext,
+  onVoiceActiveChange,
+}) => {
+  const [tab, setTab] = useState<DrawerTab>('chat');
+  const [assistantHealth, setAssistantHealth] = useState<{
+    configured: boolean;
+    voiceSupported: boolean;
+    backend?: string;
+  } | null>(null);
+
+  // Text Chat state
+  const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [inputText, setInputText] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatStatus, setChatStatus] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const historyRef = useRef<GeminiContent[]>([]);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+
+  // Voice Live state
+  const [voiceState, setVoiceState] = useState<'idle' | 'connecting' | 'listening' | 'speaking'>('idle');
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceFeed, setVoiceFeed] = useState<VoiceFeedItem[]>([]);
+  const [micLevel, setMicLevel] = useState(0);
+  const voiceScrollRef = useRef<HTMLDivElement>(null);
+
+  // Always-fresh refs for callbacks & audio threads
+  const toolCtxRef = useRef(toolContext);
+  toolCtxRef.current = toolContext;
+  const voiceMutedRef = useRef(voiceMuted);
+  voiceMutedRef.current = voiceMuted;
+  const wsRef = useRef<WebSocket | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const inputAudioCtxRef = useRef<AudioContext | null>(null);
+  const outputAudioCtxRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const nextStartTimeRef = useRef<number>(0);
+  const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const activeInputTurnIdRef = useRef<string | null>(null);
+  const activeOutputTurnIdRef = useRef<string | null>(null);
+  const lastLevelUpdateRef = useRef<number>(0);
+
+  // Scroll chat and voice transcripts smoothly to bottom
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [messages, chatBusy]);
+
+  useEffect(() => {
+    if (voiceScrollRef.current) {
+      voiceScrollRef.current.scrollTop = voiceScrollRef.current.scrollHeight;
+    }
+  }, [voiceFeed]);
+
+  // Escape key closes drawer
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  // Detect backend capabilities (Node full voice+chat vs ESP32 direct HTTP chat-only)
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetch('api/assistant/health', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data || typeof data !== 'object') return;
+        setAssistantHealth({
+          configured: Boolean(data.configured),
+          voiceSupported: data.voiceSupported !== false,
+          backend: typeof data.backend === 'string' ? data.backend : undefined,
+        });
+      })
+      .catch(() => {
+        // Ignore transient health probe errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const stopPlaybackQueue = useCallback(() => {
+    for (const src of activeSourcesRef.current) {
+      try {
+        src.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    activeSourcesRef.current = [];
+    nextStartTimeRef.current = 0;
+  }, []);
+
+  const stopVoiceSession = useCallback(() => {
+    stopPlaybackQueue();
+    if (processorRef.current) {
+      processorRef.current.disconnect();
+      processorRef.current.onaudioprocess = null;
+      processorRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      for (const track of mediaStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      mediaStreamRef.current = null;
+    }
+    if (inputAudioCtxRef.current) {
+      void inputAudioCtxRef.current.close().catch(() => {});
+      inputAudioCtxRef.current = null;
+    }
+    if (outputAudioCtxRef.current) {
+      void outputAudioCtxRef.current.close().catch(() => {});
+      outputAudioCtxRef.current = null;
+    }
+    if (wsRef.current) {
+      try {
+        wsRef.current.close();
+      } catch {
+        // ignore
+      }
+      wsRef.current = null;
+    }
+    activeInputTurnIdRef.current = null;
+    activeOutputTurnIdRef.current = null;
+    setMicLevel(0);
+    setVoiceState('idle');
+    onVoiceActiveChange?.(false);
+  }, [onVoiceActiveChange, stopPlaybackQueue]);
+
+  // Cleanup voice session on unmount
+  useEffect(() => {
+    return () => {
+      stopVoiceSession();
+    };
+  }, [stopVoiceSession]);
+
+  const schedulePcmPlayback = useCallback((base64Data: string) => {
+    const ctx = outputAudioCtxRef.current;
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    const samples = base64Pcm16ToFloat32(base64Data);
+    if (samples.length === 0) return;
+
+    const buffer = ctx.createBuffer(1, samples.length, 24000);
+    buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+
+    const now = ctx.currentTime;
+    const startAt = Math.max(now, nextStartTimeRef.current);
+    source.start(startAt);
+    nextStartTimeRef.current = startAt + buffer.duration;
+    activeSourcesRef.current.push(source);
+    setVoiceState('speaking');
+
+    source.onended = () => {
+      activeSourcesRef.current = activeSourcesRef.current.filter((s) => s !== source);
+      if (activeSourcesRef.current.length === 0 && wsRef.current?.readyState === WebSocket.OPEN) {
+        setVoiceState('listening');
+      }
+    };
+  }, []);
+
+  const appendVoiceTranscript = useCallback((role: 'user' | 'assistant', chunk: string) => {
+    const idRef = role === 'user' ? activeInputTurnIdRef : activeOutputTurnIdRef;
+    const otherRef = role === 'user' ? activeOutputTurnIdRef : activeInputTurnIdRef;
+    otherRef.current = null;
+
+    if (!idRef.current) {
+      const newId = `${role}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      idRef.current = newId;
+      setVoiceFeed((prev) => [
+        ...prev,
+        { id: newId, role, text: chunk, time: nowHm() },
+      ]);
+      return;
+    }
+
+    const targetId = idRef.current;
+    setVoiceFeed((prev) =>
+      prev.map((item) => (item.id === targetId ? { ...item, text: item.text + chunk } : item)),
+    );
+  }, []);
+
+  const startVoiceSession = useCallback(async () => {
+    setVoiceError(null);
+    setVoiceState('connecting');
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Browserul nu suportă accesul la microfon în acest context.');
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      mediaStreamRef.current = stream;
+
+      const inputCtx = new AudioContext({ sampleRate: 16000 });
+      const outputCtx = new AudioContext({ sampleRate: 24000 });
+      inputAudioCtxRef.current = inputCtx;
+      outputAudioCtxRef.current = outputCtx;
+      nextStartTimeRef.current = 0;
+
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${wsProtocol}//${window.location.host}/api/assistant/live`);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        const ctx = toolCtxRef.current;
+        const snapshot = buildSystemSnapshot(ctx.getState(), ctx.liveMode, ctx.liveFw);
+        ws.send(JSON.stringify({ type: 'setup', systemSnapshot: snapshot }));
+      };
+
+      ws.onmessage = async (event) => {
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+
+        if (msg.type === 'ready') {
+          setVoiceState('listening');
+          onVoiceActiveChange?.(true);
+
+          // Start streaming 16kHz PCM mic chunks
+          const sourceNode = inputCtx.createMediaStreamSource(stream);
+          const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+          processorRef.current = processor;
+
+          processor.onaudioprocess = (ev) => {
+            const activeWs = wsRef.current;
+            if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
+            if (voiceMutedRef.current) {
+              setMicLevel(0);
+              return;
+            }
+            const channel = ev.inputBuffer.getChannelData(0);
+            let sum = 0;
+            for (let i = 0; i < channel.length; i++) sum += channel[i] * channel[i];
+            const rms = Math.sqrt(sum / channel.length);
+            const nowMs = performance.now();
+            if (nowMs - lastLevelUpdateRef.current > 80) {
+              lastLevelUpdateRef.current = nowMs;
+              setMicLevel(Math.min(1, rms * 6));
+            }
+            const pcmBase64 = float32ToBase64Pcm16(channel);
+            activeWs.send(JSON.stringify({ type: 'audio', data: pcmBase64 }));
+          };
+
+          sourceNode.connect(processor);
+          processor.connect(inputCtx.destination);
+          return;
+        }
+
+        if (msg.type === 'audio' && typeof msg.data === 'string') {
+          schedulePcmPlayback(msg.data);
+          return;
+        }
+
+        if (msg.type === 'interrupted') {
+          stopPlaybackQueue();
+          activeOutputTurnIdRef.current = null;
+          setVoiceState('listening');
+          return;
+        }
+
+        if (msg.type === 'input_transcript' && typeof msg.text === 'string') {
+          appendVoiceTranscript('user', msg.text);
+          return;
+        }
+
+        if (msg.type === 'output_transcript' && typeof msg.text === 'string') {
+          appendVoiceTranscript('assistant', msg.text);
+          return;
+        }
+
+        if (msg.type === 'turn_complete') {
+          activeInputTurnIdRef.current = null;
+          activeOutputTurnIdRef.current = null;
+          return;
+        }
+
+        if (msg.type === 'tool_call' && Array.isArray(msg.functionCalls)) {
+          const calls = msg.functionCalls as Array<{
+            id: string;
+            name: string;
+            args?: Record<string, unknown>;
+          }>;
+          const functionResponses: Array<{
+            id: string;
+            name: string;
+            response: Record<string, unknown>;
+          }> = [];
+
+          for (const call of calls) {
+            const result = await executeAssistantTool(call.name, call.args, toolCtxRef.current);
+            setVoiceFeed((prev) => [
+              ...prev,
+              {
+                id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                role: 'tool',
+                text: `${call.name}: ${result.summary}`,
+                ok: result.ok,
+                time: nowHm(),
+              },
+            ]);
+            functionResponses.push({
+              id: call.id,
+              name: call.name,
+              response: result.ok
+                ? { ok: true, summary: result.summary, data: result.data ?? {} }
+                : { ok: false, error: result.error ?? result.summary },
+            });
+          }
+
+          if (wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: 'tool_response', functionResponses }));
+          }
+          return;
+        }
+
+        if (msg.type === 'error') {
+          setVoiceError(String(msg.message ?? 'Eroare la conexiunea vocală Live.'));
+          stopVoiceSession();
+          return;
+        }
+
+        if (msg.type === 'closed') {
+          stopVoiceSession();
+        }
+      };
+
+      ws.onerror = () => {
+        setVoiceError('Conexiunea WebSocket către serviciul vocal a eșuat.');
+        stopVoiceSession();
+      };
+
+      ws.onclose = () => {
+        if (wsRef.current === ws) {
+          stopVoiceSession();
+        }
+      };
+    } catch (err) {
+      setVoiceError(
+        err instanceof Error ? err.message : 'Nu am putut porni microfonul sau sesiunea vocală.',
+      );
+      stopVoiceSession();
+    }
+  }, [appendVoiceTranscript, onVoiceActiveChange, schedulePcmPlayback, stopPlaybackQueue, stopVoiceSession]);
+
+  const sendChatMessage = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text || chatBusy) return;
+
+      setChatError(null);
+      setInputText('');
+      setChatBusy(true);
+      setChatStatus('Se analizează…');
+
+      const userMsg: ChatMessageItem = {
+        id: `u-${Date.now()}`,
+        role: 'user',
+        text,
+        time: nowHm(),
+      };
+      setMessages((prev) => [...prev, userMsg]);
+
+      const isEsp32Backend = assistantHealth?.backend === 'esp32';
+      const maxHistoryItems = isEsp32Backend ? 8 : 24;
+      const workingHistory: GeminiContent[] = [
+        ...historyRef.current.slice(-(maxHistoryItems - 1)),
+        { role: 'user', parts: [{ text }] },
+      ];
+      const executedTools: ToolExecutionRecord[] = [];
+
+      try {
+        let finalReply = '';
+        for (let round = 0; round < 5; round++) {
+          const ctx = toolCtxRef.current;
+          const snapshot = buildSystemSnapshot(ctx.getState(), ctx.liveMode, ctx.liveFw);
+          const resp = await fetch('api/assistant/chat', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: workingHistory,
+              systemSnapshot: snapshot,
+              tools: ASSISTANT_TOOL_DECLARATIONS,
+            }),
+          });
+
+          const payload = (await resp.json().catch(() => ({}))) as {
+            text?: string;
+            functionCalls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
+            modelContent?: GeminiContent | null;
+            error?: string;
+          };
+
+          if (!resp.ok) {
+            throw new Error(payload.error || `Eroare server HTTP ${resp.status}`);
+          }
+
+          if (payload.modelContent) {
+            workingHistory.push(payload.modelContent);
+          }
+
+          const calls = payload.functionCalls ?? [];
+          if (calls.length === 0) {
+            finalReply = (payload.text ?? '').trim();
+            break;
+          }
+
+          const responseParts: Array<Record<string, unknown>> = [];
+          for (const fc of calls) {
+            setChatStatus(`Rulez ${fc.name}…`);
+            const result = await executeAssistantTool(fc.name, fc.args, toolCtxRef.current);
+            executedTools.push({
+              id: `${fc.name}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              name: fc.name,
+              summary: result.summary,
+              ok: result.ok,
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: result.ok
+                  ? { ok: true, summary: result.summary, data: result.data ?? {} }
+                  : { ok: false, error: result.error ?? result.summary },
+              },
+            });
+          }
+
+          workingHistory.push({
+            role: 'user',
+            parts: responseParts,
+          });
+        }
+
+        historyRef.current = workingHistory.slice(-maxHistoryItems);
+        const assistantMsg: ChatMessageItem = {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          text:
+            finalReply ||
+            (executedTools.length > 0
+              ? 'Am executat acțiunile solicitate.'
+              : 'Nu am primit un răspuns textual de la model.'),
+          tools: executedTools.length > 0 ? executedTools : undefined,
+          time: nowHm(),
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+      } catch (err) {
+        setChatError(err instanceof Error ? err.message : 'Eroare neașteptată la trimiterea mesajului.');
+      } finally {
+        setChatBusy(false);
+        setChatStatus(null);
+      }
+    },
+    [assistantHealth?.backend, chatBusy],
+  );
+
+  const handleClearChat = () => {
+    historyRef.current = [];
+    setMessages([]);
+    setChatError(null);
+  };
+
+  if (!open) return null;
+
+  const isVoiceRunning = voiceState !== 'idle';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/55"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Asistent Smart Heating"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <aside
+        className="flex h-full w-full max-w-[440px] flex-col border-l shadow-2xl"
+        style={{
+          background: 'var(--bg)',
+          borderColor: 'var(--border)',
+          color: 'var(--fg)',
+        }}
+      >
+        {/* Top bar */}
+        <div
+          className="flex items-center justify-between gap-2 border-b px-4 py-3"
+          style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+        >
+          <div className="min-w-0">
+            <h2 className="text-sm font-extrabold tracking-tight">Asistent Smart Heating</h2>
+            <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+              Diagnoză TPI · Control zone · Voce live
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {tab === 'chat' && messages.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearChat}
+                aria-label="Șterge conversația"
+                title="Șterge conversația"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:opacity-80"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Închide asistentul"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:opacity-80"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {/* Mode selector: Chat Text / Voce Live */}
+        <div className="border-b px-4 py-2.5" style={{ borderColor: 'var(--border)' }}>
+          <div
+            role="tablist"
+            aria-label="Mod asistent"
+            className="grid grid-cols-2 gap-1 rounded-xl border p-1"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'chat'}
+              onClick={() => setTab('chat')}
+              className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors"
+              style={
+                tab === 'chat'
+                  ? { background: 'var(--surface)', color: 'var(--fg)' }
+                  : { color: 'var(--muted)' }
+              }
+            >
+              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chat Text</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'voice'}
+              onClick={() => setTab('voice')}
+              className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors"
+              style={
+                tab === 'voice'
+                  ? { background: 'var(--surface)', color: 'var(--fg)' }
+                  : { color: 'var(--muted)' }
+              }
+            >
+              <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Voce Live</span>
+              {isVoiceRunning && (
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ background: 'var(--ok)' }}
+                  aria-label="Sesiune vocală activă"
+                />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* CHAT TEXT TAB */}
+        {tab === 'chat' && (
+          <>
+            <div ref={chatScrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+              {messages.length === 0 && (
+                <div className="space-y-3">
+                  <div
+                    className="rounded-2xl border p-3.5 text-xs leading-relaxed"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+                  >
+                    Întreabă orice despre temperaturi, consum, algoritmul TPI sau cere direct modificări
+                    (setpoint pe zone, Mod Plecat, opțiuni program, parametri §6, comenzi CLI de debug).
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+                      Exemple rapide
+                    </div>
+                    {QUICK_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => void sendChatMessage(prompt)}
+                        className="block w-full rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors hover:opacity-90"
+                        style={{
+                          background: 'var(--elev)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--fg)',
+                        }}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+                >
+                  {msg.tools && msg.tools.length > 0 && (
+                    <div className="mb-1.5 w-full space-y-1">
+                      {msg.tools.map((t) => (
+                        <div
+                          key={t.id}
+                          className="flex items-start gap-2 rounded-xl border px-2.5 py-1.5 text-[11px]"
+                          style={{
+                            background: 'var(--elev)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--fg)',
+                          }}
+                        >
+                          {t.ok ? (
+                            <CheckCircle2
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                              style={{ color: 'var(--ok)' }}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <AlertCircle
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                              style={{ color: 'var(--danger)' }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <span className="font-mono-tabular font-semibold">{t.name}</span>
+                            <span style={{ color: 'var(--muted)' }}> · {t.summary}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div
+                    className="max-w-[92%] rounded-2xl border px-3.5 py-2.5"
+                    style={
+                      msg.role === 'user'
+                        ? {
+                            background: 'var(--elev)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--fg)',
+                          }
+                        : {
+                            background: 'var(--surface)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--fg)',
+                          }
+                    }
+                  >
+                    {msg.role === 'user' ? (
+                      <p className="text-[13px] leading-relaxed whitespace-pre-wrap">{msg.text}</p>
+                    ) : (
+                      <FormattedReply text={msg.text} />
+                    )}
+                  </div>
+                  <span className="font-mono-tabular mt-1 px-1 text-[10px]" style={{ color: 'var(--muted)' }}>
+                    {msg.role === 'user' ? 'Tu' : 'Asistent'} · {msg.time}
+                  </span>
+                </div>
+              ))}
+
+              {chatBusy && (
+                <div
+                  className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs"
+                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                  <span>{chatStatus ?? 'Se procesează…'}</span>
+                </div>
+              )}
+
+              {chatError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs"
+                  style={{
+                    background: 'rgba(255, 90, 95, 0.12)',
+                    borderColor: 'var(--danger)',
+                    color: 'var(--fg)',
+                  }}
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} aria-hidden="true" />
+                  <span>{chatError}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Chat composer */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendChatMessage(inputText);
+              }}
+              className="border-t p-3"
+              style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+            >
+              <div className="flex items-end gap-2">
+                <textarea
+                  rows={1}
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendChatMessage(inputText);
+                    }
+                  }}
+                  placeholder="Întreabă sau comandă (ex: setează Adults la 22.5°C)…"
+                  aria-label="Mesaj pentru asistent"
+                  disabled={chatBusy}
+                  className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border px-3 py-2 text-xs leading-relaxed outline-none disabled:opacity-50"
+                  style={{
+                    background: 'var(--elev)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--fg)',
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={chatBusy || !inputText.trim()}
+                  aria-label="Trimite mesajul"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-bold transition-opacity disabled:opacity-40"
+                  style={{ background: 'var(--heat)', color: '#16171b' }}
+                >
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </form>
+          </>
+        )}
+
+        {/* VOICE LIVE TAB */}
+        {tab === 'voice' && (
+          <div className="flex flex-1 flex-col overflow-hidden">
+            {/* Voice control stage */}
+            <div
+              className="flex flex-col items-center gap-3 border-b px-5 py-5 text-center"
+              style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+            >
+              <div className="relative flex h-20 w-20 items-center justify-center">
+                {isVoiceRunning && (
+                  <span
+                    className="absolute inset-0 rounded-full border-2 animate-sh-radar"
+                    style={{
+                      borderColor: voiceState === 'speaking' ? 'var(--heat)' : 'var(--ok)',
+                    }}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => (isVoiceRunning ? stopVoiceSession() : void startVoiceSession())}
+                  disabled={voiceState === 'connecting' || assistantHealth?.voiceSupported === false}
+                  aria-label={isVoiceRunning ? 'Oprește conversația vocală' : 'Pornește conversația vocală'}
+                  className="relative z-10 flex h-16 w-16 items-center justify-center rounded-full border transition-transform active:scale-95 disabled:opacity-45"
+                  style={
+                    isVoiceRunning
+                      ? { background: 'var(--danger)', borderColor: 'transparent', color: '#ffffff' }
+                      : { background: 'var(--heat)', borderColor: 'transparent', color: '#16171b' }
+                  }
+                >
+                  {voiceState === 'connecting' ? (
+                    <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+                  ) : isVoiceRunning ? (
+                    <PhoneOff className="h-6 w-6" aria-hidden="true" />
+                  ) : (
+                    <Mic className="h-6 w-6" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+
+              <div>
+                <div className="text-xs font-bold">
+                  {assistantHealth?.voiceSupported === false && 'Voce Live necesită server HTTPS'}
+                  {assistantHealth?.voiceSupported !== false && voiceState === 'idle' && 'Apasă pentru conversație vocală live'}
+                  {assistantHealth?.voiceSupported !== false && voiceState === 'connecting' && 'Se conectează microfonul și sesiunea vocală…'}
+                  {assistantHealth?.voiceSupported !== false && voiceState === 'listening' && (voiceMuted ? 'Microfon pe mut' : 'Ascult — vorbește natural')}
+                  {assistantHealth?.voiceSupported !== false && voiceState === 'speaking' && 'Asistentul răspunde vocal…'}
+                </div>
+                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {assistantHealth?.voiceSupported === false
+                    ? 'Pe ESP32 direct (HTTP local), browserul blochează microfonul. Folosește tab-ul Chat Text (cu dictare din tastatura telefonului).'
+                    : 'Poți întreba de status, analiza TPI sau cere modificări direct prin voce.'}
+                </p>
+              </div>
+
+              {/* Audio level & Mute control */}
+              {isVoiceRunning && (
+                <div className="flex items-center gap-3">
+                  <div className="flex h-6 items-end gap-1" aria-hidden="true">
+                    {[0.2, 0.4, 0.65, 0.85, 0.5].map((mult, idx) => {
+                      const activeLevel = voiceState === 'speaking' ? 0.75 : micLevel;
+                      const heightPx = Math.max(4, Math.round(4 + activeLevel * mult * 18));
+                      return (
+                        <span
+                          key={idx}
+                          className="w-1 rounded-full transition-all duration-75"
+                          style={{
+                            height: `${heightPx}px`,
+                            background: voiceState === 'speaking' ? 'var(--heat)' : 'var(--ok)',
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceMuted((m) => !m)}
+                    aria-pressed={voiceMuted}
+                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                    style={{
+                      background: 'var(--elev)',
+                      borderColor: 'var(--border)',
+                      color: voiceMuted ? 'var(--danger)' : 'var(--fg)',
+                    }}
+                  >
+                    {voiceMuted ? (
+                      <>
+                        <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Mut</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Microfon activ</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {voiceError && (
+                <div
+                  role="alert"
+                  className="flex w-full items-start gap-2 rounded-xl border px-3 py-2 text-left text-xs"
+                  style={{
+                    background: 'rgba(255, 90, 95, 0.12)',
+                    borderColor: 'var(--danger)',
+                    color: 'var(--fg)',
+                  }}
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} aria-hidden="true" />
+                  <span>{voiceError}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Live transcript & tool log */}
+            <div ref={voiceScrollRef} className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3">
+              {voiceFeed.length === 0 ? (
+                <div className="py-8 text-center text-xs" style={{ color: 'var(--muted)' }}>
+                  Transcrierea conversației și acțiunile executate pe sistem vor apărea aici în timp real.
+                </div>
+              ) : (
+                voiceFeed.map((item) => {
+                  if (item.role === 'tool') {
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-start gap-2 rounded-xl border px-2.5 py-1.5 text-[11px]"
+                        style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                      >
+                        <Wrench
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                          style={{ color: item.ok ? 'var(--ok)' : 'var(--danger)' }}
+                          aria-hidden="true"
+                        />
+                        <span className="font-mono-tabular">{item.text}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={item.id}
+                      className={`flex flex-col ${item.role === 'user' ? 'items-end' : 'items-start'}`}
+                    >
+                      <div
+                        className="max-w-[90%] rounded-2xl border px-3 py-2 text-xs leading-relaxed"
+                        style={{
+                          background: item.role === 'user' ? 'var(--elev)' : 'var(--surface)',
+                          borderColor: 'var(--border)',
+                        }}
+                      >
+                        {item.text}
+                      </div>
+                      <span className="font-mono-tabular mt-0.5 px-1 text-[10px]" style={{ color: 'var(--muted)' }}>
+                        {item.role === 'user' ? 'Voce tu' : 'Voce asistent'} · {item.time}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+};
