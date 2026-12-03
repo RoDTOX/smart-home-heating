@@ -463,11 +463,23 @@ export async function fetchLiveSystemState(
     return 'ok';
   };
 
+  const resolveBleSensorsInText = (txt: string): string => {
+    if (!txt) return txt;
+    let out = txt;
+    for (const z of zones) {
+      if (z.sensorName && out.includes(z.sensorName) && !out.includes(z.shortName)) {
+        out = out.replace(z.sensorName, `${z.shortName} (${z.sensorName})`);
+      }
+    }
+    return out;
+  };
+
   const rawDtcs = Array.isArray(dJson.dtcs) ? (dJson.dtcs as Record<string, unknown>[]) : [];
   const dtcs: DtcItem[] = rawDtcs.map((d) => {
     const code = String(d.code ?? 'DTC');
     const rawName = d.name ? String(d.name) : '';
     const friendly = dtcLabel(code);
+    const ff = d.freezeFrame ? resolveBleSensorsInText(String(d.freezeFrame)) : '';
     return {
       code,
       name: rawName && rawName !== code ? rawName : friendly,
@@ -475,7 +487,8 @@ export async function fetchLiveSystemState(
       active: Boolean(d.active ?? true),
       zoneId: d.zone ? Number(d.zone) : undefined,
       at: String(d.at ?? bJson.time ?? '--:--'),
-      message: String(d.message ?? ''),
+      message: resolveBleSensorsInText(String(d.message ?? '')),
+      freezeFrame: ff || undefined,
       count: Number(d.count ?? 1),
     };
   });

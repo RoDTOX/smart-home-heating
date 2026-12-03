@@ -1020,8 +1020,9 @@ void handleApiDiagStatus() {
     const DtcRecord *d = diagEngine.getDtc(i);
     if (!d || !d->active)
       continue;
-    o.put("%s{\"code\":\"%s\",\"severity\":\"%s\",\"message\":\"%s\",\"count\":%lu,\"ageSec\":%lu}", written > 0 ? "," : "",
-          d->code, diagEngine.getSeverityStr(d->severity), d->message, (unsigned long)d->occurrenceCount,
+    o.put("%s{\"code\":\"%s\",\"severity\":\"%s\",\"message\":\"%s\",\"freezeFrame\":\"%s\",\"zoneMask\":%lu,\"count\":%lu,\"ageSec\":%lu}", written > 0 ? "," : "",
+          d->code, diagEngine.getSeverityStr(d->severity), d->message, d->freezeFrame,
+          (unsigned long)d->zoneMask, (unsigned long)d->occurrenceCount,
           (unsigned long)((millis() - d->lastRaisedMs) / 1000));
     written++;
   }

@@ -134,9 +134,17 @@ void PlantMonitor::update(uint32_t now) {
             cfg.heatingType == HEATING_TYPE_FLOOR, overheatMargin, overheatTimeMs,
             noEffectDutyMin, noEffectTimeMs, noEffectRiseMin);
 
-        if (ev.raiseOverheat) diagEngine.raiseDtc(Dtc::ERR_ZONE_OVERHEAT, "Zone overheat with closed valve", SEV_ERROR, i + 1);
+        if (ev.raiseOverheat || ev.raiseNoEffect) {
+            char ff[80];
+            snprintf(ff, sizeof(ff), "%s: %.1f/%.1fC, duty %.0f%%, vana %s, centrala %s",
+                     cfg.name, st.currentTemp, thermalZones.getEffectiveTargetTemp(i),
+                     thermalZones.getDuty(i) * 100.0f,
+                     st.relayEngaged ? "ON" : "OFF",
+                     boilerRadio.isLastCommandOn() ? "ON" : "OFF");
+            if (ev.raiseOverheat) diagEngine.raiseDtc(Dtc::ERR_ZONE_OVERHEAT, "Zone overheat with closed valve", SEV_ERROR, i + 1, ff);
+            if (ev.raiseNoEffect) diagEngine.raiseDtc(Dtc::ERR_ZONE_NO_EFFECT, "Zone heating without effect", SEV_ERROR, i + 1, ff);
+        }
         if (ev.clearOverheat) diagEngine.clearDtc(Dtc::ERR_ZONE_OVERHEAT, i + 1);
-        if (ev.raiseNoEffect) diagEngine.raiseDtc(Dtc::ERR_ZONE_NO_EFFECT, "Zone heating without effect", SEV_ERROR, i + 1);
         if (ev.clearNoEffect) diagEngine.clearDtc(Dtc::ERR_ZONE_NO_EFFECT, i + 1);
         if (ev.demandActive) {
             anyDemandActive = true;
@@ -172,7 +180,10 @@ void PlantMonitor::update(uint32_t now) {
             } else if (elapsed >= dtcWaitMs && _boilerResendAttempted) {
                 if (allDemandingZonesStagnant && !_boilerNotHeating) {
                     _boilerNotHeating = true;
-                    diagEngine.raiseDtc(Dtc::ERR_BOILER_NOT_HEATING, "Boiler not heating under demand", SEV_CRITICAL, 0);
+                    char ff[80];
+                    snprintf(ff, sizeof(ff), "Zone active %u, centrala ON de %lus",
+                             (unsigned)demandingCount, (unsigned long)(elapsed / 1000UL));
+                    diagEngine.raiseDtc(Dtc::ERR_BOILER_NOT_HEATING, "Boiler not heating under demand", SEV_CRITICAL, 0, ff);
                 }
             }
         }

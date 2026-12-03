@@ -41,6 +41,7 @@ DiagnosticEngine::DiagnosticEngine()
     _dtcRecords[i].occurrenceCount = 0;
     _dtcRecords[i].active = false;
     _dtcRecords[i].zoneMask = 0;
+    _dtcRecords[i].freezeFrame[0] = '\0';
   }
   memset(_events, 0, sizeof(_events));
 }
@@ -186,7 +187,7 @@ void DiagnosticEngine::clearEvents() {
 }
 
 void DiagnosticEngine::raiseDtc(Dtc dtc, const char *message, DtcSeverity severity,
-                                uint8_t zone) {
+                                uint8_t zone, const char *freezeFrame) {
   size_t idx = (size_t)dtc;
   if (idx >= DTC_COUNT)
     return;
@@ -204,6 +205,9 @@ void DiagnosticEngine::raiseDtc(Dtc dtc, const char *message, DtcSeverity severi
   if (t.occurrenceCount == 0)
     t.firstRaisedMs = millis();
   strlcpy(t.message, message ? message : "", sizeof(t.message));
+  if (freezeFrame && freezeFrame[0] != '\0' && (!wasActive || newZone || t.freezeFrame[0] == '\0')) {
+    strlcpy(t.freezeFrame, freezeFrame, sizeof(t.freezeFrame));
+  }
   t.severity = severity;
   t.lastRaisedMs = millis();
   if (!wasActive || newZone) {
@@ -357,8 +361,10 @@ void DiagnosticEngine::evaluateSensors() {
     if (weakSinceMs == 0) weakSinceMs = now;
     if (now - weakSinceMs >= 3600000UL) {
       char buf[48];
+      char ff[80];
       snprintf(buf, sizeof(buf), "%s RSSI degraded (%d dBm)", worstName, (int)worstRssi);
-      raiseDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL, buf, SEV_WARNING);
+      snprintf(ff, sizeof(ff), "%s RSSI %d dBm (prag -90 dBm)", worstName, (int)worstRssi);
+      raiseDtc(Dtc::WARN_SENSOR_WEAK_SIGNAL, buf, SEV_WARNING, 0, ff);
     }
   } else {
     weakSinceMs = 0;

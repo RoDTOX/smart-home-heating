@@ -182,6 +182,14 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
               <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
                 {d.message}
               </p>
+              {d.freezeFrame && (
+                <p
+                  className="font-mono-tabular mt-1 rounded-md px-2 py-1 text-[10.5px]"
+                  style={{ background: 'var(--elev)', color: 'var(--fg)' }}
+                >
+                  Snapshot: {d.freezeFrame}
+                </p>
+              )}
             </li>
             ))
           )}
@@ -213,7 +221,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                 <span className="font-mono-tabular shrink-0 font-semibold" style={{ color: 'var(--heat)' }}>
                   {ev.code}
                 </span>
-                <span className="min-w-0 truncate" style={{ color: 'var(--fg)' }} title={ev.message}>
+                <span className="min-w-0 break-words" style={{ color: 'var(--fg)' }}>
                   {ev.message}
                 </span>
               </li>

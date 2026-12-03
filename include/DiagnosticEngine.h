@@ -53,6 +53,7 @@ enum DtcSeverity {
 struct DtcRecord {
     char code[12];
     char message[48];
+    char freezeFrame[80];
     DtcSeverity severity;
     uint32_t firstRaisedMs;
     uint32_t lastRaisedMs;
@@ -80,7 +81,7 @@ public:
 
     // DTC Management
     // zone 1..32 for the per-zone codes (DTC-101 ... DTC-105, DTC-202, DTC-203), 0 = no zone / all zones
-    void raiseDtc(Dtc dtc, const char* message, DtcSeverity severity, uint8_t zone = 0);
+    void raiseDtc(Dtc dtc, const char* message, DtcSeverity severity, uint8_t zone = 0, const char* freezeFrame = nullptr);
     void clearDtc(Dtc dtc, uint8_t zone = 0);
     void removeZone(uint8_t zoneId);
     void clearAllDtcs();

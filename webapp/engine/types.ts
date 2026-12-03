@@ -155,6 +155,7 @@ export interface DtcItem {
   zoneId?: number;
   at: string;
   message: string;
+  freezeFrame?: string;
   count: number;
 }
 
