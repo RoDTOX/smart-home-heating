@@ -91,23 +91,27 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
   const c1PlotW = c1W - c1PadL - c1PadR;
   const c1PlotH = c1H - c1PadT - c1PadB;
 
+  const dValues = cycles.map((c) => c.dTermPct ?? c.learnedAfterPct);
+  const dutyMin = Math.min(0, Math.floor(Math.min(...dValues, 0) / 10) * 10);
   const dutyMax = Math.max(
-    40,
-    Math.ceil(
-      Math.max(...cycles.map((c) => Math.max(c.learnedAfterPct, c.weatherCompPct))) / 10,
-    ) * 10 + 10,
+    30,
+    Math.ceil(Math.max(...dValues, ...cycles.map((c) => c.weatherCompPct)) / 10) * 10 + 10,
   );
-  const tOutMin = Math.floor(Math.min(...cycles.map((c) => c.outdoorTemp), -4) / 2) * 2;
-  const tOutMax = Math.ceil(Math.max(...cycles.map((c) => c.outdoorTemp), 12) / 2) * 2;
+  const dutySpan = Math.max(10, dutyMax - dutyMin);
+  const rawOutMin = cycles.length > 0 ? Math.min(...cycles.map((c) => c.outdoorTemp)) : -4;
+  const rawOutMax = cycles.length > 0 ? Math.max(...cycles.map((c) => c.outdoorTemp)) : 8;
+  const tOutMin = Math.floor(rawOutMin - 1);
+  const tOutMax = Math.max(tOutMin + 4, Math.ceil(rawOutMax + 1));
   const tOutSpan = Math.max(4, tOutMax - tOutMin);
 
   const c1X = (i: number) =>
     cycles.length <= 1 ? c1PadL + c1PlotW / 2 : c1PadL + (i / (cycles.length - 1)) * c1PlotW;
-  const c1YDuty = (pct: number) => c1PadT + c1PlotH - (Math.min(dutyMax, Math.max(0, pct)) / dutyMax) * c1PlotH;
+  const c1YDuty = (pct: number) =>
+    c1PadT + c1PlotH - ((Math.min(dutyMax, Math.max(dutyMin, pct)) - dutyMin) / dutySpan) * c1PlotH;
   const c1YOut = (t: number) => c1PadT + c1PlotH - ((t - tOutMin) / tOutSpan) * c1PlotH;
 
   const learnedPath = cycles
-    .map((c, i) => `${i === 0 ? 'M' : 'L'}${c1X(i).toFixed(1)},${c1YDuty(c.learnedAfterPct).toFixed(1)}`)
+    .map((c, i) => `${i === 0 ? 'M' : 'L'}${c1X(i).toFixed(1)},${c1YDuty(c.dTermPct ?? c.learnedAfterPct).toFixed(1)}`)
     .join(' ');
   const weatherCompPath = cycles
     .map((c, i) => `${i === 0 ? 'M' : 'L'}${c1X(i).toFixed(1)},${c1YDuty(c.weatherCompPct).toFixed(1)}`)
@@ -491,7 +495,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
             {/* Horizontal grid lines (Left Y: duty %) */}
             {[0, 0.25, 0.5, 0.75, 1].map((f) => {
               const y = c1PadT + c1PlotH * (1 - f);
-              const valDuty = Math.round(dutyMax * f);
+              const valDuty = Math.round(dutyMin + dutySpan * f);
               const valOut = (tOutMin + tOutSpan * f).toFixed(0);
               return (
                 <g key={f}>
@@ -662,7 +666,10 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
       {/* CHARTS 2 & 3: TPI Duty Breakdown + HeatUpModel EMA */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {/* CHART 2: Stacked TPI Duty Decomposition */}
-        <section className="sh-card p-5" aria-label="Descompunere duty TPI P plus D plus Meteo">
+        <section
+          className={`sh-card p-5 ${!hasHeatSamples ? 'xl:col-span-2' : ''}`}
+          aria-label="Descompunere duty TPI P plus D plus Meteo"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold">2. Descompunere Duty TPI (P + D + Meteo)</h3>
@@ -821,11 +828,12 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           </div>
         </section>
 
-        {/* CHART 4: HeatUpModel EMA 80/20 */}
+        {/* CHART 3: HeatUpModel EMA 80/20 (only shown once valid >=60 min heat-up samples exist) */}
+        {hasHeatSamples && (
         <section className="sh-card p-5" aria-label="Evoluție viteză încălzire HeatUpModel EMA">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold">4. Viteză de încălzire HeatUpModel (EMA 80/20)</h3>
+              <h3 className="text-sm font-bold">3. Viteză de încălzire HeatUpModel (EMA 80/20)</h3>
               <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
                 Probe valide (≥60 min, ΔT &gt; 0.2°C) față de curba mediată EMA folosită la estimarea timpului de încălzire.
               </p>
@@ -959,6 +967,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
             </svg>
           </div>
         </section>
+        )}
       </div>
 
       {/* Audit Table + Firmware Persistence Status & Blueprint */}
