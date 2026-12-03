@@ -16,9 +16,6 @@ import {
   computeHumidityCompReduction,
   computePreHeatLeadMinutes,
   computeTpiBreakdown,
-  getOutdoorBand,
-  OUTDOOR_BAND_LABELS,
-  OUTDOOR_BAND_MIDPOINTS,
   ZONE_CHART_COLORS,
 } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
@@ -38,7 +35,6 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
 }) => {
   const [selectedZoneId, setSelectedZoneId] = useState<number>(state.zones[2]?.id ?? state.zones[0]?.id ?? 1);
   const [hoverCycleIdx, setHoverCycleIdx] = useState<number | null>(null);
-  const [hoverBandIdx, setHoverBandIdx] = useState<number | null>(null);
   const [hoverStackIdx, setHoverStackIdx] = useState<number | null>(null);
   const [hoverHeatIdx, setHoverHeatIdx] = useState<number | null>(null);
 
@@ -57,15 +53,15 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
     );
   }
 
-  const activeBand = getOutdoorBand(state.weather.temp);
-  const activeBandDuty = hist.learnedBands[activeBand] ?? zone.learnedDuty;
-  const activeBandSamples = hist.bandSamples[activeBand] ?? 0;
+  const lastDTerm = hist.cycles.length > 0
+    ? (hist.cycles[hist.cycles.length - 1].dTermPct ?? hist.cycles[hist.cycles.length - 1].learnedAfterPct ?? 0)
+    : 0;
   const breakdown = computeTpiBreakdown(
     zone.currentTemp,
     zone.targetTemp,
-    state.weather.temp,
+    state.weather.effectiveTemp ?? state.weather.temp,
     state.weather.valid,
-    activeBandDuty,
+    lastDTerm,
     state.params.hysteresis,
   );
   const preHeatMin = computePreHeatLeadMinutes(state.weather.temp, state.weather.valid);
@@ -124,34 +120,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
     hoverCycleIdx !== null && hoverCycleIdx < cycles.length ? hoverCycleIdx : cycles.length - 1;
   const activeC1 = cycles[activeC1Idx];
 
-  // --- Chart 2: 7 Outdoor Bands Learned Curve (AR-12) ---
-  const bandData = OUTDOOR_BAND_LABELS.map((label, idx) => {
-    const mid = OUTDOOR_BAND_MIDPOINTS[idx];
-    const learned = hist.learnedBands[idx] ?? 0;
-    const meteo = mid < 15 ? Math.round(Math.min(30, Math.max(0, (15 - mid) * 1.5)) * 10) / 10 : 0;
-    const samples = hist.bandSamples[idx] ?? 0;
-    return {
-      idx,
-      label,
-      mid,
-      learned,
-      meteo,
-      combined: Math.round((learned + meteo) * 10) / 10,
-      samples,
-    };
-  });
-  const c2W = 760;
-  const c2H = 196;
-  const c2PadL = 36;
-  const c2PadR = 16;
-  const c2PadT = 18;
-  const c2PadB = 34;
-  const c2PlotW = c2W - c2PadL - c2PadR;
-  const c2PlotH = c2H - c2PadT - c2PadB;
-  const bandMaxY = Math.max(60, Math.ceil(Math.max(...bandData.map((b) => b.combined)) / 10) * 10);
-  const activeB2 = bandData[hoverBandIdx ?? activeBand] ?? bandData[activeBand];
-
-  // --- Chart 3: Stacked TPI Duty Breakdown (last 12 cycles) ---
+  // --- Chart 2: Stacked TPI Duty Breakdown (last 12 cycles) ---
   const recentCycles = cycles.slice(-12);
   const c3W = 420;
   const c3H = 182;
@@ -262,7 +231,6 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                   setSelectedZoneId(z.id);
                   onSelectZone?.(z.id);
                   setHoverCycleIdx(null);
-                  setHoverBandIdx(null);
                   setHoverStackIdx(null);
                   setHoverHeatIdx(null);
                 }}
@@ -476,32 +444,34 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         {/* Persistent zero-jump readout bar */}
         <div
           data-testid="algo-c1-readout"
-          className="font-mono-tabular mt-3 flex h-[34px] items-center justify-between gap-3 overflow-hidden whitespace-nowrap rounded-xl border px-3 text-[11px]"
+          className="font-mono-tabular mt-3 flex min-h-[34px] flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1 text-[11px]"
           style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
         >
           {activeC1 ? (
             <>
-              <div className="flex items-center gap-3 overflow-hidden">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="font-bold">{activeC1.label}</span>
                 <span style={{ color: 'var(--frost)' }}>
-                  Ext {activeC1.outdoorTemp.toFixed(1)}°C (B{activeC1.band})
+                  Ext {activeC1.outdoorTemp.toFixed(1)}°C
                 </span>
                 <span>
                   Err {activeC1.errorC >= 0 ? '+' : ''}
                   {activeC1.errorC.toFixed(2)}°C
                 </span>
+                <span style={{ color: 'var(--idle)' }}>
+                  P {activeC1.pTermPct >= 0 ? '+' : ''}
+                  {activeC1.pTermPct.toFixed(0)}%
+                </span>
                 <span style={{ color: 'var(--heat)' }}>
-                  Bază {activeC1.learnedBeforePct.toFixed(1)}% → {activeC1.learnedAfterPct.toFixed(1)}% (
-                  {activeC1.deltaLearnedPct >= 0 ? '+' : ''}
-                  {activeC1.deltaLearnedPct.toFixed(1)}%)
+                  D {(activeC1.dTermPct ?? activeC1.learnedAfterPct) >= 0 ? '+' : ''}
+                  {(activeC1.dTermPct ?? activeC1.learnedAfterPct).toFixed(1)}%
                 </span>
                 <span style={{ color: 'var(--ok)' }}>Meteo {activeC1.weatherCompPct.toFixed(1)}%</span>
               </div>
               <span
                 className="shrink-0 truncate text-[10px] font-semibold"
-                style={{ color: activeC1.nvsSaved ? 'var(--warn)' : 'var(--muted)' }}
+                style={{ color: 'var(--muted)' }}
               >
-                {activeC1.nvsSaved ? '★ NVS salvat · ' : ''}
                 {activeC1.reason}
               </span>
             </>
@@ -708,14 +678,14 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                 <span className="h-2 w-2 rounded-xs" style={{ background: 'var(--ok)' }} />Meteo
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-xs" style={{ background: 'var(--heat)' }} />Învățat
+                <span className="h-2 w-2 rounded-xs" style={{ background: 'var(--heat)' }} />Frână D
               </span>
             </div>
           </div>
 
           <div
             data-testid="algo-c3-readout"
-            className="font-mono-tabular mt-3 flex h-[32px] items-center justify-between gap-2 overflow-hidden whitespace-nowrap rounded-xl border px-3 text-[11px]"
+            className="font-mono-tabular mt-3 flex min-h-[32px] flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1 text-[11px]"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
             {activeS3 && (
@@ -771,11 +741,12 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                 const barW = Math.min(20, slotW * 0.64);
                 const x = c3PadL + i * slotW + (slotW - barW) / 2;
                 const pPos = Math.max(0, c.pTermPct);
-                const totalPos = Math.max(1, pPos + c.weatherCompPct + c.learnedBeforePct);
+                const dPos = Math.max(0, c.dTermPct ?? c.learnedAfterPct);
+                const totalPos = Math.max(1, pPos + c.weatherCompPct + dPos);
                 const cap = Math.min(100, c.totalDutyPct);
                 const scale = c.totalDutyPct > 0 ? cap / totalPos : 0;
 
-                const hI = ((c.learnedBeforePct * scale) / 100) * c3PlotH;
+                const hI = ((dPos * scale) / 100) * c3PlotH;
                 const hM = ((c.weatherCompPct * scale) / 100) * c3PlotH;
                 const hP = ((pPos * scale) / 100) * c3PlotH;
 
