@@ -94,7 +94,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
     <div className="relative w-full">
       {/* Persistent, always-visible readout bar (zero layout shift on hover) */}
       <div
-        className="font-mono-tabular mb-2 flex min-h-[30px] flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-1 text-[11px] transition-colors duration-200"
+        className="font-mono-tabular mb-2 flex min-h-[28px] items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-[10.5px] transition-colors duration-200 sm:px-2.5 sm:text-[11px]"
         style={{
           background: 'var(--elev)',
           border: `1px solid ${isHovering ? 'var(--heat)' : 'var(--border)'}`,
@@ -102,22 +102,24 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
       >
         {activePoint ? (
           <>
-            <span className="font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
+            <span className="shrink-0 font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
               {activePoint.hourLabel}
             </span>
-            <span>
-              Cameră: <strong style={{ color: 'var(--fg)' }}>{activePoint.temp.toFixed(1)}°C</strong>
+            <span className="whitespace-nowrap">
+              <span className="hidden sm:inline">Cameră </span>
+              <strong style={{ color: 'var(--fg)' }}>{activePoint.temp.toFixed(1)}°</strong>
             </span>
-            <span>
-              Țintă: <strong style={{ color: 'var(--heat)' }}>{activePoint.target.toFixed(1)}°C</strong>
+            <span className="whitespace-nowrap">
+              <span style={{ color: 'var(--muted)' }}>Ț </span>
+              <strong style={{ color: 'var(--heat)' }}>{activePoint.target.toFixed(1)}°</strong>
             </span>
-            <span>
-              Afară: <strong style={{ color: 'var(--idle)' }}>{activePoint.outdoor.toFixed(1)}°C</strong>
+            <span className="whitespace-nowrap">
+              <span style={{ color: 'var(--muted)' }}>Ext </span>
+              <strong style={{ color: 'var(--idle)' }}>{activePoint.outdoor.toFixed(1)}°</strong>
             </span>
-            <span>
-              Încălzire:{' '}
+            <span className="whitespace-nowrap">
               <strong style={{ color: activePoint.valve > 0 ? '#f97316' : 'var(--muted)' }}>
-                {Math.round(activePoint.valve * 60)} min/h
+                {Math.round(activePoint.valve * 60)}m/h
               </strong>
             </span>
           </>
@@ -128,7 +130,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="block h-[124px] w-full"
+        className="sh-chart-zone block w-full"
         role="img"
         aria-label={`Istoric 24 de ore ${zoneName}`}
         onMouseLeave={() => setHoverIdx(null)}
@@ -405,7 +407,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="block h-[168px] w-full"
+        className="sh-chart-global block w-full"
         role="img"
         aria-label={`Telemetrie ${range === '24h' ? '24 de ore' : '5 zile'}, toate camerele`}
         onMouseLeave={() => setHoverIdx(null)}
@@ -638,7 +640,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="block h-[108px] w-full"
+        className="sh-chart-gas block w-full"
         role="img"
         aria-label={`Consum gaz ultimele ${dailyHistory.length} zile`}
         onMouseLeave={() => setHoverIdx(null)}
@@ -781,7 +783,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
                   cy={cy}
                   r={hoverIdx === i ? 4 : 3}
                   fill="var(--ok)"
-                  stroke="var(--card)"
+                  stroke="var(--surface)"
                   strokeWidth="1.5"
                 />
               );

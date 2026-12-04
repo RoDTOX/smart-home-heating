@@ -1,25 +1,38 @@
 @import "tailwindcss";
 
 :root {
-  --ui: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
-  --bg: radial-gradient(circle at 78% 36%, rgba(255, 145, 36, 0.22) 0%, transparent 44%),
-    radial-gradient(circle at 18% 72%, rgba(62, 125, 178, 0.22) 0%, transparent 48%),
-    linear-gradient(135deg, #1a2028 0%, #282e35 50%, #191d24 100%);
-  --surface: rgba(255, 255, 255, 0.085);
-  --elev: rgba(255, 255, 255, 0.14);
-  --border: rgba(255, 255, 255, 0.18);
-  --fg: #f5f7fa;
-  --muted: rgba(232, 238, 245, 0.66);
-  --heat: #e8f117;
-  --glow: rgba(232, 241, 23, 0.35);
-  --idle: #78a9d6;
-  --ok: #4ade80;
-  --warn: #ffb72b;
-  --danger: #ff5a5f;
-  --frost: #59d2ff;
-  --radius: 24px;
-  --blur: 28px;
+  /* Apple HIG Typography Stack */
+  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+  --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Layer 1: Content Plane (Solid & Crisp — NEVER Liquid Glass) */
+  --bg: #000000;
+  --surface: #1C1C1E;
+  --elev: #2C2C2E;
+  --border: rgba(255, 255, 255, 0.10);
+  --fg: #F5F5F7;
+  --muted: rgba(235, 235, 245, 0.64);
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+
+  /* Selective System Tint & Thermal Semantic Colors */
+  --tint: #0A84FF;
+  --tint-fg: #FFFFFF;
+  --heat: #FF9F0A;
+  --heat-fg: #16171B;
+  --glow: rgba(255, 159, 10, 0.28);
+  --idle: #7D9EC0;
+  --ok: #30D158;
+  --warn: #FFD60A;
+  --danger: #FF453A;
+  --frost: #64D2FF;
+
+  /* Layer 2: Liquid Glass Floating Plane (Navigation, Popovers, Toasts ONLY) */
+  --glass-bg: rgba(28, 28, 30, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-specular: rgba(255, 255, 255, 0.16);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.36);
+  --radius: 20px;
+  --blur: 24px;
 }
 
 * {
@@ -28,58 +41,285 @@
 
 html {
   min-height: 100%;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   margin: 0;
-  min-height: 100vh;
+  min-height: 100dvh;
   font-family: var(--ui);
   color: var(--fg);
-  background: var(--bg) fixed;
-  background-color: #16171b;
+  background: var(--bg);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   font-size: 14px;
   line-height: 1.45;
+  letter-spacing: -0.01em;
 }
 
+/* Optical Typography Helpers */
 .font-mono-tabular {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
+.sh-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.sh-display-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.sh-heading {
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
 :focus-visible {
-  outline: 2px solid var(--heat);
+  outline: 2px solid var(--tint);
   outline-offset: 2px;
 }
 
+/* LAYER 1 — Solid Content Card (Zero backdrop blur, crisp primary legibility) */
 .sh-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  backdrop-filter: blur(var(--blur));
-  -webkit-backdrop-filter: blur(var(--blur));
-}
-
-[data-theme='smartiva-glass'] .sh-card,
-[data-theme='glass-glow'] .sh-card,
-[data-theme='meteo-live'] .sh-card {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 18px 40px -22px rgba(0, 0, 0, 0.65);
-}
-
-[data-theme='nordic-light'] .sh-card {
-  box-shadow: 0 8px 24px rgba(80, 60, 40, 0.08);
+  box-shadow: var(--card-shadow);
 }
 
 .sh-zone-heating {
-  box-shadow: 0 8px 32px -12px var(--glow);
+  border-color: color-mix(in srgb, var(--heat) 36%, var(--border));
+  box-shadow: var(--card-shadow), 0 8px 28px -16px var(--glow);
 }
 
-[data-theme='smartiva-glass'] .sh-zone-heating,
-[data-theme='glass-glow'] .sh-zone-heating,
-[data-theme='meteo-live'] .sh-zone-heating {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 32px -12px var(--glow);
+/* LAYER 2 — Apple Liquid Glass Floating Control Plane (NEVER nested inside another glass layer) */
+.sh-glass {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(var(--blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow);
 }
 
+.sh-glass-pill {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: 24px;
+  backdrop-filter: blur(var(--blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow);
+}
+
+/* Spring Physics & Tactile Press Micro-Interactions */
+.sh-spring-tap {
+  transition:
+    transform 160ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 160ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 160ms cubic-bezier(0.2, 0, 0, 1),
+    color 160ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.sh-spring-tap:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@keyframes sh-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes sh-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.sh-popover-in {
+  transform-origin: top right;
+  animation: sh-popover-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sh-modal-in {
+  animation: sh-modal-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Responsive Chart Defaults */
+.sh-chart-zone {
+  height: 120px;
+}
+
+.sh-chart-global {
+  height: 164px;
+}
+
+.sh-chart-gas {
+  height: 108px;
+}
+
+.sh-events-list {
+  max-height: 208px;
+}
+
+/* ============================================================================
+   PHONE LANDSCAPE (Short height <= 520px in landscape):
+   Hide floating bottom tab bar, show inline top-bar nav, use 2-col dashboard
+   ============================================================================ */
+.sh-bottom-bar {
+  display: block;
+}
+
+.sh-nav-inline {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .sh-bottom-bar {
+    display: none;
+  }
+  .sh-nav-inline {
+    display: flex;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .sh-bottom-bar {
+    display: none !important;
+  }
+  .sh-nav-inline {
+    display: flex !important;
+  }
+  .sh-main-pad {
+    padding-bottom: 16px !important;
+  }
+  .sh-dashboard-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .sh-right-col-span {
+    grid-column: span 2 / span 2;
+  }
+  .sh-right-col-inner {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+/* ============================================================================
+   TABLET LANDSCAPE / WALL PANEL (width >= 1024px & height <= 860px):
+   Fits the entire 3-column Panou dashboard cleanly in ONE single screen!
+   ============================================================================ */
+@media (min-width: 1024px) and (max-height: 860px) {
+  .sh-wall-shell {
+    min-height: 100dvh;
+  }
+  .sh-wall-header {
+    padding-top: 8px !important;
+    padding-bottom: 4px !important;
+  }
+  .sh-wall-header-bar {
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+  }
+  .sh-wall-main {
+    padding-top: 8px !important;
+    padding-bottom: 8px !important;
+  }
+  .sh-wall-pad {
+    padding: 12px !important;
+  }
+  .sh-wall-zone-btn {
+    min-height: 68px !important;
+    padding-top: 8px !important;
+    padding-bottom: 8px !important;
+  }
+  .sh-wall-zone-body {
+    gap: 8px !important;
+    padding-top: 8px !important;
+    padding-bottom: 12px !important;
+  }
+  .sh-wall-gap {
+    gap: 12px !important;
+  }
+  .sh-wall-mt {
+    margin-top: 8px !important;
+  }
+  .sh-wall-pt {
+    padding-top: 8px !important;
+  }
+  .sh-chart-zone {
+    height: 88px !important;
+  }
+  .sh-chart-global {
+    height: 120px !important;
+  }
+  .sh-chart-gas {
+    height: 84px !important;
+  }
+  .sh-events-list {
+    max-height: 92px !important;
+  }
+  .sh-wall-footer {
+    margin-top: 0 !important;
+    padding-top: 4px !important;
+    padding-bottom: 6px !important;
+  }
+}
+
+@media (min-width: 1024px) and (max-height: 800px) {
+  .sh-wall-pad {
+    padding: 9px 12px !important;
+  }
+  .sh-wall-gap {
+    gap: 8px !important;
+  }
+  .sh-wall-mt {
+    margin-top: 6px !important;
+  }
+  .sh-wall-pt {
+    padding-top: 6px !important;
+  }
+  .sh-wall-zone-btn {
+    min-height: 62px !important;
+    padding-top: 6px !important;
+    padding-bottom: 6px !important;
+  }
+  .sh-wall-zone-body {
+    gap: 6px !important;
+    padding-top: 6px !important;
+    padding-bottom: 10px !important;
+  }
+  .sh-chart-gas {
+    height: 68px !important;
+  }
+  .sh-chart-zone {
+    height: 78px !important;
+  }
+  .sh-chart-global {
+    height: 106px !important;
+  }
+  .sh-events-list {
+    max-height: 82px !important;
+  }
+}
+
+/* ============================================================================
+   Thermal & Weather Ambient Animations
+   ============================================================================ */
 @keyframes sh-wave {
   to {
     transform: translateX(-50%);
@@ -195,11 +435,11 @@ body {
 }
 
 .animate-sh-radar {
-  animation: sh-radar 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: sh-radar 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .animate-sh-radar-delay {
-  animation: sh-radar 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: sh-radar 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   animation-delay: 0.7s;
 }
 
@@ -235,6 +475,19 @@ body {
   animation: sh-star-twinkle 4.5s ease-in-out infinite;
 }
 
+/* ============================================================================
+   Accessibility Fallbacks (Apple HIG Mandatory)
+   ============================================================================ */
+@media (prefers-reduced-transparency: reduce) {
+  .sh-glass,
+  .sh-glass-pill {
+    background: var(--surface) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-color: var(--border) !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sh-wave,
   .animate-sh-radar,
@@ -246,7 +499,14 @@ body {
   .animate-sh-fog,
   .animate-sh-rain,
   .animate-sh-snow,
-  .animate-sh-star {
+  .animate-sh-star,
+  .sh-popover-in,
+  .sh-modal-in {
     animation: none !important;
+  }
+  .sh-spring-tap,
+  .sh-spring-tap:active:not(:disabled) {
+    transition: none !important;
+    transform: none !important;
   }
 }

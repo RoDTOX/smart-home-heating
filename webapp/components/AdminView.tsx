@@ -277,11 +277,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-                Interval: {spec.min} – {spec.max} {spec.unit}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="font-mono-tabular whitespace-nowrap text-[11px]" style={{ color: 'var(--muted)' }}>
+                {spec.min}–{spec.max} {spec.unit}
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <input
                   id={`param-${spec.key}`}
                   type="number"
@@ -291,7 +291,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }));
                     setParamError(null);
                   }}
-                  className="font-mono-tabular w-24 rounded-lg border px-2.5 py-1.5 text-right text-xs font-bold"
+                  className="font-mono-tabular w-20 rounded-lg border px-2 py-1.5 text-right text-xs font-bold sm:w-24"
                   style={{
                     background: 'var(--surface)',
                     borderColor: 'var(--border)',
@@ -302,10 +302,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="button"
                   disabled={!dirty}
                   onClick={() => handleParamSave(spec.key)}
-                  className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-bold transition-opacity disabled:opacity-40"
+                  className="sh-spring-tap min-h-[36px] shrink-0 rounded-[10px] px-3 py-1 text-xs font-semibold transition-opacity disabled:opacity-40"
                   style={
                     dirty
-                      ? { background: 'var(--heat)', color: '#16171b' }
+                      ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
                       : { background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--border)' }
                   }
                 >
@@ -485,9 +485,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Sub-navigation bar */}
-      <div className="sh-card flex flex-wrap items-center justify-between gap-3 p-4">
+      <div className="sh-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-lg font-extrabold tracking-tight">
+          <h1 className="text-base font-extrabold tracking-tight sm:text-lg">
             Admin &amp; Inginerie Controler
           </h1>
           <p className="text-xs" style={{ color: 'var(--muted)' }}>
@@ -498,7 +498,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         <div
           role="tablist"
           aria-label="Secțiuni administrare"
-          className="flex flex-wrap items-center gap-1 rounded-xl border p-1"
+          className="grid w-full grid-cols-2 gap-1 rounded-xl border p-1 sm:grid-cols-3 lg:flex lg:w-auto lg:flex-wrap lg:items-center"
           style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
         >
           {tabs.map((t) => {
@@ -510,15 +510,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setTab(t.id)}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors sm:text-xs lg:justify-start lg:px-3"
                 style={
                   active
-                    ? { background: 'var(--heat)', color: '#16171b' }
+                    ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
                     : { color: 'var(--muted)' }
                 }
               >
-                {t.icon}
-                <span>{t.label}</span>
+                <span className="shrink-0">{t.icon}</span>
+                <span className="truncate">{t.label}</span>
               </button>
             );
           })}
@@ -528,11 +528,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* TAB 0: Dynamic Zone Configuration (2 / 4 / 6 / 8 relay boards) */}
       {tab === 'zones' && (
         <>
-        <section className="sh-card p-5" aria-label="Configurare zone și placă de relee">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
+        <section className="sh-card p-4 sm:p-5" aria-label="Configurare zone și placă de relee">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+            <div className="min-w-0">
               <h2 className="flex items-center gap-2 text-sm font-bold">
-                <Layers className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                <Layers className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
                 <span>Configurare Zone &amp; Placă de Relee</span>
               </h2>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
@@ -545,22 +545,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
               type="button"
               disabled={!canAddZone}
               onClick={onAddZone}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-45"
-              style={{ background: 'var(--heat)', color: '#16171b' }}
+              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-45 sm:w-auto"
+              style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
               title={
                 canAddZone
                   ? 'Adaugă o zonă nouă de încălzire'
                   : `Limita plăcii de ${state.boardRelayCount} relee a fost atinsă`
               }
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
+              <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Adaugă zonă ({state.zones.length}/{state.boardRelayCount})</span>
             </button>
           </div>
 
           {/* Relay board capacity selector */}
           <div
-            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
+            className="mt-4 flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
             <div>
@@ -572,7 +572,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div
               role="radiogroup"
               aria-label="Capacitate placă relee"
-              className="flex flex-wrap items-center gap-1.5"
+              className="grid w-full grid-cols-4 gap-1.5 sm:flex sm:w-auto sm:items-center"
             >
               {([2, 4, 6, 8] as const).map((cnt) => {
                 const active = state.boardRelayCount === cnt;
@@ -583,10 +583,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     role="radio"
                     aria-checked={active}
                     onClick={() => onSetBoardRelayCount(cnt)}
-                    className="font-mono-tabular min-h-[34px] rounded-xl border px-3 py-1 text-xs font-bold transition-colors"
+                    className="font-mono-tabular min-h-[36px] whitespace-nowrap rounded-xl border px-2 py-1 text-center text-xs font-bold transition-colors sm:px-3"
                     style={
                       active
-                        ? { background: 'var(--heat)', borderColor: 'transparent', color: '#16171b' }
+                        ? { background: 'var(--tint)', borderColor: 'transparent', color: 'var(--tint-fg)' }
                         : { background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }
                     }
                   >
@@ -744,15 +744,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </select>
                   </div>
 
-                  <div>
+                  <div className="flex items-center justify-between gap-2 pt-0.5 sm:block sm:pt-0">
                     <label
                       htmlFor={`zone-offset-${z.id}`}
-                      className="mb-1 block text-[11px] font-semibold"
+                      className="text-[11px] font-semibold sm:mb-1 sm:block"
                       style={{ color: 'var(--muted)' }}
                     >
-                      Calibrare offset (-3.0 … +3.0 °C)
+                      Offset senzor <span className="font-mono-tabular">(±3.0°C)</span>
                     </label>
-                    <div className="flex items-center gap-1.5">
+                    <div className="inline-flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         aria-label={`Scade offset pentru ${z.name}`}
@@ -761,7 +761,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             tempOffset: Math.round((z.tempOffset - 0.1) * 10) / 10,
                           })
                         }
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-bold"
                         style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
                       >
                         −
@@ -779,7 +779,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             onUpdateZoneConfig(z.id, { tempOffset: v });
                           }
                         }}
-                        className="font-mono-tabular flex-1 rounded-xl border px-2 py-1.5 text-center text-xs font-bold"
+                        className="font-mono-tabular w-16 rounded-xl border px-2 py-1.5 text-center text-xs font-bold"
                         style={{
                           background: 'var(--surface)',
                           borderColor: 'var(--border)',
@@ -794,11 +794,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             tempOffset: Math.round((z.tempOffset + 0.1) * 10) / 10,
                           })
                         }
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-bold"
                         style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
                       >
                         +
                       </button>
+                      <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+                        °C
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -807,8 +810,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         </section>
 
-        <section className="sh-card mt-4 p-5" aria-label="Locație, ferestre și protecții hidraulice">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="sh-card mt-4 p-4 sm:p-5" aria-label="Locație, ferestre și protecții hidraulice">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div>
               <h2 className="text-sm font-bold">Locație Meteo, Ferestre &amp; Protecții Hidraulice</h2>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
@@ -822,10 +825,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 setParamError(null);
                 onResetSafetyParams();
               }}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold sm:w-auto"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Valori implicite §6</span>
             </button>
           </div>
@@ -847,10 +850,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {/* Outdoor Weather Location (FR-9.2) */}
           <div
-            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
+            className="mt-4 flex flex-col gap-3 rounded-2xl border p-3.5 lg:flex-row lg:items-center lg:justify-between"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
-            <div>
+            <div className="min-w-0">
               <div className="text-xs font-bold">Locație meteo (Open-Meteo · lat, lon)</div>
               <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
                 Folosită pentru temperatura exterioară, tendința pe +2 h și prognoza pe 4 zile.
@@ -861,95 +864,101 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 )}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                aria-label="Caută oraș meteo"
-                value={cityQuery}
-                onChange={(e) => setCityQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    const btn = e.currentTarget.nextElementSibling as HTMLButtonElement | null;
-                    btn?.click();
-                  }
-                }}
-                placeholder="Caută oraș (ex. Otopeni)"
-                className="w-40 rounded-lg border px-2.5 py-1.5 text-xs"
-                style={{
-                  background: 'var(--surface)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--fg)',
-                }}
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  const q = cityQuery.trim();
-                  if (q.length < 2) {
-                    setCityLookupMsg('Introduceți minim 2 caractere.');
-                    return;
-                  }
-                  setCityLookupMsg('Caut...');
-                  try {
-                    const res = await fetch(
-                      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=ro`,
-                      { signal: AbortSignal.timeout(4000) },
-                    );
-                    if (!res.ok) throw new Error('HTTP');
-                    const data = (await res.json()) as {
-                      results?: Array<{ name: string; country?: string; latitude: number; longitude: number }>;
-                    };
-                    const hit = data.results?.[0];
-                    if (!hit) {
-                      setCityLookupMsg(`Orașul „${q}” nu a fost găsit.`);
-                      return;
+            <div className="flex w-full flex-col gap-2 lg:w-auto lg:flex-row lg:flex-wrap lg:items-center">
+              <div className="flex w-full gap-2 lg:w-auto">
+                <input
+                  type="text"
+                  aria-label="Caută oraș meteo"
+                  value={cityQuery}
+                  onChange={(e) => setCityQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const btn = e.currentTarget.nextElementSibling as HTMLButtonElement | null;
+                      btn?.click();
                     }
-                    setCoordsDraft(`${hit.latitude.toFixed(4)},${hit.longitude.toFixed(4)}`);
-                    setCityLookupMsg(`Găsit: ${hit.name}${hit.country ? `, ${hit.country}` : ''} — apăsați Salvează.`);
-                  } catch {
-                    setCityLookupMsg('Eroare la căutarea orașului.');
-                  }
-                }}
-                className="min-h-[32px] rounded-lg border px-2.5 py-1 text-xs font-semibold"
-                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-              >
-                Caută
-              </button>
-              <input
-                type="text"
-                aria-label="Coordonate locație meteo (lat,lon)"
-                value={coordsDraft ?? state.weather.coords}
-                onChange={(e) => setCoordsDraft(e.target.value)}
-                placeholder="44.43,26.10"
-                className="font-mono-tabular w-36 rounded-lg border px-2.5 py-1.5 text-xs font-bold"
-                style={{
-                  background: 'var(--surface)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--fg)',
-                }}
-              />
-              {typeof window !== 'undefined' && window.isSecureContext && 'geolocation' in navigator && (
+                  }}
+                  placeholder="Caută oraș (ex. Otopeni)"
+                  className="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs lg:w-44 lg:flex-none lg:py-1.5"
+                  style={{
+                    background: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--fg)',
+                  }}
+                />
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.geolocation.getCurrentPosition(
-                      (pos) => {
-                        setCoordsDraft(`${pos.coords.latitude.toFixed(4)},${pos.coords.longitude.toFixed(4)}`);
-                        setCityLookupMsg('Coordonate GPS preluate — apăsați Salvează.');
-                      },
-                      () => {
-                        setCityLookupMsg('GPS indisponibil; folosiți căutarea după oraș.');
-                      },
-                      { timeout: 5000 },
-                    );
+                  onClick={async () => {
+                    const q = cityQuery.trim();
+                    if (q.length < 2) {
+                      setCityLookupMsg('Introduceți minim 2 caractere.');
+                      return;
+                    }
+                    setCityLookupMsg('Caut...');
+                    try {
+                      const res = await fetch(
+                        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=ro`,
+                        { signal: AbortSignal.timeout(4000) },
+                      );
+                      if (!res.ok) throw new Error('HTTP');
+                      const data = (await res.json()) as {
+                        results?: Array<{ name: string; country?: string; latitude: number; longitude: number }>;
+                      };
+                      const hit = data.results?.[0];
+                      if (!hit) {
+                        setCityLookupMsg(`Orașul „${q}” nu a fost găsit.`);
+                        return;
+                      }
+                      setCoordsDraft(`${hit.latitude.toFixed(4)},${hit.longitude.toFixed(4)}`);
+                      setCityLookupMsg(`Găsit: ${hit.name}${hit.country ? `, ${hit.country}` : ''} — apăsați Salvează.`);
+                    } catch {
+                      setCityLookupMsg('Eroare la căutarea orașului.');
+                    }
                   }}
-                  className="min-h-[32px] rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                  className="min-h-[34px] shrink-0 rounded-lg border px-3 py-1 text-xs font-semibold"
                   style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                 >
-                  GPS
+                  Caută
                 </button>
-              )}
+              </div>
+
+              <div className="flex w-full gap-2 lg:w-auto">
+                <input
+                  type="text"
+                  aria-label="Coordonate locație meteo (lat,lon)"
+                  value={coordsDraft ?? state.weather.coords}
+                  onChange={(e) => setCoordsDraft(e.target.value)}
+                  placeholder="44.43,26.10"
+                  className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs font-bold lg:w-36 lg:flex-none lg:py-1.5"
+                  style={{
+                    background: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--fg)',
+                  }}
+                />
+                {typeof window !== 'undefined' && window.isSecureContext && 'geolocation' in navigator && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.geolocation.getCurrentPosition(
+                        (pos) => {
+                          setCoordsDraft(`${pos.coords.latitude.toFixed(4)},${pos.coords.longitude.toFixed(4)}`);
+                          setCityLookupMsg('Coordonate GPS preluate — apăsați Salvează.');
+                        },
+                        () => {
+                          setCityLookupMsg('GPS indisponibil; folosiți căutarea după oraș.');
+                        },
+                        { timeout: 5000 },
+                      );
+                    }}
+                    className="min-h-[34px] shrink-0 rounded-lg border px-3 py-1 text-xs font-semibold"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  >
+                    GPS
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
                 disabled={coordsDraft === null || coordsDraft.trim() === state.weather.coords}
@@ -959,8 +968,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   setCoordsDraft(null);
                   setCityLookupMsg(null);
                 }}
-                className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-bold transition-opacity disabled:opacity-40"
-                style={{ background: 'var(--heat)', color: '#16171b' }}
+                className="min-h-[36px] w-full shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-opacity disabled:opacity-40 lg:w-auto"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
               >
                 Salvează locația
               </button>
@@ -1024,7 +1033,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             )}
 
             <div
-              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
+              className="mt-4 flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:items-center sm:justify-between"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
             >
               <div>
@@ -1033,7 +1042,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   Folosită în panou pentru calculul consumului și costului pe factura curentă (ziua 1–28).
                 </p>
               </div>
-              <label className="flex items-center gap-2 text-xs font-semibold">
+              <label className="flex w-full items-center justify-between gap-2 text-xs font-semibold sm:w-auto sm:justify-end">
                 <span style={{ color: 'var(--muted)' }}>Zi factură:</span>
                 <select
                   aria-label="Ziua de facturare a gazului"
@@ -1068,32 +1077,76 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* TAB 2: BLE Sensors & Relays */}
       {tab === 'ble' && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <section className="sh-card p-5" aria-label="Senzori Xiaomi BLE">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-sm font-bold">
-                <Bluetooth className="h-4 w-4" style={{ color: 'var(--frost)' }} aria-hidden="true" />
-                <span>Senzori Xiaomi BLE (NimBLE Passive Scan)</span>
+          <section className="sh-card p-4 sm:p-5" aria-label="Senzori Xiaomi BLE">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="flex min-w-0 items-center gap-2 text-sm font-bold">
+                <Bluetooth className="h-4 w-4 shrink-0" style={{ color: 'var(--frost)' }} aria-hidden="true" />
+                <span>Senzori Xiaomi BLE</span>
               </h2>
               <button
                 type="button"
                 onClick={triggerBleScan}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold"
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1 text-xs font-semibold"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${scanningBle ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${scanningBle ? 'animate-spin' : ''}`} />
                 <span>{scanningBle ? 'Scanez...' : 'Scanează BLE'}</span>
               </button>
             </div>
 
-            <div className="mt-3 overflow-x-auto">
+            {/* Mobile sensor cards (< sm): zero clipped columns */}
+            <div className="mt-3 space-y-2 sm:hidden">
+              {state.bleSensors.map((s) => (
+                <div
+                  key={s.mac}
+                  className="rounded-xl border px-3 py-2.5 text-xs"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-bold">{s.name}</div>
+                      <div className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                        {s.mac}
+                      </div>
+                    </div>
+                    {s.zoneId > 0 ? (
+                      <span
+                        className="font-mono-tabular shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold"
+                        style={{ background: 'var(--surface)', color: 'var(--ok)' }}
+                      >
+                        Z{s.zoneId}
+                      </span>
+                    ) : (
+                      <span
+                        className="shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-semibold"
+                        style={{ background: 'var(--surface)', color: 'var(--muted)' }}
+                      >
+                        Neasociat
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className="font-mono-tabular mt-1.5 flex items-center justify-between gap-2 border-t pt-1.5 text-[11px]"
+                    style={{ borderColor: 'var(--border)' }}
+                  >
+                    <span className="font-bold">{s.temp.toFixed(1)}°C</span>
+                    <span style={{ color: 'var(--muted)' }}>Bat {s.bat}%</span>
+                    <span style={{ color: 'var(--muted)' }}>{s.rssi} dBm</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Tablet / Desktop table (>= sm) */}
+            <div className="mt-3 hidden overflow-x-auto sm:block">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
                     <th className="py-2 pr-3">Senzor / MAC</th>
-                    <th className="px-2 py-2">Temp</th>
-                    <th className="px-2 py-2">Bat</th>
-                    <th className="px-2 py-2">RSSI</th>
-                    <th className="px-2 py-2">Zonă</th>
+                    <th className="px-2 py-2 whitespace-nowrap">Temp</th>
+                    <th className="px-2 py-2 whitespace-nowrap">Bat</th>
+                    <th className="px-2 py-2 whitespace-nowrap">RSSI</th>
+                    <th className="px-2 py-2 whitespace-nowrap">Zonă</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border)' }}>
@@ -1105,12 +1158,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           {s.mac}
                         </div>
                       </td>
-                      <td className="font-mono-tabular px-2 py-2.5 font-bold">
+                      <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5 font-bold">
                         {s.temp.toFixed(1)}°C
                       </td>
-                      <td className="font-mono-tabular px-2 py-2.5">{s.bat}%</td>
-                      <td className="font-mono-tabular px-2 py-2.5">{s.rssi} dBm</td>
-                      <td className="px-2 py-2.5">
+                      <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5">{s.bat}%</td>
+                      <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5">{s.rssi} dBm</td>
+                      <td className="whitespace-nowrap px-2 py-2.5">
                         {s.zoneId > 0 ? (
                           <span
                             className="font-mono-tabular rounded-md px-2 py-0.5 text-[11px] font-bold"
@@ -1131,33 +1184,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </section>
 
-          <section className="sh-card p-5" aria-label="Matrice Relee și Test Manual">
-            <div className="flex items-center justify-between gap-2">
+          <section className="sh-card p-4 sm:p-5" aria-label="Matrice Relee și Test Manual">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-sm font-bold">
-                <Radio className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                <Radio className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
                 <span>Relee ({state.boardRelayCount} canale) &amp; Test Manual</span>
               </h2>
-              <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+              <span className="font-mono-tabular whitespace-nowrap text-[11px]" style={{ color: 'var(--muted)' }}>
                 Actuatori: {state.params.actuatorNormallyClosed ? 'NC (230V)' : 'NO'}
               </span>
             </div>
 
-            <div className="mt-3 flex items-center justify-between rounded-xl border p-3 text-xs" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
-              <div>
+            <div className="mt-3 flex flex-col gap-2.5 rounded-xl border p-3 text-xs sm:flex-row sm:items-center sm:justify-between" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+              <div className="min-w-0">
                 <div className="font-bold">Mod operare controler</div>
                 <div style={{ color: 'var(--muted)' }}>
                   Testul manual al releelor este permis doar în modul MANUAL.
                 </div>
               </div>
-              <div className="flex gap-1">
+              <div className="grid w-full shrink-0 grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:gap-1">
                 <button
                   type="button"
                   aria-pressed={state.boiler.autoMode}
                   onClick={() => onToggleAutoMode(true)}
-                  className="rounded-lg px-2.5 py-1 text-xs font-bold"
+                  className="sh-spring-tap min-h-[36px] rounded-[10px] px-3 py-1 text-xs font-semibold"
                   style={
                     state.boiler.autoMode
-                      ? { background: 'var(--heat)', color: '#16171b' }
+                      ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
                       : { background: 'var(--surface)', color: 'var(--muted)' }
                   }
                 >
@@ -1167,7 +1220,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="button"
                   aria-pressed={!state.boiler.autoMode}
                   onClick={() => onToggleAutoMode(false)}
-                  className="rounded-lg px-2.5 py-1 text-xs font-bold"
+                  className="sh-spring-tap min-h-[36px] rounded-[10px] px-3 py-1 text-xs font-semibold"
                   style={
                     !state.boiler.autoMode
                       ? { background: 'var(--warn)', color: '#16171b' }
@@ -1183,28 +1236,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {state.zones.map((z) => (
                 <div
                   key={z.id}
-                  className="flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs"
+                  className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
-                  <div>
-                    <div className="font-bold">
+                  <div className="min-w-0">
+                    <div className="truncate font-bold">
                       {z.name}{' '}
                       <span className="font-mono-tabular font-normal" style={{ color: 'var(--muted)' }}>
                         ({z.relayLabel})
                       </span>
                     </div>
-                    <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                      Senzor: {z.sensorName || 'Neasociat'} · TPI bază {z.learnedDuty.toFixed(1)}%
+                    <div className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+                      Senzor: {z.sensorName || 'Neasociat'} · TPI {z.learnedDuty.toFixed(1)}%
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={state.boiler.autoMode}
                     onClick={() => onManualRelayToggle(z.id)}
-                    className="font-mono-tabular min-h-[34px] rounded-lg px-3 py-1 text-xs font-bold disabled:opacity-45"
+                    className="font-mono-tabular min-h-[34px] shrink-0 rounded-lg px-3 py-1 text-xs font-bold disabled:opacity-45"
                     style={
                       z.valveOpen
-                        ? { background: 'var(--heat)', color: '#16171b' }
+                        ? { background: 'var(--heat)', color: 'var(--heat-fg)' }
                         : { background: 'var(--surface)', color: 'var(--fg)' }
                     }
                   >
@@ -1236,8 +1289,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* TAB 3: Simulator & Fault Injector */}
       {tab === 'sim' && (
-        <section className="sh-card p-5" aria-label="Simulator termic și injecție defecte">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="sh-card p-4 sm:p-5" aria-label="Simulator termic și injecție defecte">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div>
               <h2 className="text-sm font-bold">Simulator Fizic &amp; Fault Injector</h2>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
@@ -1245,26 +1298,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 fereastră deschisă, anti-îngheț) fără risc pe instalația reală.
               </p>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-start">
               <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
                 Viteză timp:
               </span>
-              {([1, 10, 60] as const).map((sp) => (
-                <button
-                  key={sp}
-                  type="button"
-                  aria-pressed={state.simSpeed === sp}
-                  onClick={() => onSetSimSpeed(sp)}
-                  className="font-mono-tabular min-h-[34px] rounded-lg border px-3 py-1 text-xs font-bold"
-                  style={
-                    state.simSpeed === sp
-                      ? { background: 'var(--heat)', borderColor: 'transparent', color: '#16171b' }
-                      : { background: 'var(--elev)', borderColor: 'var(--border)' }
-                  }
-                >
-                  ×{sp}
-                </button>
-              ))}
+              <div className="flex items-center gap-1.5">
+                {([1, 10, 60] as const).map((sp) => (
+                  <button
+                    key={sp}
+                    type="button"
+                    aria-pressed={state.simSpeed === sp}
+                    onClick={() => onSetSimSpeed(sp)}
+                    className="sh-spring-tap font-mono-tabular min-h-[36px] rounded-[10px] border px-3 py-1 text-xs font-semibold"
+                    style={
+                      state.simSpeed === sp
+                        ? { background: 'var(--tint)', borderColor: 'transparent', color: 'var(--tint-fg)' }
+                        : { background: 'var(--elev)', borderColor: 'var(--border)' }
+                    }
+                  >
+                    ×{sp}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1327,29 +1382,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {/* Direct Boiler Control (Manual mode) */}
           <div
-            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
+            className="mt-4 flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
             <div className="flex items-center gap-2 text-xs">
-              <Flame className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+              <Flame className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
               <span>
                 Comandă directă centrală (433.92 MHz OOK):{' '}
                 <strong>{state.boiler.on ? 'PORNITĂ' : 'OPRITĂ'}</strong>
               </span>
             </div>
-            <div className="flex gap-2">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
               <button
                 type="button"
                 onClick={() => onManualBoilerToggle(true)}
-                className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-bold"
-                style={{ background: 'var(--heat)', color: '#16171b' }}
+                className="min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold"
+                style={{ background: 'var(--heat)', color: 'var(--heat-fg)' }}
               >
                 Comandă ON
               </button>
               <button
                 type="button"
                 onClick={() => onManualBoilerToggle(false)}
-                className="min-h-[36px] rounded-xl border px-3.5 py-1.5 text-xs font-bold"
+                className="min-h-[38px] rounded-xl border px-3.5 py-1.5 text-xs font-bold"
                 style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
               >
                 Comandă OFF
@@ -1361,19 +1416,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* TAB 4: Virtual Firmware Console CLI */}
       {tab === 'console' && (
-        <section className="sh-card p-5" aria-label="Terminal virtual consolă firmware">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className="sh-card p-4 sm:p-5" aria-label="Terminal virtual consolă firmware">
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
             <h2 className="flex items-center gap-2 text-sm font-bold">
-              <Terminal className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-              <span>Consolă Virtuală ESP32 (Telnet :23 / HTTP CLI)</span>
+              <Terminal className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+              <span>Consolă Virtuală ESP32 (CLI)</span>
             </h2>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid w-full grid-cols-4 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
               {['HELP', 'STATUS', 'ZONES', 'DIAG', 'BLE', 'CONFIG', 'EVENTS'].map((c) => (
                 <button
                   key={c}
                   type="button"
                   onClick={() => onRunConsoleCommand(c)}
-                  className="font-mono-tabular rounded-lg border px-2 py-1 text-[11px] font-semibold"
+                  className="font-mono-tabular min-h-[32px] rounded-lg border px-2 py-1 text-center text-[11px] font-semibold"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   {c}
@@ -1382,7 +1437,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="button"
                 onClick={onClearConsole}
-                className="font-mono-tabular rounded-lg border px-2 py-1 text-[11px] font-semibold"
+                className="font-mono-tabular min-h-[32px] rounded-lg border px-2 py-1 text-center text-[11px] font-semibold"
                 style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
               >
                 CLEAR
@@ -1427,8 +1482,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
               value={cmdInput}
               onChange={(e) => setCmdInput(e.target.value)}
               onKeyDown={handleConsoleKeyDown}
-              placeholder="Scrie o comandă (ex: STATUS, ZONES, DIAG, HELP)..."
-              className="font-mono-tabular flex-1 rounded-xl border px-3.5 py-2.5 text-xs font-medium"
+              placeholder="Comandă CLI (ex: STATUS, DIAG)..."
+              className="font-mono-tabular min-w-0 flex-1 rounded-xl border px-3 py-2.5 text-xs font-medium"
               style={{
                 background: 'var(--elev)',
                 borderColor: 'var(--border)',
@@ -1437,8 +1492,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
             />
             <button
               type="submit"
-              className="min-h-[40px] rounded-xl px-4 py-2 text-xs font-bold"
-              style={{ background: 'var(--heat)', color: '#16171b' }}
+              className="min-h-[40px] shrink-0 rounded-xl px-4 py-2 text-xs font-bold"
+              style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
             >
               Trimite
             </button>
@@ -1448,32 +1503,32 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* TAB 5: Config JSON Export / Import */}
       {tab === 'config' && (
-        <section className="sh-card p-5" aria-label="Export și import configurație JSON">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="sh-card p-4 sm:p-5" aria-label="Export și import configurație JSON">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div>
               <h2 className="text-sm font-bold">Export / Import Configurație (JSON)</h2>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
                 Credențialele, contoarele și stările runtime nu sunt incluse niciodată în export.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
               <button
                 type="button"
                 onClick={handleLoadExportIntoEditor}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
-                <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Încarcă configurația curentă</span>
+                <FileJson className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Încarcă curent</span>
               </button>
               <button
                 type="button"
                 onClick={handleExportDownload}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold"
-                style={{ background: 'var(--heat)', color: '#16171b' }}
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
               >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Descarcă JSON</span>
+                <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Descarcă JSON</span>
               </button>
             </div>
           </div>
@@ -1487,7 +1542,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               rows={10}
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
-              placeholder='Lipește aici un fișier JSON format 1 (sau apasă "Încarcă configurația curentă" pentru test)...'
+              placeholder='Lipește aici un fișier JSON format 1 (sau apasă "Încarcă curent")...'
               className="font-mono-tabular w-full rounded-xl border p-3 text-xs"
               style={{
                 background: 'var(--elev)',
@@ -1500,10 +1555,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 type="button"
                 disabled={!importText.trim()}
                 onClick={handleRunImport}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-40"
-                style={{ background: 'var(--heat)', color: '#16171b' }}
+                className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-40 sm:w-auto"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
               >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Validează și aplică import</span>
               </button>
             </div>

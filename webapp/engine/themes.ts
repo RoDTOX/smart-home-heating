@@ -10,152 +10,217 @@ export interface ThemeTokens {
   id: ThemeId;
   label: string;
   mode: 'dark' | 'light';
+  /** Layer 1 canvas background */
   bg: string;
+  /** Layer 1 solid content card surface (never translucent glass) */
   surface: string;
+  /** Layer 1 elevated control / inset fill */
   elev: string;
+  /** Subtle 1px hairline separator */
   border: string;
+  /** Primary text (>= 4.5:1 contrast) */
   fg: string;
+  /** Secondary metadata text (>= 4.5:1 contrast) */
   muted: string;
+  /** Selective system tint for active selection / primary CTA */
+  tint: string;
+  tintFg: string;
+  /** Thermal semantic accents */
   heat: string;
+  heatFg: string;
   glow: string;
   idle: string;
   ok: string;
   warn: string;
   danger: string;
   frost: string;
+  /** Layer 2 Liquid Glass tokens (floating navigation, popovers, toasts ONLY) */
+  glassBg: string;
+  glassBorder: string;
+  glassSpecular: string;
+  glassShadow: string;
+  cardShadow: string;
   radius: string;
   blur: string;
 }
 
 export const THEMES: Record<ThemeId, ThemeTokens> = {
+  'smartiva-glass': {
+    id: 'smartiva-glass',
+    label: 'Liquid Dark',
+    mode: 'dark',
+    bg: '#000000',
+    surface: '#1C1C1E',
+    elev: '#2C2C2E',
+    border: 'rgba(255, 255, 255, 0.10)',
+    fg: '#F5F5F7',
+    muted: 'rgba(235, 235, 245, 0.64)',
+    tint: '#0A84FF',
+    tintFg: '#FFFFFF',
+    heat: '#FF9F0A',
+    heatFg: '#16171B',
+    glow: 'rgba(255, 159, 10, 0.28)',
+    idle: '#7D9EC0',
+    ok: '#30D158',
+    warn: '#FFD60A',
+    danger: '#FF453A',
+    frost: '#64D2FF',
+    glassBg: 'rgba(28, 28, 30, 0.72)',
+    glassBorder: 'rgba(255, 255, 255, 0.12)',
+    glassSpecular: 'rgba(255, 255, 255, 0.16)',
+    glassShadow: '0 8px 32px rgba(0, 0, 0, 0.36)',
+    cardShadow: '0 1px 3px rgba(0, 0, 0, 0.32)',
+    radius: '20px',
+    blur: '24px',
+  },
+  'nordic-light': {
+    id: 'nordic-light',
+    label: 'Liquid Light',
+    mode: 'light',
+    bg: '#F5F5F7',
+    surface: '#FFFFFF',
+    elev: '#F2F2F7',
+    border: 'rgba(0, 0, 0, 0.08)',
+    fg: '#1D1D1F',
+    muted: '#6E6E73',
+    tint: '#0071E3',
+    tintFg: '#FFFFFF',
+    heat: '#D96B00',
+    heatFg: '#FFFFFF',
+    glow: 'rgba(217, 107, 0, 0.22)',
+    idle: '#4D7399',
+    ok: '#248A3D',
+    warn: '#B25000',
+    danger: '#D70015',
+    frost: '#0071A4',
+    glassBg: 'rgba(255, 255, 255, 0.72)',
+    glassBorder: 'rgba(0, 0, 0, 0.08)',
+    glassSpecular: 'rgba(255, 255, 255, 0.65)',
+    glassShadow: '0 8px 32px rgba(0, 0, 0, 0.08)',
+    cardShadow: '0 2px 12px rgba(0, 0, 0, 0.04)',
+    radius: '20px',
+    blur: '24px',
+  },
   'ha-charcoal': {
     id: 'ha-charcoal',
-    label: 'HA Charcoal',
+    label: 'Graphite',
     mode: 'dark',
-    bg: '#16171b',
-    surface: '#1f2025',
-    elev: '#2a2b32',
-    border: '#2f3038',
-    fg: '#ececf1',
-    muted: '#9a9ba6',
-    heat: '#ffa63d',
-    glow: 'rgba(255, 179, 92, 0.35)',
-    idle: '#6b8cae',
-    ok: '#3ec27a',
-    warn: '#f2c230',
-    danger: '#ef5350',
-    frost: '#5fd0e8',
-    radius: '16px',
-    blur: '0px',
-  },
-  'glass-glow': {
-    id: 'glass-glow',
-    label: 'Glass Glow',
-    mode: 'dark',
-    bg: 'linear-gradient(135deg, #0f1b2d 0%, #2a1738 100%)',
-    surface: 'rgba(255, 255, 255, 0.08)',
-    elev: 'rgba(255, 255, 255, 0.14)',
-    border: 'rgba(255, 255, 255, 0.22)',
-    fg: '#ffffff',
-    muted: 'rgba(255, 255, 255, 0.65)',
-    heat: '#ff9a4d',
-    glow: 'rgba(255, 176, 102, 0.45)',
-    idle: '#7fb2ff',
-    ok: '#5ee0a0',
-    warn: '#ffd75e',
-    danger: '#ff6b6b',
-    frost: '#7de3ff',
-    radius: '28px',
+    bg: '#121316',
+    surface: '#1C1E24',
+    elev: '#272A32',
+    border: 'rgba(255, 255, 255, 0.09)',
+    fg: '#F2F3F7',
+    muted: '#989BA8',
+    tint: '#0A84FF',
+    tintFg: '#FFFFFF',
+    heat: '#FFA63D',
+    heatFg: '#16171B',
+    glow: 'rgba(255, 166, 61, 0.28)',
+    idle: '#7498BC',
+    ok: '#3EC27A',
+    warn: '#F2C230',
+    danger: '#FF5449',
+    frost: '#5FD0E8',
+    glassBg: 'rgba(28, 30, 36, 0.74)',
+    glassBorder: 'rgba(255, 255, 255, 0.12)',
+    glassSpecular: 'rgba(255, 255, 255, 0.15)',
+    glassShadow: '0 8px 32px rgba(0, 0, 0, 0.38)',
+    cardShadow: '0 1px 3px rgba(0, 0, 0, 0.30)',
+    radius: '20px',
     blur: '24px',
   },
   'smartiva-dark': {
     id: 'smartiva-dark',
-    label: 'Smartiva Dark',
+    label: 'OLED Pure',
     mode: 'dark',
     bg: '#000000',
-    surface: '#0b0b0d',
-    elev: '#15151a',
-    border: '#26262c',
-    fg: '#fafafa',
-    muted: '#8a8a94',
-    heat: '#ff8a1f',
-    glow: 'rgba(255, 138, 31, 0.5)',
-    idle: '#5d7a99',
-    ok: '#2fd37a',
-    warn: '#ffc61a',
-    danger: '#ff4040',
-    frost: '#4cc9e6',
+    surface: '#121214',
+    elev: '#1F1F24',
+    border: 'rgba(255, 255, 255, 0.11)',
+    fg: '#FAFAFC',
+    muted: '#9696A0',
+    tint: '#0A84FF',
+    tintFg: '#FFFFFF',
+    heat: '#FF8A1F',
+    heatFg: '#16171B',
+    glow: 'rgba(255, 138, 31, 0.32)',
+    idle: '#6A8CAF',
+    ok: '#30D158',
+    warn: '#FFD60A',
+    danger: '#FF453A',
+    frost: '#5AC8FA',
+    glassBg: 'rgba(18, 18, 20, 0.76)',
+    glassBorder: 'rgba(255, 255, 255, 0.13)',
+    glassSpecular: 'rgba(255, 255, 255, 0.16)',
+    glassShadow: '0 8px 32px rgba(0, 0, 0, 0.45)',
+    cardShadow: 'none',
     radius: '20px',
-    blur: '0px',
+    blur: '24px',
   },
-  'nordic-light': {
-    id: 'nordic-light',
-    label: 'Nordic Light',
-    mode: 'light',
-    bg: '#f6f3ee',
-    surface: '#ffffff',
-    elev: '#efe9e1',
-    border: '#e3dbd0',
-    fg: '#2b2622',
-    muted: '#8b8178',
-    heat: '#f08a3c',
-    glow: 'rgba(245, 178, 122, 0.35)',
-    idle: '#7e9bb5',
-    ok: '#3f9f6f',
-    warn: '#d9a21b',
-    danger: '#d94a46',
-    frost: '#4fb8d0',
-    radius: '20px',
-    blur: '0px',
-  },
-  'smartiva-glass': {
-    id: 'smartiva-glass',
-    label: 'Smartiva Glass',
+  'glass-glow': {
+    id: 'glass-glow',
+    label: 'Midnight Slate',
     mode: 'dark',
-    bg: 'radial-gradient(circle at 78% 36%, rgba(255, 145, 36, 0.22) 0%, transparent 44%), radial-gradient(circle at 18% 72%, rgba(62, 125, 178, 0.22) 0%, transparent 48%), linear-gradient(135deg, #1a2028 0%, #282e35 50%, #191d24 100%)',
-    surface: 'rgba(255, 255, 255, 0.085)',
-    elev: 'rgba(255, 255, 255, 0.14)',
-    border: 'rgba(255, 255, 255, 0.18)',
-    fg: '#f5f7fa',
-    muted: 'rgba(232, 238, 245, 0.66)',
-    heat: '#e8f117',
-    glow: 'rgba(232, 241, 23, 0.35)',
-    idle: '#78a9d6',
-    ok: '#4ade80',
-    warn: '#ffb72b',
-    danger: '#ff5a5f',
-    frost: '#59d2ff',
-    radius: '24px',
-    blur: '28px',
+    bg: '#0C1220',
+    surface: '#161E31',
+    elev: '#212B42',
+    border: 'rgba(255, 255, 255, 0.10)',
+    fg: '#F5F7FC',
+    muted: '#9AA7C2',
+    tint: '#3B9EFF',
+    tintFg: '#FFFFFF',
+    heat: '#FF9A4D',
+    heatFg: '#16171B',
+    glow: 'rgba(255, 154, 77, 0.30)',
+    idle: '#80B3FF',
+    ok: '#4ADE80',
+    warn: '#FFD75E',
+    danger: '#FF6B6B',
+    frost: '#7DE3FF',
+    glassBg: 'rgba(22, 30, 49, 0.74)',
+    glassBorder: 'rgba(255, 255, 255, 0.13)',
+    glassSpecular: 'rgba(255, 255, 255, 0.16)',
+    glassShadow: '0 8px 32px rgba(0, 0, 0, 0.40)',
+    cardShadow: '0 2px 10px rgba(0, 0, 0, 0.28)',
+    radius: '20px',
+    blur: '24px',
   },
   'meteo-live': {
     id: 'meteo-live',
     label: 'Meteo Live',
     mode: 'dark',
-    bg: '#0c1624',
-    surface: 'rgba(13, 22, 36, 0.56)',
-    elev: 'rgba(255, 255, 255, 0.10)',
-    border: 'rgba(255, 255, 255, 0.19)',
-    fg: '#f8fafc',
-    muted: 'rgba(226, 236, 248, 0.72)',
-    heat: '#f4e842',
-    glow: 'rgba(244, 232, 66, 0.36)',
-    idle: '#7ec4f8',
-    ok: '#4ade80',
-    warn: '#fbbf24',
-    danger: '#fb7185',
-    frost: '#67e8f9',
-    radius: '24px',
-    blur: '26px',
+    bg: '#0B1422',
+    surface: '#152033',
+    elev: '#202E46',
+    border: 'rgba(255, 255, 255, 0.12)',
+    fg: '#F8FAFC',
+    muted: '#A3B6D1',
+    tint: '#38A3FF',
+    tintFg: '#FFFFFF',
+    heat: '#FFA834',
+    heatFg: '#16171B',
+    glow: 'rgba(255, 168, 52, 0.30)',
+    idle: '#7EC4F8',
+    ok: '#4ADE80',
+    warn: '#FBBF24',
+    danger: '#FF5A5F',
+    frost: '#67E8F9',
+    glassBg: 'rgba(21, 32, 51, 0.74)',
+    glassBorder: 'rgba(255, 255, 255, 0.14)',
+    glassSpecular: 'rgba(255, 255, 255, 0.18)',
+    glassShadow: '0 8px 32px rgba(0, 0, 0, 0.40)',
+    cardShadow: '0 2px 12px rgba(0, 0, 0, 0.32)',
+    radius: '20px',
+    blur: '24px',
   },
 };
 
 export const THEME_ORDER: ThemeId[] = [
-  'ha-charcoal',
-  'glass-glow',
-  'smartiva-dark',
-  'nordic-light',
   'smartiva-glass',
+  'nordic-light',
+  'ha-charcoal',
+  'smartiva-dark',
+  'glass-glow',
   'meteo-live',
 ];
 
@@ -163,19 +228,28 @@ export function applyThemeTokens(themeId: ThemeId): void {
   const theme = THEMES[themeId] ?? THEMES['smartiva-glass'];
   const root = document.documentElement;
   root.dataset.theme = theme.id;
+  root.dataset.mode = theme.mode;
   root.style.setProperty('--bg', theme.bg);
   root.style.setProperty('--surface', theme.surface);
   root.style.setProperty('--elev', theme.elev);
   root.style.setProperty('--border', theme.border);
   root.style.setProperty('--fg', theme.fg);
   root.style.setProperty('--muted', theme.muted);
+  root.style.setProperty('--tint', theme.tint);
+  root.style.setProperty('--tint-fg', theme.tintFg);
   root.style.setProperty('--heat', theme.heat);
+  root.style.setProperty('--heat-fg', theme.heatFg);
   root.style.setProperty('--glow', theme.glow);
   root.style.setProperty('--idle', theme.idle);
   root.style.setProperty('--ok', theme.ok);
   root.style.setProperty('--warn', theme.warn);
   root.style.setProperty('--danger', theme.danger);
   root.style.setProperty('--frost', theme.frost);
+  root.style.setProperty('--glass-bg', theme.glassBg);
+  root.style.setProperty('--glass-border', theme.glassBorder);
+  root.style.setProperty('--glass-specular', theme.glassSpecular);
+  root.style.setProperty('--glass-shadow', theme.glassShadow);
+  root.style.setProperty('--card-shadow', theme.cardShadow);
   root.style.setProperty('--radius', theme.radius);
   root.style.setProperty('--blur', theme.blur);
 }

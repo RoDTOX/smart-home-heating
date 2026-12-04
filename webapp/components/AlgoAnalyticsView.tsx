@@ -178,40 +178,39 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Header & Zone Selector + Actions */}
-      <section className="sh-card p-5" aria-label="Control laborator algoritmi">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+      <section className="sh-card p-4 sm:p-5" aria-label="Control laborator algoritmi">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+          <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-sm font-bold">
-              <LineChart className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-              <span>Laborator Algoritmi &amp; Auto-Calibrare (Research)</span>
+              <LineChart className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+              <span>Laborator Algoritmi &amp; Auto-Calibrare</span>
             </h2>
             <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-              Vizualizare în timp real a modului în care TPI (<code className="font-mono-tabular">ZoneController</code>)
-              și modelul de inerție (<code className="font-mono-tabular">HeatUpModel</code>) se calibrează în funcție de
-              temperatura exterioară.
+              Vizualizare live pentru TPI (<code className="font-mono-tabular">ZoneController</code>)
+              și inerția termică (<code className="font-mono-tabular">HeatUpModel</code>) față de exterior.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className={`grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center ${!liveMode ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {!liveMode && (
               <button
                 type="button"
                 onClick={() => onRunTpiLearningCycle(zone.id)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-opacity hover:opacity-90"
-                style={{ background: 'var(--heat)', color: '#16171b' }}
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-opacity hover:opacity-90"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
               >
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Simulează ciclu 60m</span>
+                <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Simulează 60m</span>
               </button>
             )}
             <button
               type="button"
               onClick={handleDownloadCsv}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Export CSV</span>
+              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Export CSV</span>
             </button>
           </div>
         </div>
@@ -220,7 +219,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         <div
           role="radiogroup"
           aria-label="Selectează zona pentru analiza algoritmilor"
-          className="mt-4 flex flex-wrap items-center gap-2"
+          className="mt-3.5 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center"
         >
           {state.zones.map((z, idx) => {
             const active = z.id === zone.id;
@@ -238,16 +237,18 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                   setHoverStackIdx(null);
                   setHoverHeatIdx(null);
                 }}
-                className="inline-flex min-h-[34px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
+                className="inline-flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors sm:w-auto sm:justify-start"
                 style={
                   active
-                    ? { background: 'var(--surface)', borderColor: 'var(--heat)', color: 'var(--fg)' }
+                    ? { background: 'var(--surface)', borderColor: 'var(--tint)', color: 'var(--fg)' }
                     : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }
                 }
               >
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: color }} />
-                <span>{z.name}</span>
-                <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} />
+                  <span className="truncate">{z.name}</span>
+                </span>
+                <span className="font-mono-tabular shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>
                   {z.sensorOnline && z.currentTemp > 1 ? `${z.currentTemp.toFixed(1)}°` : '--.-°'} → {z.targetTemp.toFixed(1)}°
                 </span>
               </button>
@@ -359,22 +360,22 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           </div>
 
           <div
-            className="col-span-2 rounded-xl border p-3 sm:col-span-1"
+            className="rounded-xl border p-3"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
             <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
-              <Droplets className="h-3.5 w-3.5" style={{ color: 'var(--frost)' }} aria-hidden="true" />
-              <span>Compensări secundare</span>
+              <Droplets className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--frost)' }} aria-hidden="true" />
+              <span className="truncate">Compensări</span>
             </div>
-            <div className="font-mono-tabular mt-1 flex items-center gap-2 text-xs font-bold">
+            <div className="font-mono-tabular mt-1 flex items-center gap-1.5 text-xs font-bold">
               <span>RH {Math.round(zone.humidity)}%:</span>
               <span style={{ color: rhReduction > 0 ? 'var(--frost)' : 'var(--muted)' }}>
-                {rhReduction > 0 ? `−${rhReduction.toFixed(2)}°C` : '0.00°C'}
+                {rhReduction > 0 ? `−${rhReduction.toFixed(2)}°` : '0.00°'}
               </span>
             </div>
             <div className="mt-0.5 flex items-center gap-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-              <Sun className="h-3 w-3" style={{ color: solarActive ? 'var(--warn)' : 'var(--muted)' }} aria-hidden="true" />
-              <span>Compensare solară: {solarActive ? 'activă (senin)' : 'inactivă'}</span>
+              <Sun className="h-3 w-3 shrink-0" style={{ color: solarActive ? 'var(--warn)' : 'var(--muted)' }} aria-hidden="true" />
+              <span className="truncate">Solar: {solarActive ? 'activ' : 'inactiv'}</span>
             </div>
           </div>
         </div>
@@ -484,10 +485,10 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           )}
         </div>
 
-        <div className="mt-2.5 w-full overflow-x-auto">
+        <div className="mt-2.5 w-full">
           <svg
             viewBox={`0 0 ${c1W} ${c1H}`}
-            className="h-auto w-full min-w-[540px] select-none"
+            className="h-auto w-full select-none"
             role="img"
             aria-label="Grafic evoluție auto-calibrare TPI în funcție de temperatura exterioară"
             onMouseLeave={() => setHoverCycleIdx(null)}
@@ -852,18 +853,18 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
 
           <div
             data-testid="algo-c4-readout"
-            className="font-mono-tabular mt-3 flex h-[32px] items-center justify-between gap-2 overflow-hidden whitespace-nowrap rounded-xl border px-3 text-[11px]"
+            className="font-mono-tabular mt-3 flex min-h-[32px] flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border px-3 py-1.5 text-[11px]"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
             {activeH4 && (
               <>
                 <span className="font-bold">{activeH4.label}</span>
                 <span style={{ color: 'var(--frost)' }}>
-                  Măsurat {activeH4.measuredRate.toFixed(2)} °C/h
+                  Măs. {activeH4.measuredRate.toFixed(2)}°/h
                 </span>
-                <span style={{ color: 'var(--heat)' }}>EMA {activeH4.emaRate.toFixed(2)} °C/h</span>
+                <span style={{ color: 'var(--heat)' }}>EMA {activeH4.emaRate.toFixed(2)}°/h</span>
                 <span style={{ color: 'var(--muted)' }}>
-                  +{activeH4.riseC.toFixed(2)}°C / {activeH4.durationMin}m
+                  +{activeH4.riseC.toFixed(2)}° / {activeH4.durationMin}m
                 </span>
               </>
             )}
@@ -973,20 +974,87 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
       {/* Audit Table + Firmware Persistence Status & Blueprint */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.55fr_1fr]">
         {/* Calibration Audit Table */}
-        <section className="sh-card p-5" aria-label="Jurnal audit calibrare TPI">
-          <div className="flex items-center justify-between gap-2">
+        <section className="sh-card p-4 sm:p-5" aria-label="Jurnal audit calibrare TPI">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold">Jurnal Cicluri TPI (Ultimele 10 cicluri)</h3>
+              <h3 className="text-sm font-bold">Jurnal Cicluri TPI (Ultimele 10)</h3>
               <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Fiecare rând arată descompunerea exactă: P (eroare), D (frână pantă) și Meteo (tendință 2 h).
+                Descompunerea fiecărui ciclu: P (eroare), D (frână pantă) și Meteo (tendință 2 h).
               </p>
             </div>
-            <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+            <span className="font-mono-tabular shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>
               Total: {cycles.length} cicluri
             </span>
           </div>
 
-          <div className="mt-3 overflow-x-auto">
+          {/* Mobile cards (< md): zero horizontal clipping, full decision visible */}
+          <div className="mt-3 space-y-2 md:hidden">
+            {[...cycles]
+              .reverse()
+              .slice(0, 10)
+              .map((c) => {
+                const dVal = c.dTermPct ?? c.learnedAfterPct;
+                return (
+                  <div
+                    key={c.id}
+                    className="rounded-xl border px-3 py-2.5 text-xs"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="font-mono-tabular flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold">{c.label}</span>
+                        <span className="text-[11px]" style={{ color: 'var(--frost)' }}>
+                          Ext {c.outdoorTemp.toFixed(1)}°
+                        </span>
+                        <span
+                          className="text-[11px] font-semibold"
+                          style={{ color: c.errorC >= 0 ? 'var(--heat)' : 'var(--frost)' }}
+                        >
+                          {c.errorC >= 0 ? '+' : ''}
+                          {c.errorC.toFixed(2)}°
+                        </span>
+                      </div>
+                      <span
+                        className="rounded-md px-1.5 py-0.5 text-[11px] font-bold"
+                        style={{ background: 'var(--surface)', color: 'var(--fg)' }}
+                      >
+                        Duty {c.totalDutyPct.toFixed(0)}%
+                      </span>
+                    </div>
+                    <div className="font-mono-tabular mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]">
+                      <span style={{ color: 'var(--idle)' }}>
+                        P {c.pTermPct >= 0 ? '+' : ''}
+                        {c.pTermPct.toFixed(0)}%
+                      </span>
+                      <span
+                        className="font-bold"
+                        style={{
+                          color: dVal > 0 ? 'var(--ok)' : dVal < 0 ? 'var(--warn)' : 'var(--muted)',
+                        }}
+                      >
+                        D {dVal >= 0 ? '+' : ''}
+                        {dVal.toFixed(1)}%
+                      </span>
+                      <span style={{ color: 'var(--muted)' }}>M {c.weatherCompPct.toFixed(0)}%</span>
+                      {c.nvsSaved && (
+                        <span
+                          className="rounded px-1.5 py-0.2 text-[10px] font-bold"
+                          style={{ background: 'var(--warn)', color: '#16171b' }}
+                        >
+                          NVS
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                      {c.reason}
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+
+          {/* Desktop/Tablet table (>= md) */}
+          <div className="mt-3 hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
@@ -1005,24 +1073,24 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                   .slice(0, 10)
                   .map((c) => (
                     <tr key={c.id} style={{ borderColor: 'var(--border)' }}>
-                      <td className="font-mono-tabular py-2 pr-2 font-bold">{c.label}</td>
+                      <td className="font-mono-tabular py-2 pr-2 font-bold whitespace-nowrap">{c.label}</td>
                       <td className="font-mono-tabular px-2 py-2 whitespace-nowrap">
                         <span style={{ color: 'var(--frost)' }}>{c.outdoorTemp.toFixed(1)}°</span>{' '}
                         <span style={{ color: 'var(--muted)' }}>(M {c.weatherCompPct.toFixed(0)}%)</span>
                       </td>
                       <td
-                        className="font-mono-tabular px-2 py-2 font-semibold"
+                        className="font-mono-tabular px-2 py-2 font-semibold whitespace-nowrap"
                         style={{ color: c.errorC >= 0 ? 'var(--heat)' : 'var(--frost)' }}
                       >
                         {c.errorC >= 0 ? '+' : ''}
                         {c.errorC.toFixed(2)}°
                       </td>
-                      <td className="font-mono-tabular px-2 py-2 font-semibold" style={{ color: 'var(--idle)' }}>
+                      <td className="font-mono-tabular px-2 py-2 font-semibold whitespace-nowrap" style={{ color: 'var(--idle)' }}>
                         {c.pTermPct >= 0 ? '+' : ''}
                         {c.pTermPct.toFixed(0)}%
                       </td>
                       <td
-                        className="font-mono-tabular px-2 py-2 font-bold"
+                        className="font-mono-tabular px-2 py-2 font-bold whitespace-nowrap"
                         style={{
                           color:
                             (c.dTermPct ?? c.learnedAfterPct) > 0
@@ -1035,7 +1103,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                         {(c.dTermPct ?? c.learnedAfterPct) >= 0 ? '+' : ''}
                         {(c.dTermPct ?? c.learnedAfterPct).toFixed(1)}%
                       </td>
-                      <td className="font-mono-tabular px-2 py-2">{c.totalDutyPct.toFixed(0)}%</td>
+                      <td className="font-mono-tabular px-2 py-2 whitespace-nowrap">{c.totalDutyPct.toFixed(0)}%</td>
                       <td className="pl-2 py-2 text-[11px]" style={{ color: 'var(--muted)' }}>
                         {c.nvsSaved && (
                           <span

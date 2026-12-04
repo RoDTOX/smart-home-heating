@@ -40,32 +40,40 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="gas-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
-        className="sh-card w-full max-w-md p-5"
-        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+        className="sh-modal-in w-full max-w-md rounded-[24px] border p-5"
+        style={{
+          background: 'var(--surface)',
+          borderColor: 'var(--border)',
+          color: 'var(--fg)',
+          boxShadow: 'var(--glass-shadow)',
+        }}
       >
         <div className="flex items-center justify-between gap-2">
-          <h2 id="gas-modal-title" className="flex items-center gap-2 text-base font-bold">
-            <Gauge className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+          <h2 id="gas-modal-title" className="sh-heading flex items-center gap-2 text-base font-bold">
+            <Gauge className="h-4 w-4" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
             <span>Citire index contor gaz</span>
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Închide fereastra citire index"
-            className="flex h-8 w-8 items-center justify-center rounded-lg"
+            className="sh-spring-tap flex h-8 w-8 items-center justify-center rounded-[10px]"
             style={{ background: 'var(--elev)', color: 'var(--muted)' }}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
 
-        <p className="mt-2 text-xs" style={{ color: 'var(--muted)' }}>
+        <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
           Introdu valoarea afișată pe contorul de gaz (m³, până la 3 zecimale). Sistemul recalibrează
           debitul măsurat și estimarea consumului (FR-35.1).
         </p>
@@ -85,7 +93,7 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
                 setError(null);
               }}
               placeholder="ex: 4816.250"
-              className="font-mono-tabular w-full rounded-xl border px-3 py-2.5 text-sm font-semibold"
+              className="font-mono-tabular min-h-[44px] w-full rounded-[12px] border px-3 py-2 text-sm font-semibold"
               style={{
                 background: 'var(--elev)',
                 borderColor: error ? 'var(--danger)' : 'var(--border)',
@@ -101,7 +109,7 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
           </div>
 
           <div
-            className="rounded-xl p-3 text-xs"
+            className="rounded-[12px] p-3 text-xs"
             style={{ background: 'var(--elev)', color: 'var(--muted)' }}
           >
             <div className="flex justify-between">
@@ -118,19 +126,19 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-1">
+          <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:items-center sm:justify-end">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] rounded-xl border px-4 py-2 text-xs font-semibold"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold sm:min-h-[36px]"
+              style={{ background: 'var(--elev)', color: 'var(--fg)' }}
             >
               Anulează
             </button>
             <button
               type="submit"
-              className="min-h-[40px] rounded-xl px-4 py-2 text-xs font-bold"
-              style={{ background: 'var(--heat)', color: '#16171b' }}
+              className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold sm:min-h-[36px]"
+              style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
             >
               Salvează index
             </button>

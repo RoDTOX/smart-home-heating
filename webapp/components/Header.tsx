@@ -1,17 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CalendarClock,
+  Check,
   ChevronDown,
   Flame,
   Home,
-  MessageSquare,
   PauseCircle,
-  Plane,
   Settings,
+  Sparkles,
   Thermometer,
 } from 'lucide-react';
 import { THEME_ORDER, THEMES, type ThemeId } from '../engine/themes';
-import { formatMmSs, SCHEDULE_MODE_LABELS } from '../engine/heatingEngine';
+import { formatMmSs } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
 
 export type ActiveView = 'dashboard' | 'schedule' | 'admin';
@@ -36,7 +36,6 @@ export const Header: React.FC<HeaderProps> = ({
   clockHm,
   onThemeChange,
   onViewChange,
-  onToggleAway,
   assistantOpen,
   voiceActive,
   onToggleAssistant,
@@ -51,8 +50,15 @@ export const Header: React.FC<HeaderProps> = ({
         setThemeOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setThemeOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [themeOpen]);
 
   const { boiler, weather, schedule } = state;
@@ -64,76 +70,106 @@ export const Header: React.FC<HeaderProps> = ({
         ? `pauză ${formatMmSs(boiler.antiCycleRemainingSec)}`
         : 'centrală oprită';
 
-  const modeLabel = SCHEDULE_MODE_LABELS[schedule.mode];
+  const navItems: Array<{ id: ActiveView; label: string; icon: React.ReactNode; dot?: boolean }> = [
+    { id: 'dashboard', label: 'Panou', icon: <Home className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+    {
+      id: 'schedule',
+      label: 'Program',
+      icon: <CalendarClock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />,
+      dot: schedule.away,
+    },
+    { id: 'admin', label: 'Admin', icon: <Settings className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+  ];
 
   return (
-    <header
-      className="sticky top-0 z-30 border-b px-3 py-2.5 sm:px-5"
-      style={{
-        background: 'var(--surface)',
-        borderColor: 'var(--border)',
-        backdropFilter: 'blur(var(--blur))',
-        WebkitBackdropFilter: 'blur(var(--blur))',
-      }}
-    >
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 lg:flex-nowrap">
-        {/* Brand + Live status strip */}
+    <header className="sh-wall-header sticky top-0 z-30 px-3 pt-2 pb-1 sm:px-4 sm:pt-3">
+      {/* LAYER 2: Floating Liquid Glass Navigation Island (Outer 24px - 6px pad = 18px inner) */}
+      <div className="sh-glass sh-wall-header-bar mx-auto flex max-w-[1440px] items-center justify-between gap-2 rounded-[24px] px-2 py-1.5 sm:gap-3 sm:px-3">
+        {/* Left: Brand Lockup + Live Ambient Strip (lg+) */}
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={() => onViewChange('dashboard')}
-            className="flex shrink-0 items-center gap-2 text-left"
-            aria-label="Înapoi la panoul principal Încălzire"
+            className="sh-spring-tap flex min-w-0 shrink-0 items-center gap-2 rounded-[18px] pr-2 text-left"
+            aria-label="Înapoi la panoul principal SmartHome Heating"
           >
             <span
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[16px]"
               style={{
                 background: 'var(--elev)',
-                borderColor: 'var(--border)',
                 color: 'var(--heat)',
               }}
             >
-              <Thermometer className="h-4 w-4" aria-hidden="true" />
+              <Thermometer className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </span>
-            <span className="text-[15px] font-extrabold tracking-tight whitespace-nowrap">
-              Încălzire
+            <span className="text-[14px] font-bold tracking-[-0.015em] whitespace-nowrap sm:text-[15px]">
+              SmartHome Heating
             </span>
           </button>
 
-          {/* Compact live strip visible on md+ (never collides with compact theme select) */}
-          <div className="hidden min-w-0 items-center gap-2.5 text-xs whitespace-nowrap md:flex">
+          {/* Compact live telemetry strip on desktop & tablet landscape */}
+          <div className="hidden min-w-0 items-center gap-2 text-xs whitespace-nowrap xl:flex">
+            <span className="h-3.5 w-px shrink-0" style={{ background: 'var(--border)' }} />
             <span className="font-mono-tabular font-semibold">{clockHm}</span>
             <span style={{ color: 'var(--muted)' }}>
-              afară{' '}
+              · afară{' '}
               <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
                 {weather.temp.toFixed(1)}°
               </strong>
             </span>
-            <span className="h-3.5 w-px shrink-0" style={{ background: 'var(--border)' }} />
+            <span style={{ color: 'var(--muted)' }}>·</span>
             <span
               className="inline-flex items-center gap-1 font-semibold"
               style={{ color: boiler.on ? 'var(--heat)' : 'var(--idle)' }}
             >
               {boiler.on ? (
-                <Flame className="h-3.5 w-3.5 animate-sh-flick" aria-hidden="true" />
+                <Flame className="h-3.5 w-3.5 animate-sh-flick" strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <PauseCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               )}
               <span className="font-mono-tabular">{boilerLabel}</span>
-            </span>
-            <span className="hidden h-3.5 w-px shrink-0 2xl:block" style={{ background: 'var(--border)' }} />
-            <span className="hidden truncate 2xl:inline" style={{ color: 'var(--muted)' }}>
-              {schedule.away
-                ? 'Mod Plecat activ'
-                : schedule.enabled
-                  ? `Program: ${modeLabel}`
-                  : 'Program oprit'}
             </span>
           </div>
         </div>
 
-        {/* Right controls: Compact Theme selector, Away toggle, View switcher */}
-        <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5 sm:w-auto lg:shrink-0 lg:flex-nowrap">
+        {/* Center: Inline Segmented Nav (visible on md+ and short phone landscape) */}
+        <nav
+          aria-label="Navigare principală"
+          className="sh-nav-inline shrink-0 items-center gap-1 rounded-[18px] p-1"
+          style={{ background: 'var(--elev)' }}
+        >
+          {navItems.map((item) => {
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => onViewChange(item.id)}
+                className="sh-spring-tap inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-[14px] px-3 py-1 text-xs font-semibold whitespace-nowrap"
+                style={
+                  active
+                    ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                    : { color: 'var(--muted)' }
+                }
+              >
+                {item.icon}
+                <span>{item.label}</span>
+                {item.dot && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ background: active ? 'var(--tint-fg)' : 'var(--frost)' }}
+                    title="Mod Plecat activ"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right: Borderless Theme Selector + Minimal AI Action */}
+        <div className="flex shrink-0 items-center justify-end gap-2">
           <div className="relative" ref={themeMenuRef}>
             <button
               type="button"
@@ -141,29 +177,23 @@ export const Header: React.FC<HeaderProps> = ({
               aria-expanded={themeOpen}
               aria-haspopup="listbox"
               onClick={() => setThemeOpen((o) => !o)}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors"
-              style={{
-                background: 'var(--elev)',
-                borderColor: 'var(--border)',
-                color: 'var(--fg)',
-              }}
+              className="sh-spring-tap inline-flex min-h-[34px] max-w-[116px] items-center gap-1 rounded-[14px] px-2 py-1 text-xs font-semibold hover:opacity-80 sm:max-w-none"
+              style={{ color: 'var(--fg)' }}
             >
-              <span>{THEMES[themeId].label}</span>
+              <span className="truncate">{THEMES[themeId].label}</span>
               <ChevronDown
-                className={`h-3.5 w-3.5 transition-transform ${themeOpen ? 'rotate-180' : ''}`}
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${themeOpen ? 'rotate-180' : ''}`}
                 style={{ color: 'var(--muted)' }}
+                strokeWidth={1.75}
                 aria-hidden="true"
               />
             </button>
+
             {themeOpen && (
               <div
                 role="listbox"
                 aria-label="Temă vizuală"
-                className="absolute right-0 z-50 mt-1.5 min-w-[148px] rounded-xl border p-1 shadow-xl"
-                style={{
-                  background: '#1f2025',
-                  borderColor: 'var(--border)',
-                }}
+                className="sh-glass sh-popover-in absolute right-0 z-50 mt-3 min-w-[164px] rounded-[16px] p-1"
               >
                 {THEME_ORDER.map((id) => {
                   const selected = id === themeId;
@@ -177,13 +207,15 @@ export const Header: React.FC<HeaderProps> = ({
                         onThemeChange(id);
                         setThemeOpen(false);
                       }}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition-colors hover:bg-white/10"
-                      style={{
-                        color: selected ? 'var(--heat)' : '#ececf1',
-                        background: selected ? 'rgba(255,255,255,0.06)' : 'transparent',
-                      }}
+                      className="sh-spring-tap flex min-h-[36px] w-full items-center justify-between gap-2 rounded-[12px] px-3 py-1.5 text-left text-xs font-semibold"
+                      style={
+                        selected
+                          ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                          : { color: 'var(--fg)' }
+                      }
                     >
-                      <span>{THEMES[id].label}</span>
+                      <span className="truncate">{THEMES[id].label}</span>
+                      {selected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />}
                     </button>
                   );
                 })}
@@ -191,124 +223,95 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {/* One-touch Away button */}
-          <button
-            type="button"
-            aria-pressed={schedule.away}
-            onClick={onToggleAway}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
-            style={
-              schedule.away
-                ? {
-                    background: 'var(--frost)',
-                    borderColor: 'transparent',
-                    color: '#16171b',
-                  }
-                : {
-                    background: 'var(--elev)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--fg)',
-                  }
-            }
-          >
-            <Plane className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>
-              {schedule.away
-                ? schedule.awayUntilEpoch && schedule.awayUntilEpoch > 0
-                  ? `Plecat · ${new Date(schedule.awayUntilEpoch * 1000).toLocaleString('ro-RO', {
-                      day: '2-digit',
-                      month: '2-digit',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })} · revino`
-                  : 'Plecat · revino'
-                : 'Plecat'}
-            </span>
-          </button>
-
-          {/* AI Assistant (Text + Voice Live) button */}
           <button
             type="button"
             aria-expanded={assistantOpen}
-            aria-label="Deschide Asistentul text și vocal"
+            aria-label="Deschide asistentul AI"
+            title="Asistent AI"
             onClick={onToggleAssistant}
-            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors"
+            className="sh-spring-tap relative inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-[18px] px-3 py-1 text-xs font-bold tracking-tight whitespace-nowrap"
             style={
               assistantOpen
-                ? {
-                    background: 'var(--heat)',
-                    borderColor: 'transparent',
-                    color: '#16171b',
-                  }
-                : {
-                    background: 'var(--elev)',
-                    borderColor: voiceActive ? 'var(--ok)' : 'var(--border)',
-                    color: 'var(--fg)',
-                  }
+                ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                : { background: 'var(--elev)', color: 'var(--fg)' }
             }
           >
-            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Asistent</span>
+            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>AI</span>
             {voiceActive && (
               <span
-                className="h-2 w-2 rounded-full"
-                style={{ background: assistantOpen ? '#16171b' : 'var(--ok)' }}
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ background: assistantOpen ? 'var(--tint-fg)' : 'var(--ok)' }}
                 aria-hidden="true"
               />
             )}
           </button>
-
-          {/* Navigation segmented control */}
-          <nav
-            aria-label="Navigare principală"
-            className="flex items-center gap-0.5 rounded-xl border p-0.5"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-          >
-            <button
-              type="button"
-              aria-current={activeView === 'dashboard' ? 'page' : undefined}
-              onClick={() => onViewChange('dashboard')}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors"
-              style={
-                activeView === 'dashboard'
-                  ? { background: 'var(--surface)', color: 'var(--fg)' }
-                  : { color: 'var(--muted)' }
-              }
-            >
-              <Home className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Panou</span>
-            </button>
-            <button
-              type="button"
-              aria-current={activeView === 'schedule' ? 'page' : undefined}
-              onClick={() => onViewChange('schedule')}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors"
-              style={
-                activeView === 'schedule'
-                  ? { background: 'var(--surface)', color: 'var(--fg)' }
-                  : { color: 'var(--muted)' }
-              }
-            >
-              <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Program</span>
-            </button>
-            <button
-              type="button"
-              aria-current={activeView === 'admin' ? 'page' : undefined}
-              onClick={() => onViewChange('admin')}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors"
-              style={
-                activeView === 'admin'
-                  ? { background: 'var(--surface)', color: 'var(--fg)' }
-                  : { color: 'var(--muted)' }
-              }
-            >
-              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Admin</span>
-            </button>
-          </nav>
         </div>
       </div>
     </header>
+  );
+};
+
+interface MobileTabBarProps {
+  activeView: ActiveView;
+  awayActive: boolean;
+  onViewChange: (view: ActiveView) => void;
+}
+
+/**
+ * LAYER 2: iOS 26 Floating Liquid Glass Bottom Tab Bar (Mobile Portrait Only)
+ * Outer radius 24px - 4px padding = 20px concentric inner tab pills.
+ */
+export const MobileTabBar: React.FC<MobileTabBarProps> = ({
+  activeView,
+  awayActive,
+  onViewChange,
+}) => {
+  const items: Array<{ id: ActiveView; label: string; icon: React.ReactNode; dot?: boolean }> = [
+    { id: 'dashboard', label: 'Panou', icon: <Home className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> },
+    {
+      id: 'schedule',
+      label: 'Program',
+      icon: <CalendarClock className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />,
+      dot: awayActive,
+    },
+    { id: 'admin', label: 'Admin', icon: <Settings className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> },
+  ];
+
+  return (
+    <div className="sh-bottom-bar pointer-events-none fixed right-0 bottom-3 left-0 z-30 px-4">
+      <nav
+        aria-label="Navigare principală"
+        className="sh-glass-pill pointer-events-auto mx-auto grid max-w-[344px] grid-cols-3 gap-1 p-1"
+      >
+        {items.map((item) => {
+          const active = activeView === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={active ? 'page' : undefined}
+              onClick={() => onViewChange(item.id)}
+              className="sh-spring-tap inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[20px] px-3 text-xs font-semibold whitespace-nowrap"
+              style={
+                active
+                  ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                  : { color: 'var(--fg)', opacity: 0.78 }
+              }
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              {item.dot && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ background: active ? 'var(--tint-fg)' : 'var(--frost)' }}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
   );
 };

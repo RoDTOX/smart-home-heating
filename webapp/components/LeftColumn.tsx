@@ -118,10 +118,10 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
     };
   }, []);
   const [weatherOpen, setWeatherOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 1024,
+    () => typeof window !== 'undefined' && window.innerWidth >= 768,
   );
   const [gasOpen, setGasOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 1024,
+    () => typeof window !== 'undefined' && window.innerWidth >= 768,
   );
   const { weather, boiler, gas } = state;
 
@@ -219,82 +219,77 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-3.5">
+    <div className="sh-wall-gap flex min-w-0 flex-col gap-3 md:gap-4">
       {/* System Clock + Quick Outdoor Summary */}
-      <section className="sh-card p-4" aria-label="Ceas sistem și temperatură exterioară">
-        {!weatherOpen ? (
-          <button
-            type="button"
-            onClick={() => setWeatherOpen(true)}
-            aria-expanded={false}
-            className="flex w-full items-center justify-between gap-2 text-left"
-          >
+      <section className="sh-card sh-wall-pad p-4" aria-label="Ceas sistem și temperatură exterioară">
+        <button
+          type="button"
+          onClick={() => setWeatherOpen((v) => !v)}
+          aria-expanded={weatherOpen}
+          className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
+        >
+          {!weatherOpen ? (
             <div className="flex min-w-0 items-center gap-2 text-xs">
-              <Clock className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" />
+              <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
               <span className="font-mono-tabular font-bold">{clockHm}</span>
               <span style={{ color: 'var(--muted)' }}>·</span>
               <span className="truncate font-medium" style={{ color: 'var(--muted)' }}>
                 Afară <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>{weather.temp.toFixed(1)}°C</strong> · {WMO_RO[weather.code] ?? 'Variabil'}
               </span>
             </div>
-            <ChevronDown className="h-4 w-4 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" />
-          </button>
-        ) : (
+          ) : (
+            <div className="flex min-w-0 items-center gap-2 text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+              <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
+              <span className="truncate">Ora sistem · {weather.city}</span>
+            </div>
+          )}
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 transition-transform duration-200 ${weatherOpen ? 'rotate-180' : ''}`}
+            strokeWidth={1.75}
+            style={{ color: 'var(--muted)' }}
+            aria-hidden="true"
+          />
+        </button>
+
+        {weatherOpen && (
           <>
-            <div className="flex items-start justify-between gap-3">
+            <div className="sh-wall-mt mt-3 flex items-start justify-between gap-3">
               <div>
-                <div className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--muted)' }}>
-                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Ora sistem</span>
-                </div>
-                <div className="font-mono-tabular mt-1.5 flex items-baseline gap-1.5">
-                  <span className="text-[30px] leading-none font-bold tracking-tight">{clockHm}</span>
-                  <span className="text-base font-medium" style={{ color: 'var(--muted)' }}>
+                <div className="sh-display-num flex items-baseline gap-1.5">
+                  <span className="text-[28px] font-bold sm:text-[30px]">{clockHm}</span>
+                  <span className="font-mono-tabular text-sm font-medium" style={{ color: 'var(--muted)' }}>
                     {clockSs}
                   </span>
                 </div>
-                <div className="mt-1.5 text-xs" style={{ color: 'var(--muted)' }}>
+                <div className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
                   {dateRo}
                 </div>
               </div>
 
               <div className="text-right">
-                <div className="flex items-center justify-end gap-1.5 text-xs font-medium" style={{ color: 'var(--muted)' }}>
-                  <span>Temp. exterioară · {weather.city}</span>
-                  <button
-                    type="button"
-                    onClick={() => setWeatherOpen(false)}
-                    aria-expanded={true}
-                    aria-label="Restrânge cardul meteo"
-                    className="rounded p-0.5 transition-opacity hover:opacity-80"
-                    style={{ color: 'var(--muted)' }}
-                  >
-                    <ChevronDown className="h-3.5 w-3.5 rotate-180" aria-hidden="true" />
-                  </button>
-                </div>
-                <div className="font-mono-tabular mt-1 text-[28px] leading-none font-bold tracking-tight">
+                <div className="sh-display-num text-[26px] font-bold sm:text-[28px]">
                   {weather.temp.toFixed(1)}°C
                 </div>
-                <div className="mt-1.5 flex items-center justify-end gap-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                  <MapPin className="h-3 w-3" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                <div className="mt-1 flex items-center justify-end gap-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  <MapPin className="h-3 w-3 shrink-0" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
                   <span>
                     {WMO_RO[weather.code] ?? 'Variabil'}
-                    {weather.forecast2h !== undefined ? ` · Peste 2h: ${weather.forecast2h.toFixed(1)}°` : ''}
+                    {weather.forecast2h !== undefined ? ` · +2h: ${weather.forecast2h.toFixed(1)}°` : ''}
                   </span>
                 </div>
               </div>
             </div>
 
             {/* Weather details & 4-day forecast */}
-            <div className="mt-3.5 border-t pt-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="sh-wall-mt sh-wall-pt mt-3 border-t pt-3" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--muted)' }}>
                 <div className="flex items-center gap-3">
                   <span className="font-mono-tabular inline-flex items-center gap-1">
-                    <Droplets className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Droplets className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     {weather.hum}%
                   </span>
                   <span className="font-mono-tabular inline-flex items-center gap-1">
-                    <Wind className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Wind className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     {weather.wind} km/h
                   </span>
                 </div>
@@ -302,19 +297,19 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                   type="button"
                   onClick={onRefreshWeather}
                   aria-label="Actualizează datele meteo"
-                  className="flex h-7 w-7 items-center justify-center rounded-lg border transition-opacity hover:opacity-85"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  className="sh-spring-tap flex h-7 w-7 items-center justify-center rounded-[8px] transition-opacity hover:opacity-85"
+                  style={{ background: 'var(--elev)', color: 'var(--fg)' }}
                 >
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                 </button>
               </div>
 
               {weather.forecast.length > 0 && (
-                <div className="mt-3 grid grid-cols-4 gap-2">
+                <div className="sh-wall-mt mt-3 grid grid-cols-4 gap-2">
                   {weather.forecast.map((d) => (
                     <div
                       key={d.day}
-                      className="flex flex-col items-center rounded-xl py-1.5 text-center"
+                      className="flex flex-col items-center rounded-[12px] py-1.5 text-center"
                       style={{ background: 'var(--elev)' }}
                     >
                       <span className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
@@ -337,22 +332,21 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
       </section>
 
       {/* Boiler Status Card */}
-      <section className="sh-card p-4" aria-label="Stare centrală termică">
+      <section className="sh-card sh-wall-pad p-4" aria-label="Stare centrală termică">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-3">
             <div
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border"
               style={{
                 background: 'var(--elev)',
                 borderColor: boiler.on ? 'var(--heat)' : 'var(--border)',
                 color: boiler.on ? 'var(--heat)' : 'var(--idle)',
-                boxShadow: boiler.on ? '0 0 24px -4px var(--glow)' : undefined,
               }}
             >
               {boiler.on ? (
-                <Flame className="h-6 w-6 animate-sh-flick" aria-hidden="true" />
+                <Flame className="h-5 w-5 animate-sh-flick" strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <PauseCircle className="h-6 w-6" aria-hidden="true" />
+                <PauseCircle className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
               )}
             </div>
             <div className="min-w-0">
@@ -360,7 +354,7 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                 Centrală termică
               </div>
               <div
-                className="text-base font-bold"
+                className="text-base font-bold tracking-[-0.015em]"
                 style={{
                   color: boiler.on ? 'var(--heat)' : anyValveOpen ? 'var(--warn)' : 'var(--fg)',
                 }}
@@ -371,30 +365,30 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                     ? 'Pornire în așteptare'
                     : 'Oprită'}
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
                 <span>{boiler.autoMode ? 'Regim Automat (TPI)' : 'Regim Manual'}</span>
                 {hasActiveGuard ? (
                   <span
-                    className="font-mono-tabular inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                    className="font-mono-tabular inline-flex items-center gap-1 whitespace-nowrap font-semibold"
                     title={
                       boiler.on
                         ? 'Protecție anti-short-cycling (FR-4): centrala rămâne pornită minim 3 min'
                         : 'Protecție centrală activă'
                     }
-                    style={{ background: 'var(--elev)', color: 'var(--warn)' }}
+                    style={{ color: 'var(--warn)' }}
                   >
-                    <Timer className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <Timer className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     {guardLabel}: {guardValue}
                   </span>
                 ) : (
                   !boiler.on &&
                   anyValveOpen && (
                     <span
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-                      style={{ background: 'var(--elev)', color: 'var(--warn)' }}
+                      className="inline-flex items-center gap-1 font-semibold"
+                      style={{ color: 'var(--warn)' }}
                     >
-                      <Timer className="h-3 w-3" aria-hidden="true" />
-                      Deschidere vane (interlock)
+                      <Timer className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                      Deschidere vane
                     </span>
                   )
                 )}
@@ -408,11 +402,11 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                 className="flex items-center justify-end gap-1 text-[11px]"
                 style={{ color: 'var(--muted)' }}
               >
-                <Timer className="h-3 w-3" aria-hidden="true" />
+                <Timer className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                 <span>{tpiTimingLabel}</span>
               </div>
               <div
-                className="font-mono-tabular mt-0.5 text-xs font-bold sm:text-sm"
+                className="font-mono-tabular mt-0.5 text-xs font-bold"
                 style={{ color: boiler.on ? 'var(--heat)' : 'var(--fg)' }}
               >
                 {tpiTimingValue}
@@ -422,7 +416,7 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
         </div>
 
         <div
-          className="mt-3.5 grid grid-cols-3 gap-2.5 border-t pt-3"
+          className="sh-wall-mt sh-wall-pt mt-3 grid grid-cols-3 gap-2 border-t pt-3"
           style={{ borderColor: 'var(--border)' }}
         >
           <div>
@@ -443,7 +437,7 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
           </div>
           <div>
             <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
-              Activă de
+              Pornită de
             </div>
             <div className="font-mono-tabular mt-0.5 text-xs font-bold">
               {boiler.on ? formatMmSs(boiler.currentBurnSec) : '—'}
@@ -453,126 +447,146 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
       </section>
 
       {/* Streamlined Gas Consumption & Cost Card */}
-      <section className="sh-card p-4" aria-label="Consum gaz și cost în Lei">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setGasOpen((v) => !v)}
-            aria-expanded={gasOpen}
-            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-          >
-            <h2 className="flex shrink-0 items-center gap-2 text-sm font-bold whitespace-nowrap">
-              <Fuel className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+      <section className="sh-card sh-wall-pad p-4" aria-label="Consum gaz și cost în Lei">
+        <button
+          type="button"
+          onClick={() => setGasOpen((v) => !v)}
+          aria-expanded={gasOpen}
+          className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
+        >
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+            <h2 className="flex shrink-0 items-center gap-2 text-sm font-semibold whitespace-nowrap">
+              <Fuel className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
               <span>Consum gaz</span>
             </h2>
             {!gasOpen && (
-              <span className="font-mono-tabular truncate text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-                {gas.estimatedIndex !== null
-                  ? `~${gas.estimatedIndex.toFixed(1)} m³ · Azi ${(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei`
-                  : gasMetric === 'cost'
-                    ? `${(gas.monthM3 * gas.pricePerM3).toFixed(0)} Lei · Azi ${(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei`
-                    : `${gas.monthM3.toFixed(1)} m³ · Azi ${gas.todayM3.toFixed(2)} m³`}
+              <span
+                className="font-mono-tabular text-right text-[11px] font-semibold whitespace-nowrap sm:text-xs"
+                style={{ color: 'var(--muted)' }}
+              >
+                {gas.estimatedIndex !== null ? (
+                  <>
+                    <span>~{Math.round(gas.estimatedIndex)} m³</span>
+                    <span className="mx-1">·</span>
+                    <strong style={{ color: 'var(--fg)' }}>
+                      {(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei
+                    </strong>
+                    <span className="hidden sm:inline"> azi</span>
+                  </>
+                ) : gasMetric === 'cost' ? (
+                  <>
+                    <span>{(gas.monthM3 * gas.pricePerM3).toFixed(0)} Lei</span>
+                    <span className="mx-1">·</span>
+                    <strong style={{ color: 'var(--fg)' }}>
+                      {(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei
+                    </strong>
+                    <span className="hidden sm:inline"> azi</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{gas.monthM3.toFixed(1)} m³</span>
+                    <span className="mx-1">·</span>
+                    <strong style={{ color: 'var(--fg)' }}>{gas.todayM3.toFixed(2)} m³</strong>
+                    <span className="hidden sm:inline"> azi</span>
+                  </>
+                )}
               </span>
             )}
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 transition-transform ${gasOpen ? 'rotate-180' : ''}`}
-              style={{ color: 'var(--muted)' }}
-              aria-hidden="true"
-            />
-          </button>
-          {gasOpen && (
-            <div className="flex items-center gap-1.5">
-              {gas.monthlyHistory && gas.monthlyHistory.length > 0 && (
-                <div
-                  role="group"
-                  aria-label="Interval grafic consum gaz"
-                  className="flex items-center gap-0.5 rounded-lg border p-0.5"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-                >
-                  <button
-                    type="button"
-                    aria-pressed={gasRange === 'days'}
-                    onClick={() => setGasRange('days')}
-                    className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
-                    style={
-                      gasRange === 'days'
-                        ? { background: 'var(--heat)', color: '#16171b' }
-                        : { color: 'var(--muted)' }
-                    }
-                  >
-                    Zile
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={gasRange === 'months'}
-                    onClick={() => setGasRange('months')}
-                    className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
-                    style={
-                      gasRange === 'months'
-                        ? { background: 'var(--heat)', color: '#16171b' }
-                        : { color: 'var(--muted)' }
-                    }
-                  >
-                    Luni
-                  </button>
-                </div>
-              )}
-              <div
-                role="group"
-                aria-label="Unitate grafic consum gaz"
-                className="flex items-center gap-0.5 rounded-lg border p-0.5"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <button
-                  type="button"
-                  aria-pressed={gasMetric === 'cost'}
-                  onClick={() => setGasMetric('cost')}
-                  className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
-                  style={
-                    gasMetric === 'cost'
-                      ? { background: 'var(--heat)', color: '#16171b' }
-                      : { color: 'var(--muted)' }
-                  }
-                >
-                  Lei
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={gasMetric === 'm3'}
-                  onClick={() => setGasMetric('m3')}
-                  className="rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors"
-                  style={
-                    gasMetric === 'm3'
-                      ? { background: 'var(--heat)', color: '#16171b' }
-                      : { color: 'var(--muted)' }
-                  }
-                >
-                  m³
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 transition-transform duration-200 ${gasOpen ? 'rotate-180' : ''}`}
+            strokeWidth={1.75}
+            style={{ color: 'var(--muted)' }}
+            aria-hidden="true"
+          />
+        </button>
 
         {gasOpen && (
           <>
-            {/* Clean Hero Metric (Current Billing Cycle) */}
-            <div className="mt-3 flex items-baseline justify-between gap-2">
+            {/* Hero Metric + Compact Range/Unit Switchers */}
+            <div className="sh-wall-mt mt-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
                   Factură curentă {billingDay > 1 ? `(din ${billingDay})` : ''}
                 </div>
-                <div className="font-mono-tabular mt-0.5 text-2xl leading-none font-bold tracking-tight">
+                <div className="sh-display-num mt-0.5 text-2xl font-bold">
                   {gasMetric === 'cost'
                     ? `${(billingM3 * gas.pricePerM3).toFixed(0)} Lei`
                     : `${billingM3.toFixed(1)} m³`}
                 </div>
               </div>
-              <div className="text-right">
-                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                  {gas.dailyHistory.length <= 2 ? 'Ieri vs. Azi' : `Ultimele ${gas.dailyHistory.length} zile`}
+              <div className="flex flex-col items-end gap-1">
+                <div className="flex items-center gap-1.5">
+                  {gas.monthlyHistory && gas.monthlyHistory.length > 0 && (
+                    <div
+                      role="group"
+                      aria-label="Interval grafic consum gaz"
+                      className="flex items-center gap-0.5 rounded-[10px] p-0.5"
+                      style={{ background: 'var(--elev)' }}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={gasRange === 'days'}
+                        onClick={() => setGasRange('days')}
+                        className="sh-spring-tap rounded-[8px] px-2 py-0.5 text-[11px] font-semibold"
+                        style={
+                          gasRange === 'days'
+                            ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                            : { color: 'var(--muted)' }
+                        }
+                      >
+                        Zile
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={gasRange === 'months'}
+                        onClick={() => setGasRange('months')}
+                        className="sh-spring-tap rounded-[8px] px-2 py-0.5 text-[11px] font-semibold"
+                        style={
+                          gasRange === 'months'
+                            ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                            : { color: 'var(--muted)' }
+                        }
+                      >
+                        Luni
+                      </button>
+                    </div>
+                  )}
+                  <div
+                    role="group"
+                    aria-label="Unitate grafic consum gaz"
+                    className="flex items-center gap-0.5 rounded-[10px] p-0.5"
+                    style={{ background: 'var(--elev)' }}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={gasMetric === 'cost'}
+                      onClick={() => setGasMetric('cost')}
+                      className="sh-spring-tap rounded-[8px] px-2 py-0.5 text-[11px] font-semibold"
+                      style={
+                        gasMetric === 'cost'
+                          ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                          : { color: 'var(--muted)' }
+                      }
+                    >
+                      Lei
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={gasMetric === 'm3'}
+                      onClick={() => setGasMetric('m3')}
+                      className="sh-spring-tap rounded-[8px] px-2 py-0.5 text-[11px] font-semibold"
+                      style={
+                        gasMetric === 'm3'
+                          ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                          : { color: 'var(--muted)' }
+                      }
+                    >
+                      m³
+                    </button>
+                  </div>
                 </div>
-                <div className="font-mono-tabular mt-0.5 text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+                <div className="font-mono-tabular text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
                   Ieri{' '}
                   {gasMetric === 'cost'
                     ? `${(gas.yesterdayM3 * gas.pricePerM3).toFixed(2)} Lei`
@@ -582,7 +596,7 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
             </div>
 
             {/* Gas Consumption / Cost Bar Chart + Estimated Index Curve */}
-            <div className="mt-3">
+            <div className="sh-wall-mt mt-3">
               <GasConsumptionChart
                 dailyHistory={
                   gasRange === 'months' && gas.monthlyHistory && gas.monthlyHistory.length > 0
@@ -595,31 +609,27 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
               />
             </div>
 
-            {/* DHW (ACM) Split */}
+            {/* DHW (ACM) Split + Citire index on clean single-line bottom strip */}
             <div
-              className="mt-2 flex items-center justify-between rounded-xl border px-2.5 py-1.5 text-[11px]"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-            >
-              <span style={{ color: 'var(--muted)' }}>Apă caldă (ACM)</span>
-              <span className="font-mono-tabular font-bold" style={{ color: 'var(--idle)' }}>
-                {(gas.todayDhwM3 ?? 0).toFixed(2)} m³ azi{' '}
-                <span className="font-normal" style={{ color: 'var(--muted)' }}>
-                  · total {(gas.dhwTotalM3 ?? 0).toFixed(2)} m³
-                </span>
-              </span>
-            </div>
-
-            <div
-              className="mt-2.5 flex items-center justify-end gap-2 border-t pt-3"
+              className="sh-wall-mt sh-wall-pt mt-3 flex flex-nowrap items-center justify-between gap-2 border-t pt-3"
               style={{ borderColor: 'var(--border)' }}
             >
+              <div className="min-w-0 truncate text-[11px]">
+                <span style={{ color: 'var(--muted)' }}>ACM: </span>
+                <strong className="font-mono-tabular" style={{ color: 'var(--idle)' }}>
+                  {(gas.todayDhwM3 ?? 0).toFixed(2)} m³
+                </strong>
+                <span className="font-mono-tabular hidden xl:inline" style={{ color: 'var(--muted)' }}>
+                  {' '}· {(gas.dhwTotalM3 ?? 0).toFixed(2)} total
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={onOpenGasModal}
-                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-90"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                className="sh-spring-tap inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-[11.5px] font-semibold hover:opacity-90"
+                style={{ background: 'var(--elev)', color: 'var(--fg)' }}
               >
-                <Gauge className="h-3.5 w-3.5" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                <Gauge className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
                 <span>Citire index</span>
               </button>
             </div>

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { GasReadingModal } from './components/GasReadingModal';
-import { Header, type ActiveView } from './components/Header';
+import { Header, MobileTabBar, type ActiveView } from './components/Header';
 import { LeftColumn } from './components/LeftColumn';
 import { RightColumn } from './components/RightColumn';
 import { ScheduleView } from './components/ScheduleView';
@@ -922,12 +922,12 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col">
+    <div className="sh-wall-shell relative flex min-h-dvh flex-col">
       {themeId === 'meteo-live' && (
         <WeatherBackdrop code={system.weather.code} isDay={system.weather.isDay} />
       )}
 
-      <div className="relative z-10 flex min-h-screen flex-col">
+      <div className="relative z-10 flex min-h-dvh flex-col">
         <Header
           state={system}
           themeId={themeId}
@@ -941,7 +941,7 @@ export const App: React.FC = () => {
           onToggleAssistant={() => setAssistantOpen((o) => !o)}
         />
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-5">
+        <main className="sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 pb-24 sm:px-4 sm:pt-3 md:pb-5">
           {!liveReady ? (
             <div className="sh-card mx-auto mt-12 max-w-md p-6 text-center">
               <div className="text-sm font-bold">Se încarcă datele live de pe ESP32…</div>
@@ -951,246 +951,259 @@ export const App: React.FC = () => {
             </div>
           ) : (
             <>
-          {activeView === 'dashboard' && (
-            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_1.55fr_1fr]">
-              <div className="order-1 min-w-0 lg:order-1">
-                <LeftColumn
+              {activeView === 'dashboard' && (
+                <div className="sh-dashboard-grid sh-wall-gap grid grid-cols-1 items-start gap-3 md:grid-cols-[1fr_1.18fr] md:gap-4 lg:grid-cols-[1fr_1.48fr_1fr] lg:gap-4">
+                  <div className="order-1 min-w-0">
+                    <LeftColumn
+                      state={system}
+                      clockHm={clockHm}
+                      clockSs={clockSs}
+                      dateRo={dateRo}
+                      isMeteoLive={themeId === 'meteo-live'}
+                      onRefreshWeather={handleRefreshWeather}
+                      onSelectWeatherScene={handleSelectWeatherScene}
+                      onOpenGasModal={() => setGasModalOpen(true)}
+                    />
+                  </div>
+
+                  <div className="sh-wall-gap order-2 flex min-w-0 flex-col gap-3">
+                    {system.zones.map((zone) => (
+                      <ZoneCard
+                        key={zone.id}
+                        zone={zone}
+                        outdoorTemp={system.weather.temp}
+                        expanded={expandedZoneId === zone.id}
+                        onToggleExpand={() =>
+                          setExpandedZoneId((cur) => (cur === zone.id ? null : zone.id))
+                        }
+                        onSetTarget={(t) => handleSetZoneTarget(zone.id, t)}
+                        onClearBoost={() => handleClearZoneBoost(zone.id)}
+                        onResumeWindow={() => handleResumeWindow(zone.id)}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="sh-right-col-span order-3 min-w-0 md:col-span-2 lg:col-span-1">
+                    <RightColumn state={system} onClearEvents={handleClearEvents} />
+                  </div>
+                </div>
+              )}
+
+              {activeView === 'schedule' && (
+                <ScheduleView
                   state={system}
-                  clockHm={clockHm}
-                  clockSs={clockSs}
-                  dateRo={dateRo}
-                  isMeteoLive={themeId === 'meteo-live'}
-                  onRefreshWeather={handleRefreshWeather}
-                  onSelectWeatherScene={handleSelectWeatherScene}
-                  onOpenGasModal={() => setGasModalOpen(true)}
+                  onToggleFlag={handleScheduleFlag}
+                  onUpdateSchedule={handleUpdateSchedule}
+                  onFactoryReset={handleScheduleFactoryReset}
                 />
-              </div>
+              )}
 
-            <div className="order-2 flex min-w-0 flex-col gap-3 lg:order-2">
-              {system.zones.map((zone) => (
-                <ZoneCard
-                  key={zone.id}
-                  zone={zone}
-                  outdoorTemp={system.weather.temp}
-                  expanded={expandedZoneId === zone.id}
-                  onToggleExpand={() =>
-                    setExpandedZoneId((cur) => (cur === zone.id ? null : zone.id))
-                  }
-                  onSetTarget={(t) => handleSetZoneTarget(zone.id, t)}
-                  onClearBoost={() => handleClearZoneBoost(zone.id)}
-                  onResumeWindow={() => handleResumeWindow(zone.id)}
+              {activeView === 'admin' && (
+                <AdminView
+                  state={system}
+                  liveMode={liveMode}
+                  consoleLog={consoleLog}
+                  onRunConsoleCommand={handleRunConsoleCommand}
+                  onClearConsole={() => setConsoleLog(['[CLI] Ecran curățat.'])}
+                  onUpdateParam={handleUpdateParam}
+                  onResetSafetyParams={handleResetSafetyParams}
+                  onSetLocation={(coords) => {
+                    const trimmed = coords.trim();
+                    setSystem((prev) => ({
+                      ...prev,
+                      weather: { ...prev.weather, coords: trimmed },
+                    }));
+                    if (liveMode) {
+                      invalidateWeatherCache();
+                      void apiPost('api/setup/location', { coords: trimmed })
+                        .then(() => {
+                          showToast(`Locație meteo salvată (${trimmed}).`);
+                          triggerLiveRefresh(true);
+                        })
+                        .catch((err) => showToast(err instanceof Error ? err.message : 'Format invalid: folosește lat,lon'));
+                    } else {
+                      showToast(`Locație simulată: ${trimmed}`);
+                    }
+                  }}
+                  onImportConfig={handleImportConfig}
+                  onSetSimSpeed={(sp) => setSystem((prev) => ({ ...prev, simSpeed: sp }))}
+                  onInjectWindow={handleInjectWindow}
+                  onInjectSensorFault={handleInjectSensorFault}
+                  onInjectFrostTest={handleInjectFrostTest}
+                  onToggleAutoMode={handleToggleAutoMode}
+                  onManualBoilerToggle={handleManualBoilerToggle}
+                  onManualRelayToggle={handleManualRelayToggle}
+                  onScanBle={handleScanBle}
+                  onSetBoardRelayCount={handleSetBoardRelayCount}
+                  onAddZone={handleAddZone}
+                  onRemoveZone={handleRemoveZone}
+                  onUpdateZoneConfig={handleUpdateZoneConfig}
+                  onRunTpiLearningCycle={handleRunTpiLearningCycle}
+                  onSelectAlgoZone={(zid) => {
+                    if (liveMode) triggerLiveRefresh(true, zid);
+                  }}
                 />
-              ))}
-            </div>
-
-            <div className="order-3 min-w-0">
-              <RightColumn state={system} onClearEvents={handleClearEvents} />
-            </div>
-          </div>
-        )}
-
-        {activeView === 'schedule' && (
-          <ScheduleView
-            state={system}
-            onToggleFlag={handleScheduleFlag}
-            onUpdateSchedule={handleUpdateSchedule}
-            onFactoryReset={handleScheduleFactoryReset}
-          />
-        )}
-
-        {activeView === 'admin' && (
-          <AdminView
-            state={system}
-            liveMode={liveMode}
-            consoleLog={consoleLog}
-            onRunConsoleCommand={handleRunConsoleCommand}
-            onClearConsole={() => setConsoleLog(['[CLI] Ecran curățat.'])}
-            onUpdateParam={handleUpdateParam}
-            onResetSafetyParams={handleResetSafetyParams}
-            onSetLocation={(coords) => {
-              const trimmed = coords.trim();
-              setSystem((prev) => ({
-                ...prev,
-                weather: { ...prev.weather, coords: trimmed },
-              }));
-              if (liveMode) {
-                invalidateWeatherCache();
-                void apiPost('api/setup/location', { coords: trimmed })
-                  .then(() => {
-                    showToast(`Locație meteo salvată (${trimmed}).`);
-                    triggerLiveRefresh(true);
-                  })
-                  .catch((err) => showToast(err instanceof Error ? err.message : 'Format invalid: folosește lat,lon'));
-              } else {
-                showToast(`Locație simulată: ${trimmed}`);
-              }
-            }}
-            onImportConfig={handleImportConfig}
-            onSetSimSpeed={(sp) => setSystem((prev) => ({ ...prev, simSpeed: sp }))}
-            onInjectWindow={handleInjectWindow}
-            onInjectSensorFault={handleInjectSensorFault}
-            onInjectFrostTest={handleInjectFrostTest}
-            onToggleAutoMode={handleToggleAutoMode}
-            onManualBoilerToggle={handleManualBoilerToggle}
-            onManualRelayToggle={handleManualRelayToggle}
-            onScanBle={handleScanBle}
-            onSetBoardRelayCount={handleSetBoardRelayCount}
-            onAddZone={handleAddZone}
-            onRemoveZone={handleRemoveZone}
-            onUpdateZoneConfig={handleUpdateZoneConfig}
-            onRunTpiLearningCycle={handleRunTpiLearningCycle}
-            onSelectAlgoZone={(zid) => {
-              if (liveMode) triggerLiveRefresh(true, zid);
-            }}
-          />
-        )}
+              )}
             </>
           )}
-      </main>
+        </main>
 
-      {/* Subtle footer matching docs/ui_dashboard.jpg */}
-      <footer
-        className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 px-5 py-3 text-[11px]"
-        style={{ color: 'var(--muted)' }}
-      >
-        <div className="font-mono-tabular flex flex-wrap items-center gap-2">
-          <span>Smart Home Heating</span>
-          <span>·</span>
-          <span>FW v{liveFw ?? system.firmwareVersion}</span>
-          <span>·</span>
-          <span>UI v{APP_UI_LABEL}</span>
-          <span>·</span>
-          <span>{liveMode ? 'Live ESP32' : `Simulator local (×${system.simSpeed})`}</span>
-        </div>
-        <div>
-          100% Local · ESP32 ({system.boardRelayCount} relee · {system.zones.length} zone) · Immergas
-          Victrix Tera 24
-        </div>
-      </footer>
-
-      <GasReadingModal
-        open={gasModalOpen}
-        gas={system.gas}
-        onClose={() => setGasModalOpen(false)}
-        onSubmit={handleGasReadingSubmit}
-      />
-
-      {awayModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Configurare Mod Plecat"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        {/* Quiet, hairline footer (never competes with primary dashboard) */}
+        <footer
+          className="sh-wall-footer mx-auto mt-1 hidden w-full max-w-[1440px] flex-col items-center justify-between gap-1 border-t px-4 py-2 text-center text-[11px] md:flex md:flex-row md:text-left"
+          style={{ color: 'var(--muted)', borderColor: 'var(--border)' }}
         >
+          <div className="font-mono-tabular flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 md:justify-start">
+            <span className="whitespace-nowrap font-semibold" style={{ color: 'var(--fg)', opacity: 0.78 }}>
+              FW v{liveFw ?? system.firmwareVersion}
+            </span>
+            <span className="whitespace-nowrap">UI v{APP_UI_LABEL}</span>
+            <span className="whitespace-nowrap">
+              {liveMode ? 'Live ESP32' : `Simulator ×${system.simSpeed}`}
+            </span>
+          </div>
+          <div className="opacity-80">
+            ESP32 ({system.boardRelayCount} relee · {system.zones.length} zone) · Immergas Victrix Tera 24
+          </div>
+        </footer>
+
+        {/* LAYER 2: iOS 26 Floating Liquid Glass Bottom Tab Bar (Mobile Portrait) */}
+        <MobileTabBar
+          activeView={activeView}
+          awayActive={system.schedule.away}
+          onViewChange={setActiveView}
+        />
+
+        <GasReadingModal
+          open={gasModalOpen}
+          gas={system.gas}
+          onClose={() => setGasModalOpen(false)}
+          onSubmit={handleGasReadingSubmit}
+        />
+
+        {awayModalOpen && (
           <div
-            className="w-full max-w-md rounded-2xl border p-5 shadow-2xl"
-            style={{ background: '#1c1f26', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Configurare Mod Plecat"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setAwayModalOpen(false);
+            }}
           >
-            <h2 className="text-base font-bold">Mod Plecat</h2>
-            <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-              Setează temperatura de economisire și când te întorci. Încălzirea va porni automat din timp
-              (conform modelului termic), ca la sosire casa să fie deja la temperatura din program.
-            </p>
+            {/* Solid Layer 1 Modal Sheet (Concentric: 24px outer, 20px pad -> 12px inner) */}
+            <div
+              className="sh-modal-in w-full max-w-md rounded-[24px] border p-5"
+              style={{
+                background: 'var(--surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--fg)',
+                boxShadow: 'var(--glass-shadow)',
+              }}
+            >
+              <h2 className="sh-heading text-lg font-bold">Mod Plecat</h2>
+              <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+                Setează temperatura de economisire și când te întorci. Încălzirea va porni automat din timp
+                (conform modelului termic), ca la sosire casa să fie deja la temperatura din program.
+              </p>
 
-            <div className="mt-4 space-y-4">
-              <div>
-                <div className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-                  Temperatură pe durata plecării (toate zonele)
-                </div>
-                <div className="mt-2 flex items-center gap-3">
-                  <button
-                    type="button"
-                    aria-label="Scade temperatura de plecare"
-                    onClick={() => setAwayTempDraft((t) => round1(Math.max(5, t - 0.5)))}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border text-base font-bold"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-                  >
-                    −
-                  </button>
-                  <div className="font-mono-tabular min-w-[84px] text-center text-2xl font-bold" style={{ color: 'var(--frost)' }}>
-                    {awayTempDraft.toFixed(1)}°C
+              <div className="mt-4 space-y-4">
+                <div>
+                  <div className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+                    Temperatură pe durata plecării (toate zonele)
                   </div>
-                  <button
-                    type="button"
-                    aria-label="Crește temperatura de plecare"
-                    onClick={() => setAwayTempDraft((t) => round1(Math.min(25, t + 0.5)))}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border text-base font-bold"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  <div
+                    className="mt-2 flex items-center justify-between gap-3 rounded-[16px] p-2"
+                    style={{ background: 'var(--elev)' }}
                   >
-                    +
-                  </button>
+                    <button
+                      type="button"
+                      aria-label="Scade temperatura de plecare"
+                      onClick={() => setAwayTempDraft((t) => round1(Math.max(5, t - 0.5)))}
+                      className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border text-base font-bold"
+                      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                    >
+                      −
+                    </button>
+                    <div className="sh-display-num text-center text-2xl font-bold" style={{ color: 'var(--frost)' }}>
+                      {awayTempDraft.toFixed(1)}°C
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Crește temperatura de plecare"
+                      onClick={() => setAwayTempDraft((t) => round1(Math.min(25, t + 0.5)))}
+                      className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border text-base font-bold"
+                      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+                    Data și ora întoarcerii
+                  </label>
+                  <input
+                    type="datetime-local"
+                    disabled={awayNoReturnDate}
+                    value={awayReturnLocal}
+                    onChange={(e) => setAwayReturnLocal(e.target.value)}
+                    className="font-mono-tabular mt-2 min-h-[44px] w-full rounded-[12px] border px-3 py-2 text-xs font-semibold disabled:opacity-40"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  />
+                  <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
+                    <input
+                      type="checkbox"
+                      checked={awayNoReturnDate}
+                      onChange={(e) => setAwayNoReturnDate(e.target.checked)}
+                      className="h-4 w-4 rounded"
+                    />
+                    <span>Fără dată fixă (revin manual)</span>
+                  </label>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-                  Data și ora întoarcerii
-                </label>
-                <input
-                  type="datetime-local"
-                  disabled={awayNoReturnDate}
-                  value={awayReturnLocal}
-                  onChange={(e) => setAwayReturnLocal(e.target.value)}
-                  className="font-mono-tabular mt-1.5 w-full rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-40"
-                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                />
-                <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
-                  <input
-                    type="checkbox"
-                    checked={awayNoReturnDate}
-                    onChange={(e) => setAwayNoReturnDate(e.target.checked)}
-                    className="h-4 w-4 rounded"
-                  />
-                  <span>Fără dată fixă (revin manual)</span>
-                </label>
+              <div className="mt-5 grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setAwayModalOpen(false)}
+                  className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold sm:min-h-[36px]"
+                  style={{ background: 'var(--elev)', color: 'var(--fg)' }}
+                >
+                  Anulează
+                </button>
+                <button
+                  type="button"
+                  onClick={handleActivateAway}
+                  className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold sm:min-h-[36px]"
+                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                >
+                  Activează Mod Plecat
+                </button>
               </div>
-            </div>
-
-            <div className="mt-5 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setAwayModalOpen(false)}
-                className="min-h-[36px] rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-              >
-                Anulează
-              </button>
-              <button
-                type="button"
-                onClick={handleActivateAway}
-                className="min-h-[36px] rounded-xl px-4 py-1.5 text-xs font-bold"
-                style={{ background: 'var(--frost)', color: '#16171b' }}
-              >
-                Activează Mod Plecat
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <AssistantDrawer
-        open={assistantOpen}
-        onClose={() => setAssistantOpen(false)}
-        toolContext={assistantToolContext}
-        onVoiceActiveChange={setVoiceActive}
-      />
+        <AssistantDrawer
+          open={assistantOpen}
+          onClose={() => setAssistantOpen(false)}
+          toolContext={assistantToolContext}
+          onVoiceActiveChange={setVoiceActive}
+        />
 
-      {/* Toast notification */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed right-4 bottom-4 z-50 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-xl"
-          style={{
-            background: 'var(--surface)',
-            borderColor: 'var(--heat)',
-            color: 'var(--fg)',
-            backdropFilter: 'blur(16px)',
-          }}
-        >
-          {toast}
-        </div>
-      )}
+        {/* LAYER 2: Floating Liquid Glass Toast Notification */}
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="sh-glass-pill sh-modal-in fixed right-4 bottom-20 z-50 px-4 py-2.5 text-xs font-semibold md:bottom-4"
+            style={{ color: 'var(--fg)' }}
+          >
+            {toast}
+          </div>
+        )}
       </div>
     </div>
   );

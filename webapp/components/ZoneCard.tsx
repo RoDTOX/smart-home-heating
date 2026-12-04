@@ -151,7 +151,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
           : remOffMin !== null
             ? Math.max(8, dutyPct)
             : 0;
-  const ringCircumference = 149.23;
+  const ringCircumference = 135.09;
   const ringDashOffset = ringCircumference * (1 - ringFillPct / 100);
   const marginAboveTarget = round1(zone.currentTemp - zone.targetTemp);
 
@@ -210,12 +210,12 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         onClick={onToggleExpand}
         aria-expanded={expanded}
         aria-label={`${zone.name}, ${tempValid ? `${tempDisplay} grade Celsius` : 'senzor indisponibil'}, ${vis.label}`}
-        className="relative z-10 flex min-h-[92px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors"
+        className="sh-wall-zone-btn sh-spring-tap relative z-10 flex min-h-[80px] w-full items-center justify-between gap-2 px-3 py-3 text-left sm:min-h-[88px] sm:gap-3 sm:px-4"
       >
         <div className="flex min-w-0 flex-1 items-center gap-3">
           {/* Functional TPI Duty & Zone State Dial */}
           <div
-            className="relative flex h-[46px] w-[46px] shrink-0 items-center justify-center sm:h-[54px] sm:w-[54px]"
+            className="relative flex h-[48px] w-[48px] shrink-0 items-center justify-center sm:h-[52px] sm:w-[52px]"
             title={
               zone.valveOpen
                 ? `Ciclu TPI activ: ${dutyPct}% (${Math.round(zone.duty * 60)} min/h)`
@@ -223,75 +223,73 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             }
           >
             <svg
-              width="54"
-              height="54"
-              viewBox="0 0 52 52"
-              className="absolute inset-0 -rotate-90"
+              viewBox="0 0 48 48"
+              className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
               aria-hidden="true"
             >
               <circle
-                cx="26"
-                cy="26"
-                r="23.75"
+                cx="24"
+                cy="24"
+                r="21.5"
                 fill="var(--elev)"
-                fillOpacity="0.45"
+                fillOpacity="0.5"
                 stroke="var(--border)"
-                strokeWidth="3.5"
-                strokeDasharray={zone.valveOpen || zone.frostActive || zone.windowOpen || !zone.sensorOnline ? undefined : '3 3'}
+                strokeWidth="3"
+                strokeDasharray={zone.valveOpen || zone.frostActive || zone.windowOpen || !zone.sensorOnline ? undefined : '2.7 2.7'}
               />
               {ringFillPct > 0 && (
                 <circle
-                  cx="26"
-                  cy="26"
-                  r="23.75"
+                  cx="24"
+                  cy="24"
+                  r="21.5"
                   fill="none"
                   stroke={vis.accentVar}
-                  strokeWidth="4"
+                  strokeWidth="3.5"
                   strokeLinecap="round"
                   strokeDasharray={ringCircumference}
                   strokeDashoffset={ringDashOffset}
-                  style={{ transition: 'stroke-dashoffset 0.35s cubic-bezier(0.16, 1, 0.3, 1)' }}
+                  style={{ transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)' }}
                 />
               )}
             </svg>
 
             <div
-              className="relative z-10 flex flex-col items-center justify-center leading-none"
+              className="relative z-10 flex h-full w-full -translate-y-[0.5px] flex-col items-center justify-center gap-[1px] text-center leading-none"
               style={{ color: vis.accentVar }}
             >
               {zone.frostActive ? (
                 <>
-                  <Snowflake className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="font-mono-tabular mt-0.5 text-[9px] font-bold">GEL</span>
+                  <Snowflake className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="font-mono-tabular block text-[8.5px] leading-none font-bold">GEL</span>
                 </>
               ) : !zone.sensorOnline ? (
                 <>
-                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="font-mono-tabular mt-0.5 text-[9px] font-bold">{dutyPct}%</span>
+                  <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="font-mono-tabular block text-[8.5px] leading-none font-bold">{dutyPct}%</span>
                 </>
               ) : zone.windowOpen ? (
                 <>
-                  <Wind className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="font-mono-tabular mt-0.5 text-[8.5px] font-bold">PAUZĂ</span>
+                  <Wind className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="font-mono-tabular block text-[8px] leading-none font-bold">PAUZĂ</span>
                 </>
               ) : zone.valveOpen ? (
                 <>
-                  <Flame className="h-3 w-3 animate-sh-flick" aria-hidden="true" />
-                  <span className="font-mono-tabular mt-0.5 text-[10.5px] font-bold">
+                  <Flame className="h-3 w-3 shrink-0 animate-sh-flick" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="font-mono-tabular block text-[9.5px] leading-none font-bold sm:text-[10.5px]">
                     {remOnMin !== null ? `${remOnMin}m` : `${dutyPct}%`}
                   </span>
                 </>
               ) : remOffMin !== null ? (
                 <>
-                  <span className="font-mono-tabular text-[10.5px] font-bold" style={{ color: 'var(--muted)' }}>
+                  <span className="font-mono-tabular block text-[10px] leading-none font-bold sm:text-[10.5px]" style={{ color: 'var(--muted)' }}>
                     {remOffMin}m
                   </span>
-                  <span className="text-[8px] uppercase" style={{ color: 'var(--muted)' }}>pauză</span>
+                  <span className="block text-[7.5px] leading-none uppercase" style={{ color: 'var(--muted)' }}>pauză</span>
                 </>
               ) : (
                 <>
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="font-mono-tabular mt-0.5 text-[9.5px] font-semibold">
+                  <Check className="h-3 w-3 shrink-0" strokeWidth={2.25} aria-hidden="true" />
+                  <span className="font-mono-tabular block text-[9px] leading-none font-semibold sm:text-[9.5px]">
                     {marginAboveTarget > 0 ? `+${marginAboveTarget.toFixed(1)}°` : 'OK'}
                   </span>
                 </>
@@ -299,64 +297,59 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             </div>
           </div>
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h3 className="truncate text-[17px] font-bold tracking-tight">{zone.name}</h3>
-              {zone.isBoost && (
-                <span
-                  className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide"
-                  style={{ background: 'var(--elev)', color: 'var(--heat)' }}
-                >
-                  Boost
-                </span>
-              )}
-            </div>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[15px] leading-snug font-semibold tracking-[-0.015em] sm:truncate sm:text-[16px]">
+              {zone.name}
+            </h3>
             <div
               className="font-mono-tabular mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs"
               style={{ color: 'var(--muted)' }}
             >
               <span className="whitespace-nowrap">Țintă {zone.targetTemp.toFixed(1)}°</span>
-              <span className="whitespace-nowrap">{Math.round(zone.humidity)}% RH</span>
+              {zone.isBoost && (
+                <span
+                  className="font-sans text-[11px] font-semibold"
+                  style={{ color: 'var(--heat)' }}
+                >
+                  · Boost
+                </span>
+              )}
+              <span className="whitespace-nowrap">· {Math.round(zone.humidity)}% RH</span>
               {!zone.valveOpen && startHm && (
-                <span className="whitespace-nowrap">pornește {startHm}</span>
+                <span className="whitespace-nowrap">· pornește {startHm}</span>
               )}
               {zone.frostActive && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-semibold" style={{ color: 'var(--frost)' }}>Anti-îngheț</span>
-                </>
+                <span className="font-semibold" style={{ color: 'var(--frost)' }}>· Anti-îngheț</span>
               )}
               {zone.windowOpen && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-semibold" style={{ color: 'var(--frost)' }}>
-                    Fereastră {formatMmSs(zone.windowPauseRemainingSec)}
-                  </span>
-                </>
+                <span className="font-semibold" style={{ color: 'var(--warn)' }}>
+                  · Fereastră {formatMmSs(zone.windowPauseRemainingSec)}
+                </span>
               )}
               {!zone.sensorOnline && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-semibold" style={{ color: 'var(--danger)' }}>Senzor lipsă</span>
-                </>
+                <span className="font-semibold" style={{ color: 'var(--danger)' }}>· Senzor lipsă</span>
               )}
             </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <div className="font-mono-tabular text-[30px] leading-none font-bold tracking-tight sm:text-[38px]">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <div className="sh-display-num text-[28px] font-bold sm:text-[34px]">
             {tempDisplay}
-            <span className="ml-0.5 align-top text-base sm:text-lg" style={{ color: 'var(--muted)' }}>
+            <span className="ml-0.5 align-top text-sm sm:text-base" style={{ color: 'var(--muted)' }}>
               °
             </span>
           </div>
           <span
-            className="flex h-8 w-8 items-center justify-center"
+            className="flex h-6 w-5 items-center justify-center sm:h-7 sm:w-6"
             style={{ color: 'var(--muted)' }}
             aria-hidden="true"
           >
-            {expanded ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+            {expanded ? (
+              <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+            ) : (
+              <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+            )}
           </span>
         </div>
       </button>
@@ -364,19 +357,19 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
       {/* Expanded Body */}
       {expanded && (
         <div
-          className="relative z-10 flex flex-col gap-4 border-t px-4 pt-4 pb-5"
+          className="sh-wall-zone-body relative z-10 flex flex-col gap-3 border-t px-3 pt-3 pb-4 sm:px-4"
           style={{ borderColor: 'var(--border)' }}
         >
           {/* Open Window Radar Alert Banner */}
           {zone.windowOpen && (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3 py-2"
               style={{ background: 'var(--elev)', border: '1px solid var(--warn)' }}
             >
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
                 <div
-                  className="relative flex h-10 w-10 shrink-0 items-center justify-center"
+                  className="relative flex h-8 w-8 shrink-0 items-center justify-center"
                   style={{ color: 'var(--warn)' }}
                 >
                   <span
@@ -387,13 +380,13 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                     className="animate-sh-radar-delay absolute inset-0 rounded-full border"
                     style={{ borderColor: 'var(--warn)' }}
                   />
-                  <Wind className="h-5 w-5" aria-hidden="true" />
+                  <Wind className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 </div>
                 <div>
-                  <div className="text-sm font-bold" style={{ color: 'var(--warn)' }}>
+                  <div className="text-xs font-bold" style={{ color: 'var(--warn)' }}>
                     Fereastră deschisă detectată
                   </div>
-                  <div className="font-mono-tabular text-xs" style={{ color: 'var(--muted)' }}>
+                  <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
                     Circuitul {zone.relayLabel} în pauză ({formatMmSs(zone.windowPauseRemainingSec)})
                   </div>
                 </div>
@@ -401,7 +394,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               <button
                 type="button"
                 onClick={onResumeWindow}
-                className="min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap"
+                className="sh-spring-tap min-h-[36px] rounded-[10px] px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
                 style={{ background: 'var(--warn)', color: '#16171b' }}
               >
                 Reia încălzirea
@@ -409,95 +402,102 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             </div>
           )}
 
-          {/* Compact Read-Only Linear Actual vs Target Bar + Fine Stepper Controls */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="font-mono-tabular rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
-                    style={{
-                      background: 'var(--elev)',
-                      color: delta > 0 || zone.valveOpen ? vis.accentVar : 'var(--ok)',
-                    }}
-                  >
-                    {delta > 0
-                      ? `+${delta.toFixed(1)}° până la țintă`
-                      : zone.valveOpen
-                        ? `Menține TPI (${dutyPct}%)`
-                        : 'Țintă atinsă'}
-                  </span>
-                </div>
-                <div className="mt-1 text-xs">
-                  <span className="font-medium" style={{ color: vis.accentVar }}>
-                    {zone.windowOpen
-                      ? 'Încălzire suspendată'
-                      : !zone.sensorOnline
-                        ? 'Fallback fără senzor'
-                        : delta <= 0 && zone.valveOpen
-                          ? `Menținere automată · ${Math.round(zone.duty * 60)} min/h`
-                          : delta <= 0
-                            ? 'Încălzire oprită'
-                            : eta.label}
-                  </span>
-                </div>
+          {/* Unified Thermostat Control Module (Concentric 12px outer, 12px pad -> 8px/10px buttons) */}
+          <div
+            className="rounded-[12px] p-3"
+            style={{ background: 'var(--elev)' }}
+          >
+            {/* Status strip + inline Reset to Schedule when Boost is active */}
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span style={{ color: delta > 0 || zone.valveOpen ? vis.accentVar : 'var(--ok)' }}>
+                  <StatusIcon kind={vis.icon} />
+                </span>
+                <span className="truncate font-semibold" style={{ color: delta > 0 || zone.valveOpen ? vis.accentVar : 'var(--ok)' }}>
+                  {zone.windowOpen
+                    ? 'Încălzire suspendată'
+                    : !zone.sensorOnline
+                      ? 'Fallback fără senzor'
+                      : delta > 0
+                        ? `+${delta.toFixed(1)}° · ${eta.label}`
+                        : zone.valveOpen
+                          ? `Menține TPI · ${Math.round(zone.duty * 60)} min/h`
+                          : 'Temperatură atinsă'}
+                </span>
               </div>
 
-              {/* Fine Stepper Controls (0.1 °C precision matching ESP32 firmware FR-1.2) */}
-              <div className="flex shrink-0 items-center gap-2.5">
+              {zone.isBoost && (
                 <button
                   type="button"
-                  onClick={() => onSetTarget(round1(zone.targetTemp - 0.1))}
-                  aria-label={`Scade temperatura țintă cu 0.1 grade pentru ${zone.name}`}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl border transition-transform active:scale-95"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  onClick={onClearBoost}
+                  className="sh-spring-tap inline-flex shrink-0 items-center gap-1 rounded-[8px] border px-2 py-1 text-[11px] font-semibold hover:opacity-85"
+                  style={{
+                    background: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--heat)',
+                  }}
                 >
-                  <Minus className="h-4 w-4" aria-hidden="true" />
+                  <RotateCcw className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Program {zone.scheduleTarget.toFixed(1)}°</span>
                 </button>
-                <div className="min-w-[82px] text-center">
-                  <span className="block text-[10px] font-medium uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
-                    Țintă (±0.1°)
-                  </span>
-                  <strong className="font-mono-tabular block text-base font-bold" style={{ color: vis.accentVar }}>
-                    {zone.targetTemp.toFixed(1)}°C
-                  </strong>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onSetTarget(round1(zone.targetTemp + 0.1))}
-                  aria-label={`Crește temperatura țintă cu 0.1 grade pentru ${zone.name}`}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl border transition-transform active:scale-95"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
+              )}
             </div>
 
-            {/* Strictly Read-Only Linear Indicator (Actual vs Setpoint) */}
+            {/* Symmetrical 0.1 °C Precision Stepper (44px touch targets) */}
+            <div className="mt-2 grid grid-cols-[44px_1fr_44px] items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onSetTarget(round1(zone.targetTemp - 0.1))}
+                aria-label={`Scade temperatura țintă cu 0.1 grade pentru ${zone.name}`}
+                className="sh-spring-tap flex h-11 w-11 items-center justify-center rounded-[10px] border"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              >
+                <Minus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+
+              <div className="text-center leading-tight">
+                <strong
+                  className="sh-display-num block text-[22px] font-bold"
+                  style={{ color: vis.accentVar }}
+                >
+                  {zone.targetTemp.toFixed(1)}°C
+                </strong>
+                <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
+                  Țintă · pas 0.1°
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onSetTarget(round1(zone.targetTemp + 0.1))}
+                aria-label={`Crește temperatura țintă cu 0.1 grade pentru ${zone.name}`}
+                className="sh-spring-tap flex h-11 w-11 items-center justify-center rounded-[10px] border"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              >
+                <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Integrated Read-Only Linear Scale (Actual vs Setpoint) */}
             <div
               role="img"
               aria-label={`Temperatură actuală ${tempDisplay} grade Celsius față de ținta ${zone.targetTemp.toFixed(1)} grade Celsius`}
-              className="pointer-events-none select-none rounded-xl border px-3 py-2.5"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              className="pointer-events-none mt-2 select-none"
             >
-              <div className="relative flex h-6 items-center">
-                {/* Base Track */}
+              <div className="relative flex h-4 items-center">
                 <div
-                  className="relative h-2 w-full overflow-hidden rounded-full"
+                  className="relative h-1.5 w-full overflow-hidden rounded-full"
                   style={{ background: 'var(--border)' }}
                 >
-                  {/* Filled progress up to Actual temperature */}
                   <div
                     className="h-full rounded-full"
                     style={{
                       width: `${currentPct}%`,
                       background: `linear-gradient(90deg, var(--frost) 0%, var(--idle) 55%, ${vis.accentVar} 100%)`,
-                      opacity: 0.78,
-                      transition: 'width 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+                      opacity: 0.8,
+                      transition: 'width 260ms cubic-bezier(0.22, 1, 0.36, 1)',
                     }}
                   />
-                  {/* Deficit band between Actual and Target when heating */}
                   {gapWidth > 0.4 && (
                     <div
                       className="absolute top-0 bottom-0"
@@ -511,87 +511,54 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   )}
                 </div>
 
-                {/* Current room temperature tick (non-interactive indicator) */}
                 <span
-                  className="absolute top-1/2 h-3.5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-xs"
+                  className="absolute top-1/2 h-3 w-1 -translate-x-1/2 -translate-y-1/2 rounded-xs"
                   style={{
                     left: `${currentPct}%`,
                     background: 'var(--fg)',
-                    transition: 'left 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+                    transition: 'left 260ms cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 />
 
-                {/* Setpoint (Target) vertical pin */}
                 <span
-                  className="absolute top-1/2 h-5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                  className="absolute top-1/2 h-4 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full"
                   style={{
                     left: `${targetPct}%`,
                     background: vis.accentVar,
-                    boxShadow: `0 0 8px ${vis.accentVar}`,
-                    transition: 'left 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+                    transition: 'left 260ms cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 />
               </div>
 
               <div
-                className="font-mono-tabular mt-1 flex items-center justify-between text-[10px]"
+                className="font-mono-tabular mt-0.5 flex items-center justify-between text-[10.5px]"
                 style={{ color: 'var(--muted)' }}
               >
                 <span>{scaleMin}°</span>
-                <span className="flex items-center gap-3">
-                  <span className="inline-flex items-center gap-1">
-                    <i
-                      className="inline-block h-2 w-2 rounded-full"
-                      style={{ background: 'var(--fg)' }}
-                    />
-                    Actual {tempDisplay}°
-                  </span>
-                  <span className="inline-flex items-center gap-1" style={{ color: vis.accentVar }}>
-                    <i
-                      className="inline-block h-2.5 w-1 rounded-full"
-                      style={{ background: vis.accentVar }}
-                    />
-                    Țintă {zone.targetTemp.toFixed(1)}°
-                  </span>
+                <span>
+                  Actual <strong style={{ color: 'var(--fg)' }}>{tempDisplay}°</strong> · Țintă{' '}
+                  <strong style={{ color: vis.accentVar }}>{zone.targetTemp.toFixed(1)}°</strong>
                 </span>
                 <span>{scaleMax}°</span>
               </div>
             </div>
           </div>
 
-          {zone.isBoost && (
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={onClearBoost}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
-                style={{
-                  background: 'transparent',
-                  borderColor: 'var(--heat)',
-                  color: 'var(--heat)',
-                }}
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Revino la program ({zone.scheduleTarget.toFixed(1)}°)</span>
-              </button>
-            </div>
-          )}
-
           {/* Integrated 24h Zone Mini Chart */}
-          <div className="border-t pt-3" style={{ borderColor: 'var(--border)' }}>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="sh-wall-pt border-t pt-2.5" style={{ borderColor: 'var(--border)' }}>
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
               <span className="font-medium" style={{ color: 'var(--muted)' }}>
                 Ultimele 24 h · {zone.shortName}
               </span>
-              <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Încălzire azi:{' '}
+              <span style={{ color: 'var(--muted)' }}>
+                Azi:{' '}
                 <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
                   {formatDurationRo(zone.runtimeTodaySec)}
                 </strong>
               </span>
             </div>
             <ZoneMiniChart zoneName={zone.name} data={zone.history24h} />
-            <div className="mt-2 flex flex-wrap items-center justify-center gap-3 text-[11px]" style={{ color: 'var(--muted)' }}>
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
               <span className="flex items-center gap-1">
                 <i className="inline-block h-0.5 w-3" style={{ background: 'var(--fg)' }} />
                 Cameră

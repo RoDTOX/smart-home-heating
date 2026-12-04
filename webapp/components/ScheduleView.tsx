@@ -65,9 +65,10 @@ interface TempInputProps {
   value: number;
   ariaLabel: string;
   onChange: (nextVal: number) => void;
+  className?: string;
 }
 
-const TempInput: React.FC<TempInputProps> = ({ value, ariaLabel, onChange }) => {
+const TempInput: React.FC<TempInputProps> = ({ value, ariaLabel, onChange, className }) => {
   const [draft, setDraft] = useState(value.toFixed(1));
   const [focused, setFocused] = useState(false);
 
@@ -109,7 +110,7 @@ const TempInput: React.FC<TempInputProps> = ({ value, ariaLabel, onChange }) => 
         setFocused(false);
         commit(draft);
       }}
-      className="font-mono-tabular w-[72px] rounded-xl border px-2.5 py-1.5 text-center text-xs font-bold focus:outline-none"
+      className={`font-mono-tabular rounded-xl border px-2 py-1.5 text-center text-xs font-bold focus:outline-none ${className ?? 'w-[68px]'}`}
       style={{
         background: 'var(--elev)',
         borderColor: focused ? 'var(--heat)' : 'var(--border)',
@@ -123,9 +124,10 @@ interface Time24InputProps {
   value: string;
   ariaLabel: string;
   onChange: (nextTime: string) => void;
+  className?: string;
 }
 
-const Time24Input: React.FC<Time24InputProps> = ({ value, ariaLabel, onChange }) => {
+const Time24Input: React.FC<Time24InputProps> = ({ value, ariaLabel, onChange, className }) => {
   const [draft, setDraft] = useState(value);
   const [focused, setFocused] = useState(false);
 
@@ -167,7 +169,7 @@ const Time24Input: React.FC<Time24InputProps> = ({ value, ariaLabel, onChange })
         setFocused(false);
         commit(draft);
       }}
-      className="font-mono-tabular w-[76px] rounded-xl border px-2.5 py-1.5 text-center text-xs font-bold focus:outline-none"
+      className={`font-mono-tabular rounded-xl border px-2.5 py-1.5 text-center text-xs font-bold focus:outline-none ${className ?? 'w-[74px]'}`}
       style={{
         background: 'var(--elev)',
         borderColor: focused ? 'var(--heat)' : 'var(--border)',
@@ -192,10 +194,102 @@ const MomentsTable: React.FC<MomentsTableProps> = ({
   activeMomentId,
   onChangeMoment,
 }) => {
+  const mobileZoneCols = zones.length === 2 ? 'grid-cols-2' : zones.length === 3 ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3';
+
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       {title && <h3 className="text-xs font-bold tracking-tight">{title}</h3>}
-      <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+
+      {/* Mobile card layout (< md): zero horizontal scroll, every zone temperature fully visible */}
+      <div className="space-y-2.5 md:hidden">
+        {moments.map((m, idx) => {
+          const isActive = activeMomentId === m.id;
+          return (
+            <div
+              key={m.id}
+              className="rounded-2xl border p-3"
+              style={{
+                background: 'var(--elev)',
+                borderColor: isActive ? 'var(--ok)' : 'var(--border)',
+              }}
+            >
+              {/* Top row: indicator + P# + moment name + 24h time */}
+              <div className="flex items-center gap-2">
+                <span
+                  className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={
+                    isActive
+                      ? { background: 'var(--ok)', boxShadow: '0 0 8px var(--ok)' }
+                      : { border: '1.5px solid var(--muted)', opacity: 0.45 }
+                  }
+                  title={isActive ? 'Perioadă activă acum' : undefined}
+                />
+                <span className="font-mono-tabular shrink-0 text-[11px] font-bold" style={{ color: 'var(--muted)' }}>
+                  {m.id}
+                </span>
+                <input
+                  type="text"
+                  value={m.name}
+                  aria-label={`Denumire moment ${m.id}`}
+                  onChange={(e) =>
+                    onChangeMoment(idx, (prev) => ({ ...prev, name: e.target.value }))
+                  }
+                  className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold"
+                  style={{
+                    background: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--fg)',
+                  }}
+                />
+                <Time24Input
+                  value={m.time}
+                  ariaLabel={`Oră pentru ${m.id} ${m.name}`}
+                  onChange={(nextTime) =>
+                    onChangeMoment(idx, (prev) => ({ ...prev, time: nextTime }))
+                  }
+                  className="w-[70px] shrink-0"
+                />
+              </div>
+
+              {/* Zone temperatures grid */}
+              <div className={`mt-2.5 grid gap-2 ${mobileZoneCols}`}>
+                {zones.map((z, zIdx) => {
+                  const temp = m.temps[z.id] ?? 23.0;
+                  return (
+                    <div
+                      key={z.id}
+                      className="flex flex-col gap-1 rounded-xl border p-2"
+                      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                    >
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-semibold" style={{ color: 'var(--muted)' }}>
+                        <i
+                          className="inline-block h-2 w-2 shrink-0 rounded-full"
+                          style={{ background: ZONE_CHART_COLORS[zIdx % ZONE_CHART_COLORS.length] }}
+                        />
+                        <span className="truncate">{z.shortName}</span>
+                      </div>
+                      <TempInput
+                        value={temp}
+                        ariaLabel={`Temperatură ${m.name} pentru ${z.name}`}
+                        onChange={(nextVal) =>
+                          onChangeMoment(idx, (prev) => ({
+                            ...prev,
+                            temps: { ...prev.temps, [z.id]: nextVal },
+                          }))
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Tablet / Desktop table (>= md) */}
+      <div className="hidden overflow-x-auto rounded-xl border md:block" style={{ borderColor: 'var(--border)' }}>
         <table className="w-full min-w-[540px] border-collapse text-left text-xs">
           <thead>
             <tr
@@ -426,9 +520,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Section 1.1: Mode & Daily Schedules (Honeywell-style) */}
-      <section className="sh-card p-5" aria-label="Confort și Programare">
+      <section className="sh-card p-4 sm:p-5" aria-label="Confort și Programare">
         <div
-          className="flex flex-wrap items-center justify-between gap-3 border-b pb-3.5"
+          className="flex flex-col gap-3 border-b pb-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
           style={{ borderColor: 'var(--border)' }}
         >
           <div className="flex items-center gap-3">
@@ -438,41 +532,59 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             >
               <CalendarClock className="h-5 w-5" aria-hidden="true" />
             </span>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-base font-extrabold tracking-tight sm:text-lg">
                 1. Confort &amp; Programare
               </h1>
               <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                Precizie 0.1°C pe toate cele {zones.length} zone configurate · Pre-încălzire meteo:{' '}
+                Precizie 0.1°C pe {zones.length} zone · Pre-încălzire:{' '}
                 <strong className="font-mono-tabular">{preHeatLead} min</strong>
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className="font-mono-tabular inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold"
-              style={{
-                background: 'var(--elev)',
-                color: schedule.enabled ? 'var(--ok)' : 'var(--muted)',
-              }}
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <button
+              type="button"
+              aria-pressed={schedule.away}
+              onClick={() => onToggleFlag('away')}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors"
+              style={
+                schedule.away
+                  ? {
+                      background: 'var(--frost)',
+                      borderColor: 'transparent',
+                      color: '#16171b',
+                    }
+                  : {
+                      background: 'var(--elev)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--fg)',
+                    }
+              }
             >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ background: schedule.enabled ? 'var(--ok)' : 'var(--muted)' }}
-              />
-              {schedule.enabled
-                ? `Activ (${SCHEDULE_MODE_LABELS[schedule.mode]})`
-                : 'Program dezactivat'}
-            </span>
+              <Plane className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {schedule.away
+                  ? schedule.awayUntilEpoch && schedule.awayUntilEpoch > 0
+                    ? `Plecat · ${new Date(schedule.awayUntilEpoch * 1000).toLocaleString('ro-RO', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}`
+                    : 'Plecat · revino'
+                  : 'Mod Plecat'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={onFactoryReset}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Resetare fabrică</span>
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Resetare fabrică</span>
             </button>
           </div>
         </div>
@@ -486,19 +598,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             1.1 Mod programare &amp; programe zilnice
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <button
               type="button"
               role="checkbox"
               aria-checked={schedule.enabled}
               onClick={() => onToggleFlag('enabled')}
-              className="inline-flex items-center gap-2.5 text-sm font-bold"
+              className="sh-spring-tap inline-flex min-h-[36px] items-center gap-2.5 self-start text-sm font-semibold"
             >
               <span
                 className="flex h-5 w-5 items-center justify-center rounded-md border transition-colors"
                 style={
                   schedule.enabled
-                    ? { background: 'var(--heat)', borderColor: 'var(--heat)', color: '#16171b' }
+                    ? { background: 'var(--tint)', borderColor: 'var(--tint)', color: 'var(--tint-fg)' }
                     : { background: 'var(--elev)', borderColor: 'var(--border)' }
                 }
               >
@@ -507,26 +619,28 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               <span>Program activ</span>
             </button>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
               <button
                 type="button"
                 role="switch"
                 aria-checked={schedule.preheat}
                 onClick={() => onToggleFlag('preheat')}
-                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold"
+                className="inline-flex min-h-[36px] items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold sm:justify-center"
                 style={{
                   background: 'var(--elev)',
                   borderColor: schedule.preheat ? 'var(--heat)' : 'var(--border)',
                 }}
               >
-                <Flame
-                  className="h-3.5 w-3.5"
-                  style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
-                  aria-hidden="true"
-                />
-                <span>Pre-încălzire meteo</span>
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <Flame
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">Pre-încălzire</span>
+                </span>
                 <span
-                  className="font-mono-tabular text-[10px] font-bold"
+                  className="font-mono-tabular shrink-0 text-[10px] font-bold"
                   style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
                 >
                   {schedule.preheat ? 'ON' : 'OFF'}
@@ -538,20 +652,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 role="switch"
                 aria-checked={schedule.windowGuard}
                 onClick={() => onToggleFlag('windowGuard')}
-                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold"
+                className="inline-flex min-h-[36px] items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold sm:justify-center"
                 style={{
                   background: 'var(--elev)',
                   borderColor: schedule.windowGuard ? 'var(--heat)' : 'var(--border)',
                 }}
               >
-                <Wind
-                  className="h-3.5 w-3.5"
-                  style={{ color: schedule.windowGuard ? 'var(--heat)' : 'var(--muted)' }}
-                  aria-hidden="true"
-                />
-                <span>Fereastră (-{params.windowThreshold.toFixed(1)}°)</span>
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <Wind
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: schedule.windowGuard ? 'var(--heat)' : 'var(--muted)' }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">Fereastră (-{params.windowThreshold.toFixed(1)}°)</span>
+                </span>
                 <span
-                  className="font-mono-tabular text-[10px] font-bold"
+                  className="font-mono-tabular shrink-0 text-[10px] font-bold"
                   style={{ color: schedule.windowGuard ? 'var(--heat)' : 'var(--muted)' }}
                 >
                   {schedule.windowGuard ? 'ON' : 'OFF'}
@@ -566,7 +682,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             <div
               role="radiogroup"
               aria-label="Tip program temperatură"
-              className="flex flex-wrap items-center gap-2"
+              className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center"
             >
               {MODE_OPTIONS.map((opt) => {
                 const active = schedule.mode === opt.id;
@@ -577,13 +693,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     role="radio"
                     aria-checked={active}
                     onClick={() => handleModeChange(opt.id)}
-                    className="min-h-[38px] rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors"
+                    className="min-h-[38px] rounded-xl border px-2.5 py-2 text-center text-xs font-bold leading-tight transition-colors sm:px-3.5"
                     style={
                       active
                         ? {
-                            background: 'var(--heat)',
+                            background: 'var(--tint)',
                             borderColor: 'transparent',
-                            color: '#16171b',
+                            color: 'var(--tint-fg)',
                           }
                         : {
                             background: 'var(--elev)',
@@ -619,24 +735,28 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 activeMomentId={activeWeekendId}
                 onChangeMoment={handleUpdateWeekendMoment}
               />
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
                 <button
                   type="button"
                   onClick={handleCopyWeekdayToWeekend}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
+                  aria-label="Copiază programul Luni–Vineri în Weekend"
+                  title="Copiază L–V → Weekend"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap sm:px-3"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Copiază L–V în Weekend</span>
+                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>L–V → Weekend</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleCopyWeekendToWeekday}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
+                  aria-label="Copiază programul Weekend în Luni–Vineri"
+                  title="Copiază Weekend → L–V"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap sm:px-3"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Copiază Weekend în L–V</span>
+                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Weekend → L–V</span>
                 </button>
               </div>
             </div>
@@ -661,7 +781,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               <div
                 role="tablist"
                 aria-label="Selector zi săptămână"
-                className="flex flex-wrap items-center gap-1.5"
+                className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:items-center"
               >
                 {DAYS_OF_WEEK_RO.map((dayName, idx) => {
                   const d = idx as DayOfWeek;
@@ -673,13 +793,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       role="tab"
                       aria-selected={active}
                       onClick={() => setSelectedDay(d)}
-                      className="min-h-[34px] rounded-xl border px-3 py-1 text-xs font-bold transition-colors"
+                      className="min-h-[36px] rounded-xl border px-2 py-1 text-center text-xs font-bold transition-colors sm:px-3"
                       style={
                         active
                           ? {
-                              background: 'var(--heat)',
+                              background: 'var(--tint)',
                               borderColor: 'transparent',
-                              color: '#16171b',
+                              color: 'var(--tint-fg)',
                             }
                           : {
                               background: 'var(--elev)',
@@ -701,20 +821,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 onChangeMoment={(idx, updater) => handleUpdateDayMoment(selectedDay, idx, updater)}
               />
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
                 <button
                   type="button"
                   onClick={() => handleCopySelectedDay('all')}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
+                  className="col-span-2 inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold sm:col-span-1"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Copiază {DAYS_OF_WEEK_RO[selectedDay]} la toate zilele</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleCopySelectedDay('weekdays')}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
+                  className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <span>Copiază la L–V</span>
@@ -722,7 +842,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleCopySelectedDay('weekend')}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
+                  className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <span>Copiază la Weekend</span>
@@ -733,13 +853,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
           {/* MODE 4: Constant 24/7 */}
           {schedule.mode === 'constant' && (
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {zones.map((z, idx) => {
                 const cTemp = schedule.constantTemps[z.id] ?? 23.0;
                 return (
                   <div
                     key={z.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl border p-3.5"
+                    className="flex items-center justify-between gap-2.5 rounded-2xl border p-3"
                     style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                   >
                     <div className="min-w-0">
@@ -754,7 +874,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         Actual {z.currentTemp.toFixed(1)}°C · 24/7
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         aria-label={`Scade temperatura constantă 24/7 pentru ${z.name}`}
@@ -773,6 +893,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         value={cTemp}
                         ariaLabel={`Temperatură constantă 24/7 ${z.name}`}
                         onChange={(v) => handleConstantTempChange(z.id, v)}
+                        className="w-[62px]"
                       />
                       <button
                         type="button"
@@ -798,7 +919,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       </section>
 
       {/* Section 1.2: Away Temperatures */}
-      <section className="sh-card p-5" aria-label="Temperaturi mod Plecat">
+      <section className="sh-card p-4 sm:p-5" aria-label="Temperaturi mod Plecat">
         <div
           className="text-[11px] font-bold uppercase tracking-wider"
           style={{ color: 'var(--muted)' }}
@@ -806,53 +927,83 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           1.2 Temperaturi mod Plecat (Away)
         </div>
         <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-          Temperaturi menținute când este activat butonul „Plecat” din antet.
+          Temperaturi menținute când este activat modul „Plecat”.
         </p>
 
-        <div className="mt-3.5 flex flex-wrap items-center gap-3">
+        <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {zones.map((z, idx) => {
             const awayVal = schedule.awayTemps[z.id] ?? 16.0;
             return (
               <div
                 key={z.id}
-                className="inline-flex items-center gap-2 rounded-2xl border px-3 py-2"
+                className="flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
-                />
-                <span className="text-xs font-bold">{z.shortName}:</span>
-                <TempInput
-                  value={awayVal}
-                  ariaLabel={`Temperatură Mod Plecat pentru ${z.name}`}
-                  onChange={(v) => handleAwayTempChange(z.id, v)}
-                />
-                <span className="font-mono-tabular text-xs" style={{ color: 'var(--muted)' }}>
-                  °C
-                </span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
+                  />
+                  <span className="truncate text-xs font-bold">{z.name}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={`Scade temperatura Plecat pentru ${z.name}`}
+                    onClick={() =>
+                      handleAwayTempChange(
+                        z.id,
+                        round1(clamp(awayVal - 0.5, TARGET_MIN_C, TARGET_MAX_C)),
+                      )
+                    }
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                  >
+                    −
+                  </button>
+                  <TempInput
+                    value={awayVal}
+                    ariaLabel={`Temperatură Mod Plecat pentru ${z.name}`}
+                    onChange={(v) => handleAwayTempChange(z.id, v)}
+                    className="w-[62px]"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Crește temperatura Plecat pentru ${z.name}`}
+                    onClick={() =>
+                      handleAwayTempChange(
+                        z.id,
+                        round1(clamp(awayVal + 0.5, TARGET_MIN_C, TARGET_MAX_C)),
+                      )
+                    }
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                  >
+                    +
+                  </button>
+                </div>
               </div>
             );
           })}
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <button
             type="button"
             onClick={() => onToggleFlag('away')}
-            className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors"
+            className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors sm:w-auto"
             style={
               schedule.away
                 ? { background: 'var(--frost)', borderColor: 'transparent', color: '#16171b' }
                 : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
             }
           >
-            <Plane className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Pornește / oprește modul Plecat</span>
+            <Plane className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{schedule.away ? 'Dezactivează modul Plecat' : 'Activează modul Plecat'}</span>
           </button>
-          <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--muted)' }}>
-            <Thermometer className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Cât e activ, antetul arată butonul „Plecat · revino”.</span>
+          <span className="inline-flex items-start gap-1.5 text-xs" style={{ color: 'var(--muted)' }}>
+            <Thermometer className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Poți seta și ora de întoarcere pentru pre-încălzire automată.</span>
           </span>
         </div>
       </section>

@@ -988,22 +988,22 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           <div
             role="tablist"
             aria-label="Mod asistent"
-            className="grid grid-cols-2 gap-1 rounded-xl border p-1"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            className="grid grid-cols-2 gap-1 rounded-[12px] p-1"
+            style={{ background: 'var(--elev)' }}
           >
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'chat'}
               onClick={() => setTab('chat')}
-              className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors"
+              className="sh-spring-tap inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-[8px] px-3 text-xs font-semibold"
               style={
                 tab === 'chat'
-                  ? { background: 'var(--surface)', color: 'var(--fg)' }
+                  ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
                   : { color: 'var(--muted)' }
               }
             >
-              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span>Chat Text</span>
             </button>
             <button
@@ -1011,19 +1011,19 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               role="tab"
               aria-selected={tab === 'voice'}
               onClick={() => setTab('voice')}
-              className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors"
+              className="sh-spring-tap inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-[8px] px-3 text-xs font-semibold"
               style={
                 tab === 'voice'
-                  ? { background: 'var(--surface)', color: 'var(--fg)' }
+                  ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
                   : { color: 'var(--muted)' }
               }
             >
-              <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+              <Mic className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span>Voce Live</span>
               {isVoiceRunning && (
                 <span
                   className="h-2 w-2 rounded-full"
-                  style={{ background: 'var(--ok)' }}
+                  style={{ background: tab === 'voice' ? 'var(--tint-fg)' : 'var(--ok)' }}
                   aria-label="Sesiune vocală activă"
                 />
               )}
@@ -1108,7 +1108,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="mt-2.5 flex items-center justify-between gap-2">
+                <div className="mt-2.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                   <label htmlFor="sh-gemini-model" className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
                     Model preferat (cu fallback automat):
                   </label>
@@ -1125,7 +1125,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                         // ignore
                       }
                     }}
-                    className="rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none"
+                    className="w-full rounded-lg border px-2 py-1.5 text-[11px] font-semibold outline-none sm:w-auto sm:py-1"
                     style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                   >
                     {GEMINI_MODEL_OPTIONS.map((m) => (
@@ -1341,10 +1341,10 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   type="submit"
                   disabled={chatBusy || !inputText.trim()}
                   aria-label="Trimite mesajul"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-bold transition-opacity disabled:opacity-40"
-                  style={{ background: 'var(--heat)', color: '#16171b' }}
+                  className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] font-semibold disabled:opacity-40"
+                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                 >
-                  <Send className="h-4 w-4" aria-hidden="true" />
+                  <Send className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 </button>
               </div>
             </form>
@@ -1373,11 +1373,11 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   onClick={() => (isVoiceRunning ? stopVoiceSession() : void startVoiceSession())}
                   disabled={voiceState === 'connecting' || assistantHealth?.voiceSupported === false}
                   aria-label={isVoiceRunning ? 'Oprește conversația vocală' : 'Pornește conversația vocală'}
-                  className="relative z-10 flex h-16 w-16 items-center justify-center rounded-full border transition-transform active:scale-95 disabled:opacity-45"
+                  className="sh-spring-tap relative z-10 flex h-16 w-16 items-center justify-center rounded-full border disabled:opacity-45"
                   style={
                     isVoiceRunning
                       ? { background: 'var(--danger)', borderColor: 'transparent', color: '#ffffff' }
-                      : { background: 'var(--heat)', borderColor: 'transparent', color: '#16171b' }
+                      : { background: 'var(--tint)', borderColor: 'transparent', color: 'var(--tint-fg)' }
                   }
                 >
                   {voiceState === 'connecting' ? (
