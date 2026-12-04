@@ -13,6 +13,7 @@ import {
 import { THEME_ORDER, THEMES, type ThemeId } from '../engine/themes';
 import { formatMmSs } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type ActiveView = 'dashboard' | 'schedule' | 'admin';
 
@@ -84,7 +85,7 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="sh-wall-header sticky top-0 z-30 px-3 pt-2 pb-1 sm:px-4 sm:pt-3">
       {/* LAYER 2: Floating Liquid Glass Navigation Island (Outer 24px - 6px pad = 18px inner) */}
-      <div className="sh-glass sh-wall-header-bar mx-auto flex max-w-[1440px] items-center justify-between gap-2 rounded-[24px] px-2 py-1.5 sm:gap-3 sm:px-3">
+      <div className="sh-glass-pill sh-wall-header-bar mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-2 py-1.5 sm:gap-3 sm:px-3">
         {/* Left: Brand Lockup + Live Ambient Strip (lg+) */}
         <div className="flex min-w-0 items-center gap-3">
           <button
@@ -193,7 +194,12 @@ export const Header: React.FC<HeaderProps> = ({
               <div
                 role="listbox"
                 aria-label="Temă vizuală"
-                className="sh-glass sh-popover-in absolute right-0 z-50 mt-3 min-w-[164px] rounded-[16px] p-1"
+                className="sh-popover-in absolute right-0 z-50 mt-3 min-w-[164px] rounded-[16px] border p-1"
+                style={{
+                  background: 'var(--surface)',
+                  borderColor: 'var(--border)',
+                  boxShadow: 'var(--glass-shadow)',
+                }}
               >
                 {THEME_ORDER.map((id) => {
                   const selected = id === themeId;
@@ -222,6 +228,8 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             )}
           </div>
+
+          <PWAInstallButton />
 
           <button
             type="button"

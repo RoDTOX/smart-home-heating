@@ -142,6 +142,36 @@ export const App: React.FC = () => {
     }
   }, [themeId]);
 
+  // Automatic single-screen proportional fit for ALL tablet landscape viewports (720px–1366px wide, 441px–770px tall)
+  const [wallZoom, setWallZoom] = useState<number>(1);
+  useEffect(() => {
+    const updateZoom = () => {
+      if (typeof window === 'undefined' || activeView !== 'dashboard') {
+        setWallZoom(1);
+        return;
+      }
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (vw >= 720 && vh >= 441 && vw > vh && (vw < 1040 || vh < 770)) {
+        const scaleW = vw / 1040;
+        const scaleH = vh / 768;
+        const raw = Math.min(1, scaleW, scaleH);
+        setWallZoom(Math.max(0.55, Math.floor(raw * 100) / 100));
+      } else {
+        setWallZoom(1);
+      }
+    };
+    updateZoom();
+    window.addEventListener('resize', updateZoom);
+    window.addEventListener('orientationchange', updateZoom);
+    window.visualViewport?.addEventListener('resize', updateZoom);
+    return () => {
+      window.removeEventListener('resize', updateZoom);
+      window.removeEventListener('orientationchange', updateZoom);
+      window.visualViewport?.removeEventListener('resize', updateZoom);
+    };
+  }, [activeView]);
+
   // 1-second real-time clock & simulator loop (paused when connected to live ESP32)
   useEffect(() => {
     const timer = setInterval(() => {
@@ -927,7 +957,17 @@ export const App: React.FC = () => {
         <WeatherBackdrop code={system.weather.code} isDay={system.weather.isDay} />
       )}
 
-      <div className="relative z-10 flex min-h-dvh flex-col">
+      <div
+        className="relative z-10 flex min-h-dvh flex-col"
+        style={
+          wallZoom < 1
+            ? {
+                zoom: wallZoom,
+                minHeight: 'auto',
+              }
+            : undefined
+        }
+      >
         <Header
           state={system}
           themeId={themeId}
@@ -1073,8 +1113,10 @@ export const App: React.FC = () => {
           awayActive={system.schedule.away}
           onViewChange={setActiveView}
         />
+      </div>
 
-        <GasReadingModal
+      {/* Modals, AI Drawer & Toast rendered outside zoomed dashboard shell for full native touch sizing */}
+      <GasReadingModal
           open={gasModalOpen}
           gas={system.gas}
           onClose={() => setGasModalOpen(false)}
@@ -1204,7 +1246,6 @@ export const App: React.FC = () => {
             {toast}
           </div>
         )}
-      </div>
     </div>
   );
 };

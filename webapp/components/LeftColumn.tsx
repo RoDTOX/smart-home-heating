@@ -118,10 +118,10 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
     };
   }, []);
   const [weatherOpen, setWeatherOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 768,
+    () => typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440,
   );
   const [gasOpen, setGasOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 768,
+    () => typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440,
   );
   const { weather, boiler, gas } = state;
 

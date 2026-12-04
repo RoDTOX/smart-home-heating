@@ -252,4 +252,8 @@ export function applyThemeTokens(themeId: ThemeId): void {
   root.style.setProperty('--card-shadow', theme.cardShadow);
   root.style.setProperty('--radius', theme.radius);
   root.style.setProperty('--blur', theme.blur);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', theme.bg);
+  }
 }

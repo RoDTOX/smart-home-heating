@@ -12,10 +12,10 @@ interface RightColumnProps {
 export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }) => {
   const [range, setRange] = useState<'24h' | '5d'>('24h');
   const [chartOpen, setChartOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 768,
+    () => typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440,
   );
   const [systemOpen, setSystemOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 768,
+    () => typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440,
   );
   const hasActiveAlert = state.dtcs.some((d) => d.active && d.severity !== 'ok');
 
