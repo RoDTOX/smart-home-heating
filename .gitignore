@@ -47,6 +47,7 @@ docs/bom_hardware_costs.md
 # Webapp Node build artifacts
 node_modules/
 dist/
+dev-dist/
 local/
 design/aistudio/
 

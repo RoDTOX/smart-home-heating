@@ -1,5 +1,7 @@
 """Build webapp/ (Vite) into a single-file gzipped HTML and upload to ESP32 LittleFS."""
+import base64
 import gzip
+import json
 import os
 import re
 import subprocess
@@ -9,6 +11,14 @@ import requests
 HOST = "192.168.1.20"
 PORT = 80
 SECRETS_PATH = "include/secrets.h"
+
+
+def _file_data_uri(path: str, mime: str) -> str | None:
+    if not os.path.exists(path):
+        return None
+    with open(path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("ascii")
+    return f"data:{mime};base64,{b64}"
 
 
 def inline_dist_html(dist_dir: str = "dist") -> bytes:
@@ -42,6 +52,53 @@ def inline_dist_html(dist_dir: str = "dist") -> bytes:
         repl_js,
         html,
     )
+
+    # Remove external registerSW.js tag (ESP32 serves a single HTML file, avoids 404)
+    html = re.sub(
+        r'<script[^>]*src="[^"]*registerSW\.js"[^>]*></script>',
+        "",
+        html,
+    )
+
+    # Inline favicon SVG & apple-touch-icon PNG so ESP32 has zero 404s and real Home Screen icons
+    svg_uri = _file_data_uri(os.path.join(dist_dir, "icon.svg"), "image/svg+xml")
+    if svg_uri:
+        html = re.sub(
+            r'(<link\s+rel="icon"[^>]*href=")[^"]*(")',
+            rf'\g<1>{svg_uri}\g<2>',
+            html,
+        )
+    apple_uri = _file_data_uri(os.path.join(dist_dir, "apple-touch-icon.png"), "image/png")
+    if apple_uri:
+        html = re.sub(
+            r'(<link\s+rel="apple-touch-icon"[^>]*href=")[^"]*(")',
+            rf'\g<1>{apple_uri}\g<2>',
+            html,
+        )
+
+    # Inline manifest.webmanifest as data: URI with embedded SVG + 192px PNG icons and relative scope/start_url
+    manifest_path = os.path.join(dist_dir, "manifest.webmanifest")
+    if os.path.exists(manifest_path):
+        with open(manifest_path, "r", encoding="utf-8") as mf:
+            manifest = json.load(mf)
+        manifest["id"] = "./"
+        manifest["start_url"] = "./"
+        manifest["scope"] = "./"
+        icons = []
+        if svg_uri:
+            icons.append({"src": svg_uri, "sizes": "any", "type": "image/svg+xml", "purpose": "any"})
+        png192_uri = _file_data_uri(os.path.join(dist_dir, "pwa-192x192.png"), "image/png")
+        if png192_uri:
+            icons.append({"src": png192_uri, "sizes": "192x192", "type": "image/png", "purpose": "any maskable"})
+        if icons:
+            manifest["icons"] = icons
+        m_b64 = base64.b64encode(json.dumps(manifest, separators=(",", ":")).encode("utf-8")).decode("ascii")
+        manifest_uri = f"data:application/manifest+json;base64,{m_b64}"
+        html = re.sub(
+            r'<link\s+rel="manifest"[^>]*href="[^"]*"[^>]*>',
+            f'<link rel="manifest" href="{manifest_uri}">',
+            html,
+        )
 
     return gzip.compress(html.encode("utf-8"), compresslevel=9)
 
