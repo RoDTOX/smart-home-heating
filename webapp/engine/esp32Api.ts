@@ -113,12 +113,33 @@ function authHeaders(): Record<string, string> {
   }
 }
 
-export async function apiGet<T = unknown>(path: string): Promise<T> {
-  const res = await fetch(path, { headers: authHeaders() });
-  if (!res.ok) {
-    throw new Error(`${path} HTTP ${res.status}`);
+// Limit concurrent HTTP sockets to ESP32 (PB-134): prevents lwIP TCP burst dips below 60 KB heap
+const MAX_CONCURRENT_ESP32_REQ = 2;
+let esp32ActiveReq = 0;
+const esp32ReqQueue: Array<() => void> = [];
+
+async function withEsp32Slot<T>(fn: () => Promise<T>): Promise<T> {
+  if (esp32ActiveReq >= MAX_CONCURRENT_ESP32_REQ) {
+    await new Promise<void>((resolve) => esp32ReqQueue.push(resolve));
   }
-  return res.json() as Promise<T>;
+  esp32ActiveReq++;
+  try {
+    return await fn();
+  } finally {
+    esp32ActiveReq--;
+    const next = esp32ReqQueue.shift();
+    if (next) next();
+  }
+}
+
+export async function apiGet<T = unknown>(path: string): Promise<T> {
+  return withEsp32Slot(async () => {
+    const res = await fetch(path, { headers: authHeaders() });
+    if (!res.ok) {
+      throw new Error(`${path} HTTP ${res.status}`);
+    }
+    return res.json() as Promise<T>;
+  });
 }
 
 export async function apiPost<T = unknown>(
@@ -126,40 +147,42 @@ export async function apiPost<T = unknown>(
   params?: Record<string, string | number | boolean> | unknown,
   isJson = false,
 ): Promise<T> {
-  const headers: Record<string, string> = { ...authHeaders() };
-  let body: string | undefined;
-  if (params !== undefined) {
-    if (isJson) {
-      headers['Content-Type'] = 'application/json';
-      body = JSON.stringify(params);
-    } else {
-      const usp = new URLSearchParams();
-      for (const [k, v] of Object.entries(params as Record<string, unknown>)) {
-        if (v !== undefined && v !== null) usp.set(k, String(v));
+  return withEsp32Slot(async () => {
+    const headers: Record<string, string> = { ...authHeaders() };
+    let body: string | undefined;
+    if (params !== undefined) {
+      if (isJson) {
+        headers['Content-Type'] = 'application/json';
+        body = JSON.stringify(params);
+      } else {
+        const usp = new URLSearchParams();
+        for (const [k, v] of Object.entries(params as Record<string, unknown>)) {
+          if (v !== undefined && v !== null) usp.set(k, String(v));
+        }
+        body = usp.toString();
+        headers['Content-Type'] = 'application/x-www-form-urlencoded';
       }
-      body = usp.toString();
-      headers['Content-Type'] = 'application/x-www-form-urlencoded';
     }
-  }
-  const res = await fetch(path, { method: 'POST', headers, body });
-  if (!res.ok) {
-    let msg = `${path} HTTP ${res.status}`;
+    const res = await fetch(path, { method: 'POST', headers, body });
+    if (!res.ok) {
+      let msg = `${path} HTTP ${res.status}`;
+      try {
+        const j = (await res.json()) as { message?: string; error?: string };
+        if (j.message) msg = j.message;
+        else if (j.error) msg = j.error;
+      } catch {
+        // ignore non-json error body
+      }
+      throw new Error(msg);
+    }
+    const text = await res.text();
+    if (!text) return {} as T;
     try {
-      const j = (await res.json()) as { message?: string; error?: string };
-      if (j.message) msg = j.message;
-      else if (j.error) msg = j.error;
+      return JSON.parse(text) as T;
     } catch {
-      // ignore non-json error body
+      return { status: 'ok', raw: text } as unknown as T;
     }
-    throw new Error(msg);
-  }
-  const text = await res.text();
-  if (!text) return {} as T;
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    return { status: 'ok', raw: text } as unknown as T;
-  }
+  });
 }
 
 function mapZoneStateCode(raw: string | undefined, enabled: boolean, frostActive: boolean, windowPause: boolean, sensorFault: boolean): ZoneStateCode {

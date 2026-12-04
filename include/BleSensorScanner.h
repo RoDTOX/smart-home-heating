@@ -5,9 +5,10 @@
 #include <NimBLEDevice.h>
 #include "Config.h"
 
-// FR-11.5, FR-11.6: a place for the sensor of every zone (32) and for the sensors a search lists (32)
-#define MAX_BLE_SENSORS 64
+// FR-11.5, FR-11.6: 32 static slots for assigned zone sensors + 32 dynamic slots allocated only during search (PB-134)
+#define BLE_STATIC_SLOTS 32
 #define BLE_SEARCH_MAX_UNASSIGNED 32
+#define MAX_BLE_SENSORS (BLE_STATIC_SLOTS + BLE_SEARCH_MAX_UNASSIGNED)
 #define BLE_SEARCH_MAX_MS (10UL * 60UL * 1000UL)  // a search ends after 10 min (FR-11.5)
 
 // true when a zone uses this sensor (by MAC or by alias)
@@ -19,23 +20,22 @@ enum SensorSource {
 };
 
 struct BleSensorData {
-    char mac[18];
-    char name[32];
     float temperature;
     float humidity;
+    float pending;            // jump held until the next reading confirms it
+    uint32_t lastSeenMs;
+    uint32_t packetCount;
+    uint32_t discardWindowMs; // start of the 1 h window of discarded readings
+    uint32_t lastDiscardMs;
+    char name[32];
+    char mac[18];
     uint8_t battery;
     int8_t rssi;
     int8_t minRssi;
     int8_t maxRssi;
-    uint32_t lastSeenMs;
-    uint32_t packetCount;
+    uint8_t discardCount;
     SensorSource source;
     bool valid;
-    // SensorHub plausibility state (FR-53)
-    float pending;            // jump held until the next reading confirms it
-    uint32_t discardWindowMs; // start of the 1 h window of discarded readings
-    uint32_t lastDiscardMs;
-    uint8_t discardCount;
     bool pendValid;
     bool suspect;             // DTC-104 raised for this sensor
     bool outOfBounds;         // last reading outside validMin..validMax (DTC-103)
@@ -75,8 +75,12 @@ public:
 
 private:
     NimBLEScan* _pBLEScan;
-    BleSensorData _sensors[MAX_BLE_SENSORS];
+    BleSensorData _sensors[BLE_STATIC_SLOTS];
+    BleSensorData* _searchSensors = nullptr;  // allocated only during 10-min search (saves ~3 KB DRAM)
     size_t _sensorCount;
+    BleSensorData* slotPtr(size_t i);
+    const BleSensorData* slotPtr(size_t i) const;
+    size_t slotCapacity() const { return _searchSensors ? MAX_BLE_SENSORS : BLE_STATIC_SLOTS; }
     bool _isScanning;
     uint32_t _lastScanCheckMs;
     SensorAssignedFn _assigned = nullptr;

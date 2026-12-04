@@ -52,7 +52,7 @@ ThermalZoneManager::ThermalZoneManager()
         _windowStates[i].dropInsightLogged = false;
         _windowStates[i].lastDetectionEpoch = 0;
         _windowStates[i].lastDetectionDurationSec = 0;
-        _tpi[i] = {0, 0, 0.0f, 0.0f, 0.0f, 0.0f};
+        _tpi[i] = {0, 0.0f, 0.0f};
         _configs[i].tempOffset = 0.0f;
     }
 
@@ -88,7 +88,7 @@ void ThermalZoneManager::clearZoneSlot(size_t i) {
     _configs[i].targetTemp = DEFAULT_SETPOINT_TEMP;
     _statuses[i] = ThermalZoneStatus();
     _statuses[i].state = ZONE_DISABLED;
-    _tpi[i] = {0, 0, 0.0f, 0.0f, 0.0f, 0.0f};
+    _tpi[i] = {0, 0.0f, 0.0f};
     _windowStates[i] = WindowDetectionState();
     _windowStates[i].baselineTemp = -999.0f;
     _windowStates[i].bucketStartMs = 0;
@@ -129,7 +129,7 @@ void ThermalZoneManager::loadConfig() {
         _configs[i].heatingType = z.heatingType <= 1 ? z.heatingType : 0;
         _configs[i].tempOffset = z.offsetC10 / 10.0f;
         _configs[i].targetTemp = z.targetC10 / 10.0f;
-        _tpi[i].integral = _tpi[i].savedIntegral = paramStore.learned(i) / 1000.0f;
+        _tpi[i].integral = paramStore.learned(i) / 1000.0f;
     }
     // A relay output serves one zone (FR-11.3): a record left half moved by a power cut is switched off, not trusted
     for (size_t i = 0; i < _zoneCount; i++) {
@@ -585,7 +585,6 @@ void ThermalZoneManager::setLearnedDutyPct(size_t index, float pct) {
     if (lroundf(_tpi[index].integral * 1000) == perMille) return;
     _tpi[index].integral = perMille / 1000.0f;
     paramStore.saveLearned(index, perMille);
-    _tpi[index].savedIntegral = _tpi[index].integral;
 }
 
 // ---- Zones added and deleted by the user (FR-73, FR-74) ----------------------------------------------------
@@ -976,7 +975,6 @@ bool ThermalZoneManager::evaluateTpi(size_t index, float target, uint32_t now) {
     _tpi[index].onMs = (solarFactor >= 0.999f)
         ? zoneController.getOnMs(index)
         : (uint32_t)((float)zoneController.getOnMs(index) * solarFactor); // TPI cycle is 60 min (ZoneController::CYCLE_MS)
-    _tpi[index].target = target;
     return demand;
 }
 
@@ -1014,7 +1012,7 @@ void ThermalZoneManager::evaluateWindowDetection(size_t index, float currentTemp
     if (!_schedule.isWindowDetectionEnabled()) {
         _windowStates[index].pauseActive = false;
         _windowStates[index].bucketStartMs = 0;
-        for (uint8_t k = 0; k < 15; k++) _windowStates[index].bucketMax[k] = -999.0f;
+        for (uint8_t k = 0; k < 15; k++) _windowStates[index].bucketMaxC100[k] = WINDOW_BUCKET_EMPTY;
         if (_statuses[index].state == ZONE_WINDOW_PAUSE) {
             _statuses[index].state = ZONE_IDLE;
             _statuses[index].stateChangedMs = now;
@@ -1028,27 +1026,33 @@ void ThermalZoneManager::evaluateWindowDetection(size_t index, float currentTemp
         WindowDetectionState &w = _windowStates[index];
         // Baseline = highest reading of the last 15 min (adaptive) in fifteen 60 s buckets.
         if (w.bucketStartMs == 0 || now - w.bucketStartMs >= 900000UL) {
-            for (uint8_t k = 0; k < 15; k++) w.bucketMax[k] = -999.0f;
+            for (uint8_t k = 0; k < 15; k++) w.bucketMaxC100[k] = WINDOW_BUCKET_EMPTY;
             w.bucketHead = 0;
             w.bucketStartMs = now;
             w.dropInsightLogged = false;
         } else {
             while (now - w.bucketStartMs >= 60000UL) {
                 w.bucketHead = (w.bucketHead + 1) % 15;
-                w.bucketMax[w.bucketHead] = -999.0f;
+                w.bucketMaxC100[w.bucketHead] = WINDOW_BUCKET_EMPTY;
                 w.bucketStartMs += 60000UL;
             }
         }
-        if (currentTemp > w.bucketMax[w.bucketHead]) w.bucketMax[w.bucketHead] = currentTemp;
+        int16_t curC100 = (int16_t)lroundf(constrain(currentTemp, -300.0f, 300.0f) * 100.0f);
+        if (w.bucketMaxC100[w.bucketHead] == WINDOW_BUCKET_EMPTY || curC100 > w.bucketMaxC100[w.bucketHead]) {
+            w.bucketMaxC100[w.bucketHead] = curC100;
+        }
 
         // 1. Fast 5-minute peak (last 5 buckets)
         float peak5m = -999.0f;
         uint8_t peakAge5m = 0;
         for (uint8_t k = 0; k < 5; k++) {
             uint8_t idx = (w.bucketHead + 15 - k) % 15;
-            if (w.bucketMax[idx] > peak5m) {
-                peak5m = w.bucketMax[idx];
-                peakAge5m = k;
+            if (w.bucketMaxC100[idx] != WINDOW_BUCKET_EMPTY) {
+                float v = (float)w.bucketMaxC100[idx] / 100.0f;
+                if (v > peak5m) {
+                    peak5m = v;
+                    peakAge5m = k;
+                }
             }
         }
 
@@ -1057,9 +1061,12 @@ void ThermalZoneManager::evaluateWindowDetection(size_t index, float currentTemp
         uint8_t peakAge15m = 0;
         for (uint8_t k = 0; k < 15; k++) {
             uint8_t idx = (w.bucketHead + 15 - k) % 15;
-            if (w.bucketMax[idx] > peak15m) {
-                peak15m = w.bucketMax[idx];
-                peakAge15m = k;
+            if (w.bucketMaxC100[idx] != WINDOW_BUCKET_EMPTY) {
+                float v = (float)w.bucketMaxC100[idx] / 100.0f;
+                if (v > peak15m) {
+                    peak15m = v;
+                    peakAge15m = k;
+                }
             }
         }
 

@@ -21,12 +21,9 @@
 #define TPI_MAX_INTEGRAL  0.6f
 
 struct TpiState {
-    uint32_t cycleStartMs;
     uint32_t onMs;
-    float target;
     float duty;      // Duty of the current cycle (0..1)
     float integral;  // Learned base duty that holds the target (heat loss)
-    float savedIntegral;  // Last value written to NVS
 };
 
 enum ZoneState {
@@ -45,46 +42,48 @@ enum HeatingType : uint8_t {
     HEATING_TYPE_RADIATORS = 1
 };
 
+static constexpr int16_t WINDOW_BUCKET_EMPTY = -32768;
+
 struct WindowDetectionState {
     float baselineTemp;
     uint32_t baselineMs;
-    float bucketMax[15];     // peak per 60 s bucket: 15 min sliding baseline for adaptive detection (FR-40)
-    uint8_t bucketHead;
     uint32_t bucketStartMs;
-    bool pauseActive;
     uint32_t pauseStartMs;
     float pauseMinTemp;
-    bool dropInsightLogged;
     uint32_t lastDetectionEpoch;
     uint32_t lastDetectionDurationSec;
+    int16_t bucketMaxC100[15]; // PB-134: peak per 60 s bucket in 0.01 C (-32768 = empty; saves 1 KB DRAM)
+    uint8_t bucketHead;
+    bool pauseActive;
+    bool dropInsightLogged;
 };
 
 struct ThermalZoneConfig {
-    uint8_t id;
-    char name[32];
-    char sensorMac[18];   // Direct MAC mapping (e.g. "A4:C1:38:A4:C1:DD")
-    char sensorName[32];  // Friendly name or alias
-    uint8_t relayPin;
     float targetTemp;
-    bool enabled;
     float tempOffset;          // Sensor calibration offset added to the reading (-3..+3 C)
-    bool solarGain;            // FR-70: zone participates in solar throttling (e.g. South/West exposure)
+    char name[32];
+    char sensorName[32];  // Friendly name or alias
+    char sensorMac[18];   // Direct MAC mapping (e.g. "A4:C1:38:A4:C1:DD")
+    uint8_t id;
+    uint8_t relayPin;
     uint8_t circuits;          // FR-63: underfloor heating loops/circuits (1..16, default 1)
-    bool humidityComp;         // FR-71: relative humidity compensation enabled
     uint8_t heatingType;       // 0 = HEATING_TYPE_FLOOR, 1 = HEATING_TYPE_RADIATORS
+    bool enabled;
+    bool solarGain;            // FR-70: zone participates in solar throttling (e.g. South/West exposure)
+    bool humidityComp;         // FR-71: relative humidity compensation enabled
 };
 
 struct ThermalZoneStatus {
-    ZoneState state;
     float currentTemp;
+    uint32_t stateChangedMs;
+    uint32_t holdStartMs;  // boostDuration counts from here (FR-39)
+    ZoneState state;
     bool sensorValid;
     bool sensorFault;
     bool frostActive;
     bool demand;
     bool relayEngaged;
     bool isManualHold;
-    uint32_t stateChangedMs;
-    uint32_t holdStartMs;  // boostDuration counts from here (FR-39)
 };
 
 class ThermalZoneManager {

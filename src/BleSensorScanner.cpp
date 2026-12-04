@@ -3,6 +3,7 @@
 #include "ParamStore.h"
 #include "DiagnosticEngine.h"
 #include <math.h>
+#include <new>
 
 BleSensorScanner bleScanner;
 
@@ -11,7 +12,7 @@ BleSensorScanner::BleSensorScanner()
       _sensorCount(0),
       _isScanning(false),
       _lastScanCheckMs(0) {
-    for (size_t i = 0; i < MAX_BLE_SENSORS; i++) {
+    for (size_t i = 0; i < BLE_STATIC_SLOTS; i++) {
         _sensors[i].mac[0] = '\0';
         _sensors[i].name[0] = '\0';
         _sensors[i].temperature = -999.0f;
@@ -65,11 +66,32 @@ void BleSensorScanner::restartScan() {
 
 static portMUX_TYPE tableMux = portMUX_INITIALIZER_UNLOCKED;  // the table is changed by the BLE task and by loop()
 
+BleSensorData* BleSensorScanner::slotPtr(size_t i) {
+    if (i < BLE_STATIC_SLOTS) return &_sensors[i];
+    if (_searchSensors && i < MAX_BLE_SENSORS) return &_searchSensors[i - BLE_STATIC_SLOTS];
+    return nullptr;
+}
+
+const BleSensorData* BleSensorScanner::slotPtr(size_t i) const {
+    if (i < BLE_STATIC_SLOTS) return &_sensors[i];
+    if (_searchSensors && i < MAX_BLE_SENSORS) return &_searchSensors[i - BLE_STATIC_SLOTS];
+    return nullptr;
+}
+
 void BleSensorScanner::startSearch() {
     if (_searching) return;  // a second start does not restart the 10 min (FR-11.5)
     prune();                 // the list of an earlier search is gone
+    BleSensorData* buf = nullptr;
+    if (!_searchSensors) {
+        buf = new (std::nothrow) BleSensorData[BLE_SEARCH_MAX_UNASSIGNED];
+        if (buf) memset(buf, 0, sizeof(BleSensorData) * BLE_SEARCH_MAX_UNASSIGNED);
+    }
+    portENTER_CRITICAL(&tableMux);
+    if (buf && !_searchSensors) { _searchSensors = buf; buf = nullptr; }
     _searchStartMs = millis();
     _searching = true;
+    portEXIT_CRITICAL(&tableMux);
+    delete[] buf;
     netConsole.println(F("[BLE] Sensor search started"));
 }
 
@@ -77,6 +99,12 @@ void BleSensorScanner::stopSearch() {
     if (!_searching) return;
     _searching = false;
     prune();
+    portENTER_CRITICAL(&tableMux);
+    BleSensorData* old = _searchSensors;
+    _searchSensors = nullptr;
+    if (_sensorCount > BLE_STATIC_SLOTS) _sensorCount = BLE_STATIC_SLOTS;
+    portEXIT_CRITICAL(&tableMux);
+    delete[] old;
     netConsole.println(F("[BLE] Sensor search ended"));
 }
 
@@ -91,8 +119,12 @@ void BleSensorScanner::prune() {
     portENTER_CRITICAL(&tableMux);
     size_t kept = 0;
     for (size_t i = 0; i < _sensorCount; i++) {
-        if (isAssigned(_sensors[i].mac, _sensors[i].name)) {
-            if (kept != i) _sensors[kept] = _sensors[i];
+        BleSensorData* s = slotPtr(i);
+        if (s && isAssigned(s->mac, s->name)) {
+            if (kept != i) {
+                BleSensorData* dst = slotPtr(kept);
+                if (dst) *dst = *s;
+            }
             kept++;
         }
     }
@@ -104,8 +136,10 @@ void BleSensorScanner::update() {
     uint32_t now = millis();
     if (now - _lastSuspectCheckMs >= 60000UL) {  // DTC-104 clears after 24 h without a discarded reading (FR-53)
         _lastSuspectCheckMs = now;
-        for (size_t i = 0; i < _sensorCount; i++)
-            if (_sensors[i].suspect && now - _sensors[i].lastDiscardMs > 24UL * 3600UL * 1000UL) _sensors[i].suspect = false;
+        for (size_t i = 0; i < _sensorCount; i++) {
+            BleSensorData* s = slotPtr(i);
+            if (s && s->suspect && now - s->lastDiscardMs > 24UL * 3600UL * 1000UL) s->suspect = false;
+        }
     }
     char msg[48];
     if (_raise103) {
@@ -123,8 +157,10 @@ void BleSensorScanner::update() {
     if (_dtc103Active || _dtc104Active) {  // clear when no sensor is left in that state (also after a prune)
         bool anyOob = false, anySus = false;
         for (size_t i = 0; i < _sensorCount; i++) {
-            anyOob = anyOob || _sensors[i].outOfBounds;
-            anySus = anySus || _sensors[i].suspect;
+            const BleSensorData* s = slotPtr(i);
+            if (!s) continue;
+            anyOob = anyOob || s->outOfBounds;
+            anySus = anySus || s->suspect;
         }
         if (_dtc103Active && !anyOob) { diagEngine.clearDtc(Dtc::ERR_TEMP_OUT_OF_BOUNDS); _dtc103Active = false; }
         if (_dtc104Active && !anySus) { diagEngine.clearDtc(Dtc::WARN_SENSOR_SUSPECT); _dtc104Active = false; }
@@ -336,8 +372,9 @@ void BleSensorScanner::updateOrAddSensor(const char* mac, const char* name, floa
     portENTER_CRITICAL(&tableMux);  // prune() in loop() compacts the table; lookup and update must not interleave
 
     for (size_t i = 0; i < _sensorCount; i++) {
-        if (strcasecmp(_sensors[i].mac, mac) == 0) {
-            target = &_sensors[i];
+        BleSensorData* s = slotPtr(i);
+        if (s && strcasecmp(s->mac, mac) == 0) {
+            target = s;
             break;
         }
     }
@@ -347,13 +384,18 @@ void BleSensorScanner::updateOrAddSensor(const char* mac, const char* name, floa
         bool assigned = isAssigned(mac, name);
         size_t unassigned = 0;
         if (!assigned && _searching) {
-            for (size_t i = 0; i < _sensorCount; i++)
-                if (!isAssigned(_sensors[i].mac, _sensors[i].name)) unassigned++;
+            for (size_t i = 0; i < _sensorCount; i++) {
+                const BleSensorData* s = slotPtr(i);
+                if (s && !isAssigned(s->mac, s->name)) unassigned++;
+            }
         }
-        bool room = _sensorCount < MAX_BLE_SENSORS && (assigned || (_searching && unassigned < BLE_SEARCH_MAX_UNASSIGNED));
+        bool room = _sensorCount < slotCapacity() && (assigned || (_searching && unassigned < BLE_SEARCH_MAX_UNASSIGNED));
         if (room) {
-            target = &_sensors[_sensorCount++];
-            memset(target, 0, sizeof(*target));  // a slot freed by prune() still holds the old sensor
+            target = slotPtr(_sensorCount);
+            if (target) {
+                _sensorCount++;
+                memset(target, 0, sizeof(*target));  // a slot freed by prune() still holds the old sensor
+            }
         }
     }
     if (target && target->mac[0] == '\0') {
@@ -438,16 +480,18 @@ void BleSensorScanner::ingestExternalReading(const char* mac, const char* name, 
 }
 
 const BleSensorData* BleSensorScanner::getSensor(size_t index) const {
-    if (index < _sensorCount && _sensors[index].valid) {
-        return &_sensors[index];
+    if (index < _sensorCount) {
+        const BleSensorData* s = slotPtr(index);
+        if (s && s->valid) return s;
     }
     return nullptr;
 }
 
 const BleSensorData* BleSensorScanner::findSensorByName(const char* name) const {
     for (size_t i = 0; i < _sensorCount; i++) {
-        if (_sensors[i].valid && strcasecmp(_sensors[i].name, name) == 0) {
-            return &_sensors[i];
+        const BleSensorData* s = slotPtr(i);
+        if (s && s->valid && strcasecmp(s->name, name) == 0) {
+            return s;
         }
     }
     return nullptr;
@@ -455,8 +499,9 @@ const BleSensorData* BleSensorScanner::findSensorByName(const char* name) const 
 
 const BleSensorData* BleSensorScanner::findSensorByMac(const char* mac) const {
     for (size_t i = 0; i < _sensorCount; i++) {
-        if (_sensors[i].valid && strcasecmp(_sensors[i].mac, mac) == 0) {
-            return &_sensors[i];
+        const BleSensorData* s = slotPtr(i);
+        if (s && s->valid && strcasecmp(s->mac, mac) == 0) {
+            return s;
         }
     }
     return nullptr;

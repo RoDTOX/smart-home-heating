@@ -118,14 +118,13 @@ private:
         float target = 21.0f;
         float duty = 0.0f;
         float lastCycleTemp = 0.0f;
-        bool hasLastCycleTemp = false;
-        bool inDeficit = false;
         float lastDTerm = 0.0f;
         float iTerm = 0.0f;
         float savedIntegral = 0.0f;
-        float learnedBands[NUM_OUTDOOR_BANDS] = {0.0f};
-        float savedBands[NUM_OUTDOOR_BANDS] = {0.0f};
+        uint16_t learnedBandsPm[NUM_OUTDOOR_BANDS] = {0};  // PB-134: per-mille 0..600 (saves 1.3 KB DRAM vs 2x float[7])
         uint16_t bandSamples[NUM_OUTDOOR_BANDS] = {0};
+        bool hasLastCycleTemp = false;
+        bool inDeficit = false;
         bool bandsDirty = false;
     };
 

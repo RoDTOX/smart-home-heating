@@ -50,8 +50,7 @@ ZoneController::ZoneController() {
         _zones[i].savedIntegral = 0.0f;
         _zones[i].bandsDirty = false;
         for (size_t b = 0; b < NUM_OUTDOOR_BANDS; b++) {
-            _zones[i].learnedBands[b] = 0.0f;
-            _zones[i].savedBands[b] = 0.0f;
+            _zones[i].learnedBandsPm[b] = 0;
             _zones[i].bandSamples[b] = 0;
         }
     }
@@ -72,11 +71,10 @@ void ZoneController::begin(ILearnedDutyStore* store) {
         if (_store && _store->loadBands(i, bandsPm, samples)) {
             for (size_t b = 0; b < NUM_OUTDOOR_BANDS; b++) {
                 float v = clampf((float)bandsPm[b] / 1000.0f, 0.0f, MAX_INTEGRAL);
-                _zones[i].learnedBands[b] = v;
-                _zones[i].savedBands[b] = v;
+                _zones[i].learnedBandsPm[b] = (uint16_t)lroundf(v * 1000.0f);
                 _zones[i].bandSamples[b] = samples[b];
             }
-            _zones[i].savedIntegral = _zones[i].learnedBands[3];
+            _zones[i].savedIntegral = (float)_zones[i].learnedBandsPm[3] / 1000.0f;
         } else {
             // Fallback to legacy single scalar learned duty from store
             int16_t saved = _store ? _store->learned(i) : 0;
@@ -84,8 +82,7 @@ void ZoneController::begin(ILearnedDutyStore* store) {
                 float base = (float)saved / 1000.0f;
                 _zones[i].savedIntegral = base;
                 for (size_t b = 0; b < NUM_OUTDOOR_BANDS; b++) {
-                    _zones[i].learnedBands[b] = base;
-                    _zones[i].savedBands[b] = base;
+                    _zones[i].learnedBandsPm[b] = (uint16_t)saved;
                     _zones[i].bandSamples[b] = 0;
                 }
             }
@@ -220,7 +217,7 @@ bool ZoneController::evaluateFaultDuty(size_t index, uint32_t now, float outdoor
     }
 
     uint8_t band = weatherValid ? getOutdoorBand(outdoorTemp) : 3;
-    float learned = z.learnedBands[band];
+    float learned = (float)z.learnedBandsPm[band] / 1000.0f;
     float duty = (learned > 0.05f) ? learned : (faultDutyPct / 100.0f);
     duty = clampf(duty, 0.0f, 0.30f); // Bounded by NFR-5.3 (max 30% fault duty)
 
@@ -279,12 +276,12 @@ bool ZoneController::isInDeficit(size_t index) const {
 
 float ZoneController::getLearnedDuty(size_t index, uint8_t band) const {
     if (index >= MAX_ZONES || band >= NUM_OUTDOOR_BANDS) return 0.0f;
-    return _zones[index].learnedBands[band];
+    return (float)_zones[index].learnedBandsPm[band] / 1000.0f;
 }
 
 void ZoneController::setLearnedDuty(size_t index, uint8_t band, float duty) {
     if (index >= MAX_ZONES || band >= NUM_OUTDOOR_BANDS) return;
-    _zones[index].learnedBands[band] = clampf(duty, 0.0f, MAX_INTEGRAL);
+    _zones[index].learnedBandsPm[band] = (uint16_t)lroundf(clampf(duty, 0.0f, MAX_INTEGRAL) * 1000.0f);
 }
 
 uint16_t ZoneController::getBandSamples(size_t index, uint8_t band) const {
@@ -322,7 +319,7 @@ void ZoneController::flushPendingPersistence() {
         int16_t bandsPm[NUM_OUTDOOR_BANDS];
         uint16_t samples[NUM_OUTDOOR_BANDS];
         for (size_t b = 0; b < NUM_OUTDOOR_BANDS; b++) {
-            bandsPm[b] = (int16_t)lroundf(_zones[i].learnedBands[b] * 1000.0f);
+            bandsPm[b] = (int16_t)_zones[i].learnedBandsPm[b];
             samples[b] = _zones[i].bandSamples[b];
         }
         _store->saveBands(i, bandsPm, samples);

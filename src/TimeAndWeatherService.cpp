@@ -237,8 +237,14 @@ void TimeAndWeatherService::fetchWeather() {
     }
 
     if (httpCode == 200 && client.find("\r\n\r\n")) {
+        // PB-134: filter Open-Meteo JSON to only the 4 fields we use (cuts ~3-4 KB peak heap per poll)
+        JsonDocument filter;
+        filter["current"]["temperature_2m"] = true;
+        filter["current"]["relative_humidity_2m"] = true;
+        filter["hourly"]["temperature_2m"] = true;
+        filter["daily"]["temperature_2m_mean"] = true;
         JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, client);
+        DeserializationError err = deserializeJson(doc, client, DeserializationOption::Filter(filter));
         if (!err && doc.containsKey("current")) {
             JsonObject current = doc["current"];
             float t = _outdoorTemp, h = _outdoorHumidity;

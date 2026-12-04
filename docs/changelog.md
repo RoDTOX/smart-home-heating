@@ -5,6 +5,20 @@ Corelat cu planul activ: [`docs/plan.md`](file:///c:/Users/BSeceleanu/.github_re
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [04.12.2026] - PB-134 / NFR-2.2 RAM optimization and DTC-402 flicker fix
+
+- **Who / when / why:** Owner reported recurring 10 s `DTC-402` ("Memorie RAM scăzută") pulses at boot and during runtime (`ESP.getFreeHeap()` ~88 KB idle, `MALLOC_CAP_8BIT` ~75 KB, `minFreeEver` 356 B).
+- **Changed:**
+  - `include/BleSensorScanner.h`, `src/BleSensorScanner.cpp`: split 64 static BLE sensor slots into 32 static assigned slots + 32 dynamic search slots allocated only during the 10-min search (`FR-11.5`/`FR-11.6`), plus struct packing (~3.4 KB permanent DRAM saved).
+  - `include/NetworkConsole.h`: reduced `_logRing` from 4096 B to 2048 B (+2 KB permanent DRAM).
+  - `include/ThermalZoneManager.h`, `src/ThermalZoneManager.cpp`: changed `WindowDetectionState::bucketMax[15]` from `float` to `int16_t` centi-degrees (`-32768` empty), trimmed unused `TpiState` fields, and packed `ThermalZoneConfig`/`ThermalZoneStatus` (~2.1 KB permanent DRAM saved).
+  - `include/ZoneController.h`, `src/ZoneController.cpp`: removed unused `savedBands[7]`, stored `learnedBandsPm[7]` as `uint16_t` per-mille, and packed `ZoneTpiData` (~1.6 KB permanent DRAM saved).
+  - `include/DiagnosticEngine.h`, `src/DiagnosticEngine.cpp`, `src/main.cpp`: trimmed `freezeFrame[80]` -> `48`, packed `DtcRecord`, and added `diagEngine.resetHeapWatermark()` at the end of `setup()` to eliminate boot false-positive `DTC-402`.
+  - `src/TimeAndWeatherService.cpp`: added `DeserializationOption::Filter` on Open-Meteo JSON parsing (~3–4 KB lower peak per 15-min poll).
+  - `src/WebApi.cpp`: replaced `String` concatenation in `handleApiGasReadings()` with a fixed 512 B stack buffer.
+  - `webapp/engine/esp32Api.ts`: capped concurrent ESP32 HTTP requests to 2 in-flight to prevent lwIP TCP socket burst dips.
+- **Verified:** `pio test -e native` (43/43 PASS), `npm run lint` (0 errors), `npm run test` (21/21 PASS), `sh_process_check.py` (0 errors), OTA + UI deploy & live `/api/diag/mem` verification on `192.168.1.20`.
+
 ## [04.12.2026] - Slim OTA build (browser-direct Gemini), dynamic UI git version, balanced partitions, and `sh_build_flash.py`
 
 - **Who / when / why:** Firmware grew to `1 454 032 B` (+153 KB mbedTLS from `WiFiClientSecure`/`HTTPClient` on ESP32), exceeding the `1 306 624 B` legacy OTA slot; UI version stayed static (`UI v2.0.0`); and building/flashing FW + LittleFS lacked a single unified script.

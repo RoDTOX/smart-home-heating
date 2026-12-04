@@ -54,6 +54,10 @@ void DiagnosticEngine::begin() {
   Serial.println(F("[DIAG] Diagnostic Engine initialized."));
 }
 
+void DiagnosticEngine::resetHeapWatermark() {
+  _minHeapSinceCheck = ESP.getFreeHeap();
+}
+
 // FR-62: events survive a reboot; without LittleFS they stay in RAM until reboot
 void DiagnosticEngine::loadEvents() {
   _fsMounted = LittleFS.begin(true);

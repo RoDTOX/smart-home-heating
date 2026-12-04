@@ -8,7 +8,7 @@
 #include "ConsoleAuth.h"
 
 #define TELNET_PORT 23
-#define LOG_BUFFER_SIZE 4096  // halved from 8192 to win heap (architecture 14.2, owner 01.11.2026)
+#define LOG_BUFFER_SIZE 2048  // PB-134/NFR-2.2: 2 KB ring saves 2 KB permanent DRAM
 
 typedef std::function<void(String)> CommandCallback;
 

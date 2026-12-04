@@ -341,6 +341,7 @@ void setup() {
   server.begin();
 
   printBootBannerAndSelfTest();
+  diagEngine.resetHeapWatermark();  // PB-134: ignore transient boot-init heap dip
 }
 
 void loop() {

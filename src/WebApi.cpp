@@ -420,33 +420,57 @@ void handleApiBoilerGasMeter() {
 }
 
 struct GasListCtx {
-  String chunk;
+  char buf[512];
+  size_t len;
   bool first;
+  void flush() {
+    if (len > 0) {
+      server.sendContent(buf, len);
+      len = 0;
+    }
+  }
+  void append(const char* s, size_t n) {
+    if (len + n >= sizeof(buf)) flush();
+    if (n >= sizeof(buf)) {
+      server.sendContent(s, n);
+      return;
+    }
+    memcpy(buf + len, s, n);
+    len += n;
+  }
 };
 
-// FR-35.1: all stored readings, oldest first, streamed (up to 1000 entries)
+// FR-35.1: all stored readings, oldest first, streamed with zero String churn (PB-134)
 void handleApiGasReadings() {
   sendCorsHeaders();
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "application/json", "");
-  server.sendContent(String("{\"count\":") + telemetryHistory.gasReadingCount() + ",\"replaced\":" +
-                     telemetryHistory.gasReadingsReplaced() + ",\"readings\":[");
   GasListCtx ctx;
+  ctx.len = 0;
   ctx.first = true;
+  char hdr[96];
+  int hn = snprintf(hdr, sizeof(hdr), "{\"count\":%u,\"replaced\":%lu,\"readings\":[",
+                    (unsigned)telemetryHistory.gasReadingCount(),
+                    (unsigned long)telemetryHistory.gasReadingsReplaced());
+  if (hn > 0) ctx.append(hdr, (size_t)hn);
   telemetryHistory.gasReadingsForEach(
       [](uint32_t e, uint32_t idx, uint32_t rt, void* p) {
         GasListCtx* c = (GasListCtx*)p;
-        c->chunk += String(c->first ? "" : ",") + "{\"time\":" + String(e) + ",\"index\":" + String((double)idx / 1000.0, 3) +
-                    ",\"runtimeSec\":" + (rt == TelemetryHistoryManager::GAS_NO_RUNTIME ? String("null") : String(rt)) + "}";
-        c->first = false;
-        if (c->chunk.length() > 400) {
-          server.sendContent(c->chunk);
-          c->chunk = "";
+        char item[96];
+        int n;
+        if (rt == TelemetryHistoryManager::GAS_NO_RUNTIME) {
+          n = snprintf(item, sizeof(item), "%s{\"time\":%lu,\"index\":%.3f,\"runtimeSec\":null}",
+                       c->first ? "" : ",", (unsigned long)e, (double)idx / 1000.0);
+        } else {
+          n = snprintf(item, sizeof(item), "%s{\"time\":%lu,\"index\":%.3f,\"runtimeSec\":%lu}",
+                       c->first ? "" : ",", (unsigned long)e, (double)idx / 1000.0, (unsigned long)rt);
         }
+        c->first = false;
+        if (n > 0) c->append(item, (size_t)n);
       },
       &ctx);
-  ctx.chunk += "]}";
-  server.sendContent(ctx.chunk);
+  ctx.append("]}", 2);
+  ctx.flush();
   server.sendContent("");
 }
 

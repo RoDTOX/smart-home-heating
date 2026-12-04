@@ -53,13 +53,13 @@ enum DtcSeverity {
 struct DtcRecord {
     char code[12];
     char message[48];
-    char freezeFrame[80];
-    DtcSeverity severity;
+    char freezeFrame[48];
     uint32_t firstRaisedMs;
     uint32_t lastRaisedMs;
-    uint16_t occurrenceCount;
-    bool active;
     uint32_t zoneMask;  // per-zone codes: bit n-1 = zone n
+    uint16_t occurrenceCount;
+    DtcSeverity severity;
+    bool active;
 };
 
 // FR-10.4: one check of the basic self-test - its rule, the measured value and the result
@@ -77,6 +77,7 @@ public:
     DiagnosticEngine();
 
     void begin();
+    void resetHeapWatermark();  // PB-134: reset boot dip watermark after setup() finishes
     void update(); // Evaluates background health rules every 10 seconds
 
     // DTC Management
