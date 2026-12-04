@@ -1,3 +1,11 @@
+declare const __UI_VERSION__: string | undefined;
+declare const __UI_COMMIT__: string | undefined;
+
+export const APP_UI_VERSION = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : '2.0.0';
+export const APP_UI_COMMIT = typeof __UI_COMMIT__ !== 'undefined' ? __UI_COMMIT__ : 'dev';
+export const APP_UI_LABEL =
+  APP_UI_COMMIT && APP_UI_COMMIT !== 'dev' ? `${APP_UI_VERSION} (${APP_UI_COMMIT})` : APP_UI_VERSION;
+
 import type {
   AlgoCyclePoint,
   ConfigExportFormat1,
@@ -951,7 +959,7 @@ export function createInitialSystemState(): HeatingSystemState {
 
   return {
     firmwareVersion: '1.11.13.10',
-    uiVersion: '2.0.0',
+    uiVersion: APP_UI_LABEL,
     uptimeSec: 184320,
     wifiRssi: -58,
     freeHeapBytes: 148240,

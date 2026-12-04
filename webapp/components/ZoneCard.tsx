@@ -71,7 +71,7 @@ function getStatusVisual(zone: ZoneState): {
       const remMin = Math.max(1, Math.ceil(remSec / 60));
       const d = new Date(Date.now() + remSec * 1000);
       const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      suffix = ` · mai stă ${remMin}m (până la ${hm})`;
+      suffix = ` · mai stă ${remMin} min`;
     }
     return {
       accentVar: 'var(--heat)',
@@ -317,11 +317,6 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             >
               <span className="whitespace-nowrap">Țintă {zone.targetTemp.toFixed(1)}°</span>
               <span className="whitespace-nowrap">{Math.round(zone.humidity)}% RH</span>
-              {zone.valveOpen && stopHm && (
-                <span className="whitespace-nowrap font-semibold" style={{ color: 'var(--heat)' }}>
-                  până la {stopHm}
-                </span>
-              )}
               {!zone.valveOpen && startHm && (
                 <span className="whitespace-nowrap">pornește {startHm}</span>
               )}

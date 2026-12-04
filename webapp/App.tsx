@@ -10,6 +10,7 @@ import { WeatherBackdrop } from './components/WeatherBackdrop';
 import { ZoneCard } from './components/ZoneCard';
 import type { AssistantToolContext } from './engine/assistantTools';
 import {
+  APP_UI_LABEL,
   addZone,
   applyConfigImport,
   applyScheduleToZones,
@@ -1057,7 +1058,7 @@ export const App: React.FC = () => {
           <span>·</span>
           <span>FW v{liveFw ?? system.firmwareVersion}</span>
           <span>·</span>
-          <span>UI v{system.uiVersion}</span>
+          <span>UI v{APP_UI_LABEL}</span>
           <span>·</span>
           <span>{liveMode ? 'Live ESP32' : `Simulator local (×${system.simSpeed})`}</span>
         </div>

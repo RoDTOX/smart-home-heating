@@ -155,8 +155,8 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
       ? 'Deschidere vane'
       : boiler.antiCycleRemainingSec > 0
         ? boiler.on
-          ? 'Ardere minimă'
-          : 'Pauză protecție'
+          ? 'Timp min. pornire'
+          : 'Pauză min. arzător'
         : boiler.overrunRemainingSec > 0
           ? 'Post-circulare'
           : '';
@@ -375,10 +375,15 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                 <span>{boiler.autoMode ? 'Regim Automat (TPI)' : 'Regim Manual'}</span>
                 {hasActiveGuard ? (
                   <span
-                    className="font-mono-tabular inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                    className="font-mono-tabular inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                    title={
+                      boiler.on
+                        ? 'Protecție anti-short-cycling (FR-4): centrala rămâne pornită minim 3 min'
+                        : 'Protecție centrală activă'
+                    }
                     style={{ background: 'var(--elev)', color: 'var(--warn)' }}
                   >
-                    <Timer className="h-3 w-3" aria-hidden="true" />
+                    <Timer className="h-3 w-3 shrink-0" aria-hidden="true" />
                     {guardLabel}: {guardValue}
                   </span>
                 ) : (

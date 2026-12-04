@@ -14,7 +14,7 @@ import {
 import { ASSISTANT_TOOL_DECLARATIONS } from './webapp/engine/assistantTools';
 
 const PORT = Number(process.env.PORT ?? 3000);
-const TEXT_MODEL = 'gemini-4-hydrogen';
+const TEXT_MODEL = 'gemini-3.8-flash';
 const LIVE_MODEL = 'gemini-3.8-live';
 
 function mapSchemaType(t: string): Type {

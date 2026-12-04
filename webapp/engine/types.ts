@@ -127,6 +127,7 @@ export interface GasDailyPoint {
   m3: number;
   outdoorAvg: number;
   isToday?: boolean;
+  interpolated?: boolean;
 }
 
 export interface GasMeterState {

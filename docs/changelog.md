@@ -5,6 +5,16 @@ Corelat cu planul activ: [`docs/plan.md`](file:///c:/Users/BSeceleanu/.github_re
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [04.12.2026] - Slim OTA build (browser-direct Gemini), dynamic UI git version, balanced partitions, and `sh_build_flash.py`
+
+- **Who / when / why:** Firmware grew to `1 454 032 B` (+153 KB mbedTLS from `WiFiClientSecure`/`HTTPClient` on ESP32), exceeding the `1 306 624 B` legacy OTA slot; UI version stayed static (`UI v2.0.0`); and building/flashing FW + LittleFS lacked a single unified script.
+- **Changed:**
+  - `src/WebApi.cpp`, `include/Config.h`: removed `WiFiClientSecure`/`HTTPClient` and synchronous 20 s Gemini HTTPS POST from ESP32 firmware (`1 454 032 B` -> `1 302 464 B`, fitting OTA without USB), keeping `GET /api/assistant/health` with `directBrowserMode: true`.
+  - `webapp/components/AssistantDrawer.tsx`: added direct browser Gemini API chat calls (`x-goog-api-key`) with `localStorage`-persisted editable API key UI (`KeyRound` toggle in drawer header) while preserving Node `server.ts` proxy support.
+  - `vite.config.ts`, `webapp/engine/heatingEngine.ts`, `webapp/App.tsx`: injected dynamic build-time `__UI_VERSION__` (`2.MM.DD.NN`) and `__UI_COMMIT__` (`<hash>`) matching FR-21 firmware versioning.
+  - `partitions_sh.csv`, `platformio.ini`, `tools/sh_build_flash.py`: created balanced 4 MB partition table (`1 792 KB` OTA0/OTA1 + `448 KB` LittleFS, `nvs` preserved at `0x9000`) for future USB reflash, and added `tools/sh_build_flash.py` for one-command test, build, OTA/USB flash, and UI deploy.
+- **Verified:** `pio test -e native` (43/43 PASS), `npm run test` (21/21 PASS), `npm run lint` (0 errors), `python tools/sh_build_flash.py --skip-tests` (OTA + LittleFS + board check PASS).
+
 ## [03.12.2026] - FR-47 TPI post-window recovery fix (deficit hysteresis, gated negative D, bounded I) and Text/Voice AI Assistant
 
 - **Who / when / why:** Owner review (03.12.2026) reporting that after ~1 h open window on `Adults`, the room failed to reach target even after 6 h because deficit exited early at `err < 0.4 °C`, negative D-term braked recovery while still cold, `MIN_ON_MS` (10 min = 16.7%) truncated low duties to 0% for a full hour, and removing `I` caused steady-state droop when `T_eff > 3.9 °C`; owner also requested an integrated text & voice AI assistant.

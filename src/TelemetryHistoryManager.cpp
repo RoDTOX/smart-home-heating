@@ -1332,27 +1332,38 @@ bool TelemetryHistoryManager::boilerOnSeconds(uint32_t t1, uint32_t t2, uint32_t
 static bool isNightCalibrationInterval(uint32_t t1, uint32_t t2) {
     if (t2 <= t1) return false;
     uint32_t dur = t2 - t1;
-    // Night interval: between 4h and 14h duration
-    if (dur < 4UL * 3600UL || dur > 14UL * 3600UL) return false;
+    // Night interval: between 4h and 16h duration
+    if (dur < 4UL * 3600UL || dur > 16UL * 3600UL) return false;
     time_t time1 = (time_t)t1, time2 = (time_t)t2;
     struct tm tm1, tm2;
     localtime_r(&time1, &tm1);
     localtime_r(&time2, &tm2);
-    // Evening start (20:00 .. 02:00) and Morning end (06:00 .. 11:00)
-    bool startEvening = (tm1.tm_hour >= 20 || tm1.tm_hour <= 2);
-    bool endMorning = (tm2.tm_hour >= 6 && tm2.tm_hour <= 11);
+    // Evening start (18:00 .. 02:00) and Morning end (05:00 .. 11:00)
+    bool startEvening = (tm1.tm_hour >= 18 || tm1.tm_hour <= 2);
+    bool endMorning = (tm2.tm_hour >= 5 && tm2.tm_hour <= 11);
     return startEvening && endMorning;
+}
+
+static void pushFlowSample(uint32_t* dIdx, uint32_t* dSec, uint8_t& n, uint32_t dm3, uint32_t sec) {
+    if (n == 8) {
+        memmove(dIdx, dIdx + 1, 7 * sizeof(uint32_t));
+        memmove(dSec, dSec + 1, 7 * sizeof(uint32_t));
+        n = 7;
+    }
+    dIdx[n] = dm3;
+    dSec[n] = sec;
+    n++;
 }
 
 struct GasFlowCtx {
     const TelemetryHistoryManager* self;
     bool havePrev;
     uint32_t prevEpoch, prevIdx, prevRt;
-    uint32_t dIdxNight[10];
-    uint32_t dSecNight[10];
+    uint32_t dIdxNight[8], dSecNight[8];
     uint8_t nNight;
-    uint32_t dIdxAll[10];
-    uint32_t dSecAll[10];
+    uint32_t dIdxShort[8], dSecShort[8];
+    uint8_t nShort;
+    uint32_t dIdxAll[8], dSecAll[8];
     uint8_t nAll;
 };
 
@@ -1363,6 +1374,7 @@ bool TelemetryHistoryManager::gasFlowMeasured(float& m3PerHour) const {
     gasReadingsForEach([](uint32_t epoch, uint32_t idx, uint32_t rt, void* p) {
         GasFlowCtx* x = (GasFlowCtx*)p;
         if (x->havePrev && idx > x->prevIdx) {
+            uint32_t wallSec = (epoch > x->prevEpoch) ? (epoch - x->prevEpoch) : 0;
             uint32_t sec = 0;
             bool ok = false, five = false;
             if (rt != GAS_NO_RUNTIME && x->prevRt != GAS_NO_RUNTIME) {
@@ -1371,26 +1383,19 @@ bool TelemetryHistoryManager::gasFlowMeasured(float& m3PerHour) const {
             } else {
                 ok = x->self->boilerOnSeconds(x->prevEpoch, epoch, sec, five);
             }
-            if (ok && sec >= (five ? 14400UL : 3600UL)) {
-                bool night = isNightCalibrationInterval(x->prevEpoch, epoch);
-                if (night) {
-                    if (x->nNight == 10) {
-                        memmove(x->dIdxNight, x->dIdxNight + 1, 9 * sizeof(uint32_t));
-                        memmove(x->dSecNight, x->dSecNight + 1, 9 * sizeof(uint32_t));
-                        x->nNight = 9;
+            if (ok && wallSec >= 1800UL && sec >= (five ? 14400UL : 3600UL)) {
+                uint32_t dm3 = idx - x->prevIdx;
+                float rate = ((float)dm3 / 1000.0f) / ((float)sec / 3600.0f);
+                // Reject corrupted jumps or pure DHW spikes before calibrating heating burn rate
+                if (rate >= 0.10f && rate <= 1.50f) {
+                    if (isNightCalibrationInterval(x->prevEpoch, epoch)) {
+                        pushFlowSample(x->dIdxNight, x->dSecNight, x->nNight, dm3, sec);
                     }
-                    x->dIdxNight[x->nNight] = idx - x->prevIdx;
-                    x->dSecNight[x->nNight] = sec;
-                    x->nNight++;
+                    if (wallSec <= 48UL * 3600UL) {
+                        pushFlowSample(x->dIdxShort, x->dSecShort, x->nShort, dm3, sec);
+                    }
+                    pushFlowSample(x->dIdxAll, x->dSecAll, x->nAll, dm3, sec);
                 }
-                if (x->nAll == 10) {
-                    memmove(x->dIdxAll, x->dIdxAll + 1, 9 * sizeof(uint32_t));
-                    memmove(x->dSecAll, x->dSecAll + 1, 9 * sizeof(uint32_t));
-                    x->nAll = 9;
-                }
-                x->dIdxAll[x->nAll] = idx - x->prevIdx;
-                x->dSecAll[x->nAll] = sec;
-                x->nAll++;
             }
         }
         x->havePrev = true;
@@ -1399,19 +1404,20 @@ bool TelemetryHistoryManager::gasFlowMeasured(float& m3PerHour) const {
         x->prevRt = rt;
     }, &c);
 
-    // Prioritize clean night calibration (zero domestic hot water)
-    uint8_t useCount = c.nNight > 0 ? c.nNight : c.nAll;
-    const uint32_t* useIdx = c.nNight > 0 ? c.dIdxNight : c.dIdxAll;
-    const uint32_t* useSec = c.nNight > 0 ? c.dSecNight : c.dSecAll;
+    // Priority: clean night windows -> recent <=48h intervals (avoids multi-week DHW bias) -> all clean intervals
+    uint8_t useCount = c.nNight > 0 ? c.nNight : (c.nShort > 0 ? c.nShort : c.nAll);
+    const uint32_t* useIdx = c.nNight > 0 ? c.dIdxNight : (c.nShort > 0 ? c.dIdxShort : c.dIdxAll);
+    const uint32_t* useSec = c.nNight > 0 ? c.dSecNight : (c.nShort > 0 ? c.dSecShort : c.dSecAll);
 
     if (useCount == 0) return false;
-    double sumM3 = 0, sumH = 0;
+    double wSumM3 = 0.0, wSumH = 0.0;
     for (uint8_t i = 0; i < useCount; i++) {
-        sumM3 += useIdx[i] / 1000.0;
-        sumH += useSec[i] / 3600.0;
+        double w = (double)(i + 1);
+        wSumM3 += w * (useIdx[i] / 1000.0);
+        wSumH  += w * (useSec[i] / 3600.0);
     }
-    if (sumH <= 0) return false;
-    float flow = (float)(sumM3 / sumH);
+    if (wSumH <= 0.0) return false;
+    float flow = (float)(wSumM3 / wSumH);
     // Range defined by FR-35.1 for burner flow rate: 0.10 .. 4.00 m3/h
     if (flow < 0.10f || flow > 4.00f) return false;
     m3PerHour = flow;

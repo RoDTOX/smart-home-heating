@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  KeyRound,
   Loader2,
   MessageSquare,
   Mic,
@@ -41,6 +42,8 @@ interface ChatMessageItem {
   role: 'user' | 'assistant';
   text: string;
   tools?: ToolExecutionRecord[];
+  trace?: string[];
+  meta?: string;
   time: string;
 }
 
@@ -55,6 +58,81 @@ interface VoiceFeedItem {
 interface GeminiContent {
   role: 'user' | 'model';
   parts: Array<Record<string, unknown>>;
+}
+
+const GEMINI_KEY_STORAGE = 'shh-gemini-api-key';
+const GEMINI_MODEL_STORAGE = 'shh-gemini-model';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
+const GEMINI_MODEL_OPTIONS = [
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Recomandat)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Rapid)' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Ultra-rapid)' },
+  { id: 'gemini-4-argon', label: 'Gemini 4 Argon (Complex)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Preview)' },
+];
+
+const FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+
+function loadBrowserApiKey(): string {
+  try {
+    return localStorage.getItem(GEMINI_KEY_STORAGE)?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function loadBrowserModel(): string {
+  try {
+    return localStorage.getItem(GEMINI_MODEL_STORAGE)?.trim() || DEFAULT_GEMINI_MODEL;
+  } catch {
+    return DEFAULT_GEMINI_MODEL;
+  }
+}
+
+function formatGeminiError(
+  status: number,
+  model: string,
+  apiMsg?: string,
+  triedFallback?: boolean,
+): string {
+  const detail = apiMsg ? ` (${apiMsg})` : '';
+  const fbNote = triedFallback ? ' Am încercat automat și modelele de rezervă.' : '';
+  switch (status) {
+    case 0:
+      return `Eroare de rețea [${model}]: Nu s-a putut contacta generativelanguage.googleapis.com. Verifică internetul sau un eventual ad-blocker.`;
+    case 400:
+      return `HTTP 400 (Cerere invalidă / cheie API incorectă) [${model}]:${detail || ' Verifică cheia API sau reformulează mesajul.'}`;
+    case 401:
+    case 403:
+      return `HTTP ${status} (Cheie API invalidă sau fără permisiuni) [${model}]: Verifică cheia Gemini din setările asistentului.${detail}`;
+    case 404:
+      return `HTTP 404 (Model indisponibil) [${model}]: Modelul nu este activ pe acest cont API.${detail}`;
+    case 429:
+      return `HTTP 429 (Limită de cereri / cotă depășită) [${model}]: Cota gratuită sau limita pe minut a fost atinsă.${fbNote} Încearcă peste ~1 minut sau alege alt model.${detail}`;
+    case 503:
+      return `HTTP 503 (Servere Google supraîncărcate) [${model}]: Vârf temporar de trafic la Google.${fbNote} Reîncearcă în câteva secunde.${detail}`;
+    case 500:
+    case 502:
+    case 504:
+      return `HTTP ${status} (Eroare temporară server Google) [${model}]: Serviciul Gemini a întâmpinat o eroare internă temporară.${fbNote}${detail}`;
+    default:
+      return `HTTP ${status} [${model}]:${detail || ' Eroare neașteptată de la Gemini API.'}`;
+  }
+}
+
+function buildDirectSystemPrompt(snapshot: unknown): string {
+  return (
+    'Ești asistentul tehnic integrat al sistemului Smart Home Heating ' +
+    '(ESP32-Relay X4 + senzori Xiaomi BLE + centrală Immergas Victrix Tera 24 pe 433.92 MHz OOK + Open-Meteo). ' +
+    'Răspunde concis și precis în limba română folosind date concrete din telemetrie. ' +
+    'Snapshot-ul live complet al casei este deja inclus mai jos: pentru întrebări de status răspunde DIRECT din el fără să apelezi get_system_status ' +
+    '(apelează tool-uri doar pentru diagnoză TPI detaliată, comenzi CLI sau modificări de setări). ' +
+    'Respectă strict siguranța termică: interlock (FR-2), overrun (FR-3), anti-short-cycling (FR-4), anti-îngheț (FR-16.1), DTC-101 (FR-51). ' +
+    'TPI FR-47: P + I_eff + D + Meteo_trend pe ciclu 60 min (BAND=1.5°C, deficit histerezis >=0.40°C/<=0.15°C, ' +
+    'D negativ activ doar la err<0.15°C, I limitat 0..25% anti-windup atenuat la 0% peste target+0.15°C, MIN_ON=10m). ' +
+    `Snapshot curent: ${JSON.stringify(snapshot ?? {})}`
+  );
 }
 
 const QUICK_PROMPTS = [
@@ -158,16 +236,37 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     configured: boolean;
     voiceSupported: boolean;
     backend?: string;
+    textModel?: string;
+    directBrowserMode?: boolean;
   } | null>(null);
+  const [browserApiKey, setBrowserApiKey] = useState<string>(() => loadBrowserApiKey());
+  const [apiKeyDraft, setApiKeyDraft] = useState<string>(() => loadBrowserApiKey());
+  const [selectedModel, setSelectedModel] = useState<string>(() => loadBrowserModel());
+  const [keyPanelOpen, setKeyPanelOpen] = useState<boolean>(false);
 
   // Text Chat state
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [inputText, setInputText] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [chatStatus, setChatStatus] = useState<string | null>(null);
+  const [chatTrace, setChatTrace] = useState<string[]>([]);
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [chatError, setChatError] = useState<string | null>(null);
   const historyRef = useRef<GeminiContent[]>([]);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const busyStartMsRef = useRef<number>(0);
+  const abortCtrlRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!chatBusy) {
+      setElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - busyStartMsRef.current) / 1000));
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [chatBusy]);
 
   // Voice Live state
   const [voiceState, setVoiceState] = useState<'idle' | 'connecting' | 'listening' | 'speaking'>('idle');
@@ -228,6 +327,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           configured: Boolean(data.configured),
           voiceSupported: data.voiceSupported !== false,
           backend: typeof data.backend === 'string' ? data.backend : undefined,
+          textModel: typeof data.textModel === 'string' ? data.textModel : undefined,
+          directBrowserMode: Boolean(data.directBrowserMode),
         });
       })
       .catch(() => {
@@ -525,7 +626,18 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       setChatError(null);
       setInputText('');
       setChatBusy(true);
-      setChatStatus('Se analizează…');
+      busyStartMsRef.current = Date.now();
+      setElapsedSec(0);
+      setChatTrace([]);
+      const turnTrace: string[] = [];
+      const pushTrace = (msg: string) => {
+        const dt = ((Date.now() - busyStartMsRef.current) / 1000).toFixed(1);
+        turnTrace.push(`[${dt}s] ${msg}`);
+        setChatTrace([...turnTrace]);
+        setChatStatus(msg);
+      };
+      const turnCtrl = new AbortController();
+      abortCtrlRef.current = turnCtrl;
 
       const userMsg: ChatMessageItem = {
         id: `u-${Date.now()}`,
@@ -535,39 +647,180 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       };
       setMessages((prev) => [...prev, userMsg]);
 
-      const isEsp32Backend = assistantHealth?.backend === 'esp32';
-      const maxHistoryItems = isEsp32Backend ? 8 : 24;
+      const useDirectBrowser = Boolean(
+        assistantHealth?.directBrowserMode ||
+          assistantHealth?.backend === 'esp32' ||
+          (!assistantHealth?.configured && browserApiKey.trim().length > 0),
+      );
+      const maxHistoryItems = useDirectBrowser ? 16 : 24;
       const workingHistory: GeminiContent[] = [
         ...historyRef.current.slice(-(maxHistoryItems - 1)),
         { role: 'user', parts: [{ text }] },
       ];
       const executedTools: ToolExecutionRecord[] = [];
+      let usedModel = useDirectBrowser ? selectedModel : assistantHealth?.textModel || DEFAULT_GEMINI_MODEL;
 
       try {
         let finalReply = '';
         for (let round = 0; round < 5; round++) {
+          if (turnCtrl.signal.aborted) {
+            throw new Error('Cerere oprită de utilizator.');
+          }
           const ctx = toolCtxRef.current;
           const snapshot = buildSystemSnapshot(ctx.getState(), ctx.liveMode, ctx.liveFw);
-          const resp = await fetch('api/assistant/chat', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: workingHistory,
-              systemSnapshot: snapshot,
-              tools: ASSISTANT_TOOL_DECLARATIONS,
-            }),
-          });
-
-          const payload = (await resp.json().catch(() => ({}))) as {
+          let payload: {
             text?: string;
             functionCalls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
             modelContent?: GeminiContent | null;
-            error?: string;
           };
 
-          if (!resp.ok) {
-            throw new Error(payload.error || `Eroare server HTTP ${resp.status}`);
+          if (useDirectBrowser) {
+            const apiKey = browserApiKey.trim();
+            if (!apiKey) {
+              setKeyPanelOpen(true);
+              throw new Error('Introdu cheia API Gemini pentru a folosi chat-ul direct din browser.');
+            }
+            const candidates = [selectedModel, ...FALLBACK_MODELS].filter(
+              (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx,
+            );
+            let raw: {
+              candidates?: Array<{ content?: GeminiContent }>;
+              error?: { message?: string };
+            } = {};
+            let succeeded = false;
+
+            for (let i = 0; i < candidates.length; i++) {
+              if (turnCtrl.signal.aborted) {
+                throw new Error('Cerere oprită de utilizator.');
+              }
+              const candidate = candidates[i];
+              usedModel = candidate;
+              pushTrace(`Trimit către ${candidate} (runda ${round + 1})…`);
+
+              const reqCtrl = new AbortController();
+              const onTurnAbort = () => reqCtrl.abort('user');
+              turnCtrl.signal.addEventListener('abort', onTurnAbort, { once: true });
+              const timerId = window.setTimeout(() => reqCtrl.abort('timeout'), 25000);
+
+              let resp: Response;
+              try {
+                resp = await fetch(
+                  `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent`,
+                  {
+                    method: 'POST',
+                    signal: reqCtrl.signal,
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'x-goog-api-key': apiKey,
+                    },
+                    body: JSON.stringify({
+                      systemInstruction: { parts: [{ text: buildDirectSystemPrompt(snapshot) }] },
+                      contents: workingHistory,
+                      tools: [{ functionDeclarations: ASSISTANT_TOOL_DECLARATIONS }],
+                    }),
+                  },
+                );
+              } catch {
+                window.clearTimeout(timerId);
+                turnCtrl.signal.removeEventListener('abort', onTurnAbort);
+                if (turnCtrl.signal.aborted) {
+                  throw new Error('Cerere oprită de utilizator.');
+                }
+                const timedOut = reqCtrl.signal.aborted;
+                const reasonLabel = timedOut ? 'timeout după 25s' : 'eroare rețea';
+                if (i + 1 < candidates.length) {
+                  pushTrace(`${candidate}: ${reasonLabel} — trec pe ${candidates[i + 1]}…`);
+                  continue;
+                }
+                throw new Error(
+                  timedOut
+                    ? `Timeout după 25s [${candidate}]: Serverele Google nu au răspuns la timp.${candidates.length > 1 ? ' Am încercat și modelele de rezervă.' : ''}`
+                    : formatGeminiError(0, candidate),
+                );
+              }
+              window.clearTimeout(timerId);
+              turnCtrl.signal.removeEventListener('abort', onTurnAbort);
+
+              raw = (await resp.json().catch(() => ({}))) as {
+                candidates?: Array<{ content?: GeminiContent }>;
+                error?: { message?: string };
+              };
+              if (resp.ok) {
+                pushTrace(`${candidate} a răspuns (HTTP ${resp.status}).`);
+                succeeded = true;
+                break;
+              }
+              if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+                setKeyPanelOpen(true);
+                throw new Error(formatGeminiError(resp.status, candidate, raw.error?.message, false));
+              }
+              const retryable = [404, 429, 500, 502, 503, 504].includes(resp.status);
+              if (retryable && i + 1 < candidates.length) {
+                pushTrace(`${candidate} HTTP ${resp.status} — trec pe ${candidates[i + 1]}…`);
+                continue;
+              }
+              throw new Error(
+                formatGeminiError(resp.status, candidate, raw.error?.message, candidates.length > 1),
+              );
+            }
+
+            if (!succeeded) {
+              throw new Error(formatGeminiError(503, selectedModel, undefined, candidates.length > 1));
+            }
+            const modelContent = raw.candidates?.[0]?.content ?? null;
+            const parts = Array.isArray(modelContent?.parts) ? modelContent.parts : [];
+            let replyText = '';
+            const functionCalls: Array<{ id?: string; name: string; args?: Record<string, unknown> }> = [];
+            for (const part of parts) {
+              if (typeof part.text === 'string' && !part.thought) {
+                replyText += part.text;
+              }
+              if (part.functionCall && typeof part.functionCall === 'object') {
+                const fc = part.functionCall as { id?: string; name?: string; args?: Record<string, unknown> };
+                functionCalls.push({
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name ?? '',
+                  args: fc.args ?? {},
+                });
+              }
+            }
+            payload = { text: replyText, functionCalls, modelContent };
+          } else {
+            pushTrace(`Trimit către proxy ${usedModel} (runda ${round + 1})…`);
+            const reqCtrl = new AbortController();
+            const onTurnAbort = () => reqCtrl.abort('user');
+            turnCtrl.signal.addEventListener('abort', onTurnAbort, { once: true });
+            const timerId = window.setTimeout(() => reqCtrl.abort('timeout'), 30000);
+            let resp: Response;
+            try {
+              resp = await fetch('api/assistant/chat', {
+                method: 'POST',
+                credentials: 'same-origin',
+                signal: reqCtrl.signal,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: workingHistory,
+                  systemSnapshot: snapshot,
+                  tools: ASSISTANT_TOOL_DECLARATIONS,
+                }),
+              });
+            } finally {
+              window.clearTimeout(timerId);
+              turnCtrl.signal.removeEventListener('abort', onTurnAbort);
+            }
+
+            const json = (await resp.json().catch(() => ({}))) as {
+              text?: string;
+              functionCalls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
+              modelContent?: GeminiContent | null;
+              error?: string;
+            };
+
+            if (!resp.ok) {
+              throw new Error(formatGeminiError(resp.status, usedModel, json.error, false));
+            }
+            pushTrace(`Răspuns primit (HTTP ${resp.status}).`);
+            payload = json;
           }
 
           if (payload.modelContent) {
@@ -582,8 +835,9 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
 
           const responseParts: Array<Record<string, unknown>> = [];
           for (const fc of calls) {
-            setChatStatus(`Rulez ${fc.name}…`);
+            pushTrace(`Rulez tool ${fc.name}…`);
             const result = await executeAssistantTool(fc.name, fc.args, toolCtxRef.current);
+            pushTrace(`Tool ${fc.name}: ${result.ok ? 'OK' : 'EROARE'} (${result.summary})`);
             executedTools.push({
               id: `${fc.name}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
               name: fc.name,
@@ -607,6 +861,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           });
         }
 
+        const totalSec = (Date.now() - busyStartMsRef.current) / 1000;
         historyRef.current = workingHistory.slice(-maxHistoryItems);
         const assistantMsg: ChatMessageItem = {
           id: `a-${Date.now()}`,
@@ -617,17 +872,32 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               ? 'Am executat acțiunile solicitate.'
               : 'Nu am primit un răspuns textual de la model.'),
           tools: executedTools.length > 0 ? executedTools : undefined,
+          trace: turnTrace.length > 0 ? [...turnTrace] : undefined,
+          meta: `${usedModel} · ${totalSec.toFixed(1)}s`,
           time: nowHm(),
         };
         setMessages((prev) => [...prev, assistantMsg]);
       } catch (err) {
-        setChatError(err instanceof Error ? err.message : 'Eroare neașteptată la trimiterea mesajului.');
+        if (turnCtrl.signal.aborted && err instanceof Error && err.message === 'Cerere oprită de utilizator.') {
+          setChatError('Cerere oprită.');
+        } else {
+          setChatError(err instanceof Error ? err.message : 'Eroare neașteptată la trimiterea mesajului.');
+        }
       } finally {
+        abortCtrlRef.current = null;
         setChatBusy(false);
         setChatStatus(null);
       }
     },
-    [assistantHealth?.backend, chatBusy],
+    [
+      assistantHealth?.backend,
+      assistantHealth?.configured,
+      assistantHealth?.directBrowserMode,
+      assistantHealth?.textModel,
+      browserApiKey,
+      chatBusy,
+      selectedModel,
+    ],
   );
 
   const handleClearChat = () => {
@@ -670,6 +940,25 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-1.5">
+            {tab === 'chat' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setApiKeyDraft(browserApiKey);
+                  setKeyPanelOpen((v) => !v);
+                }}
+                aria-label="Cheie API Gemini"
+                title={browserApiKey ? 'Cheie API Gemini salvată (click pentru modificare)' : 'Setează cheia API Gemini'}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:opacity-80"
+                style={{
+                  background: 'var(--elev)',
+                  borderColor: keyPanelOpen || (assistantHealth?.directBrowserMode && !browserApiKey) ? 'var(--heat)' : 'var(--border)',
+                  color: browserApiKey ? 'var(--ok)' : 'var(--warn)',
+                }}
+              >
+                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
             {tab === 'chat' && messages.length > 0 && (
               <button
                 type="button"
@@ -745,6 +1034,110 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         {/* CHAT TEXT TAB */}
         {tab === 'chat' && (
           <>
+            {(keyPanelOpen ||
+              ((assistantHealth?.directBrowserMode || assistantHealth?.backend === 'esp32') &&
+                !browserApiKey.trim())) && (
+              <div
+                className="border-b px-4 py-3 text-xs"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold">Cheie API Gemini (salvată local în browser)</span>
+                  {browserApiKey.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setKeyPanelOpen(false)}
+                      className="text-[11px] font-semibold hover:opacity-80"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      Ascunde
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  Pe ESP32 apelurile Gemini pleacă direct din browser (0 KB TLS pe microcontroler). O poți schimba oricând din iconița cheie.
+                </p>
+                <div className="mt-2 flex items-center gap-1.5">
+                  <input
+                    type="password"
+                    aria-label="Cheie API Gemini"
+                    value={apiKeyDraft}
+                    onChange={(e) => setApiKeyDraft(e.target.value)}
+                    placeholder="AIza..."
+                    className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const trimmed = apiKeyDraft.trim();
+                      try {
+                        if (trimmed) {
+                          localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
+                        } else {
+                          localStorage.removeItem(GEMINI_KEY_STORAGE);
+                        }
+                      } catch {
+                        // ignore storage quota errors
+                      }
+                      setBrowserApiKey(trimmed);
+                      setChatError(null);
+                      if (trimmed) setKeyPanelOpen(false);
+                    }}
+                    className="rounded-lg px-3 py-1.5 text-xs font-bold"
+                    style={{ background: 'var(--heat)', color: '#16171b' }}
+                  >
+                    Salvează
+                  </button>
+                  {browserApiKey.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          localStorage.removeItem(GEMINI_KEY_STORAGE);
+                        } catch {
+                          // ignore
+                        }
+                        setBrowserApiKey('');
+                        setApiKeyDraft('');
+                      }}
+                      className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold"
+                      style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--danger)' }}
+                    >
+                      Șterge
+                    </button>
+                  )}
+                </div>
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <label htmlFor="sh-gemini-model" className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+                    Model preferat (cu fallback automat):
+                  </label>
+                  <select
+                    id="sh-gemini-model"
+                    aria-label="Model Gemini"
+                    value={selectedModel}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedModel(val);
+                      try {
+                        localStorage.setItem(GEMINI_MODEL_STORAGE, val);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  >
+                    {GEMINI_MODEL_OPTIONS.map((m) => (
+                      <option key={m.id} value={m.id} style={{ background: '#1f2025', color: '#ececf1' }}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             <div ref={chatScrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
               {messages.length === 0 && (
                 <div className="space-y-3">
@@ -842,32 +1235,74 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   </div>
                   <span className="font-mono-tabular mt-1 px-1 text-[10px]" style={{ color: 'var(--muted)' }}>
                     {msg.role === 'user' ? 'Tu' : 'Asistent'} · {msg.time}
+                    {msg.meta ? ` · ${msg.meta}` : ''}
                   </span>
                 </div>
               ))}
 
               {chatBusy && (
                 <div
-                  className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs"
+                  className="w-full space-y-2 rounded-xl border px-3 py-2.5 text-xs"
                   style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
                 >
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                  <span>{chatStatus ?? 'Se procesează…'}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                      <span className="truncate font-semibold" style={{ color: 'var(--fg)' }}>
+                        {chatStatus ?? 'Se procesează…'}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="font-mono-tabular text-[11px]">{elapsedSec}s</span>
+                      <button
+                        type="button"
+                        onClick={() => abortCtrlRef.current?.abort('user')}
+                        className="rounded-md border px-2 py-0.5 text-[11px] font-semibold hover:opacity-80"
+                        style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--danger)' }}
+                      >
+                        Oprește
+                      </button>
+                    </div>
+                  </div>
+                  {chatTrace.length > 0 && (
+                    <div
+                      className="font-mono-tabular space-y-0.5 border-t pt-1.5 text-[10px] leading-snug"
+                      style={{ borderColor: 'var(--border)' }}
+                    >
+                      {chatTrace.slice(-5).map((line, i) => (
+                        <div key={i} className="truncate">
+                          {line}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
               {chatError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs"
+                  className="space-y-1.5 rounded-xl border px-3 py-2.5 text-xs"
                   style={{
                     background: 'rgba(255, 90, 95, 0.12)',
                     borderColor: 'var(--danger)',
                     color: 'var(--fg)',
                   }}
                 >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} aria-hidden="true" />
-                  <span>{chatError}</span>
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} aria-hidden="true" />
+                    <span>{chatError}</span>
+                  </div>
+                  {chatTrace.length > 0 && (
+                    <div
+                      className="font-mono-tabular space-y-0.5 border-t pt-1.5 text-[10px]"
+                      style={{ borderColor: 'rgba(255, 90, 95, 0.35)', color: 'var(--muted)' }}
+                    >
+                      {chatTrace.slice(-5).map((line, i) => (
+                        <div key={i}>{line}</div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -75,13 +75,13 @@
 // Sensor MACs and names are set at commissioning and stored in NVS (FR-11.1), never compiled in.
 
 // ==========================================
-// 6. Optional Gemini Assistant Relay (Chat Text)
+// 6. Gemini Assistant Metadata
 // ==========================================
-// Define GEMINI_API_KEY in gitignored include/secrets.h to enable on-device
-// POST /api/assistant/chat without an external Node server. Leaving
-// GEMINI_API_KEY undefined keeps WiFiClientSecure / HTTPClient out of the binary.
+// On ESP32, the browser calls Gemini API directly over HTTPS (keeping mbedTLS
+// and HTTPClient out of the firmware binary so OTA fits cleanly); Node server.ts
+// reads GEMINI_API_KEY from environment variables.
 #ifndef GEMINI_MODEL
-#define GEMINI_MODEL "gemini-4-hydrogen"
+#define GEMINI_MODEL "gemini-3.8-flash"
 #endif
 
 #endif // CONFIG_H

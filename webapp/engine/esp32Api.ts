@@ -28,9 +28,11 @@ let cachedOpenMeteo: {
   isDay: boolean;
   forecast: ForecastDay[];
 } | null = null;
+let cachedLocationCoords: string | null = null;
 
 export function invalidateWeatherCache(): void {
   cachedOpenMeteo = null;
+  cachedLocationCoords = null;
 }
 
 async function fetchOpenMeteoForecast(coords: string): Promise<void> {
@@ -651,7 +653,20 @@ export async function fetchLiveSystemState(
     };
   }
 
-  const wxCoords = String((sysCfgJson?.location as string | undefined) ?? prev.weather.coords ?? '44.43,26.10');
+  if (!cachedLocationCoords || opts.fetchHeavy) {
+    try {
+      const locJson = await apiGet<Record<string, unknown>>('api/setup/location');
+      if (typeof locJson.coords === 'string' && locJson.coords.trim().length > 0) {
+        cachedLocationCoords = locJson.coords.trim();
+      }
+    } catch {
+      // optional on transient error
+    }
+  }
+
+  const wxCoords =
+    cachedLocationCoords ??
+    String((sysCfgJson?.location as string | undefined) ?? prev.weather.coords ?? '44.43,26.10');
   if (!cachedOpenMeteo || cachedOpenMeteo.coords !== wxCoords || opts.fetchHeavy) {
     await fetchOpenMeteoForecast(wxCoords);
   }
@@ -715,7 +730,7 @@ export async function fetchLiveSystemState(
       readings: rawReadings,
       dailyHistory: (() => {
         // Distribute each meter reading interval evenly across calendar days so every bar is a true daily value
-        const dayMap = new Map<string, { ts: number; m3: number }>();
+        const dayMap = new Map<string, { ts: number; m3: number; interpolated: boolean }>();
         for (let i = 1; i < rawReadings.length; i += 1) {
           const r0 = rawReadings[i - 1];
           const r1 = rawReadings[i];
@@ -727,17 +742,22 @@ export async function fetchLiveSystemState(
           const endDay = new Date(d1.getFullYear(), d1.getMonth(), d1.getDate()).getTime();
           const spanDays = Math.max(1, Math.round((endDay - startDay) / 86400000) + 1);
           const perDay = dm3 / spanDays;
+          const isInterp = spanDays > 2;
           for (let k = 0; k < spanDays; k += 1) {
             const dk = new Date(startDay + k * 86400000);
             const lbl = `${String(dk.getDate()).padStart(2, '0')}.${String(dk.getMonth() + 1).padStart(2, '0')}`;
             const cur = dayMap.get(lbl);
-            dayMap.set(lbl, { ts: dk.getTime(), m3: (cur?.m3 ?? 0) + perDay });
+            dayMap.set(lbl, {
+              ts: dk.getTime(),
+              m3: (cur?.m3 ?? 0) + perDay,
+              interpolated: cur ? (cur.interpolated && isInterp) : isInterp,
+            });
           }
         }
         const now = new Date();
         const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
         const yestStart = todayStart - 86400000;
-        const pts: { dayLabel: string; m3: number; outdoorAvg: number; isToday?: boolean }[] = Array.from(dayMap.entries())
+        const pts: { dayLabel: string; m3: number; outdoorAvg: number; isToday?: boolean; interpolated?: boolean }[] = Array.from(dayMap.entries())
           .filter(([, v]) => v.ts < yestStart)
           .sort((a, b) => a[1].ts - b[1].ts)
           .slice(-12)
@@ -745,6 +765,7 @@ export async function fetchLiveSystemState(
             dayLabel,
             m3: Number(v.m3.toFixed(2)),
             outdoorAvg: outdoorTempNow,
+            interpolated: v.interpolated,
           }));
         pts.push({ dayLabel: 'Ieri', m3: Number(gasRaw.gasYesterdayM3 ?? 0), outdoorAvg: outdoorTempNow });
         pts.push({ dayLabel: 'Azi', m3: Number(gasRaw.gasTodayM3 ?? 0), outdoorAvg: outdoorTempNow, isToday: true });

@@ -547,7 +547,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
   const W = 340;
   const H = 108;
   const L = hasIndexCurve ? 44 : 8;
-  const R = 32;
+  const R = 42;
   const T = 10;
   const B = 20;
   const pw = W - L - R;
@@ -619,6 +619,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
           <>
             <span className="font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
               {activeDay.dayLabel}
+              {activeDay.interpolated ? ' (medie)' : ''}
             </span>
             <span style={{ color: 'var(--heat)' }}>
               {(activeDay.m3 * pricePerM3).toFixed(2)} Lei
@@ -662,7 +663,13 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
                 fill="var(--muted)"
                 className="font-mono-tabular"
               >
-                {metric === 'cost' ? `${v.toFixed(0)}` : v.toFixed(1)}
+                {idx === ticks.length - 1
+                  ? metric === 'cost'
+                    ? `${v.toFixed(0)} Lei`
+                    : `${v.toFixed(1)} m³`
+                  : metric === 'cost'
+                    ? `${v.toFixed(0)}`
+                    : v.toFixed(1)}
               </text>
             </g>
           );
@@ -730,8 +737,11 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
                 width={barW}
                 height={bh}
                 rx={4}
-                fill={d.isToday ? 'var(--heat)' : 'var(--idle)'}
-                opacity={active ? 1 : d.isToday ? 0.92 : 0.58}
+                fill="var(--idle)"
+                stroke={d.isToday ? 'var(--fg)' : undefined}
+                strokeWidth={d.isToday ? 1 : undefined}
+                strokeOpacity={d.isToday ? 0.45 : undefined}
+                opacity={active ? 1 : d.isToday ? 0.95 : d.interpolated ? 0.34 : 0.72}
                 style={{ transition: 'opacity 0.15s ease' }}
               />
               {(n <= 6 || i === 0 || i === n - 1 || (i % Math.ceil(n / 3) === 0 && i < n - 1)) && (
@@ -785,13 +795,15 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
         style={{ color: 'var(--muted)' }}
       >
         <span className="flex items-center gap-1">
-          <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--idle)', opacity: 0.65 }} />
-          Zile anterioare
+          <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--idle)', opacity: 0.78 }} />
+          Consum zilnic ({metric === 'cost' ? 'Lei' : 'm³'} · dreapta)
         </span>
-        <span className="flex items-center gap-1">
-          <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--heat)' }} />
-          Azi
-        </span>
+        {dailyHistory.some((d) => d.interpolated) && (
+          <span className="flex items-center gap-1">
+            <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--idle)', opacity: 0.36 }} />
+            Medie interval
+          </span>
+        )}
         {hasIndexCurve && (
           <span className="flex items-center gap-1">
             <i className="inline-block w-3 border-t-2 border-dashed" style={{ borderColor: 'var(--ok)' }} />
