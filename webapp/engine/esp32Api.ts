@@ -306,7 +306,7 @@ export async function fetchLiveSystemState(
       if (lastZ[0] > 1 && lastZ[1] > 1 && lastZ[2] > 1) break;
     }
 
-    const cleanSlots: Array<{ label: string; z: [number, number, number]; out: number; flags: number }> = [];
+    const cleanSlots: Array<{ epoch: number; z: [number, number, number]; out: number; flags: number }> = [];
     const total = ordered.length;
     for (let idx = 0; idx < total; idx++) {
       const p = ordered[idx];
@@ -319,22 +319,29 @@ export async function fetchLiveSystemState(
       lastZ = [z1, z2, z3];
       lastOut = out;
       const tEpoch = nowSec - (total - 1 - idx) * stepSec;
-      cleanSlots.push({ label: formatEpochHm(tEpoch), z: [z1, z2, z3], out, flags });
+      cleanSlots.push({ epoch: tEpoch, z: [z1, z2, z3], out, flags });
     }
 
-    // Aggregate into 24 hourly buckets (12 slots/hour) so X-axis [0,6,12,18,23] & per-zone valve bars are clean
-    const buckets = 24;
-    const bucketSize = Math.max(1, Math.floor(cleanSlots.length / buckets));
+    // Group into clock-aligned hourly buckets (HH:00) so X-axis labels and valve bars match whole hours
     for (const zi of [1, 2, 3]) histByZone[zi] = [];
 
     if (cleanSlots.length > 0) {
       const valveBitByZone: Record<number, number> = { 1: 0x04, 2: 0x08, 3: 0x10 };
-      const count = Math.min(buckets, Math.max(1, Math.ceil(cleanSlots.length / bucketSize)));
-      for (let b = 0; b < count; b++) {
-        const start = b * bucketSize;
-        const slice = cleanSlots.slice(start, b === count - 1 ? cleanSlots.length : start + bucketSize);
-        if (slice.length === 0) continue;
-        const label = slice[slice.length - 1].label;
+      const byHour = new Map<number, typeof cleanSlots>();
+      for (const s of cleanSlots) {
+        const d = new Date(s.epoch * 1000);
+        d.setMinutes(0, 0, 0);
+        const hrKey = Math.floor(d.getTime() / 1000);
+        const arr = byHour.get(hrKey);
+        if (arr) arr.push(s);
+        else byHour.set(hrKey, [s]);
+      }
+      const sortedHours = Array.from(byHour.entries())
+        .sort((a, b) => a[0] - b[0])
+        .slice(-24);
+      for (const [hrEpoch, slice] of sortedHours) {
+        const d = new Date(hrEpoch * 1000);
+        const label = `${String(d.getHours()).padStart(2, '0')}:00`;
         const avgOut = slice.reduce((a, s) => a + s.out, 0) / slice.length;
         for (const zi of [1, 2, 3]) {
           const avgZ = slice.reduce((a, s) => a + s.z[zi - 1], 0) / slice.length;
