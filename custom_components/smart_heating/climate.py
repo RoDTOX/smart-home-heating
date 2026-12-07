@@ -55,8 +55,10 @@ class SmartHeatingZoneClimate(
     _attr_min_temp = 15.0
     _attr_max_temp = 28.0
     _attr_hvac_modes = [HVACMode.HEAT, HVACMode.OFF]
+    _attr_preset_modes = ["none", "eco"]
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.PRESET_MODE
         | getattr(ClimateEntityFeature, "TURN_OFF", 0)
         | getattr(ClimateEntityFeature, "TURN_ON", 0)
     )
@@ -170,12 +172,26 @@ class SmartHeatingZoneClimate(
             return
         await self.coordinator.async_set_zone_temperature(self._zone_id, float(temp))
 
+    @property
+    def preset_mode(self) -> str:
+        """Expose global Away mode as 'eco' preset so Google Home displays Mode: Eco."""
+        return "eco" if self.coordinator.data.schedule.away else "none"
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Toggle global Away mode via preset (eco = away on, none = away off)."""
+        if preset_mode == "eco":
+            await self.coordinator.async_set_away(True)
+        else:
+            await self.coordinator.async_set_away(False)
+
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new hvac mode using native firmware toggle."""
         if hvac_mode == HVACMode.OFF:
             if self._zone and self._zone.enabled:
                 await self.coordinator.async_toggle_zone(self._zone_id)
         elif hvac_mode == HVACMode.HEAT:
+            if self.coordinator.data.schedule.away:
+                await self.coordinator.async_set_away(False)
             if self._zone and not self._zone.enabled:
                 await self.coordinator.async_toggle_zone(self._zone_id)
 
