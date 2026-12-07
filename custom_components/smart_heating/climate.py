@@ -50,6 +50,7 @@ class SmartHeatingZoneClimate(
     """Representation of a Smart Heating zone climate entity."""
 
     _attr_has_entity_name = True
+    _attr_name = None
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 0.5
     _attr_min_temp = 15.0
@@ -79,12 +80,6 @@ class SmartHeatingZoneClimate(
     def _zone(self) -> ZoneData | None:
         """Get current zone data."""
         return self.coordinator.data.zones.get(self._zone_id)
-
-    @property
-    def name(self) -> str:
-        """Return the display name of the zone."""
-        zone = self._zone
-        return zone.name if zone else f"Zone {self._zone_id}"
 
     @property
     def device_info(self) -> DeviceInfo:

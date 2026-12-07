@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -39,6 +40,7 @@ class SmartHeatingClearDtcButton(
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:broom"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
@@ -75,6 +77,7 @@ class SmartHeatingClearAllWindowsButton(
     """Button to clear window pause across all zones."""
 
     _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
@@ -111,6 +114,7 @@ class SmartHeatingClearZoneWindowButton(
     """Button to clear window pause on a specific zone."""
 
     _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
@@ -150,6 +154,7 @@ class SmartHeatingClearZoneHoldButton(
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:calendar-sync"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,

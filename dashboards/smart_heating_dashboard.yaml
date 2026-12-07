@@ -398,50 +398,6 @@ views:
                     - font-size: 11px
                     - color: '#94a3b8'
 
-              - type: custom:button-card
-                icon: mdi:broom
-                name: "Resetează DTC"
-                label: "Șterge erori"
-                show_label: true
-                tap_action:
-                  action: call-service
-                  service: button.press
-                  target:
-                    entity_id: button.smart_heating_controller_clear_inactive_dtc_faults
-                extra_styles: |
-                  ha-card:hover {
-                    transform: translateY(-2px);
-                    border-color: rgba(245, 158, 11, 0.70) !important;
-                    box-shadow: 0 8px 20px rgba(245, 158, 11, 0.22) !important;
-                  }
-                  ha-card:active {
-                    transform: scale(0.96);
-                  }
-                styles:
-                  card:
-                    - cursor: pointer
-                    - border-radius: 16px
-                    - padding: 10px 12px
-                    - background: linear-gradient(135deg, rgba(30, 41, 59, 0.88) 0%, rgba(245, 158, 11, 0.14) 100%)
-                    - border: 1px solid rgba(245, 158, 11, 0.35)
-                    - transition: all 0.20s cubic-bezier(0.22, 1, 0.36, 1)
-                  grid:
-                    - grid-template-areas: '"i n" "i l"'
-                    - grid-template-columns: 28px 1fr
-                    - grid-column-gap: 10px
-                  icon:
-                    - width: 20px
-                    - color: '#fbbf24'
-                  name:
-                    - justify-self: start
-                    - font-size: 12.5px
-                    - font-weight: 700
-                    - color: '#f8fafc'
-                  label:
-                    - justify-self: start
-                    - font-size: 11px
-                    - color: '#94a3b8'
-
       # ========================================================================
       # RÂNDUL DE JOS — ZONA 1: LIVING & BUCĂTĂRIE (3 CIRCUITE)
       # ========================================================================
@@ -707,6 +663,7 @@ views:
                 name: "Living"
                 type: area
                 color: "#f59e0b"
+                transform: "const v = Number(x); return (!Number.isNaN(v) && v >= 5 && v <= 45) ? v : null;"
 
       # ========================================================================
       # RÂNDUL DE JOS — ZONA 2: DORMITOR COPII (2 CIRCUITE)
@@ -973,6 +930,7 @@ views:
                 name: "Copii"
                 type: area
                 color: "#0ea5e9"
+                transform: "const v = Number(x); return (!Number.isNaN(v) && v >= 5 && v <= 45) ? v : null;"
 
       # ========================================================================
       # RÂNDUL DE JOS — ZONA 3: DORMITOR MARE (2 CIRCUITE)
@@ -1239,6 +1197,7 @@ views:
                 name: "Dormitor"
                 type: area
                 color: "#10b981"
+                transform: "const v = Number(x); return (!Number.isNaN(v) && v >= 5 && v <= 45) ? v : null;"
 
   # ============================================================================
   # TAB 2: TELEMETRIE & ISTORIC
@@ -1532,6 +1491,7 @@ views:
             color: "#94a3b8"
             stroke_width: 2
             type: line
+            transform: "const v = Number(x); return (!Number.isNaN(v) && v >= -40 && v <= 55) ? v : null;"
 
           # TEMPERATURI CAMERE (AXA STÂNGA, LINII CONTINUE COLORATE)
           - entity: climate.heating_living_living
@@ -1541,6 +1501,7 @@ views:
             color: "#f59e0b"
             stroke_width: 3
             type: line
+            transform: "const v = Number(x); return (!Number.isNaN(v) && v >= 5 && v <= 45) ? v : null;"
           - entity: climate.heating_kids_kids
             attribute: current_temperature
             name: "Copii"
@@ -1548,6 +1509,7 @@ views:
             color: "#0ea5e9"
             stroke_width: 3
             type: line
+            transform: "const v = Number(x); return (!Number.isNaN(v) && v >= 5 && v <= 45) ? v : null;"
           - entity: climate.heating_adults_adults
             attribute: current_temperature
             name: "Dormitor"
@@ -1555,19 +1517,19 @@ views:
             color: "#10b981"
             stroke_width: 3
             type: line
+            transform: "const v = Number(x); return (!Number.isNaN(v) && v >= 5 && v <= 45) ? v : null;"
 
       # ========================================================================
       # RÂNDUL 3: COLOANE PARALELE (CONSUM GAZ & TIMPI PE ZONE)
       # ========================================================================
       - type: horizontal-stack
         cards:
-          # 3.1 CONSUM GAZ ȘI DEBIT (24H - BARE MEDIE 30M + BANDĂ STEPLINE FLACĂRĂ)
+          # 3.1 CONSUM GAZ ORAR & FLACĂRĂ (24H - CONSUM REAL PE ORĂ + BANDĂ STEPLINE FLACĂRĂ)
           - type: custom:apexcharts-card
             header:
               show: true
-              title: "Debit Gaz Instant & Flacără (24h)"
-              show_states: true
-              colorize_states: true
+              title: "Consum Gaz Orar & Flacără (24h)"
+              show_states: false
             graph_span: 24h
             card_mod:
               style: |
@@ -1631,7 +1593,7 @@ views:
                   labels:
                     style: { fontSize: "11px", colors: "#64748b" }
                   title:
-                    text: "Debit (m³/h)"
+                    text: "Consum (m³/h)"
                     style: { fontSize: "11.5px", fontWeight: 600, color: "#94a3b8" }
               - id: flame
                 opposite: true
@@ -1639,14 +1601,16 @@ views:
                 min: 0
                 max: 4
             series:
-              - entity: sensor.smart_heating_controller_boiler_gas_flow_rate
-                name: "Debit Gaz (m³/h)"
+              - entity: sensor.smart_heating_controller_gas_consumption_this_month
+                name: "Consum Gaz (m³/h)"
                 type: column
                 yaxis_id: flow
                 color: "#0ea5e9"
                 group_by:
-                  func: avg
+                  func: diff
                   duration: 1h
+                  fill: zero
+                transform: "const v = Number(x); return (!Number.isNaN(v) && v >= 0) ? v : null;"
               - entity: binary_sensor.smart_heating_controller_boiler_demand
                 name: "Stare Flacără"
                 type: area
@@ -1769,3 +1733,40 @@ views:
                     }
                     .primary { font-size: 14.5px !important; font-weight: 700 !important; }
                     .secondary { font-size: 12.5px !important; color: #94a3b8 !important; font-variant-numeric: tabular-nums !important; }
+
+              - type: custom:button-card
+                icon: mdi:broom
+                name: "Resetează DTC"
+                label: "Mentenanță • Șterge istoricul de erori"
+                show_label: true
+                tap_action:
+                  action: call-service
+                  service: button.press
+                  target:
+                    entity_id: button.smart_heating_controller_clear_inactive_dtc_faults
+                  confirmation:
+                    text: "Sigur vrei să resetezi erorile DTC?"
+                styles:
+                  card:
+                    - margin-top: 12px
+                    - cursor: pointer
+                    - border-radius: 16px
+                    - padding: 12px 16px
+                    - background: linear-gradient(135deg, rgba(30, 41, 59, 0.85) 0%, rgba(245, 158, 11, 0.12) 100%)
+                    - border: 1px solid rgba(245, 158, 11, 0.30)
+                  grid:
+                    - grid-template-areas: '"i n" "i l"'
+                    - grid-template-columns: 32px 1fr
+                    - grid-column-gap: 10px
+                  icon:
+                    - width: 22px
+                    - color: '#fbbf24'
+                  name:
+                    - justify-self: start
+                    - font-size: 13px
+                    - font-weight: 700
+                    - color: '#f8fafc'
+                  label:
+                    - justify-self: start
+                    - font-size: 11.5px
+                    - color: '#94a3b8'

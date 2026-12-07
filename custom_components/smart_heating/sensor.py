@@ -5,13 +5,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.components.sensor import (
-    SensorDeviceClass,
-    SensorEntity,
-    SensorEntityDescription,
-    SensorStateClass,
-)
-from homeassistant.config_entries import ConfigEntry
 from datetime import timedelta
 
 from homeassistant.components.sensor import (
@@ -24,6 +17,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
     UnitOfInformation,
     UnitOfTemperature,
     UnitOfTime,
@@ -68,6 +62,7 @@ SYSTEM_SENSORS: tuple[SmartHeatingSensorDescription, ...] = (
         name="Gas Consumption Yesterday",
         device_class=SensorDeviceClass.GAS,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.boiler.gas_yesterday_m3,
     ),
     SmartHeatingSensorDescription(
@@ -89,6 +84,7 @@ SYSTEM_SENSORS: tuple[SmartHeatingSensorDescription, ...] = (
         key="gas_flow_measured",
         name="Boiler Gas Flow Rate",
         native_unit_of_measurement="m³/h",
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.boiler.gas_flow_measured,
     ),
     SmartHeatingSensorDescription(
@@ -104,6 +100,7 @@ SYSTEM_SENSORS: tuple[SmartHeatingSensorDescription, ...] = (
         name="Boiler Cooldown Remaining",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.SECONDS,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.boiler.cooldown_sec,
     ),
     SmartHeatingSensorDescription(
@@ -112,6 +109,7 @@ SYSTEM_SENSORS: tuple[SmartHeatingSensorDescription, ...] = (
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.SECONDS,
         suggested_display_precision=0,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.boiler.burn_today_sec,
     ),
     SmartHeatingSensorDescription(
@@ -119,6 +117,7 @@ SYSTEM_SENSORS: tuple[SmartHeatingSensorDescription, ...] = (
         name="Free Heap",
         device_class=SensorDeviceClass.DATA_SIZE,
         native_unit_of_measurement=UnitOfInformation.BYTES,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.diagnostics.free_heap,
     ),
     SmartHeatingSensorDescription(
@@ -126,17 +125,20 @@ SYSTEM_SENSORS: tuple[SmartHeatingSensorDescription, ...] = (
         name="Wi-Fi Signal",
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.diagnostics.wifi_rssi,
     ),
     SmartHeatingSensorDescription(
         key="uptime",
         name="Uptime",
         device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: dt_util.utcnow() - timedelta(seconds=data.diagnostics.uptime_sec),
     ),
     SmartHeatingSensorDescription(
         key="dtc_count",
         name="Active DTC Fault Count",
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.diagnostics.dtc_count,
     ),
     SmartHeatingSensorDescription(
@@ -262,6 +264,7 @@ class SmartHeatingZoneBatterySensor(
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
@@ -305,6 +308,7 @@ class SmartHeatingZoneRssiSensor(
     _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
@@ -349,6 +353,7 @@ class SmartHeatingZoneRuntimeSensor(
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_native_unit_of_measurement = UnitOfTime.SECONDS
     _attr_suggested_display_precision = 0
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,

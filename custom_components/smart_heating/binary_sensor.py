@@ -10,6 +10,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntityDescription,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -37,12 +38,14 @@ SYSTEM_BINARY_SENSORS: tuple[SmartHeatingBinarySensorDescription, ...] = (
         key="pump_active",
         name="Circulation Pump Active",
         device_class=BinarySensorDeviceClass.RUNNING,
+        entity_category=EntityCategory.DIAGNOSTIC,
         is_on_fn=lambda data: data.boiler.pump_active,
     ),
     SmartHeatingBinarySensorDescription(
         key="dtc_problem",
         name="System DTC Fault Warning",
         device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
         is_on_fn=lambda data: data.diagnostics.dtc_count > 0,
     ),
 )
@@ -116,6 +119,7 @@ class SmartHeatingZoneValveSensor(
 
     _attr_has_entity_name = True
     _attr_translation_key = "actuator_valve"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
@@ -157,6 +161,7 @@ class SmartHeatingZoneWindowPauseSensor(
 
     _attr_has_entity_name = True
     _attr_translation_key = "window_pause"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
@@ -198,6 +203,7 @@ class SmartHeatingZoneSensorFaultSensor(
 
     _attr_has_entity_name = True
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,

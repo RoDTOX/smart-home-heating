@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -34,6 +35,7 @@ class SmartHeatingSeasonSelect(
     _attr_has_entity_name = True
     _attr_options = SEASON_OPTIONS
     _attr_translation_key = "season_mode"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
