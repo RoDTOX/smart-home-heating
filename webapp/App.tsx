@@ -32,7 +32,16 @@ import {
   validateNumericParam,
   type ZoneConfigPatch,
 } from './engine/heatingEngine';
-import { apiGet, apiPost, fetchLiveSystemState, invalidateWeatherCache } from './engine/esp32Api';
+import {
+  apiGet,
+  apiPost,
+  clearAdminPassword,
+  fetchLiveSystemState,
+  hasAdminPassword,
+  invalidateWeatherCache,
+  setAdminPassword,
+  setAuthRequiredHandler,
+} from './engine/esp32Api';
 import { applyThemeTokens, THEMES, type ThemeId } from './engine/themes';
 import type { HeatingSystemState, ScheduleState, SystemParams } from './engine/types';
 
@@ -62,7 +71,8 @@ function loadSavedTheme(): ThemeId {
   return 'smartiva-glass';
 }
 
-const LIVE_CACHE_KEY = 'shh-live-cache-v1';
+const LIVE_CACHE_KEY = 'shh-live-cache-v2';
+const LIVE_CACHE_TTL_MS = 2 * 60 * 1000; // Ignore cached snapshot older than 2 min so stale charts never flash
 
 const isSimForced = (): boolean =>
   typeof window !== 'undefined' && window.location.search.includes('sim=1');
@@ -72,9 +82,10 @@ function loadCachedLiveState(): HeatingSystemState | null {
   try {
     const raw = localStorage.getItem(LIVE_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as HeatingSystemState;
-    if (!parsed || !Array.isArray(parsed.zones) || parsed.zones.length === 0) return null;
-    return parsed;
+    const parsed = JSON.parse(raw) as { savedAt?: number; state?: HeatingSystemState };
+    if (!parsed?.savedAt || Date.now() - parsed.savedAt > LIVE_CACHE_TTL_MS) return null;
+    if (!parsed.state || !Array.isArray(parsed.state.zones) || parsed.state.zones.length === 0) return null;
+    return parsed.state;
   } catch {
     return null;
   }
@@ -83,10 +94,37 @@ function loadCachedLiveState(): HeatingSystemState | null {
 function saveCachedLiveState(state: HeatingSystemState): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify(state));
+    localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), state }));
   } catch {
     // ignore storage quota errors
   }
+}
+
+// Smooth 1 Hz client-side interpolation for live countdowns/elapsed timers between 5s ESP32 syncs
+function tickLiveTimers1s(prev: HeatingSystemState): HeatingSystemState {
+  const b = prev.boiler;
+  const boiler = {
+    ...b,
+    interlockRemainingSec: b.interlockRemainingSec > 0 ? b.interlockRemainingSec - 1 : 0,
+    antiCycleRemainingSec: b.antiCycleRemainingSec > 0 ? b.antiCycleRemainingSec - 1 : 0,
+    overrunRemainingSec: b.overrunRemainingSec > 0 ? b.overrunRemainingSec - 1 : 0,
+    currentBurnSec: b.on ? b.currentBurnSec + 1 : 0,
+    todaySec: b.on ? b.todaySec + 1 : b.todaySec,
+  };
+  let zonesChanged = false;
+  const zones = prev.zones.map((z) => {
+    const nextWin = z.windowPauseRemainingSec > 0 ? z.windowPauseRemainingSec - 1 : 0;
+    const nextElap =
+      z.tpiCycleElapsedSec !== undefined && z.tpiCycleElapsedSec < 3600
+        ? z.tpiCycleElapsedSec + 1
+        : z.tpiCycleElapsedSec;
+    if (nextWin !== z.windowPauseRemainingSec || nextElap !== z.tpiCycleElapsedSec) {
+      zonesChanged = true;
+      return { ...z, windowPauseRemainingSec: nextWin, tpiCycleElapsedSec: nextElap };
+    }
+    return z;
+  });
+  return { ...prev, boiler, zones: zonesChanged ? zones : prev.zones };
 }
 
 export const App: React.FC = () => {
@@ -95,7 +133,24 @@ export const App: React.FC = () => {
   );
   const [themeId, setThemeId] = useState<ThemeId>(loadSavedTheme);
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
-  const [expandedZoneId, setExpandedZoneId] = useState<number | null>(3);
+  const [expandedZoneId, setExpandedZoneId] = useState<number | null>(() => {
+    try {
+      const saved = localStorage.getItem('shh-ui-expanded-zone');
+      if (saved === null) return null;
+      if (saved === 'none') return null;
+      const n = Number(saved);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('shh-ui-expanded-zone', expandedZoneId === null ? 'none' : String(expandedZoneId));
+    } catch {
+      // ignore storage errors
+    }
+  }, [expandedZoneId]);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [gasModalOpen, setGasModalOpen] = useState(false);
@@ -109,6 +164,95 @@ export const App: React.FC = () => {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   });
   const [toast, setToast] = useState<string | null>(null);
+  const [authUnlocked, setAuthUnlocked] = useState<boolean>(() => isSimForced() || hasAdminPassword());
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authPassInput, setAuthPassInput] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [showForgotHint, setShowForgotHint] = useState(false);
+  const pendingAuthRetryRef = React.useRef<(() => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    setAuthRequiredHandler((retry) => {
+      pendingAuthRetryRef.current = retry;
+      setAuthError(null);
+      setAuthModalOpen(true);
+    });
+    return () => setAuthRequiredHandler(null);
+  }, []);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pass = authPassInput.trim();
+    if (!pass) {
+      setAuthError('Introdu parola de acces.');
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    setAdminPassword(pass, 'admin');
+    try {
+      await apiPost('api/auth/verify');
+      setAuthUnlocked(true);
+      setAuthModalOpen(false);
+      setAuthPassInput('');
+      setShowForgotHint(false);
+      const retry = pendingAuthRetryRef.current;
+      pendingAuthRetryRef.current = null;
+      if (retry) {
+        await retry();
+      } else {
+        showToast('Acces autorizat și salvat pe acest dispozitiv.');
+      }
+    } catch {
+      clearAdminPassword();
+      setAuthError('Parolă incorectă.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = () => {
+    clearAdminPassword();
+    setAuthUnlocked(false);
+    setAuthPassInput('');
+    setAuthError(null);
+    showToast('Deconectat de pe acest dispozitiv.');
+  };
+
+  const handleChangeAdminPassword = async (
+    oldPass: string,
+    newPass: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const oldTrim = oldPass.trim();
+    const newTrim = newPass.trim();
+    if (!oldTrim) return { ok: false, error: 'Introdu parola curentă.' };
+    if (newTrim.length < 8) {
+      return { ok: false, error: 'Parola nouă trebuie să aibă minim 8 caractere.' };
+    }
+    if (!liveMode) {
+      setAdminPassword(newTrim, 'admin');
+      showToast('Parolă salvată (mod simulator).');
+      return { ok: true };
+    }
+    try {
+      // Verify current password first (also required by ESP32 HTTP Basic Auth on /api/config/credentials)
+      const verifyRes = await fetch('api/auth/verify', {
+        method: 'POST',
+        headers: { Authorization: `Basic ${btoa(`admin:${oldTrim}`)}` },
+      });
+      if (!verifyRes.ok) {
+        return { ok: false, error: 'Parola curentă este incorectă.' };
+      }
+      setAdminPassword(oldTrim, 'admin');
+      await apiPost('api/config/credentials', { user: 'admin', pass: newTrim });
+      setAdminPassword(newTrim, 'admin');
+      showToast('Parola locală ESP32 a fost actualizată.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Eroare la salvarea parolei.' };
+    }
+  };
   const [now, setNow] = useState(() => new Date());
   const [liveReady, setLiveReady] = useState<boolean>(() => isSimForced() || initialCache !== null);
   const [liveMode, setLiveMode] = useState<boolean>(() => !isSimForced() && initialCache !== null);
@@ -172,19 +316,19 @@ export const App: React.FC = () => {
     };
   }, [activeView]);
 
-  // 1-second real-time clock & simulator loop (paused when connected to live ESP32)
+  // 1-second real-time clock, simulator loop, and smooth live countdown tick (re-synced every 5s from ESP32)
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(new Date());
-      if (!liveMode) {
-        setSystem((prev) => tickSystemState(prev, prev.simSpeed));
-      }
+      setSystem((prev) => (liveMode ? tickLiveTimers1s(prev) : tickSystemState(prev, prev.simSpeed)));
     }, 1000);
     return () => clearInterval(timer);
   }, [liveMode]);
 
   const systemRef = React.useRef(system);
   systemRef.current = system;
+  const expandedZoneRef = React.useRef(expandedZoneId);
+  expandedZoneRef.current = expandedZoneId;
   const writeEpochRef = React.useRef(0);
   const pendingTargetsRef = React.useRef<Record<number, { target: number; holdUntil: number }>>({});
   const setpointTimerRef = React.useRef<Record<number, number>>({});
@@ -223,12 +367,12 @@ export const App: React.FC = () => {
       inFlight = true;
       const startEpoch = writeEpochRef.current;
       try {
-        // Fast pass first on initial boot so UI switches to Live ESP32 in <1s without flashing simulator defaults
+        // First load fetches full state + charts in one atomic paint (no stale chart flash / 3s jump)
         const isFirst = pollCount === 0;
-        const fetchHeavy = !isFirst && (forceHeavy || pollCount % 10 === 1);
+        const fetchHeavy = isFirst || forceHeavy || pollCount % 12 === 0;
         pollCount++;
         const res = await fetchLiveSystemState(systemRef.current, {
-          selectedZoneId: expandedZoneId ?? 1,
+          selectedZoneId: expandedZoneRef.current ?? 1,
           fetchHeavy,
         });
         if (!cancelled && writeEpochRef.current === startEpoch) {
@@ -239,17 +383,6 @@ export const App: React.FC = () => {
           setSystem(nextState);
           saveCachedLiveState(nextState);
         }
-        if (isFirst && !cancelled && writeEpochRef.current === startEpoch) {
-          const heavyRes = await fetchLiveSystemState(res.state, {
-            selectedZoneId: expandedZoneId ?? 1,
-            fetchHeavy: true,
-          });
-          if (!cancelled && writeEpochRef.current === startEpoch) {
-            const nextHeavy = applyPendingLocks(heavyRes.state);
-            setSystem(nextHeavy);
-            saveCachedLiveState(nextHeavy);
-          }
-        }
       } catch {
         // Stay in simulator mode if ESP32 API is unreachable (e.g. localhost dev)
         if (!cancelled) setLiveReady(true);
@@ -259,13 +392,12 @@ export const App: React.FC = () => {
     };
 
     void pull(true);
-    const id = setInterval(() => void pull(false), 3000);
+    const id = setInterval(() => void pull(false), 5000);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expandedZoneId]);
+  }, []);
 
   const clockHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const clockSs = String(now.getSeconds()).padStart(2, '0');
@@ -497,9 +629,11 @@ export const App: React.FC = () => {
   const handleClearEvents = () => {
     if (liveMode) {
       void apiPost('api/diag/events/clear')
-        .then(() => triggerLiveRefresh(true))
+        .then(() => {
+          triggerLiveRefresh(true);
+          showToast('Jurnal curățat pe ESP32 (ultima repornire păstrată, FR-62).');
+        })
         .catch((e) => showToast(`Eroare curățare jurnal: ${e instanceof Error ? e.message : String(e)}`));
-      showToast('Jurnal curățat pe ESP32 (ultima repornire păstrată, FR-62).');
       return;
     }
     setSystem((prev) => {
@@ -1082,6 +1216,8 @@ export const App: React.FC = () => {
                   onSelectAlgoZone={(zid) => {
                     if (liveMode) triggerLiveRefresh(true, zid);
                   }}
+                  onLogout={handleLogout}
+                  onChangeAdminPassword={handleChangeAdminPassword}
                 />
               )}
             </>
@@ -1225,6 +1361,83 @@ export const App: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {((liveMode && !authUnlocked) || authModalOpen) && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Autentificare SmartHeat"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          >
+            <form
+              onSubmit={(e) => void handleAuthSubmit(e)}
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              className="sh-card sh-modal-in w-full max-w-xs p-5"
+            >
+              <h2 className="text-base font-bold tracking-[-0.015em]">Acces SmartHeat</h2>
+              <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+                Introdu parola locală pentru controlul încălzirii. Se memorează doar pe acest dispozitiv.
+              </p>
+              <input
+                type="password"
+                autoFocus
+                autoComplete="current-password"
+                value={authPassInput}
+                onChange={(e) => setAuthPassInput(e.target.value)}
+                placeholder="Parolă de acces"
+                className="mt-3 min-h-[44px] w-full rounded-[12px] border px-3 py-2 text-sm font-semibold outline-none"
+                style={{ background: 'var(--elev)', borderColor: authError ? 'var(--danger)' : 'var(--border)', color: 'var(--fg)' }}
+              />
+              {authError && (
+                <p className="mt-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>
+                  {authError}
+                </p>
+              )}
+              <div className={`mt-4 grid gap-2 ${liveMode && !authUnlocked ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                {!(liveMode && !authUnlocked) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthModalOpen(false);
+                      pendingAuthRetryRef.current = null;
+                    }}
+                    className="sh-spring-tap min-h-[40px] rounded-[12px] px-3 py-2 text-xs font-semibold"
+                    style={{ background: 'var(--elev)', color: 'var(--fg)' }}
+                  >
+                    Anulează
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="sh-spring-tap min-h-[42px] rounded-[12px] px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                >
+                  {authBusy ? 'Verific…' : 'Deblochează'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowForgotHint((v) => !v)}
+                className="mt-3 w-full text-center text-[11px] font-medium underline opacity-75 hover:opacity-100"
+                style={{ color: 'var(--muted)' }}
+              >
+                Ai uitat parola?
+              </button>
+              {showForgotHint && (
+                <p
+                  className="mt-2 rounded-[10px] border p-2.5 text-[11px] leading-relaxed"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+                >
+                  Ține apăsat butonul fizic <strong style={{ color: 'var(--fg)' }}>BOOT</strong> de pe placa ESP32 timp de{' '}
+                  <strong style={{ color: 'var(--fg)' }}>10 secunde</strong> (LED-ul clipește de 3 ori). Parola revine la{' '}
+                  <code className="font-mono-tabular font-bold" style={{ color: 'var(--fg)' }}>smarthome</code> fără să șteargă zonele sau programul.
+                </p>
+              )}
+            </form>
           </div>
         )}
 

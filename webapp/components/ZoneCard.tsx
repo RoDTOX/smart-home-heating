@@ -418,10 +418,14 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                     ? 'Încălzire suspendată'
                     : !zone.sensorOnline
                       ? 'Fallback fără senzor'
-                      : delta > 0
-                        ? `+${delta.toFixed(1)}° · ${eta.label}`
-                        : zone.valveOpen
-                          ? `Menține TPI · ${Math.round(zone.duty * 60)} min/h`
+                      : zone.valveOpen
+                        ? remOnMin !== null
+                          ? `${delta > 0 ? `+${delta.toFixed(1)}° · ` : ''}TPI activ · ${remOnMin} min rămase (${Math.round(zone.duty * 60)}m/h)`
+                          : `Încălzire TPI · ${Math.round(zone.duty * 60)} min/h`
+                        : delta > 0
+                          ? remOffMin !== null
+                            ? `+${delta.toFixed(1)}° · pauză TPI ${remOffMin} min`
+                            : `+${delta.toFixed(1)}° · ${eta.label}`
                           : 'Temperatură atinsă'}
                 </span>
               </div>
@@ -535,10 +539,6 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 style={{ color: 'var(--muted)' }}
               >
                 <span>{scaleMin}°</span>
-                <span>
-                  Actual <strong style={{ color: 'var(--fg)' }}>{tempDisplay}°</strong> · Țintă{' '}
-                  <strong style={{ color: vis.accentVar }}>{zone.targetTemp.toFixed(1)}°</strong>
-                </span>
                 <span>{scaleMax}°</span>
               </div>
             </div>

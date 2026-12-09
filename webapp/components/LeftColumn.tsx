@@ -117,12 +117,38 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
       window.removeEventListener('storage', syncBillingDay);
     };
   }, []);
-  const [weatherOpen, setWeatherOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440,
-  );
-  const [gasOpen, setGasOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440,
-  );
+  const [weatherOpen, setWeatherOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('shh-ui-weather-open');
+      if (saved === '1' || saved === '0') return saved === '1';
+    } catch {
+      // ignore
+    }
+    return typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440;
+  });
+  const [gasOpen, setGasOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('shh-ui-gas-open');
+      if (saved === '1' || saved === '0') return saved === '1';
+    } catch {
+      // ignore
+    }
+    return typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440;
+  });
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('shh-ui-weather-open', weatherOpen ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [weatherOpen]);
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('shh-ui-gas-open', gasOpen ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [gasOpen]);
   const { weather, boiler, gas } = state;
 
   // Compute consumption since the last billing day (if readings span that date)
@@ -183,24 +209,32 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
 
   let tpiTimingLabel = '';
   let tpiTimingValue = '';
+  let tpiTimingSub = '';
+  let tpiTimingTitle = '';
   if (boiler.autoMode) {
     if (boiler.on) {
-      const remOn = state.zones
-        .filter(
-          (z) =>
-            z.valveOpen &&
-            (z.tpiOnTimeSec ?? 0) > 0 &&
-            z.tpiCycleElapsedSec !== undefined &&
-            z.tpiCycleElapsedSec < (z.tpiOnTimeSec ?? 0),
-        )
-        .map((z) => (z.tpiOnTimeSec ?? 0) - (z.tpiCycleElapsedSec ?? 0));
-      if (remOn.length > 0) {
-        const maxSec = Math.max(...remOn);
-        tpiTimingLabel = 'Oprire TPI estimată';
-        tpiTimingValue = `~${Math.max(1, Math.ceil(maxSec / 60))} min (la ${formatClockAfterSec(maxSec)})`;
+      const activeZones = state.zones.filter(
+        (z) =>
+          z.valveOpen &&
+          (z.tpiOnTimeSec ?? 0) > 0 &&
+          z.tpiCycleElapsedSec !== undefined &&
+          z.tpiCycleElapsedSec < (z.tpiOnTimeSec ?? 0),
+      );
+      if (activeZones.length > 0) {
+        const hasContinuous = activeZones.some((z) => z.duty >= 0.995);
+        const maxSec = Math.max(
+          ...activeZones.map((z) => (z.tpiOnTimeSec ?? 0) - (z.tpiCycleElapsedSec ?? 0)),
+        );
+        const remMin = Math.max(1, Math.ceil(maxSec / 60));
+        tpiTimingLabel = 'Mai funcționează';
+        tpiTimingValue = hasContinuous && remMin >= 55 ? '>60 min' : `~${remMin} min`;
+        tpiTimingSub = hasContinuous ? 'continuu' : `până la ${formatClockAfterSec(maxSec)}`;
+        tpiTimingTitle = hasContinuous
+          ? 'Recuperare continuă până la atingerea pragului TPI'
+          : `Oprire TPI estimată la ${formatClockAfterSec(maxSec)}`;
       }
     } else {
-      const remOff = state.zones
+      const waitingZones = state.zones
         .filter(
           (z) =>
             z.enabled &&
@@ -209,11 +243,20 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
             z.tpiCycleElapsedSec !== undefined &&
             z.tpiCycleElapsedSec < 3600,
         )
-        .map((z) => 3600 - (z.tpiCycleElapsedSec ?? 0));
-      if (remOff.length > 0) {
-        const minSec = Math.min(...remOff);
-        tpiTimingLabel = 'Următoarea pornire TPI';
-        tpiTimingValue = `~${Math.max(1, Math.ceil(minSec / 60))} min (la ${formatClockAfterSec(minSec)})`;
+        .map((z) => ({
+          waitSec: 3600 - (z.tpiCycleElapsedSec ?? 0),
+          estDurMin: Math.max(10, Math.round(z.duty * 60)),
+          continuous: z.duty >= 0.995,
+        }));
+      if (waitingZones.length > 0) {
+        waitingZones.sort((a, b) => a.waitSec - b.waitSec);
+        const next = waitingZones[0];
+        const waitMin = Math.max(1, Math.ceil(next.waitSec / 60));
+        const durText = next.continuous ? '>60 min' : `~${next.estDurMin} min`;
+        tpiTimingLabel = 'Următoarea pornire';
+        tpiTimingValue = `în ${waitMin} min`;
+        tpiTimingSub = `pt. ${durText}`;
+        tpiTimingTitle = `Estimare pornire la ${formatClockAfterSec(next.waitSec)}, durată ${durText}`;
       }
     }
   }
@@ -333,8 +376,8 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
 
       {/* Boiler Status Card */}
       <section className="sh-card sh-wall-pad p-4" aria-label="Stare centrală termică">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <div
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border"
               style={{
@@ -349,12 +392,12 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                 <PauseCircle className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
               )}
             </div>
-            <div className="min-w-0">
-              <div className="text-xs font-medium" style={{ color: 'var(--muted)' }}>
+            <div className="min-w-0 leading-snug">
+              <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
                 Centrală termică
               </div>
               <div
-                className="text-base font-bold tracking-[-0.015em]"
+                className="truncate text-base leading-tight font-bold tracking-[-0.015em]"
                 style={{
                   color: boiler.on ? 'var(--heat)' : anyValveOpen ? 'var(--warn)' : 'var(--fg)',
                 }}
@@ -365,30 +408,24 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                     ? 'Pornire în așteptare'
                     : 'Oprită'}
               </div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                <span>{boiler.autoMode ? 'Regim Automat (TPI)' : 'Regim Manual'}</span>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                <span className="truncate">{boiler.autoMode ? 'Automat (TPI)' : 'Manual'}</span>
                 {hasActiveGuard ? (
                   <span
-                    className="font-mono-tabular inline-flex items-center gap-1 whitespace-nowrap font-semibold"
+                    className="font-mono-tabular whitespace-nowrap text-[10px] opacity-75"
                     title={
                       boiler.on
                         ? 'Protecție anti-short-cycling (FR-4): centrala rămâne pornită minim 3 min'
                         : 'Protecție centrală activă'
                     }
-                    style={{ color: 'var(--warn)' }}
                   >
-                    <Timer className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    {guardLabel}: {guardValue}
+                    · {guardValue}
                   </span>
                 ) : (
                   !boiler.on &&
                   anyValveOpen && (
-                    <span
-                      className="inline-flex items-center gap-1 font-semibold"
-                      style={{ color: 'var(--warn)' }}
-                    >
-                      <Timer className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                      Deschidere vane
+                    <span className="whitespace-nowrap text-[10px] opacity-75">
+                      · vane
                     </span>
                   )
                 )}
@@ -397,26 +434,38 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
           </div>
 
           {tpiTimingLabel && (
-            <div className="shrink-0 text-right">
+            <div
+              className="shrink-0 rounded-[10px] px-2.5 py-1.5 text-right"
+              style={{ background: 'var(--elev)' }}
+              title={tpiTimingTitle}
+            >
               <div
-                className="flex items-center justify-end gap-1 text-[11px]"
+                className="flex items-center justify-end gap-1 text-[10px] leading-tight whitespace-nowrap"
                 style={{ color: 'var(--muted)' }}
               >
-                <Timer className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                <Timer className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>{tpiTimingLabel}</span>
               </div>
               <div
-                className="font-mono-tabular mt-0.5 text-xs font-bold"
+                className="font-mono-tabular mt-0.5 text-xs leading-tight font-bold whitespace-nowrap"
                 style={{ color: boiler.on ? 'var(--heat)' : 'var(--fg)' }}
               >
                 {tpiTimingValue}
               </div>
+              {tpiTimingSub && (
+                <div
+                  className="font-mono-tabular text-[10.5px] leading-tight font-medium whitespace-nowrap"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  {tpiTimingSub}
+                </div>
+              )}
             </div>
           )}
         </div>
 
         <div
-          className="sh-wall-mt sh-wall-pt mt-3 grid grid-cols-3 gap-2 border-t pt-3"
+          className="sh-wall-mt sh-wall-pt mt-3 flex items-center justify-between gap-4 border-t pt-3"
           style={{ borderColor: 'var(--border)' }}
         >
           <div>
@@ -427,20 +476,12 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
               {formatDurationRo(boiler.todaySec)}
             </div>
           </div>
-          <div>
+          <div className="text-right">
             <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
               Ieri
             </div>
             <div className="font-mono-tabular mt-0.5 text-xs font-bold">
               {formatDurationRo(boiler.yesterdaySec)}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
-              Pornită de
-            </div>
-            <div className="font-mono-tabular mt-0.5 text-xs font-bold">
-              {boiler.on ? formatMmSs(boiler.currentBurnSec) : '—'}
             </div>
           </div>
         </div>

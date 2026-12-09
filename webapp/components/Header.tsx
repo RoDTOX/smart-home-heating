@@ -87,11 +87,11 @@ export const Header: React.FC<HeaderProps> = ({
       {/* LAYER 2: Floating Liquid Glass Navigation Island (Outer 24px - 6px pad = 18px inner) */}
       <div className="sh-glass-pill sh-wall-header-bar mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-2 py-1.5 sm:gap-3 sm:px-3">
         {/* Left: Brand Lockup + Live Ambient Strip (lg+) */}
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3 md:flex-initial">
           <button
             type="button"
             onClick={() => onViewChange('dashboard')}
-            className="sh-spring-tap flex min-w-0 shrink-0 items-center gap-2 rounded-[18px] pr-2 text-left"
+            className="sh-spring-tap flex min-w-0 items-center gap-2 rounded-[18px] pr-1 text-left"
             aria-label="Înapoi la panoul principal SmartHome Heating"
           >
             <span
@@ -103,8 +103,9 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Thermometer className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </span>
-            <span className="text-[14px] font-bold tracking-[-0.015em] whitespace-nowrap sm:text-[15px]">
-              SmartHome Heating
+            <span className="truncate text-[14px] font-bold tracking-[-0.015em] sm:text-[15px]">
+              <span className="sm:hidden">SmartHeat</span>
+              <span className="hidden sm:inline">SmartHome Heating</span>
             </span>
           </button>
 

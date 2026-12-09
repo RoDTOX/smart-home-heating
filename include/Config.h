@@ -35,7 +35,7 @@
 #endif
 
 #ifndef DEFAULT_ADMIN_PASS
-#define DEFAULT_ADMIN_PASS "admin.shh2026"
+#define DEFAULT_ADMIN_PASS "smarthome"
 #endif
 
 // ==========================================

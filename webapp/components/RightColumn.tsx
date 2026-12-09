@@ -11,12 +11,38 @@ interface RightColumnProps {
 
 export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }) => {
   const [range, setRange] = useState<'24h' | '5d'>('24h');
-  const [chartOpen, setChartOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440,
-  );
-  const [systemOpen, setSystemOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440,
-  );
+  const [chartOpen, setChartOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('shh-ui-chart-open');
+      if (saved === '1' || saved === '0') return saved === '1';
+    } catch {
+      // ignore
+    }
+    return typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440;
+  });
+  const [systemOpen, setSystemOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('shh-ui-system-open');
+      if (saved === '1' || saved === '0') return saved === '1';
+    } catch {
+      // ignore
+    }
+    return typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440;
+  });
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('shh-ui-chart-open', chartOpen ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [chartOpen]);
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('shh-ui-system-open', systemOpen ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [systemOpen]);
   const hasActiveAlert = state.dtcs.some((d) => d.active && d.severity !== 'ok');
 
   return (

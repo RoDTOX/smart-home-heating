@@ -104,9 +104,43 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
   }
 }
 
+const ADMIN_AUTH_STORAGE_KEY = 'sh_admin_auth';
+let authRequiredHandler: ((retry: () => Promise<void>) => void) | null = null;
+
+export function setAuthRequiredHandler(fn: ((retry: () => Promise<void>) => void) | null): void {
+  authRequiredHandler = fn;
+}
+
+export function setAdminPassword(password: string, user = 'admin'): void {
+  try {
+    const token = `Basic ${btoa(`${user}:${password}`)}`;
+    localStorage.setItem(ADMIN_AUTH_STORAGE_KEY, token);
+    sessionStorage.setItem(ADMIN_AUTH_STORAGE_KEY, token);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAdminPassword(): void {
+  try {
+    localStorage.removeItem(ADMIN_AUTH_STORAGE_KEY);
+    sessionStorage.removeItem(ADMIN_AUTH_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function hasAdminPassword(): boolean {
+  try {
+    return Boolean(localStorage.getItem(ADMIN_AUTH_STORAGE_KEY) || sessionStorage.getItem(ADMIN_AUTH_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 function authHeaders(): Record<string, string> {
   try {
-    const auth = sessionStorage.getItem('sh_admin_auth');
+    const auth = localStorage.getItem(ADMIN_AUTH_STORAGE_KEY) || sessionStorage.getItem(ADMIN_AUTH_STORAGE_KEY);
     return auth ? { Authorization: auth } : {};
   } catch {
     return {};
@@ -132,13 +166,65 @@ async function withEsp32Slot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+export interface ApiTraceEntry {
+  id: number;
+  time: string;
+  method: 'GET' | 'POST';
+  path: string;
+  payload?: string;
+  status: number;
+  ms: number;
+  ok: boolean;
+}
+
+const MAX_API_TRACE = 80;
+let apiTraceSeq = 1;
+const apiTraceRing: ApiTraceEntry[] = [];
+const apiTraceListeners = new Set<() => void>();
+
+function formatNowHms(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+function recordApiTrace(entry: Omit<ApiTraceEntry, 'id' | 'time'>): void {
+  apiTraceRing.push({ id: apiTraceSeq++, time: formatNowHms(), ...entry });
+  if (apiTraceRing.length > MAX_API_TRACE) apiTraceRing.shift();
+  apiTraceListeners.forEach((fn) => fn());
+}
+
+export function getApiTrace(): ApiTraceEntry[] {
+  return [...apiTraceRing];
+}
+
+export function clearApiTrace(): void {
+  apiTraceRing.length = 0;
+  apiTraceListeners.forEach((fn) => fn());
+}
+
+export function subscribeApiTrace(fn: () => void): () => void {
+  apiTraceListeners.add(fn);
+  return () => apiTraceListeners.delete(fn);
+}
+
 export async function apiGet<T = unknown>(path: string): Promise<T> {
   return withEsp32Slot(async () => {
-    const res = await fetch(path, { headers: authHeaders() });
-    if (!res.ok) {
-      throw new Error(`${path} HTTP ${res.status}`);
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    try {
+      const res = await fetch(path, { headers: authHeaders() });
+      const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+      recordApiTrace({ method: 'GET', path, status: res.status, ms, ok: res.ok });
+      if (!res.ok) {
+        throw new Error(`${path} HTTP ${res.status}`);
+      }
+      return res.json() as Promise<T>;
+    } catch (err) {
+      const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+      if (!(err instanceof Error && err.message.startsWith(`${path} HTTP `))) {
+        recordApiTrace({ method: 'GET', path, status: 0, ms, ok: false });
+      }
+      throw err;
     }
-    return res.json() as Promise<T>;
   });
 }
 
@@ -163,24 +249,47 @@ export async function apiPost<T = unknown>(
         headers['Content-Type'] = 'application/x-www-form-urlencoded';
       }
     }
-    const res = await fetch(path, { method: 'POST', headers, body });
-    if (!res.ok) {
-      let msg = `${path} HTTP ${res.status}`;
-      try {
-        const j = (await res.json()) as { message?: string; error?: string };
-        if (j.message) msg = j.message;
-        else if (j.error) msg = j.error;
-      } catch {
-        // ignore non-json error body
-      }
-      throw new Error(msg);
-    }
-    const text = await res.text();
-    if (!text) return {} as T;
+    const payloadPreview = body ? (body.length > 120 ? `${body.slice(0, 120)}…` : body) : undefined;
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
-      return JSON.parse(text) as T;
-    } catch {
-      return { status: 'ok', raw: text } as unknown as T;
+      const res = await fetch(path, { method: 'POST', headers, body });
+      const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+      recordApiTrace({ method: 'POST', path, payload: payloadPreview, status: res.status, ms, ok: res.ok });
+      if (!res.ok) {
+        if (res.status === 401 && path !== 'api/auth/verify' && authRequiredHandler) {
+          return await new Promise<T>((resolve, reject) => {
+            authRequiredHandler?.(async () => {
+              try {
+                resolve(await apiPost<T>(path, params, isJson));
+              } catch (retryErr) {
+                reject(retryErr);
+              }
+            });
+          });
+        }
+        let msg = `${path} HTTP ${res.status}`;
+        try {
+          const j = (await res.json()) as { message?: string; error?: string };
+          if (j.message) msg = j.message;
+          else if (j.error) msg = j.error;
+        } catch {
+          // ignore non-json error body
+        }
+        throw new Error(msg);
+      }
+      const text = await res.text();
+      if (!text) return {} as T;
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        return { status: 'ok', raw: text } as unknown as T;
+      }
+    } catch (err) {
+      const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+      if (!(err instanceof Error && err.message.includes(' HTTP '))) {
+        recordApiTrace({ method: 'POST', path, payload: payloadPreview, status: 0, ms, ok: false });
+      }
+      throw err;
     }
   });
 }
@@ -199,6 +308,19 @@ function formatEpochHm(epochSec: number): string {
   if (!epochSec || epochSec < 1000000000) return '--:--';
   const d = new Date(epochSec * 1000);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatEpochDateTimeSec(epochSec: number, timeValid = true): string {
+  if (!timeValid || !epochSec || epochSec < 1000000000) {
+    return epochSec > 0 ? `boot +${epochSec}s` : '--.-- --:--:--';
+  }
+  const d = new Date(epochSec * 1000);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${dd}.${mm} ${hh}:${mi}:${ss}`;
 }
 
 export interface LiveFetchResult {
@@ -576,7 +698,7 @@ export async function fetchLiveSystemState(
                   : `${desc} (${String(ev.value ?? '')})`;
           return {
             id: idx + 1,
-            time: formatEpochHm(Number(ev.time ?? 0)),
+            time: formatEpochDateTimeSec(Number(ev.time ?? 0), ev.timeValid !== false),
             type: evType,
             code: code || (evType === 'restart' ? 'SYS-REBOOT' : 'INFO'),
             zone: zId > 0 ? zId : undefined,

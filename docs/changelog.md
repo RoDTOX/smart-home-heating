@@ -5,6 +5,16 @@ Corelat cu planul activ: [`docs/plan.md`](file:///c:/Users/BSeceleanu/.github_re
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [09.12.2026] - Local password gate, smooth 1s timers, live API debugger, and decluttered Admin UI
+
+- **Who / when / why:** Owner feedback across mobile/tablet sessions: (1) mobile header brand overlap and redundant zone temp row, (2) inconsistent TPI timing across boiler/zone/admin cards, (3) stale localStorage chart flash & 3–6s timer jumps, (4) missing date+seconds on DTC events and live API debugging in Admin Console, (5) native browser Basic Auth 401 popup when clearing events, and (6) cluttered Admin/Algorithm sections + standalone `Config JSON` tab.
+- **Changed:**
+  - `include/Config.h`, `src/WebApi.cpp`, `tools/sh_deploy_webapp_esp32.py`: set `DEFAULT_ADMIN_PASS` to `smarthome`; changed `requireAuth()` to return JSON `401 {"status":"error","error":"auth_required"}` without `WWW-Authenticate` so browsers open the in-app password gate instead of native popups.
+  - `webapp/App.tsx`, `webapp/engine/esp32Api.ts`: added full-app V1 local password gate with `localStorage` persistence and physical 10s `BOOT`-button recovery hint, 2-min live cache TTL with single atomic initial load, 1 Hz client-side countdown interpolation (`tickLiveTimers1s`) re-synced every 5s, persisted open/closed panel states, `DD.MM HH:MM:SS` DTC event timestamps, and live 80-entry API traffic ring buffer.
+  - `webapp/components/Header.tsx`, `webapp/components/LeftColumn.tsx`, `webapp/components/ZoneCard.tsx`, `webapp/components/RightColumn.tsx`: shortened mobile brand to `SmartHeat`, unified boiler TPI summary (`în X min` / `pt. ~Y min` and `Mai funcționează`), aligned zone TPI status with boiler timing, removed redundant `Actual · Țintă` line, and persisted all collapsible cards.
+  - `webapp/components/AdminView.tsx`, `webapp/components/AlgoAnalyticsView.tsx`: added live ESP32 log + API traffic debugger in Console, removed educational/spaghetti/NVS filler blocks and standalone `Config JSON` tab, compacted Gas/TPI parameters into a 4-column row, and added current-password-verified password change + JSON export/import + Logout in `Zone & Parametri`.
+- **Verified:** `npm run lint` (0 errors), `npm run test` (21/21 PASS), `sh_build_flash.py --skip-tests` (`FW v1.12.05.01`, `1 304 672 B`, `heap ~98 KB`, `sh_process_check.py board` PASS), live `POST /api/auth/verify` (`200` with `admin/smarthome`, `401` JSON without `WWW-Authenticate`).
+
 ## [04.12.2026] - PB-134 / NFR-2.2 RAM optimization and DTC-402 flicker fix
 
 - **Who / when / why:** Owner reported recurring 10 s `DTC-402` ("Memorie RAM scăzută") pulses at boot and during runtime (`ESP.getFreeHeap()` ~88 KB idle, `MALLOC_CAP_8BIT` ~75 KB, `minFreeEver` 356 B).

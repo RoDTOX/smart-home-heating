@@ -53,9 +53,10 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
     );
   }
 
-  const lastDTerm = hist.cycles.length > 0
-    ? (hist.cycles[hist.cycles.length - 1].dTermPct ?? hist.cycles[hist.cycles.length - 1].learnedAfterPct ?? 0)
-    : 0;
+  const lastCycle = hist.cycles.length > 0 ? hist.cycles[hist.cycles.length - 1] : undefined;
+  const lastDTerm = lastCycle ? (lastCycle.dTermPct ?? lastCycle.learnedAfterPct ?? 0) : 0;
+  const lastITerm = lastCycle?.iTermPct ?? 0;
+  const liveInDeficit = zone.valveOpen && zone.duty >= 0.995;
   const breakdown = computeTpiBreakdown(
     zone.currentTemp,
     zone.targetTemp,
@@ -63,6 +64,8 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
     state.weather.valid,
     lastDTerm,
     state.params.hysteresis,
+    lastITerm,
+    liveInDeficit,
   );
   const preHeatMin = computePreHeatLeadMinutes(state.weather.temp, state.weather.valid);
   const rhReduction = computeHumidityCompReduction(zone.humidity);
@@ -307,8 +310,9 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               </span>
             </div>
             <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-              P {breakdown.pTermPct >= 0 ? '+' : ''}
-              {breakdown.pTermPct.toFixed(0)}% · M +{breakdown.weatherCompPct.toFixed(0)}% · I +{breakdown.baseDutyPct.toFixed(0)}%
+              {breakdown.deficitRule
+                ? 'Recuperare continuă (deficit)'
+                : `P ${breakdown.pTermPct >= 0 ? '+' : ''}${breakdown.pTermPct.toFixed(0)}% · M +${breakdown.weatherCompPct.toFixed(0)}% · D ${breakdown.baseDutyPct >= 0 ? '+' : ''}${breakdown.baseDutyPct.toFixed(0)}%${breakdown.iTermPct > 0 ? ` · I +${breakdown.iTermPct.toFixed(0)}%` : ''}`}
             </div>
           </div>
 
@@ -381,299 +385,18 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         </div>
 
         {/* Ghid pas cu pas pentru utilizator (zero jargon) */}
-        <div
-          className="mt-4 rounded-xl border p-3.5 text-xs"
-          style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold" style={{ color: 'var(--fg)' }}>
-              Cum funcționează auto-calibrarea (pas cu pas)
-            </span>
-            <span className="text-[11px]" style={{ color: 'var(--ok)' }}>
-              ✓ Nu necesită calibrare manuală — se ajustează automat la fiecare oră
-            </span>
-          </div>
-          <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-              <div className="font-bold" style={{ color: 'var(--frost)' }}>1. Eroarea camerei (P)</div>
-              <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                Compară temperatura actuală cu ținta. Dacă e mai frig, cere mai multă căldură; dacă s-a atins ținta, reduce sau oprește.
-              </p>
-            </div>
-            <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-              <div className="font-bold" style={{ color: 'var(--ok)' }}>2. Compensarea meteo (M)</div>
-              <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                Când afară scade sub 15°C, adaugă automat un avans (+1.5%/°C) ca să compenseze pierderile prin pereți înainte să se răcească casa.
-              </p>
-            </div>
-            <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-              <div className="font-bold" style={{ color: 'var(--heat)' }}>3. Memoria casei (Baza I)</div>
-              <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                După fiecare oră, dacă eroarea nu e zero, ajustează fin baza pentru banda meteo curentă și o salvează în NVS pentru tot sezonul.
-              </p>
-            </div>
-          </div>
-        </div>
       </section>
 
-      {/* CHART 1: Auto-Calibration Evolution Over Time vs Outdoor Temp */}
-      <section className="sh-card p-5" aria-label="Evoluție auto-calibrare TPI în timp versus temperatură exterioară">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-bold">
-              1. Evoluție TPI (P, Frână D &amp; Meteo) vs. Temperatură exterioară
-            </h3>
-            <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-              Cum combină controlerul eroarea (<code className="font-mono-tabular">P</code>), panta camerei (<code className="font-mono-tabular">D</code>) și tendința meteo pe 2 h (<code className="font-mono-tabular">T_ext_efectiv</code>).
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 text-[11px]" style={{ color: 'var(--muted)' }}>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-0.5 w-3.5 rounded-full" style={{ background: 'var(--heat)' }} />
-              <span>Frână D (%)</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-0.5 w-3.5 rounded-full" style={{ background: 'var(--ok)' }} />
-              <span>Comp. meteo (%)</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                className="inline-block h-0.5 w-3.5 border-t-2 border-dashed"
-                style={{ borderColor: 'var(--frost)' }}
-              />
-              <span>Ext (°C)</span>
-            </span>
-          </div>
-        </div>
-
-        {/* Persistent zero-jump readout bar */}
-        <div
-          data-testid="algo-c1-readout"
-          className="font-mono-tabular mt-3 flex min-h-[34px] flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1 text-[11px]"
-          style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-        >
-          {activeC1 ? (
-            <>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="font-bold">{activeC1.label}</span>
-                <span style={{ color: 'var(--frost)' }}>
-                  Ext {activeC1.outdoorTemp.toFixed(1)}°C
-                </span>
-                <span>
-                  Err {activeC1.errorC >= 0 ? '+' : ''}
-                  {activeC1.errorC.toFixed(2)}°C
-                </span>
-                <span style={{ color: 'var(--idle)' }}>
-                  P {activeC1.pTermPct >= 0 ? '+' : ''}
-                  {activeC1.pTermPct.toFixed(0)}%
-                </span>
-                <span style={{ color: 'var(--heat)' }}>
-                  D {(activeC1.dTermPct ?? activeC1.learnedAfterPct) >= 0 ? '+' : ''}
-                  {(activeC1.dTermPct ?? activeC1.learnedAfterPct).toFixed(1)}%
-                </span>
-                <span style={{ color: 'var(--ok)' }}>Meteo {activeC1.weatherCompPct.toFixed(1)}%</span>
-              </div>
-              <span
-                className="shrink-0 truncate text-[10px] font-semibold"
-                style={{ color: 'var(--muted)' }}
-              >
-                {activeC1.reason}
-              </span>
-            </>
-          ) : (
-            <span style={{ color: 'var(--muted)' }}>Niciun ciclu înregistrat.</span>
-          )}
-        </div>
-
-        <div className="mt-2.5 w-full">
-          <svg
-            viewBox={`0 0 ${c1W} ${c1H}`}
-            className="h-auto w-full select-none"
-            role="img"
-            aria-label="Grafic evoluție auto-calibrare TPI în funcție de temperatura exterioară"
-            onMouseLeave={() => setHoverCycleIdx(null)}
-          >
-            {/* Horizontal grid lines (Left Y: duty %) */}
-            {[0, 0.25, 0.5, 0.75, 1].map((f) => {
-              const y = c1PadT + c1PlotH * (1 - f);
-              const valDuty = Math.round(dutyMin + dutySpan * f);
-              const valOut = (tOutMin + tOutSpan * f).toFixed(0);
-              return (
-                <g key={f}>
-                  <line
-                    x1={c1PadL}
-                    x2={c1W - c1PadR}
-                    y1={y}
-                    y2={y}
-                    stroke="var(--border)"
-                    strokeDasharray="3 3"
-                  />
-                  <text
-                    x={c1PadL - 6}
-                    y={y + 3.5}
-                    textAnchor="end"
-                    fill="var(--muted)"
-                    fontSize="10"
-                    className="font-mono-tabular"
-                  >
-                    {valDuty}%
-                  </text>
-                  <text
-                    x={c1W - c1PadR + 6}
-                    y={y + 3.5}
-                    textAnchor="start"
-                    fill="var(--frost)"
-                    fontSize="10"
-                    className="font-mono-tabular"
-                    opacity={0.85}
-                  >
-                    {valOut}°
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Subtle error bars at bottom baseline */}
-            {cycles.map((c, i) => {
-              const x = c1X(i);
-              const barH = Math.min(24, Math.abs(c.errorC) * 32);
-              const positive = c.errorC >= 0;
-              return (
-                <rect
-                  key={`err-${c.id}`}
-                  x={x - 5}
-                  y={c1PadT + c1PlotH - barH}
-                  width={10}
-                  height={barH}
-                  rx={2}
-                  fill={positive ? 'var(--heat)' : 'var(--frost)'}
-                  opacity={i === activeC1Idx ? 0.36 : 0.16}
-                />
-              );
-            })}
-
-            {/* Outdoor temperature curve (dashed blue, right axis) */}
-            <path
-              d={outdoorPath}
-              fill="none"
-              stroke="var(--frost)"
-              strokeWidth={1.75}
-              strokeDasharray="5 4"
-              opacity={0.9}
-            />
-
-            {/* Weather compensation curve (emerald, left axis) */}
-            <path
-              d={weatherCompPath}
-              fill="none"
-              stroke="var(--ok)"
-              strokeWidth={1.75}
-              opacity={0.85}
-            />
-
-            {/* Learned base duty curve (solid amber, left axis) */}
-            <path d={learnedPath} fill="none" stroke="var(--heat)" strokeWidth={2.5} />
-
-            {/* Active crosshair */}
-            {activeC1 && (
-              <line
-                x1={c1X(activeC1Idx)}
-                x2={c1X(activeC1Idx)}
-                y1={c1PadT}
-                y2={c1PadT + c1PlotH}
-                stroke="var(--muted)"
-                strokeWidth={1}
-                strokeDasharray="2 2"
-                opacity={0.6}
-              />
-            )}
-
-            {/* Data point markers + NVS diamonds */}
-            {cycles.map((c, i) => {
-              const x = c1X(i);
-              const yLearned = c1YDuty(c.learnedAfterPct);
-              const yOut = c1YOut(c.outdoorTemp);
-              const isSelected = i === activeC1Idx;
-              return (
-                <g key={c.id}>
-                  <circle
-                    cx={x}
-                    cy={yOut}
-                    r={isSelected ? 3.5 : 2}
-                    fill="var(--frost)"
-                    opacity={isSelected ? 1 : 0.75}
-                  />
-                  {c.nvsSaved ? (
-                    <polygon
-                      points={`${x},${yLearned - 5.5} ${x + 5.5},${yLearned} ${x},${yLearned + 5.5} ${x - 5.5},${yLearned}`}
-                      fill="var(--warn)"
-                      stroke="#16171b"
-                      strokeWidth={1.2}
-                    />
-                  ) : (
-                    <circle
-                      cx={x}
-                      cy={yLearned}
-                      r={isSelected ? 4.5 : 2.8}
-                      fill="var(--heat)"
-                      stroke="#16171b"
-                      strokeWidth={1}
-                    />
-                  )}
-                </g>
-              );
-            })}
-
-            {/* X-axis labels (every 3rd + last) */}
-            {cycles.map((c, i) => {
-              const step = cycles.length > 14 ? 3 : 2;
-              if (i % step !== 0 && i !== cycles.length - 1) return null;
-              return (
-                <text
-                  key={`xl-${c.id}`}
-                  x={c1X(i)}
-                  y={c1H - 8}
-                  textAnchor="middle"
-                  fill="var(--muted)"
-                  fontSize="10"
-                  className="font-mono-tabular"
-                >
-                  {c.label}
-                </text>
-              );
-            })}
-
-            {/* Hover hit columns */}
-            {cycles.map((c, i) => {
-              const colW = c1PlotW / Math.max(1, cycles.length);
-              const x = c1X(i) - colW / 2;
-              return (
-                <rect
-                  key={`hit-${c.id}`}
-                  x={Math.max(c1PadL, x)}
-                  y={c1PadT}
-                  width={colW}
-                  height={c1PlotH}
-                  fill="transparent"
-                  style={{ cursor: 'crosshair' }}
-                  onMouseEnter={() => setHoverCycleIdx(i)}
-                />
-              );
-            })}
-          </svg>
-        </div>
-      </section>
-
-      {/* CHARTS 2 & 3: TPI Duty Breakdown + HeatUpModel EMA */}
+      {/* CHARTS: TPI Duty Breakdown + HeatUpModel EMA */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {/* CHART 2: Stacked TPI Duty Decomposition */}
+        {/* Stacked TPI Duty Decomposition */}
         <section
           className={`sh-card p-5 ${!hasHeatSamples ? 'xl:col-span-2' : ''}`}
           aria-label="Descompunere duty TPI P plus D plus Meteo"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold">2. Descompunere Duty TPI (P + D + Meteo)</h3>
+              <h3 className="text-sm font-bold">Descompunere Duty TPI (P + D + Meteo)</h3>
               <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
                 Formula live: <code className="font-mono-tabular">err / 1.5°C + D (−0.5×ΔT/h) + Meteo(T_ef)</code>
               </p>
@@ -704,7 +427,10 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                   {activeS3.pTermPct.toFixed(0)}%
                 </span>
                 <span style={{ color: 'var(--ok)' }}>M +{activeS3.weatherCompPct.toFixed(0)}%</span>
-                <span style={{ color: 'var(--heat)' }}>I +{activeS3.learnedBeforePct.toFixed(0)}%</span>
+                <span style={{ color: 'var(--heat)' }}>
+                  D {(activeS3.dTermPct ?? activeS3.learnedAfterPct) >= 0 ? '+' : ''}
+                  {(activeS3.dTermPct ?? activeS3.learnedAfterPct).toFixed(0)}%
+                </span>
                 <span className="font-bold">Total {activeS3.totalDutyPct.toFixed(0)}%</span>
               </>
             )}
@@ -774,8 +500,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                       y={c3PadT}
                       width={slotW}
                       height={c3PlotH}
-                      fill={isSel ? 'var(--elev)' : 'transparent'}
-                      opacity={isSel ? 0.5 : 0}
+                      fill="transparent"
                     />
                     {hI > 0 && (
                       <rect
@@ -971,10 +696,8 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         )}
       </div>
 
-      {/* Audit Table + Firmware Persistence Status & Blueprint */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.55fr_1fr]">
-        {/* Calibration Audit Table */}
-        <section className="sh-card p-4 sm:p-5" aria-label="Jurnal audit calibrare TPI">
+      {/* Calibration Audit Table */}
+      <section className="sh-card p-4 sm:p-5" aria-label="Jurnal audit calibrare TPI">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold">Jurnal Cicluri TPI (Ultimele 10)</h3>
@@ -1120,61 +843,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               </tbody>
             </table>
           </div>
-        </section>
-
-        {/* Firmware Persistence Audit & Research Blueprint */}
-        <section className="sh-card flex flex-col justify-between gap-3 p-5" aria-label="Stare persistență firmware ESP32">
-          <div>
-            <h3 className="flex items-center gap-2 text-sm font-bold">
-              <Database className="h-4 w-4" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-              <span>Memorie &amp; Retenție Sezonieră</span>
-            </h3>
-            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-              Datele învățate supraviețuiesc repornirilor și se păstrează pe tot sezonul rece.
-            </p>
-
-            <div className="mt-3 space-y-2.5 text-xs">
-              <div
-                className="rounded-xl border p-3"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <div className="font-bold" style={{ color: 'var(--ok)' }}>
-                  Permanent în NVS (tot sezonul)
-                </div>
-                <ul className="mt-1 space-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-                  <li>
-                    • TPI live: <code className="font-mono-tabular">P + D + Meteo(T_ext_ef)</code>, fără benzi NVS care să se decalibreze.
-                  </li>
-                  <li>
-                    • Viteza de încălzire a șapei <code className="font-mono-tabular">HeatUpModel</code> EMA (°C/h).
-                  </li>
-                </ul>
-              </div>
-
-              <div
-                className="rounded-xl border p-3"
-                style={{ background: 'var(--elev)', borderColor: 'var(--ok)' }}
-              >
-                <div className="flex items-center gap-1.5 font-bold" style={{ color: 'var(--ok)' }}>
-                  <Info className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Jurnal circular în Flash (LittleFS)</span>
-                </div>
-                <ol className="mt-1 list-decimal space-y-1 pl-4 text-[11px]" style={{ color: 'var(--fg)' }}>
-                  <li>
-                    <code className="font-mono-tabular">/algo_log.bin</code>: ultimele 512 cicluri TPI (~7 zile pentru toate cele 3 zone).
-                  </li>
-                  <li>
-                    <code className="font-mono-tabular">/heatup_log.bin</code>: ultimele 96 de porniri valide (≥60 min).
-                  </li>
-                  <li>
-                    Endpoint live <code className="font-mono-tabular">GET /api/algo-history</code> + Export CSV.
-                  </li>
-                </ol>
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
+      </section>
 
       {/* SECTION 5: Boiler Gas Flow Calibration & Heating vs DHW (ACM) Split */}
       {(() => {

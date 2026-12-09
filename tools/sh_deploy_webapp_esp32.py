@@ -114,6 +114,7 @@ def main() -> int:
     print(f"[sh_deploy_webapp_esp32] Built {out_pio}: {len(gz_bytes)} bytes")
 
     candidates = [
+        ("admin", "smarthome"),
         ("bogdan", "bogdan123"),
         ("bogdan", "21051990"),
         ("admin", "21051990"),

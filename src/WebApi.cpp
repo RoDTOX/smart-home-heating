@@ -94,7 +94,8 @@ static bool webAuthOk() {
 static bool requireAuth() {
   if (webAuthOk()) return true;
   sendCorsHeaders();
-  server.requestAuthentication();
+  // Return JSON 401 without WWW-Authenticate so browsers open the in-app password modal instead of native Basic popup
+  server.send(401, "application/json", F("{\"status\":\"error\",\"error\":\"auth_required\"}"));
   return false;
 }
 

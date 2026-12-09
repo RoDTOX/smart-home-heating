@@ -20,7 +20,13 @@ import {
   Wind,
 } from 'lucide-react';
 import { AlgoAnalyticsView } from './AlgoAnalyticsView';
-import { fetchBleBatteryHistory } from '../engine/esp32Api';
+import {
+  clearApiTrace,
+  fetchBleBatteryHistory,
+  getApiTrace,
+  subscribeApiTrace,
+  type ApiTraceEntry,
+} from '../engine/esp32Api';
 import {
   buildConfigExport,
   PARAM_SPECS,
@@ -31,7 +37,7 @@ import {
 } from '../engine/heatingEngine';
 import type { BleBatteryRecord, HeatingSystemState, SystemParams } from '../engine/types';
 
-type AdminTab = 'zones' | 'algo' | 'ble' | 'config' | 'console' | 'sim';
+type AdminTab = 'zones' | 'algo' | 'ble' | 'console' | 'sim';
 
 interface AdminViewProps {
   state: HeatingSystemState;
@@ -62,6 +68,8 @@ interface AdminViewProps {
   onUpdateZoneConfig: (zoneId: number, patch: ZoneConfigPatch) => void;
   onRunTpiLearningCycle: (zoneId: number) => void;
   onSelectAlgoZone?: (zoneId: number) => void;
+  onLogout?: () => void;
+  onChangeAdminPassword?: (oldPass: string, newPass: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -88,6 +96,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onUpdateZoneConfig,
   onRunTpiLearningCycle,
   onSelectAlgoZone,
+  onLogout,
+  onChangeAdminPassword,
 }) => {
   const [tab, setTab] = useState<AdminTab>('zones');
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
@@ -115,6 +125,40 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState<number>(-1);
   const [scanningBle, setScanningBle] = useState(false);
+  const [consoleMode, setConsoleMode] = useState<'both' | 'cli' | 'api'>('both');
+  const [oldPass, setOldPass] = useState('');
+  const [newPass1, setNewPass1] = useState('');
+  const [newPass2, setNewPass2] = useState('');
+  const [passMsg, setPassMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [passBusy, setPassBusy] = useState(false);
+  const [showJsonImport, setShowJsonImport] = useState(false);
+  const [apiTrace, setApiTrace] = useState<ApiTraceEntry[]>(() => getApiTrace());
+  const [liveEspLogs, setLiveEspLogs] = useState<string[]>([]);
+
+  useEffect(() => subscribeApiTrace(() => setApiTrace(getApiTrace())), []);
+
+  useEffect(() => {
+    if (tab !== 'console' || !liveMode) return;
+    let cancelled = false;
+    const pollLogs = async () => {
+      try {
+        const res = await fetch('api/console/logs?since=0');
+        if (!res.ok || cancelled) return;
+        const txt = await res.text();
+        if (!cancelled) {
+          setLiveEspLogs(txt.split(/\r?\n/).filter(Boolean).slice(-60));
+        }
+      } catch {
+        // ignore transient console poll errors
+      }
+    };
+    void pollLogs();
+    const id = setInterval(() => void pollLogs(), 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [tab, liveMode]);
 
   const handleParamSave = (key: keyof SystemParams) => {
     const raw = paramDraft[key];
@@ -235,7 +279,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
     { id: 'ble', label: 'Senzori BLE & Relee', icon: <Bluetooth className="h-3.5 w-3.5" /> },
     { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" />, simOnly: true },
     { id: 'console', label: 'Terminal CLI', icon: <Terminal className="h-3.5 w-3.5" /> },
-    { id: 'config', label: 'Config JSON', icon: <FileJson className="h-3.5 w-3.5" /> },
   ];
   const tabs = liveMode ? allTabs.filter((t) => !t.simOnly) : allTabs;
 
@@ -998,6 +1041,161 @@ export const AdminView: React.FC<AdminViewProps> = ({
             })}
           </div>
         </section>
+
+        {/* Compact Security & Config Backup (replaces standalone Config JSON tab) */}
+        <section className="sh-card p-4" aria-label="Securitate și backup configurație">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold">Securitate &amp; Backup Configurație</h2>
+              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Parolă acces local (fallback: buton fizic <strong>BOOT</strong> 10s pe ESP32) și export/import rapid JSON.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleExportDownload}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Export JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowJsonImport((v) => !v)}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                <FileJson className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Import JSON</span>
+              </button>
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--danger)' }}
+                >
+                  Deconectare
+                </button>
+              )}
+            </div>
+          </div>
+
+          {onChangeAdminPassword && (
+            <form
+              className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!oldPass.trim()) {
+                  setPassMsg({ ok: false, text: 'Introdu parola curentă.' });
+                  return;
+                }
+                if (newPass1.trim().length < 8) {
+                  setPassMsg({ ok: false, text: 'Parola nouă: minim 8 caractere.' });
+                  return;
+                }
+                if (newPass1 !== newPass2) {
+                  setPassMsg({ ok: false, text: 'Parolele noi nu coincid.' });
+                  return;
+                }
+                setPassBusy(true);
+                setPassMsg(null);
+                const r = await onChangeAdminPassword(oldPass, newPass1);
+                setPassBusy(false);
+                if (r.ok) {
+                  setOldPass('');
+                  setNewPass1('');
+                  setNewPass2('');
+                  setPassMsg({ ok: true, text: 'Parolă actualizată pe ESP32.' });
+                } else {
+                  setPassMsg({ ok: false, text: r.error ?? 'Eroare.' });
+                }
+              }}
+            >
+              <input
+                type="password"
+                value={oldPass}
+                onChange={(e) => setOldPass(e.target.value)}
+                placeholder="Parola curentă"
+                className="min-h-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              />
+              <input
+                type="password"
+                value={newPass1}
+                onChange={(e) => setNewPass1(e.target.value)}
+                placeholder="Parolă nouă (min. 8)"
+                className="min-h-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              />
+              <input
+                type="password"
+                value={newPass2}
+                onChange={(e) => setNewPass2(e.target.value)}
+                placeholder="Confirmă parola nouă"
+                className="min-h-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              />
+              <button
+                type="submit"
+                disabled={passBusy}
+                className="min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+              >
+                {passBusy ? 'Verific…' : 'Schimbă parola'}
+              </button>
+            </form>
+          )}
+          {passMsg && (
+            <p className="mt-2 text-xs font-semibold" style={{ color: passMsg.ok ? 'var(--ok)' : 'var(--danger)' }}>
+              {passMsg.text}
+            </p>
+          )}
+
+          {showJsonImport && (
+            <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--border)' }}>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold">Import Configurație JSON (format 1)</span>
+                <button
+                  type="button"
+                  onClick={handleLoadExportIntoEditor}
+                  className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  Încarcă curent
+                </button>
+              </div>
+              <textarea
+                rows={6}
+                value={importText}
+                onChange={(e) => setImportText(e.target.value)}
+                placeholder='Lipește aici un fișier JSON format 1...'
+                className="font-mono-tabular w-full rounded-xl border p-2.5 text-xs"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setImportReport(onImportConfig(importText))}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold"
+                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Aplică importul</span>
+                </button>
+                {importReport && (
+                  <span className="text-xs font-semibold" style={{ color: importReport.ok ? 'var(--ok)' : 'var(--danger)' }}>
+                    {importReport.ok
+                      ? `Import aplicat: ${importReport.applied.length} setări actualizate.`
+                      : importReport.error}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
         </>
       )}
 
@@ -1011,39 +1209,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
             onRunTpiLearningCycle={onRunTpiLearningCycle}
           />
 
-          <section className="sh-card p-5" aria-label="Gaze, facturare și reglare TPI">
-            <h2 className="text-sm font-bold">Gaze, Facturare &amp; Reglare TPI</h2>
-            <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-              Tariful gazului, ziua de facturare lunară și parametrii de reglare ai algoritmului.
-            </p>
+          <section className="sh-card p-4" aria-label="Gaze, facturare și reglare TPI">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-bold">Gaze, Facturare &amp; Reglare TPI</h2>
+              {paramError && (
+                <span role="alert" className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
+                  {paramError}
+                </span>
+              )}
+            </div>
 
-            {paramError && (
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {/* Zi facturare */}
               <div
-                role="alert"
-                className="mt-3 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold"
-                style={{
-                  background: 'var(--elev)',
-                  borderColor: 'var(--danger)',
-                  color: 'var(--danger)',
-                }}
+                className="flex flex-col justify-between gap-2 rounded-xl border p-2.5"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
-                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{paramError}</span>
-              </div>
-            )}
-
-            <div
-              className="mt-4 flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:items-center sm:justify-between"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-            >
-              <div>
-                <div className="text-xs font-bold">Ziua de facturare lunară a gazului</div>
-                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                  Folosită în panou pentru calculul consumului și costului pe factura curentă (ziua 1–28).
-                </p>
-              </div>
-              <label className="flex w-full items-center justify-between gap-2 text-xs font-semibold sm:w-auto sm:justify-end">
-                <span style={{ color: 'var(--muted)' }}>Zi factură:</span>
+                <div>
+                  <div className="text-xs font-bold">Zi factură gaz</div>
+                  <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>Ziua lunară (1–28)</div>
+                </div>
                 <select
                   aria-label="Ziua de facturare a gazului"
                   value={billingDay}
@@ -1057,7 +1242,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       // ignore
                     }
                   }}
-                  className="font-mono-tabular rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+                  className="font-mono-tabular w-full rounded-lg border px-2 py-1.5 text-xs font-bold"
                   style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                 >
                   {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
@@ -1066,10 +1251,51 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </option>
                   ))}
                 </select>
-              </label>
-            </div>
+              </div>
 
-            {renderParamGrid(['gasPrice', 'gasFlameRate', 'hysteresis'])}
+              {/* Compact Histerezis, Preț gaz, Debit nominal */}
+              {PARAM_SPECS.filter((s) => (['hysteresis', 'gasPrice', 'gasFlameRate'] as Array<keyof SystemParams>).includes(s.key)).map((spec) => {
+                const currentVal = state.params[spec.key] as number;
+                const draftVal = paramDraft[spec.key] ?? String(currentVal);
+                const dirty = paramDraft[spec.key] !== undefined && Number(draftVal) !== currentVal;
+                return (
+                  <div
+                    key={spec.key}
+                    className="flex flex-col justify-between gap-2 rounded-xl border p-2.5"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  >
+                    <div>
+                      <div className="text-xs font-bold">{spec.label}</div>
+                      <div className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                        {spec.min}–{spec.max} {spec.unit}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        step={spec.step}
+                        min={spec.min}
+                        max={spec.max}
+                        value={draftVal}
+                        onChange={(e) => setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }))}
+                        aria-label={spec.label}
+                        className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-2 py-1.5 text-right text-xs font-bold"
+                        style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={!dirty}
+                        onClick={() => handleParamSave(spec.key)}
+                        className="shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold disabled:opacity-40"
+                        style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                      >
+                        OK
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </section>
         </div>
       )}
@@ -1436,7 +1662,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
               ))}
               <button
                 type="button"
-                onClick={onClearConsole}
+                onClick={() => {
+                  onClearConsole();
+                  clearApiTrace();
+                  setLiveEspLogs([]);
+                }}
                 className="font-mono-tabular min-h-[32px] rounded-lg border px-2 py-1 text-center text-[11px] font-semibold"
                 style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
               >
@@ -1445,8 +1675,37 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </div>
 
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 rounded-lg border p-0.5 text-[11px]" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+              {(
+                [
+                  { id: 'both', label: 'Ambele' },
+                  { id: 'api', label: `Traffic API (${apiTrace.length})` },
+                  { id: 'cli', label: 'CLI & Log ESP32' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setConsoleMode(m.id)}
+                  className="rounded-md px-2.5 py-1 font-semibold transition-colors"
+                  style={
+                    consoleMode === m.id
+                      ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                      : { color: 'var(--muted)' }
+                  }
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
+              {liveMode ? 'Live ESP32 · sync 3s' : 'Mod simulator'}
+            </span>
+          </div>
+
           <div
-            className="font-mono-tabular mt-3 h-72 overflow-y-auto rounded-xl border p-3.5 text-xs leading-relaxed"
+            className="font-mono-tabular mt-2.5 h-80 overflow-y-auto rounded-xl border p-3.5 text-xs leading-relaxed"
             style={{
               background: '#0b0c10',
               borderColor: 'var(--border)',
@@ -1454,22 +1713,55 @@ export const AdminView: React.FC<AdminViewProps> = ({
             }}
             aria-live="polite"
           >
-            {consoleLog.map((line, i) => (
-              <div
-                key={i}
-                style={{
-                  color: line.startsWith('>')
-                    ? 'var(--heat)'
-                    : line.startsWith('[ERR]')
-                      ? 'var(--danger)'
-                      : line.startsWith('[OK]')
-                        ? 'var(--ok)'
-                        : undefined,
-                }}
-              >
-                {line}
+            {(consoleMode === 'api' || consoleMode === 'both') && (
+              <div className={consoleMode === 'both' ? 'mb-3 border-b border-white/10 pb-2.5' : ''}>
+                <div className="mb-1 text-[10px] font-bold tracking-wider text-sky-400 uppercase">
+                  Traffic API live ({apiTrace.length} ultimele cereri)
+                </div>
+                {apiTrace.length === 0 ? (
+                  <div className="text-[11px] text-slate-500">Nicio cerere API înregistrată încă.</div>
+                ) : (
+                  [...apiTrace].reverse().map((tr) => (
+                    <div key={tr.id} className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
+                      <span className="text-slate-500">[{tr.time}]</span>
+                      <span className="font-bold" style={{ color: tr.method === 'POST' ? '#fbbf24' : '#38bdf8' }}>
+                        {tr.method}
+                      </span>
+                      <span className="break-all text-slate-200">{tr.path}</span>
+                      {tr.payload && <span className="break-all text-amber-200/80">{tr.payload}</span>}
+                      <span className="font-semibold" style={{ color: tr.ok ? '#34d399' : '#f87171' }}>
+                        → {tr.status || 'ERR'} ({tr.ms}ms)
+                      </span>
+                    </div>
+                  ))
+                )}
               </div>
-            ))}
+            )}
+
+            {(consoleMode === 'cli' || consoleMode === 'both') && (
+              <div>
+                <div className="mb-1 text-[10px] font-bold tracking-wider text-amber-400 uppercase">
+                  Consolă & Log ESP32
+                </div>
+                {(liveMode && liveEspLogs.length > 0 ? liveEspLogs : consoleLog).map((line, i) => (
+                  <div
+                    key={i}
+                    className="break-words text-[11px]"
+                    style={{
+                      color: line.startsWith('>')
+                        ? 'var(--heat)'
+                        : line.startsWith('[ERR]')
+                          ? 'var(--danger)'
+                          : line.startsWith('[OK]')
+                            ? 'var(--ok)'
+                            : undefined,
+                    }}
+                  >
+                    {line}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <form onSubmit={handleConsoleSubmit} className="mt-3 flex gap-2">
@@ -1498,101 +1790,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
               Trimite
             </button>
           </form>
-        </section>
-      )}
-
-      {/* TAB 5: Config JSON Export / Import */}
-      {tab === 'config' && (
-        <section className="sh-card p-4 sm:p-5" aria-label="Export și import configurație JSON">
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-sm font-bold">Export / Import Configurație (JSON)</h2>
-              <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                Credențialele, contoarele și stările runtime nu sunt incluse niciodată în export.
-              </p>
-            </div>
-            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
-              <button
-                type="button"
-                onClick={handleLoadExportIntoEditor}
-                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <FileJson className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">Încarcă curent</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExportDownload}
-                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold"
-                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-              >
-                <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">Descarcă JSON</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-4">
-            <label htmlFor="config-json-area" className="mb-1.5 block text-xs font-semibold">
-              JSON pentru import (validat pe limite §6)
-            </label>
-            <textarea
-              id="config-json-area"
-              rows={10}
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              placeholder='Lipește aici un fișier JSON format 1 (sau apasă "Încarcă curent")...'
-              className="font-mono-tabular w-full rounded-xl border p-3 text-xs"
-              style={{
-                background: 'var(--elev)',
-                borderColor: 'var(--border)',
-                color: 'var(--fg)',
-              }}
-            />
-            <div className="mt-2.5 flex items-center justify-end">
-              <button
-                type="button"
-                disabled={!importText.trim()}
-                onClick={handleRunImport}
-                className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-40 sm:w-auto"
-                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-              >
-                <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Validează și aplică import</span>
-              </button>
-            </div>
-          </div>
-
-          {importReport && (
-            <div
-              role="status"
-              className="mt-3 rounded-xl border p-3.5 text-xs"
-              style={{
-                background: 'var(--elev)',
-                borderColor: importReport.ok ? 'var(--ok)' : 'var(--danger)',
-              }}
-            >
-              {!importReport.ok ? (
-                <div className="font-semibold" style={{ color: 'var(--danger)' }}>
-                  {importReport.error}
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <div className="font-bold" style={{ color: 'var(--ok)' }}>
-                    Import aplicat: {importReport.applied.length} setări actualizate,{' '}
-                    {importReport.skipped.length} omise.
-                  </div>
-                  {importReport.skipped.length > 0 && (
-                    <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--warn)' }}>
-                      Omise:{' '}
-                      {importReport.skipped.map((s) => `${s.name} (${s.reason})`).join(', ')}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
         </section>
       )}
     </div>
