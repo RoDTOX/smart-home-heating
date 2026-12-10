@@ -75,27 +75,34 @@ static void sendCorsHeaders() {
     if (host.length() > 0 && origin.indexOf(host) >= 0) {
       server.sendHeader("Access-Control-Allow-Origin", origin);
       server.sendHeader("Access-Control-Allow-Credentials", "true");
-      server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+      server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-SH-Pass, X-Requested-With");
     } else {
       String localIp = WiFi.localIP().toString();
       if (localIp.length() > 0 && origin.indexOf(localIp) >= 0) {
         server.sendHeader("Access-Control-Allow-Origin", origin);
         server.sendHeader("Access-Control-Allow-Credentials", "true");
-        server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+        server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-SH-Pass, X-Requested-With");
       }
     }
   }
 }
 
 static bool webAuthOk() {
+  if (server.hasHeader("X-SH-Pass") && server.header("X-SH-Pass") == commands.getPass()) {
+    return true;
+  }
   return server.authenticate(commands.getUser(), commands.getPass());
 }
 
 static bool requireAuth() {
   if (webAuthOk()) return true;
   sendCorsHeaders();
-  // Return JSON 401 without WWW-Authenticate so browsers open the in-app password modal instead of native Basic popup
-  server.send(401, "application/json", F("{\"status\":\"error\",\"error\":\"auth_required\"}"));
+  // Browser fetch calls send X-Requested-With: return 403 (never 401) so Chrome does not wipe reverse-proxy Basic Auth (nginx)
+  if (server.hasHeader("X-Requested-With") || server.hasHeader("X-SH-Pass")) {
+    server.send(403, "application/json", F("{\"status\":\"error\",\"authenticated\":false,\"error\":\"auth_required\"}"));
+  } else {
+    server.send(401, "application/json", F("{\"status\":\"error\",\"authenticated\":false,\"error\":\"auth_required\"}"));
+  }
   return false;
 }
 
@@ -1943,8 +1950,8 @@ void handleApiAssistantChat() {
 }
 
 void registerWebRoutes() {
-  static const char* headerKeys[] = {"Content-Type", "Authorization", "Origin"};  // FR-58, FR-65.7, FR-75.1
-  server.collectHeaders(headerKeys, 2);
+  static const char* headerKeys[] = {"Content-Type", "Authorization", "Origin", "X-SH-Pass", "X-Requested-With"};  // FR-58, FR-65.7, FR-75.1
+  server.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
   // Web Server routes
 #ifdef SH_DEV_OPEN
   server.on("/api/dev/sensor", HTTP_POST, handleApiDevSensor);

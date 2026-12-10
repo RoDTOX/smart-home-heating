@@ -190,7 +190,7 @@ export const App: React.FC = () => {
     }
     setAuthBusy(true);
     setAuthError(null);
-    setAdminPassword(pass, 'admin');
+    setAdminPassword(pass);
     try {
       await apiPost('api/auth/verify');
       setAuthUnlocked(true);
@@ -231,22 +231,22 @@ export const App: React.FC = () => {
       return { ok: false, error: 'Parola nouă trebuie să aibă minim 8 caractere.' };
     }
     if (!liveMode) {
-      setAdminPassword(newTrim, 'admin');
+      setAdminPassword(newTrim);
       showToast('Parolă salvată (mod simulator).');
       return { ok: true };
     }
     try {
-      // Verify current password first (also required by ESP32 HTTP Basic Auth on /api/config/credentials)
+      // Verify current password first via X-SH-Pass (never overwrites reverse-proxy Authorization)
       const verifyRes = await fetch('api/auth/verify', {
         method: 'POST',
-        headers: { Authorization: `Basic ${btoa(`admin:${oldTrim}`)}` },
+        headers: { 'X-SH-Pass': oldTrim, 'X-Requested-With': 'fetch' },
       });
       if (!verifyRes.ok) {
         return { ok: false, error: 'Parola curentă este incorectă.' };
       }
-      setAdminPassword(oldTrim, 'admin');
+      setAdminPassword(oldTrim);
       await apiPost('api/config/credentials', { user: 'admin', pass: newTrim });
-      setAdminPassword(newTrim, 'admin');
+      setAdminPassword(newTrim);
       showToast('Parola locală ESP32 a fost actualizată.');
       return { ok: true };
     } catch (err) {
@@ -628,10 +628,10 @@ export const App: React.FC = () => {
 
   const handleClearEvents = () => {
     if (liveMode) {
-      void apiPost('api/diag/events/clear')
+      void apiPost('api/diag/clear', { events: 1 })
         .then(() => {
           triggerLiveRefresh(true);
-          showToast('Jurnal curățat pe ESP32 (ultima repornire păstrată, FR-62).');
+          showToast('DTC-uri și jurnal curățate pe ESP32 (rămâne doar ultimul reboot, FR-62).');
         })
         .catch((e) => showToast(`Eroare curățare jurnal: ${e instanceof Error ? e.message : String(e)}`));
       return;
@@ -1173,6 +1173,60 @@ export const App: React.FC = () => {
               )}
 
               {activeView === 'admin' && (
+                liveMode && !authUnlocked ? (
+                  <div className="mx-auto my-8 w-full max-w-xs">
+                    <form
+                      onSubmit={(e) => void handleAuthSubmit(e)}
+                      className="sh-card sh-modal-in p-5"
+                    >
+                      <h2 className="text-base font-bold tracking-[-0.015em]">Acces Admin</h2>
+                      <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+                        Introdu parola de administrator. Se memorează doar pe acest dispozitiv.
+                      </p>
+                      <input
+                        type="password"
+                        autoFocus
+                        autoComplete="current-password"
+                        value={authPassInput}
+                        onChange={(e) => setAuthPassInput(e.target.value)}
+                        placeholder="Parolă Admin"
+                        className="mt-3 min-h-[44px] w-full rounded-[12px] border px-3 py-2 text-sm font-semibold outline-none"
+                        style={{ background: 'var(--elev)', borderColor: authError ? 'var(--danger)' : 'var(--border)', color: 'var(--fg)' }}
+                      />
+                      {authError && (
+                        <p className="mt-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>
+                          {authError}
+                        </p>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={authBusy}
+                        className="sh-spring-tap mt-4 min-h-[42px] w-full rounded-[12px] px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                        style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                      >
+                        {authBusy ? 'Verific…' : 'Deblochează Admin'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowForgotHint((v) => !v)}
+                        className="mt-3 w-full text-center text-[11px] font-medium underline opacity-75 hover:opacity-100"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        Ai uitat parola?
+                      </button>
+                      {showForgotHint && (
+                        <p
+                          className="mt-2 rounded-[10px] border p-2.5 text-[11px] leading-relaxed"
+                          style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+                        >
+                          Ține apăsat butonul fizic <strong style={{ color: 'var(--fg)' }}>BOOT</strong> de pe placa ESP32 timp de{' '}
+                          <strong style={{ color: 'var(--fg)' }}>10 secunde</strong> (LED-ul clipește de 3 ori). Parola revine la{' '}
+                          <code className="font-mono-tabular font-bold" style={{ color: 'var(--fg)' }}>smarthome</code> fără să șteargă zonele sau programul.
+                        </p>
+                      )}
+                    </form>
+                  </div>
+                ) : (
                 <AdminView
                   state={system}
                   liveMode={liveMode}
@@ -1219,6 +1273,7 @@ export const App: React.FC = () => {
                   onLogout={handleLogout}
                   onChangeAdminPassword={handleChangeAdminPassword}
                 />
+                )
               )}
             </>
           )}
@@ -1364,11 +1419,11 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {((liveMode && !authUnlocked) || authModalOpen) && (
+        {authModalOpen && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Autentificare SmartHeat"
+            aria-label="Autentificare Admin"
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
           >
             <form
@@ -1377,9 +1432,9 @@ export const App: React.FC = () => {
               onMouseDown={(e) => e.stopPropagation()}
               className="sh-card sh-modal-in w-full max-w-xs p-5"
             >
-              <h2 className="text-base font-bold tracking-[-0.015em]">Acces SmartHeat</h2>
+              <h2 className="text-base font-bold tracking-[-0.015em]">Acces Admin</h2>
               <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                Introdu parola locală pentru controlul încălzirii. Se memorează doar pe acest dispozitiv.
+                Această acțiune necesită parola de administrator. Se memorează doar pe acest dispozitiv.
               </p>
               <input
                 type="password"
@@ -1387,7 +1442,7 @@ export const App: React.FC = () => {
                 autoComplete="current-password"
                 value={authPassInput}
                 onChange={(e) => setAuthPassInput(e.target.value)}
-                placeholder="Parolă de acces"
+                placeholder="Parolă Admin"
                 className="mt-3 min-h-[44px] w-full rounded-[12px] border px-3 py-2 text-sm font-semibold outline-none"
                 style={{ background: 'var(--elev)', borderColor: authError ? 'var(--danger)' : 'var(--border)', color: 'var(--fg)' }}
               />
@@ -1396,20 +1451,18 @@ export const App: React.FC = () => {
                   {authError}
                 </p>
               )}
-              <div className={`mt-4 grid gap-2 ${liveMode && !authUnlocked ? 'grid-cols-1' : 'grid-cols-2'}`}>
-                {!(liveMode && !authUnlocked) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthModalOpen(false);
-                      pendingAuthRetryRef.current = null;
-                    }}
-                    className="sh-spring-tap min-h-[40px] rounded-[12px] px-3 py-2 text-xs font-semibold"
-                    style={{ background: 'var(--elev)', color: 'var(--fg)' }}
-                  >
-                    Anulează
-                  </button>
-                )}
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthModalOpen(false);
+                    pendingAuthRetryRef.current = null;
+                  }}
+                  className="sh-spring-tap min-h-[40px] rounded-[12px] px-3 py-2 text-xs font-semibold"
+                  style={{ background: 'var(--elev)', color: 'var(--fg)' }}
+                >
+                  Anulează
+                </button>
                 <button
                   type="submit"
                   disabled={authBusy}

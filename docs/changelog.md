@@ -5,6 +5,14 @@ Corelat cu planul activ: [`docs/plan.md`](file:///c:/Users/BSeceleanu/.github_re
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [11.12.2026] - Reverse-proxy-safe `X-SH-Pass` auth (HTTP 403) and Admin-only password gate
+
+- **Who / when / why:** Reverse-proxy Basic Auth on `https://hub.mysmarthome.cc` collided with webapp `Authorization: Basic` header and Chrome evicted proxy credentials on HTTP 401; owner also requested password gate on `Admin` tab only (not Panou/Program) and clearing both DTCs and events on `Curăță`.
+- **Changed:**
+  - `src/WebApi.cpp`: added `X-SH-Pass` and `X-Requested-With` to `collectHeaders()` and CORS `Access-Control-Allow-Headers`; accepted `X-SH-Pass` in `webAuthOk()`; returned HTTP `403` (instead of `401`) for browser fetch auth failures so Chrome never wipes reverse-proxy Basic Auth.
+  - `webapp/engine/esp32Api.ts`, `webapp/App.tsx`: switched webapp auth to `X-SH-Pass`, moved password gate to `Admin` tab only, and wired `Curăță` to `POST /api/diag/clear?events=1`.
+- **Verified:** `npm run lint` (0 errors), `npm run test` (21/21 PASS), live `POST /api/auth/verify` (`200` with proxy Basic Auth + `X-SH-Pass: smarthome`, `403` without `WWW-Authenticate` on wrong password), live `FW v1.12.09.01` + UI deployed.
+
 ## [09.12.2026] - Local password gate, smooth 1s timers, live API debugger, and decluttered Admin UI
 
 - **Who / when / why:** Owner feedback across mobile/tablet sessions: (1) mobile header brand overlap and redundant zone temp row, (2) inconsistent TPI timing across boiler/zone/admin cards, (3) stale localStorage chart flash & 3–6s timer jumps, (4) missing date+seconds on DTC events and live API debugging in Admin Console, (5) native browser Basic Auth 401 popup when clearing events, and (6) cluttered Admin/Algorithm sections + standalone `Config JSON` tab.

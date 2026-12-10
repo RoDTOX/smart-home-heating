@@ -104,18 +104,17 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
   }
 }
 
-const ADMIN_AUTH_STORAGE_KEY = 'sh_admin_auth';
+const ADMIN_AUTH_STORAGE_KEY = 'sh_admin_pass_v2';
 let authRequiredHandler: ((retry: () => Promise<void>) => void) | null = null;
 
 export function setAuthRequiredHandler(fn: ((retry: () => Promise<void>) => void) | null): void {
   authRequiredHandler = fn;
 }
 
-export function setAdminPassword(password: string, user = 'admin'): void {
+export function setAdminPassword(password: string): void {
   try {
-    const token = `Basic ${btoa(`${user}:${password}`)}`;
-    localStorage.setItem(ADMIN_AUTH_STORAGE_KEY, token);
-    sessionStorage.setItem(ADMIN_AUTH_STORAGE_KEY, token);
+    localStorage.setItem(ADMIN_AUTH_STORAGE_KEY, password);
+    sessionStorage.setItem(ADMIN_AUTH_STORAGE_KEY, password);
   } catch {
     // ignore storage errors
   }
@@ -139,12 +138,15 @@ export function hasAdminPassword(): boolean {
 }
 
 function authHeaders(): Record<string, string> {
+  const h: Record<string, string> = { 'X-Requested-With': 'fetch' };
   try {
-    const auth = localStorage.getItem(ADMIN_AUTH_STORAGE_KEY) || sessionStorage.getItem(ADMIN_AUTH_STORAGE_KEY);
-    return auth ? { Authorization: auth } : {};
+    // Use X-SH-Pass instead of Authorization so reverse-proxy Basic Auth (e.g. nginx on hub.mysmarthome.cc) is never overwritten
+    const pass = localStorage.getItem(ADMIN_AUTH_STORAGE_KEY) || sessionStorage.getItem(ADMIN_AUTH_STORAGE_KEY);
+    if (pass) h['X-SH-Pass'] = pass;
   } catch {
-    return {};
+    // ignore
   }
+  return h;
 }
 
 // Limit concurrent HTTP sockets to ESP32 (PB-134): prevents lwIP TCP burst dips below 60 KB heap
@@ -256,7 +258,7 @@ export async function apiPost<T = unknown>(
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
       recordApiTrace({ method: 'POST', path, payload: payloadPreview, status: res.status, ms, ok: res.ok });
       if (!res.ok) {
-        if (res.status === 401 && path !== 'api/auth/verify' && authRequiredHandler) {
+        if ((res.status === 401 || res.status === 403) && path !== 'api/auth/verify' && authRequiredHandler) {
           return await new Promise<T>((resolve, reject) => {
             authRequiredHandler?.(async () => {
               try {
