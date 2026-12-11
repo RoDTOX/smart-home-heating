@@ -23,6 +23,9 @@ Zone ids are 1-based unless noted.
 | POST | `/api/web/remove` | FR-8.6: deletes `/index.html.gz` (the stub answers on `/`); same authentication |
 | GET | `/api/diag/mem` | FR-10.6, read only: `{"free","minFreeEver","largestBlock","allocated","allocBlocks","freeBlocks","internalFree","internalMin","internalLargest","heapSize","freeIram32","uptime","fsTotal","fsUsed","tasks":[{"name","stackFreeMin"}]}` (bytes); tasks `loopTask`, `wifi`, `tiT`, `btController`, `nimble_host`, `wx` when they exist |
 | POST | `/api/diag/clear` | Clear DTCs (optional `?events=1` also clears persistent event history) |
+| GET | `/api/assistant/health` | Assistant backend status (`{"backend":"esp32","directBrowserMode":true,"voiceSupported":false,"configured":bool}`) |
+| GET | `/api/assistant/key` | Returns stored Gemini API key from NVS (`{"configured":bool,"key":"..."}`); excluded from `/api/config/export` |
+| POST | `/api/assistant/key` | Auth-protected (`X-SH-Pass`). Saves `key` to NVS (empty `key` erases stored key) |
 
 ## Comfort control
 

@@ -1,9 +1,19 @@
-# Changelog: Sistem Inteligent de Încălzire (Smart Heating)
+# Changelog — Smart Home Heating
 
-Jurnalul modificărilor, deciziilor tehnice și verificărilor efectuate pentru proiectul de încălzire inteligentă.
-Corelat cu planul activ: [`docs/plan.md`](file:///c:/Users/BSeceleanu/.github_repos/smart-heating/docs/plan.md).
+Log of changes, technical decisions, and verifications for the Smart Home Heating firmware and web UI.
+Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
+
+## [11.12.2026] - NVS-stored Gemini API key, system-aware AI assistant, local chat persistence, and English showcase docs
+
+- **Who / when / why:** Owner requested persisting the Gemini AI API key on the ESP32 chip (surviving OTA flashes and loading across devices, with a Remove button), cleaner/system-aware AI responses with local chat persistence, and a professional English GitHub showcase README + cleaned `docs/` (including Shelly BLU H&T and Xiaomi PVVX `TelinkMiFlasher` sensor guide).
+- **Changed:**
+  - `src/WebApi.cpp`: added NVS blob `"gemkey"` (`GeminiKeyRecord` magic `0x5A`) with `GET /api/assistant/key`, auth-protected `POST /api/assistant/key` (empty `key` erases), and `configured` flag in `GET /api/assistant/health` using stack `snprintf` (`firmware.bin = 1 306 160 B`, `+464 B` legacy OTA margin); excluded from `/api/config/export`.
+  - `webapp/components/AssistantDrawer.tsx`: auto-loads stored key from ESP32 NVS, added `Salvează` / `Remove` sync with NVS, tightened system prompt with exact SmartHeat UI map & DTC playbook, upgraded markdown renderer (`###`, `---`, `* `, `*italic*`), and added `localStorage` chat history persistence (last 40 messages, last 16 as context, cleared by Trash button).
+  - `README.md`, `docs/hardware_esp32_relay.md`, `docs/api_reference.md`: rewritten/translated in showcase English with BTHome v2 BLE sensor table (Shelly BLU H&T + Xiaomi LYWSD03MMC / MJWSD06MMC with pvvx `TelinkMiFlasher` guide), unified `sh_build_flash.py` quick start, and `/api/assistant/*` API docs.
+  - `docs/archive/`: archived 6 obsolete internal working docs (`gas_meter_readings_03_11.md`, `review_agy_03_11.md`, `review_step_3.md`, `review_step_14.md`, `audit_traceability_step14.md`, `ui_lovable_spec.md`).
+- **Verified:** `npm run lint` (0 errors), `sh_build_flash.py` live on `192.168.1.20` (`FW v1.12.11.01`, `heap = 93–98 KB`), live `GET/POST /api/assistant/key` + `/api/config/export` leak check (`False`), `sh_process_check.py` (0 errors).
 
 ## [11.12.2026] - Reverse-proxy-safe `X-SH-Pass` auth (HTTP 403) and Admin-only password gate
 

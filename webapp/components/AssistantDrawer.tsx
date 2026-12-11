@@ -20,6 +20,7 @@ import {
   executeAssistantTool,
   type AssistantToolContext,
 } from '../engine/assistantTools';
+import { apiPost } from '../engine/esp32Api';
 
 interface AssistantDrawerProps {
   open: boolean;
@@ -62,6 +63,8 @@ interface GeminiContent {
 
 const GEMINI_KEY_STORAGE = 'shh-gemini-api-key';
 const GEMINI_MODEL_STORAGE = 'shh-gemini-model';
+const CHAT_HISTORY_STORAGE = 'shh-assistant-chat-v1';
+const MAX_STORED_CHAT_MESSAGES = 40;
 const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 
 const GEMINI_MODEL_OPTIONS = [
@@ -88,6 +91,51 @@ function loadBrowserModel(): string {
   } catch {
     return DEFAULT_GEMINI_MODEL;
   }
+}
+
+function loadStoredChatMessages(): ChatMessageItem[] {
+  try {
+    const raw = localStorage.getItem(CHAT_HISTORY_STORAGE);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (m): m is ChatMessageItem =>
+          Boolean(m) &&
+          typeof m === 'object' &&
+          typeof m.id === 'string' &&
+          (m.role === 'user' || m.role === 'assistant') &&
+          typeof m.text === 'string' &&
+          typeof m.time === 'string',
+      )
+      .slice(-MAX_STORED_CHAT_MESSAGES);
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredChatMessages(items: ChatMessageItem[]): void {
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(CHAT_HISTORY_STORAGE);
+      return;
+    }
+    const compact = items.slice(-MAX_STORED_CHAT_MESSAGES).map(({ trace: _t, ...rest }) => rest);
+    localStorage.setItem(CHAT_HISTORY_STORAGE, JSON.stringify(compact));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+function buildGeminiHistoryFromMessages(items: ChatMessageItem[]): GeminiContent[] {
+  return items
+    .slice(-16)
+    .filter((m) => m.text.trim().length > 0)
+    .map((m) => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: m.text }],
+    }));
 }
 
 function formatGeminiError(
@@ -123,14 +171,28 @@ function formatGeminiError(
 
 function buildDirectSystemPrompt(snapshot: unknown): string {
   return (
-    'Ești asistentul tehnic integrat al sistemului Smart Home Heating ' +
-    '(ESP32-Relay X4 + senzori Xiaomi BLE + centrală Immergas Victrix Tera 24 pe 433.92 MHz OOK + Open-Meteo). ' +
-    'Răspunde concis și precis în limba română folosind date concrete din telemetrie. ' +
-    'Snapshot-ul live complet al casei este deja inclus mai jos: pentru întrebări de status răspunde DIRECT din el fără să apelezi get_system_status ' +
-    '(apelează tool-uri doar pentru diagnoză TPI detaliată, comenzi CLI sau modificări de setări). ' +
-    'Respectă strict siguranța termică: interlock (FR-2), overrun (FR-3), anti-short-cycling (FR-4), anti-îngheț (FR-16.1), DTC-101 (FR-51). ' +
-    'TPI FR-47: P + I_eff + D + Meteo_trend pe ciclu 60 min (BAND=1.5°C, deficit histerezis >=0.40°C/<=0.15°C, ' +
-    'D negativ activ doar la err<0.15°C, I limitat 0..25% anti-windup atenuat la 0% peste target+0.15°C, MIN_ON=10m). ' +
+    'Ești asistentul integrat chiar ÎN aplicația web SmartHeat (utilizatorul este DEJA în aplicație — nu îi spune niciodată "deschide browserul" sau "introdu IP-ul").\n' +
+    'REGULI STRICTE DE RĂSPUNS:\n' +
+    '1. Fără introduceri ("Iată starea...") și fără formule de încheiere. Începe direct cu răspunsul.\n' +
+    '2. Fii ultra-concis: max 6–8 linii pentru status general, 1–2 linii pentru comenzi (ex: "Gata, **Adults** setat la **22.5°C**.").\n' +
+    '3. Formatare curată: folosește DOAR linii scurte cu `- ` și `**bold**` pe cifre/stări/butoane. INTERZIS: `###`, `---`, `*italic*`, tabele Markdown sau liste cu `* `.\n' +
+    '4. Limbaj clar, pe înțelesul omului. Menționează coduri tehnice (FR-x, DTC-xxx, P/I/D) doar dacă utilizatorul cere diagnoză sau există o alarmă activă.\n' +
+    '5. Snapshot-ul live complet al casei este mai jos: răspunde DIRECT din el fără să apelezi get_system_status. Apelează tool-uri doar pentru diagnoză TPI, comenzi CLI, navigare sau modificări.\n' +
+    'HARTA EXACTĂ A APLICAȚIEI (folosește exact aceste denumiri când îndrumi utilizatorul):\n' +
+    '- **Panou**: Meteo, Centrală (stare TPI), Consum gaz (`Citire index`), carduri camere (click pentru țintă ±0.1°C și grafic 24h), Grafic camere, Stare sistem (DTC-uri + `Curăță`).\n' +
+    '- **Program**: regim Constant / 5+2 / 7 zile, **Mod Plecat** (temperatură + dată întoarcere + pre-încălzire), Pre-încălzire, Protecție fereastră deschisă.\n' +
+    '- **Admin** (parolă locală, implicit `smarthome`; reset fizic: ține apăsat butonul **BOOT** de pe ESP32 timp de 10s):\n' +
+    '  - **Zone & Parametri**: adăugare/ștergere zone, tip încălzire (Pardoseală/Calorifere), parametri siguranță (interlock FR-2, overrun FR-3, anti-short-cycling FR-4, anti-îngheț FR-16.1), iar jos cardul **Securitate & Backup Configurație** (`Parola curentă` -> `Parolă nouă` min. 8 caractere -> `Confirmă` -> `Schimbă parola`, `Export/Import JSON`, `Deconectare`).\n' +
+    '  - **Algoritmi & Calibrare**: Duty TPI (P/D/M/I), jurnal cicluri, calibrare debit gaz (seara->dimineața), `Zi factură`, `Histerezis`, `Preț gaz`, `Debit nominal`.\n' +
+    '  - **Senzori BLE & Relee**: `Scanează BLE` (suportă nativ **Shelly BLU H&T** BTHome v2 și **Xiaomi LYWSD03MMC / MJWSD06MMC** cu firmware PVVX), istoric baterie 36 luni, test relee.\n' +
+    '  - **Terminal CLI**: comenzi live ESP32 (`STATUS`, `DIAG`, `BLE`, `EVENTS`) + debugger `Traffic API`.\n' +
+    '- **Cheie AI Gemini**: iconița Cheie din dreapta-sus a acestui asistent (se salvează în ESP32 NVS, are și buton `Remove`).\n' +
+    'GHID RAPID REZOLVARE DTC:\n' +
+    '- **DTC-101** (senzor pierdut): verifică bateria senzorului BLE și distanța; zona continuă încălzirea de rezervă (FR-51).\n' +
+    '- **DTC-401** (Wi-Fi slab): RSSI < -82 dBm, verifică semnalul routerului lângă ESP32.\n' +
+    '- **DTC-402** (RAM scăzut): dip temporar < 60 KB, se rezolvă singur peste 75 KB.\n' +
+    '- **DTC-403** (parolă implicită): mergi la **Admin** -> **Zone & Parametri** -> jos la **Securitate & Backup Configurație** -> introdu parola curentă (`smarthome`), parola nouă (min. 8 caractere) și apasă **Schimbă parola**.\n' +
+    'SIGURANȚĂ & TPI: FR-2 interlock, FR-3 overrun, FR-4 anti-short-cycling, FR-16.1 anti-îngheț, FR-51 fallback senzor. TPI FR-47: P + I_eff + D + Meteo_trend pe 60 min (BAND=1.5°C, deficit >=0.40°C/<=0.15°C, MIN_ON=10m).\n' +
     `Snapshot curent: ${JSON.stringify(snapshot ?? {})}`
   );
 }
@@ -180,13 +242,20 @@ function base64Pcm16ToFloat32(base64: string): Float32Array {
 }
 
 function renderInlineFormatting(line: string): React.ReactNode[] {
-  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
   return tokens.map((tok, idx) => {
     if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
       return (
         <strong key={idx} className="font-bold">
           {tok.slice(2, -2)}
         </strong>
+      );
+    }
+    if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+      return (
+        <em key={idx} className="italic" style={{ color: 'var(--muted)' }}>
+          {tok.slice(1, -1)}
+        </em>
       );
     }
     if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
@@ -211,7 +280,18 @@ function FormattedReply({ text }: { text: string }) {
       {lines.map((raw, i) => {
         const trimmed = raw.trim();
         if (!trimmed) return <div key={i} className="h-1" />;
-        if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
+        if (/^-{3,}$/.test(trimmed) || /^\*{3,}$/.test(trimmed)) {
+          return <hr key={i} className="my-1.5 border-0 border-t" style={{ borderColor: 'var(--border)' }} />;
+        }
+        const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <div key={i} className="pt-1 text-xs font-bold tracking-wide uppercase" style={{ color: 'var(--heat)' }}>
+              {renderInlineFormatting(headingMatch[1])}
+            </div>
+          );
+        }
+        if (trimmed.startsWith('- ') || trimmed.startsWith('• ') || trimmed.startsWith('* ')) {
           return (
             <div key={i} className="flex items-start gap-2 pl-1">
               <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: 'var(--heat)' }} />
@@ -241,21 +321,28 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   } | null>(null);
   const [browserApiKey, setBrowserApiKey] = useState<string>(() => loadBrowserApiKey());
   const [apiKeyDraft, setApiKeyDraft] = useState<string>(() => loadBrowserApiKey());
+  const [keyBusy, setKeyBusy] = useState<boolean>(false);
+  const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
+  const [espKeyStored, setEspKeyStored] = useState<boolean>(false);
   const [selectedModel, setSelectedModel] = useState<string>(() => loadBrowserModel());
   const [keyPanelOpen, setKeyPanelOpen] = useState<boolean>(false);
 
-  // Text Chat state
-  const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  // Text Chat state (persisted in localStorage per device)
+  const [messages, setMessages] = useState<ChatMessageItem[]>(() => loadStoredChatMessages());
   const [inputText, setInputText] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [chatStatus, setChatStatus] = useState<string | null>(null);
   const [chatTrace, setChatTrace] = useState<string[]>([]);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [chatError, setChatError] = useState<string | null>(null);
-  const historyRef = useRef<GeminiContent[]>([]);
+  const historyRef = useRef<GeminiContent[]>(buildGeminiHistoryFromMessages(messages));
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const busyStartMsRef = useRef<number>(0);
   const abortCtrlRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    saveStoredChatMessages(messages);
+  }, [messages]);
 
   useEffect(() => {
     if (!chatBusy) {
@@ -323,6 +410,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (cancelled || !data || typeof data !== 'object') return;
+        const isEsp = data.backend === 'esp32';
         setAssistantHealth({
           configured: Boolean(data.configured),
           voiceSupported: data.voiceSupported !== false,
@@ -330,6 +418,27 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           textModel: typeof data.textModel === 'string' ? data.textModel : undefined,
           directBrowserMode: Boolean(data.directBrowserMode),
         });
+        if (isEsp) {
+          fetch('api/assistant/key', { credentials: 'same-origin' })
+            .then((kr) => (kr.ok ? kr.json() : null))
+            .then((kd) => {
+              if (cancelled || !kd || typeof kd !== 'object') return;
+              const espKey = typeof kd.key === 'string' ? kd.key.trim() : '';
+              setEspKeyStored(Boolean(kd.configured && espKey));
+              if (espKey) {
+                setBrowserApiKey(espKey);
+                setApiKeyDraft(espKey);
+                try {
+                  localStorage.setItem(GEMINI_KEY_STORAGE, espKey);
+                } catch {
+                  // ignore
+                }
+              }
+            })
+            .catch(() => {
+              // ignore key fetch error
+            });
+        }
       })
       .catch(() => {
         // Ignore transient health probe errors
@@ -904,6 +1013,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     historyRef.current = [];
     setMessages([]);
     setChatError(null);
+    saveStoredChatMessages([]);
   };
 
   if (!open) return null;
@@ -1042,7 +1152,9 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                 style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold">Cheie API Gemini (salvată local în browser)</span>
+                  <span className="font-bold">
+                    Cheie API Gemini ({espKeyStored ? 'salvată în ESP32 NVS' : 'salvată în ESP32 / browser'})
+                  </span>
                   {browserApiKey.trim() && (
                     <button
                       type="button"
@@ -1055,7 +1167,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   )}
                 </div>
                 <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-                  Pe ESP32 apelurile Gemini pleacă direct din browser (0 KB TLS pe microcontroler). O poți schimba oricând din iconița cheie.
+                  Se salvează în cipul ESP32 (NVS) — rezistă la flash OTA și se încarcă automat pe orice telefon/tabletă.
                 </p>
                 <div className="mt-2 flex items-center gap-1.5">
                   <input
@@ -1069,45 +1181,75 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   />
                   <button
                     type="button"
-                    onClick={() => {
+                    disabled={keyBusy}
+                    onClick={async () => {
                       const trimmed = apiKeyDraft.trim();
+                      setKeyBusy(true);
+                      setKeyStatusMsg(null);
                       try {
-                        if (trimmed) {
-                          localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
-                        } else {
-                          localStorage.removeItem(GEMINI_KEY_STORAGE);
+                        if (assistantHealth?.backend === 'esp32') {
+                          await apiPost('api/assistant/key', { key: trimmed });
+                          setEspKeyStored(trimmed.length > 0);
                         }
-                      } catch {
-                        // ignore storage quota errors
-                      }
-                      setBrowserApiKey(trimmed);
-                      setChatError(null);
-                      if (trimmed) setKeyPanelOpen(false);
-                    }}
-                    className="rounded-lg px-3 py-1.5 text-xs font-bold"
-                    style={{ background: 'var(--heat)', color: '#16171b' }}
-                  >
-                    Salvează
-                  </button>
-                  {browserApiKey.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => {
                         try {
-                          localStorage.removeItem(GEMINI_KEY_STORAGE);
+                          if (trimmed) localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
+                          else localStorage.removeItem(GEMINI_KEY_STORAGE);
                         } catch {
                           // ignore
                         }
-                        setBrowserApiKey('');
-                        setApiKeyDraft('');
+                        setBrowserApiKey(trimmed);
+                        setChatError(null);
+                        setKeyStatusMsg(trimmed ? 'Salvată în ESP32 NVS.' : 'Cheia a fost ștearsă din ESP32.');
+                        if (trimmed) setKeyPanelOpen(false);
+                      } catch (err) {
+                        setKeyStatusMsg(err instanceof Error ? err.message : 'Eroare salvare în ESP32.');
+                      } finally {
+                        setKeyBusy(false);
+                      }
+                    }}
+                    className="rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                    style={{ background: 'var(--heat)', color: '#16171b' }}
+                  >
+                    {keyBusy ? '...' : 'Salvează'}
+                  </button>
+                  {(browserApiKey.trim() || espKeyStored) && (
+                    <button
+                      type="button"
+                      disabled={keyBusy}
+                      onClick={async () => {
+                        setKeyBusy(true);
+                        setKeyStatusMsg(null);
+                        try {
+                          if (assistantHealth?.backend === 'esp32') {
+                            await apiPost('api/assistant/key', { key: '' });
+                            setEspKeyStored(false);
+                          }
+                          try {
+                            localStorage.removeItem(GEMINI_KEY_STORAGE);
+                          } catch {
+                            // ignore
+                          }
+                          setBrowserApiKey('');
+                          setApiKeyDraft('');
+                          setKeyStatusMsg('Cheia a fost ștearsă din ESP32 și browser.');
+                        } catch (err) {
+                          setKeyStatusMsg(err instanceof Error ? err.message : 'Eroare la ștergere.');
+                        } finally {
+                          setKeyBusy(false);
+                        }
                       }}
-                      className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold"
+                      className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50"
                       style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--danger)' }}
                     >
-                      Șterge
+                      Remove
                     </button>
                   )}
                 </div>
+                {keyStatusMsg && (
+                  <p className="mt-1.5 text-[11px] font-semibold" style={{ color: 'var(--ok)' }}>
+                    {keyStatusMsg}
+                  </p>
+                )}
                 <div className="mt-2.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                   <label htmlFor="sh-gemini-model" className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
                     Model preferat (cu fallback automat):

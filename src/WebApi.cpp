@@ -1928,18 +1928,65 @@ void handleApiWindowStatus() {
   server.send(200, "application/json", getSmartWindowStatusJson());
 }
 
+#pragma pack(push, 1)
+struct GeminiKeyRecord {
+  uint8_t magic;  // 0x5A
+  char key[128];
+};
+#pragma pack(pop)
+
+static bool loadGeminiKey(char* out, size_t outSize) {
+  if (!out || outSize == 0) return false;
+  out[0] = '\0';
+  GeminiKeyRecord rec;
+  if (!paramStore.loadBlob("gemkey", &rec, sizeof(rec)) || rec.magic != 0x5A) return false;
+  rec.key[sizeof(rec.key) - 1] = '\0';
+  if (rec.key[0] == '\0') return false;
+  strlcpy(out, rec.key, outSize);
+  return true;
+}
+
 void handleApiAssistantHealth() {
   sendCorsHeaders();
-  JsonDocument doc;
-  doc["ok"] = true;
-  doc["configured"] = false;
-  doc["directBrowserMode"] = true;
-  doc["voiceSupported"] = false;
-  doc["textModel"] = GEMINI_MODEL;
-  doc["backend"] = "esp32";
-  String out;
-  serializeJson(doc, out);
+  char kbuf[128];
+  bool hasKey = loadGeminiKey(kbuf, sizeof(kbuf));
+  char out[192];
+  snprintf(out, sizeof(out),
+           "{\"ok\":true,\"configured\":%s,\"directBrowserMode\":true,\"voiceSupported\":false,\"textModel\":\"%s\",\"backend\":\"esp32\"}",
+           hasKey ? "true" : "false", GEMINI_MODEL);
   server.send(200, "application/json", out);
+}
+
+void handleApiAssistantKeyGet() {
+  sendCorsHeaders();
+  char kbuf[128];
+  bool hasKey = loadGeminiKey(kbuf, sizeof(kbuf));
+  char out[192];
+  snprintf(out, sizeof(out), "{\"configured\":%s,\"key\":\"%s\"}",
+           hasKey ? "true" : "false", hasKey ? kbuf : "");
+  server.send(200, "application/json", out);
+}
+
+void handleApiAssistantKeyPost() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  String k = server.hasArg("key") ? server.arg("key") : String("");
+  k.trim();
+  if (k.length() == 0) {
+    paramStore.eraseBlob("gemkey");
+    server.send(200, "application/json", F("{\"status\":\"ok\",\"configured\":false}"));
+    return;
+  }
+  if (k.length() < 8 || k.length() >= 128 || k.indexOf('"') >= 0 || k.indexOf('\\') >= 0) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"invalid key\"}"));
+    return;
+  }
+  GeminiKeyRecord rec;
+  memset(&rec, 0, sizeof(rec));
+  rec.magic = 0x5A;
+  strlcpy(rec.key, k.c_str(), sizeof(rec.key));
+  paramStore.saveBlob("gemkey", &rec, sizeof(rec));
+  server.send(200, "application/json", F("{\"status\":\"ok\",\"configured\":true}"));
 }
 
 void handleApiAssistantChat() {
@@ -2034,5 +2081,7 @@ void registerWebRoutes() {
   server.on("/api/humidity/status", HTTP_GET, handleApiHumidityStatus);
   server.on("/api/window/status", HTTP_GET, handleApiWindowStatus);
   server.on("/api/assistant/health", HTTP_GET, handleApiAssistantHealth);
+  server.on("/api/assistant/key", HTTP_GET, handleApiAssistantKeyGet);
+  server.on("/api/assistant/key", HTTP_POST, handleApiAssistantKeyPost);
   server.on("/api/assistant/chat", HTTP_POST, handleApiAssistantChat);
 }

@@ -3,41 +3,37 @@
 # 🔥 Smart Home Heating
 
 <p align="center">
-  <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=16&pause=1000&color=F59E0B&center=true&vCenter=true&width=620&lines=Autonomous+Multi-Zone+Underfloor+Heating;TPI+Screed+Pulse+Control+%E2%80%A2+Zero+Overshoot;Weather-Shifted+Predictive+Preheating;Passive+Xiaomi+BLE+Room+Sensors;433.92+MHz+Wireless+Boiler+Actuation" alt="Typing SVG" />
+  <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=16&pause=1000&color=F59E0B&center=true&vCenter=true&width=640&lines=Autonomous+Multi-Zone+Underfloor+Heating;TPI+Screed+Pulse+Control+%E2%80%A2+Zero+Overshoot;Weather-Shifted+Predictive+Preheating;Plug-and-Play+BTHome+v2+BLE+Sensors;433.92+MHz+Wireless+Boiler+Actuation" alt="Typing SVG" />
 </p>
 
 <p align="center">
-  <b>⚡ Autonomous climate control for hydronic underfloor heating — install once, calibrate once, forget it.</b><br/>
-  <i>Precision screed pulse modulation engineered for high thermal mass. 100% local operation with zero cloud dependencies.</i>
+  <b>Autonomous climate control for hydronic underfloor heating — install once, calibrate once, forget it.</b><br/>
+  <i>Precision screed pulse modulation engineered for high thermal mass. 100% local execution with zero cloud dependencies.</i>
 </p>
 
-<!-- Project Status & Specs -->
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="License" /></a>
   <img src="https://img.shields.io/badge/Operation-100%25%20Local%20(Cloud--Free)-success.svg?style=flat-square" alt="Local" />
   <img src="https://img.shields.io/badge/Hardware-ESP32%204--Relay%20Board-orange.svg?style=flat-square&logo=espressif" alt="Hardware" />
   <img src="https://img.shields.io/badge/Precision-%C2%B10.3%20%C2%B0C%20Target-brightgreen.svg?style=flat-square" alt="Precision" />
-  <img src="https://img.shields.io/badge/Interface-Embedded%20Web%20Dashboard-purple.svg?style=flat-square" alt="Web UI" />
-  <img src="https://img.shields.io/badge/Sensors-Xiaomi%20BLE%20Wireless-blue.svg?style=flat-square&logo=bluetooth" alt="Sensors" />
+  <img src="https://img.shields.io/badge/Sensors-BTHome%20v2%20BLE-blue.svg?style=flat-square&logo=bluetooth" alt="Sensors" />
+  <img src="https://img.shields.io/badge/Interface-Embedded%20React%20PWA-purple.svg?style=flat-square" alt="Web UI" />
 </p>
 
-<!-- Quick Navigation Bar -->
 <p align="center">
-  <a href="#-key-benefits">🌟 <b>Benefits</b></a> •
-  <a href="#-the-live-dashboard">📱 <b>Live UI</b></a> •
-  <a href="#-how-it-works">💡 <b>How It Works</b></a> •
-  <a href="#-quick-start">🚀 <b>Quick Start</b></a> •
-  <a href="#-technical-specifications">🛠️ <b>Tech Specs</b></a> •
-  <a href="#-rest-api--cli">🔌 <b>API & CLI</b></a> •
-  <a href="#-safety--failsafes">🔒 <b>Safety</b></a> •
-  <a href="#-documentation--links">📄 <b>Docs</b></a>
+  <a href="#-key-benefits"><b>Benefits</b></a> •
+  <a href="#-live-dashboard"><b>Live UI</b></a> •
+  <a href="#-supported-ble-sensors"><b>BLE Sensors</b></a> •
+  <a href="#-quick-start"><b>Quick Start</b></a> •
+  <a href="#-hardware--api"><b>Hardware &amp; API</b></a> •
+  <a href="#-safety--failsafes"><b>Safety</b></a> •
+  <a href="#-documentation"><b>Docs</b></a>
 </p>
 
 <br/>
 
-<!-- Hero Presentation Showcase -->
 <p align="center">
-  <img src="docs/smart_heating_banner.png" alt="Smart Home Heating Hardware Controller and Tablet Dashboard Presentation" width="100%" />
+  <img src="docs/smart_heating_banner.png" alt="Smart Home Heating Hardware Controller and Tablet Dashboard" width="100%" />
 </p>
 
 </div>
@@ -49,76 +45,87 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <b>🛡️ 100% Local & Cloud-Free</b><br/>
-      Runs entirely within your home network. <b>No cloud accounts</b>, no third-party tracking, and zero subscriptions. If your internet connection goes down, your heating continues running flawlessly.
+      <b>🛡️ 100% Local &amp; Cloud-Free</b><br/>
+      Runs completely inside your LAN on a single ESP32. No cloud accounts, no subscriptions, and zero external dependencies — if internet drops, heating continues uninterrupted.
     </td>
     <td width="50%" valign="top">
-      <b>🌡️ Rock-Solid ±0.3 °C Comfort</b><br/>
-      Underfloor heating holds massive thermal inertia. Standard on/off thermostats constantly overshoot. Our time-proportional pulse algorithm eliminates hot flashes and cold floors automatically.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <b>🌤️ Predictive Weather Adaptation</b><br/>
-      Checks local outdoor temperature via Open-Meteo. On cold winter mornings, it starts heating earlier (e.g. 2h earlier at +5 °C, 3.5h earlier at −5 °C) so rooms reach target temperature right on time.
-    </td>
-    <td width="50%" valign="top">
-      <b>📡 Zero-Wire Room Thermometers</b><br/>
-      Listens passively to inexpensive Xiaomi BLE temperature sensors in each room. <b>No wall drilling</b>, no pairing steps, and sensor batteries last up to 2 years.
+      <b>🌡️ ±0.3 °C Screed Comfort (TPI)</b><br/>
+      Underfloor screeds carry hours of thermal inertia that cause classic on/off thermostats to overshoot. Hourly Time-Proportional &amp; Integral (TPI) pulse modulation eliminates hot/cold swings.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>🔥 Wireless Boiler Actuation</b><br/>
-      Controls the gas boiler wirelessly over 433.92 MHz radio pulses. <b>No running cables</b> between the underfloor heating manifold and the boiler unit.
+      <b>🌤️ Weather-Compensated Preheating</b><br/>
+      Reads local outdoor temperature via Open-Meteo (optional) to adjust duty cycle proactively and start morning warm-up earlier on freezing days so rooms hit target right on schedule.
     </td>
     <td width="50%" valign="top">
-      <b>🔒 Built-in Hydraulic Failsafes</b><br/>
-      Embedded protection rules: valve opening delay before ignition, burner anti-short-cycling guard, pump overrun heat dissipation, and automatic frost prevention (&lt;12 °C).
+      <b>📡 Zero-Wire BTHome v2 Sensors</b><br/>
+      Passively listens to off-the-shelf BLE room thermometers (Shelly BLU H&amp;T or Xiaomi PVVX). No wall wiring, no pairing, and 1–2 year coin-cell battery life.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>🔥 Wireless Boiler Control</b><br/>
+      Drives the gas boiler over 433.92 MHz OOK radio frames (or dry-contact relay) with no cable needed between the underfloor manifold and the boiler.
+    </td>
+    <td width="50%" valign="top">
+      <b>🔒 Embedded Hydraulic Failsafes</b><br/>
+      Actuator opening interlock before ignition, burner anti-short-cycling guard, pump overrun cooldown, open-window detection, sensor-loss fallback, and automatic frost protection.
     </td>
   </tr>
 </table>
 
 ---
 
-## 📱 The Live Dashboard
+## 📱 Live Dashboard
 
-Hosted entirely inside the ESP32 Flash memory (LittleFS), the single-page web dashboard loads in milliseconds on any mobile phone, tablet, or desktop browser.
+Served directly from the ESP32 Flash filesystem (LittleFS) as a single compressed React PWA (`index.html.gz`), loading in milliseconds on phones, tablets, and desktops.
 
 <p align="center">
-  <img src="docs/ui_dashboard.jpg" alt="Smartiva Glass Live Dashboard Preview" width="100%" />
+  <img src="docs/ui_dashboard.jpg" alt="Smart Home Heating Live Dashboard" width="100%" />
 </p>
 
-### Dashboard Features
-- **Intuitive Touch Controls:** Radial thermostat dial with single-tap `+` / `-` boost trims that automatically expire at the next schedule slot.
-- **5 Built-in Themes:** Choose between *Smartiva Glass* (default dark glassmorphism), *HA Charcoal*, *Glass Glow*, *Smartiva Dark*, and *Nordic Light*.
-- **24-Hour Telemetry Curves:** Live charts display individual room temperatures, outdoor weather, and valve open times.
-- **Gas & Energy Telemetry:** Monitors burner runtime, pause intervals, and calculates estimated gas consumption and cost.
-- **One-Touch Away Mode:** Immediately drops all zones to an energy-saving setback temperature when leaving home.
+- **Zone Control &amp; Schedules:** Live room cards with one-tap temporary boost trims (auto-expiring at the next schedule slot), weekday/weekend schedules, and one-touch Away mode.
+- **24h Telemetry &amp; Gas Metering:** Synchronized hourly temperature/valve charts, daily and billing-cycle gas consumption (`m³` and cost), plus burner runtime tracking.
+- **Diagnostics &amp; TPI Lab:** Persistent DTC event log with timestamps, live TPI duty breakdown, and a built-in CLI/API traffic inspector.
+- **Built-in AI Diagnostics Assistant (Optional):** Optional Gemini chat drawer for natural-language status queries, DTC troubleshooting, and setpoint control — API key stored locally in ESP32 NVS (never exported in config backups, removable anytime).
+- **Local Admin Security:** Password-protected Admin panel (`X-SH-Pass`, reverse-proxy safe) with physical `BOOT` button (10s hold) password reset.
 
 ---
 
-## 💡 How It Works
+## 📡 Supported BLE Sensors
+
+The ESP32 passively decodes standard **BTHome v2** (unencrypted) and **PVVX Custom** BLE advertisements via NimBLE — no active Bluetooth connections or pairing required.
+
+| Sensor | Setup | Notes |
+|---|---|---|
+| **Shelly BLU H&amp;T** / **Display ZB** | **Plug &amp; Play** | Broadcasts standard unencrypted BTHome v2 out of the box (ensure encryption is off in Shelly app). |
+| **Xiaomi Mijia LYWSD03MMC** | Flash PVVX (~30s) | Flash open-source **PVVX** firmware (BTHome v2 advertising) wirelessly from Chrome/Edge via **[TelinkMiFlasher](https://pvvx.github.io/ATC_MiThermometer/TelinkMiFlasher.html)**. |
+| **Xiaomi Monitor 3 Mini (`MJWSD06MMC`)** | Flash PVVX (~30s) | Modern Telink + Sensirion SHTV4 successor to LYWSD03MMC; supported by **[TelinkMiFlasher](https://pvvx.github.io/ATC_MiThermometer/TelinkMiFlasher.html)**. |
+
+> See [Hardware &amp; Sensor Guide](docs/hardware_esp32_relay.md#6-ble-room-sensors--telinkmiflasher-guide) for step-by-step flashing instructions and sensor assignment.
+
+---
+
+## 💡 System Architecture
 
 ```text
- ┌──────────────────────┐             ┌──────────────────────────┐          ┌──────────────────────────┐
- │  Xiaomi BLE Sensors  │──(Wireless)►│   ESP32-Relay X4 Unit    │──Relays─►│ 230V Thermal Actuators   │
- │  (Living, Kids, Bed) │  Bluetooth  │                          │          │ (Underfloor Manifold)    │
- └──────────────────────┘             │  • TPI Screed Pulse Loop │          └──────────────────────────┘
- ┌──────────────────────┐             │  • Weather Anticipation  │                       │
- │  Open-Meteo Weather  │──(Internet)►│  • Hydraulic Failsafes   │──(433 MHz)───────────►│ Gas Boiler (Ignition)    │
- │  (Outdoor Temp API)  │   Optional  └──────────────────────────┘   Radio Trigger       └──────────────────────────┘
+ ┌────────────────────────┐          ┌───────────────────────────┐          ┌───────────────────────────┐
+ │  BTHome v2 BLE Sensors │──(BLE)──►│    ESP32-Relay X4 Unit    │──Relays─►│  230V Thermal Actuators   │
+ │  (Shelly / Xiaomi)     │ Passive  │                           │          │  (Underfloor Manifold)    │
+ └────────────────────────┘          │  • TPI Screed Pulse Loop  │          └───────────────────────────┘
+ ┌────────────────────────┐          │  • Weather Compensation   │                       │
+ │  Open-Meteo Weather    │──(HTTP)─►│  • Hydraulic Failsafes    │──(433 MHz)───────────►│  Gas Boiler (ON/OFF)      │
+ │  (Optional Outdoor T)  │          │  • Embedded React Web UI  │   Radio Trigger       └───────────────────────────┘
+ └────────────────────────┘          └───────────────────────────┘
 ```
-
-1. **Set Desired Schedules:** Assign temperatures for **Day**, **Night**, and **Away** modes with custom time slots.
-2. **Weather Adjustment:** The controller anticipates screed warm-up time by factoring in outdoor temperature.
-3. **Pulsed Valve Cycles:** Each hour, manifold loops open for a calculated duty cycle (`error / 1.5 °C + learned base duty`) to keep room air stable within ±0.3 °C.
 
 ---
 
 ## 🚀 Quick Start
 
-### 1. Configure Network Credentials (`include/secrets.h`)
+### 1. Configure Credentials (`include/secrets.h`)
+
 Create an untracked `include/secrets.h` file:
 
 ```c
@@ -126,120 +133,96 @@ Create an untracked `include/secrets.h` file:
 #define DEFAULT_WIFI_SSID "Your_WiFi_SSID"
 #define DEFAULT_WIFI_PASS "Your_WiFi_Password"
 #define OTA_USER          "admin"
-#define OTA_PASS          "Your_Admin_Password"
+#define OTA_PASS          "smarthome"
 ```
 
 ### 2. First-Time USB Flash
+
+Flash the bootloader, expanded OTA partition table (`partitions_sh.csv`), firmware, and web UI in one command:
+
 ```bash
-# Compile and flash via PlatformIO
-pio run -e esp32dev --target upload
+python tools/sh_build_flash.py --usb
 ```
 
 ### 3. Wireless OTA Updates
-Once installed, update firmware or web assets over Wi-Fi without touching the controller:
+
+Once installed, update firmware and/or the React dashboard over Wi-Fi without touching the controller:
+
 ```bash
-# Upload firmware over the local network
-python tools/sh_ota_upload.py
+# Build and flash firmware + web UI over Wi-Fi
+python tools/sh_build_flash.py
 
-# Upload web assets (dashboard SPA)
-python tools/sh_ota_upload.py assets
-```
-*(Or open `http://<controller-ip>/update` in your browser).*
-
----
-
-<details id="technical-specifications">
-<summary>🛠️ <b>Click here for Technical Specifications & Pinout</b></summary>
-
-<br/>
-
-### Hardware Configuration (Reference Installation)
-
-| Component | Hardware Identifier | Role & Assignment |
-|---|---|---|
-| **Controller MCU** | ESP32-Relay X4 V1.1 (ESP32-WROOM-32E, 240 MHz Dual-Core, 4 MB Flash) | System controller and embedded web server |
-| **Relay 1** | `GPIO32` (230V NC Actuators) | **Zone 1:** Living Room + Kitchen + Hallway (3 loops) |
-| **Relay 2** | `GPIO33` (230V NC Actuators) | **Zone 2:** Children's Bedroom (2 loops) |
-| **Relay 3** | `GPIO25` (230V NC Actuators) | **Zone 3:** Master Bedroom (2 loops) |
-| **Relay 4** | `GPIO26` (Dry Contact) | Auxiliary circulation pump / Spare circuit |
-| **Radio Transmitter** | `GPIO19` (433.92 MHz OOK) | Wireless burner command transmission |
-| **Status LED** | `GPIO23` (Active LOW) | Visual heartbeat and communication activity |
-| **Room Thermometers** | Xiaomi LYWSD03MMC | BLE passive advertisement scan (PVVX / BTHome V2) |
-| **Gas Boiler** | Immergas Victrix Tera 24 | Condensing boiler toggled via 433 MHz wireless receiver |
-
-</details>
-
----
-
-<details id="rest-api--cli">
-<summary>🔌 <b>Click here for REST API & CLI Tool Reference</b></summary>
-
-<br/>
-
-### Python Management CLI (`tools/sh_esp_cli.py`)
-```bash
-# View live status and room temperatures
-python tools/sh_esp_cli.py status
-
-# Set Zone 1 target temperature to 22.5 °C
-python tools/sh_esp_cli.py zone 1 target 22.5
-
-# Toggle global Away mode
-python tools/sh_esp_cli.py away on
-python tools/sh_esp_cli.py away off
-
-# Inspect system diagnostics and event logs
-python tools/sh_esp_cli.py diag
+# Fast web UI-only rebuild and upload (~15s, no reboot)
+python tools/sh_build_flash.py --ui-only
 ```
 
-### Key REST API Endpoints
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/status` | `GET` | System state: boiler status, flame, outdoor temp, and zone telemetry |
-| `/api/zones` | `GET`, `POST` | Inspect all zones or apply target setpoints and boost trims |
-| `/api/schedule` | `GET`, `POST` | Read or update weekday/weekend schedule boundaries |
-| `/api/history` | `GET` | 24-hour historical temperature and weather curves |
-| `/api/diag` | `GET` | Active diagnostic trouble codes and sensor signal strength |
-| `/api/diag/events` | `GET`, `POST` | Retrieve persistent event history or clear event log |
-
-*Telnet console access is also available on port 23 (`telnet <controller-ip> 23`).*
-
-</details>
-
 ---
 
-<details id="safety--failsafes">
-<summary>🔒 <b>Click here for Safety Invariants & Hydraulic Failsafes</b></summary>
+## 🛠️ Hardware &amp; API
+
+<details id="hardware--api">
+<summary><b>Hardware Pinout (ESP32-Relay X4 V1.1)</b></summary>
 
 <br/>
 
-Heating systems must guarantee absolute physical protection against equipment damage:
+| Component | ESP32 Pin | Role |
+|---|---|---|
+| **Relay 1–3** | `GPIO32`, `GPIO33`, `GPIO25` | 230V NC thermal actuators (configurable per zone) |
+| **Relay 4** | `GPIO26` | Optional circulation pump (GPA) or 4th zone |
+| **433.92 MHz TX** | `GPIO19` | OOK wireless boiler ON/OFF transmitter |
+| **Status LED** | `GPIO23` (Active LOW) | Heartbeat and radio/command activity |
+| **BOOT Button** | `GPIO0` (Active LOW) | Hold 10s at runtime to reset Admin password to default |
 
-- **Actuator Delay Interlock:** Delays boiler ignition (~180s) until thermal actuators have physically opened, preventing circulation pumps from dead-heading against closed valves.
-- **Overrun Heat Dissipation:** Keeps the last open valve open during firing and for a cooldown period after burner shutdown to dissipate residual heat.
-- **Burner Anti-Short-Cycling:** Enforces minimum burn times and cooldown pauses to protect boiler components from rapid on/off fatigue.
-- **Automatic Frost Protection:** If any room drops below 12.0 °C, the circuit and boiler engage immediately, regardless of Away mode or schedules.
-- **Sensor Loss Fallback:** If a wireless thermometer stops transmitting, the zone switches to a safe baseline duty cycle rather than freezing or overheating.
-- **Safe Boot State:** Boots with all relays open, transmits an immediate boiler OFF signal, and completes sensor warm-up before any heating command is issued.
+</details>
+
+<details>
+<summary><b>CLI &amp; Key REST API Endpoints</b></summary>
+
+<br/>
+
+```bash
+python tools/sh_esp_cli.py status                  # Live boiler & zone telemetry
+python tools/sh_esp_cli.py zone 1 target 22.5      # Temporary target boost
+python tools/sh_esp_cli.py away on                 # Enable global Away mode
+python tools/sh_esp_cli.py diag                    # Active DTCs & diagnostics
+```
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/api/boiler/status` | Firmware version, boiler state, outdoor temp, heap, gas meter telemetry |
+| `GET` | `/api/zones` | Zone temperatures, setpoints, valve states, TPI duty, schedule summary |
+| `GET` | `/api/ble/sensors` | Live decoded BTHome v2 / PVVX BLE sensors (temp, humidity, battery, RSSI) |
+| `GET` | `/api/history?range=24h\|5d` | Persistent LittleFS temperature, weather, and valve history |
+| `GET` | `/api/diag/status` | Active DTCs and subsystem self-checks |
+| `GET` / `POST` | `/api/config/export`, `/api/config/import` | Portable JSON configuration backup/restore (credentials excluded) |
+
+*Full endpoint documentation: [REST API Reference](docs/api_reference.md). Telnet console also available on port `23`.*
 
 </details>
 
 ---
 
-## 📄 Documentation & Links
+## 🔒 Safety &amp; Failsafes
 
-- **[System Architecture](docs/architecture.md)** — Detailed software architecture, memory maps, and TPI control loop maths.
-- **[Requirements & Specifications](docs/requirements_and_features.md)** — Functional requirements catalog and safety rules.
-- **[REST API Reference](docs/api_reference.md)** — Complete JSON endpoint documentation.
-- **[Hardware & Wiring Guide](docs/hardware_esp32_relay.md)** — Board pinout, electrical schematic, and wiring.
-- **[Hydraulics & Failsafes](docs/underfloor_heating_hydraulics_and_failsafes.md)** — Plumbing guidelines and bypass loops.
-- **[Project Plan](docs/plan.md)** & **[Changelog](docs/changelog.md)** — Roadmap and revision records.
+- **Actuator Opening Interlock:** Waits for thermal actuators to physically open before firing the boiler, preventing pump dead-heading against closed loops.
+- **Overrun Heat Dissipation:** Holds the last active valve open during firing and for a cooldown period after burner shutdown.
+- **Burner Anti-Short-Cycling:** Enforces minimum burner run and pause durations across all ON/OFF sources.
+- **Automatic Frost Protection:** Engages heating immediately if any zone drops below the frost threshold, regardless of schedule or Away mode.
+- **Sensor Loss Fallback:** Keeps heating at a safe fallback duty cycle and raises `DTC-101` if a room sensor stops reporting.
+- **Safe Boot:** Boots with all valves closed, transmits an immediate boiler OFF frame, and completes sensor warm-up before issuing any heat demand.
 
 ---
 
-## 📜 License & Credits
+## 📄 Documentation
 
-- **Software & Firmware:** [MIT License](LICENSE). Developed by [Bogdan Seceleanu](https://github.com/RoDTOX) with Google DeepMind Antigravity.
-- **Reference Hardware:** ESP32-Relay X4 V1.1 / Espressif Systems.
-- **Sensors:** Xiaomi Mijia BLE (PVVX / BTHome open-source firmware).
+- **[System Architecture](docs/architecture.md)** — Software modules, memory layout, and TPI control loop math.
+- **[Hardware &amp; Sensor Guide](docs/hardware_esp32_relay.md)** — ESP32-Relay X4 pinout, USB/OTA flashing, and BLE sensor setup (Shelly BLU &amp; Xiaomi TelinkMiFlasher).
+- **[Hydraulics &amp; Failsafes](docs/underfloor_heating_hydraulics_and_failsafes.md)** — Underfloor manifold hydraulics, bypass loops, and installation guide.
+- **[REST API Reference](docs/api_reference.md)** — Complete JSON endpoint specification.
+- **[EU Compliance Notes](docs/compliance.md)** — Software requirements for CE / RED / CRA readiness.
+
+---
+
+## 📜 License
+
+Released under the [MIT License](LICENSE) — © [Bogdan Seceleanu](https://github.com/RoDTOX).

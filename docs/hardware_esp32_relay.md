@@ -1,97 +1,114 @@
-# Documentație Hardware: Placă Relee ESP32 (ESP32-Relay X4 V1.1)
+# Hardware & BLE Sensor Guide (ESP32-Relay X4 V1.1)
 
-Acest document conține toate specificațiile tehnice, pinout-ul, schema de conectare și procedura de programare pentru placa de distribuție a încălzirii, astfel încât proiectul să poată fi replicat sau reconfigurat oricând, pe orice calculator, chiar și după ani de zile.
-
----
-
-## 1. Specificații Modul & Microcontroler
-
-- **Model Placă:** ESP32-Relay X4 V1.1 (alimentare AC 90-250V sau DC 7-30V / 5V)
-- **Modul montat:** DOIT WiFi MODEL ESP32-32E N4
-- **Cip procesor:** ESP32-D0WD-V3 (Revision 3)
-- **Arhitectură:** Xtensa Dual-Core 32-bit, frecvență 240 MHz
-- **Memorie Flash SPI:** 4 MB (4096 KB) - Producător: `0xc4`, Device: `0x6016`
-- **Memorie RAM:** 320 KB SRAM intern
-- **Adresă MAC unică hardware:** `20:50:0d:1a:72:14`
-- **Conectivitate:** Wi-Fi 802.11 b/g/n (2.4 GHz) + Bluetooth 4.2 BR/EDR & BLE (hardware nativ)
+This guide documents the controller hardware specifications, GPIO pinout, first-time USB flashing, wireless OTA updates, and BLE room sensor setup (including flashing Xiaomi sensors with **pvvx TelinkMiFlasher**).
 
 ---
 
-## 2. Alocare Pini Hardware (Pinout)
+## 1. Controller Board Specifications
 
-| Funcție Hardware | Pin ESP32 | Nivel Logic Activ | Note / Comportament |
+- **Board:** ESP32-Relay X4 V1.1 (AC 90–250 V or DC 7–30 V / 5 V power input)
+- **Module:** ESP32-WROOM-32E (4 MB SPI Flash)
+- **SoC:** ESP32-D0WD-V3 (Revision 3), Xtensa Dual-Core 32-bit @ 240 MHz
+- **RAM:** 320 KB internal SRAM
+- **Connectivity:** Wi-Fi 802.11 b/g/n (2.4 GHz) + Bluetooth 4.2 / BLE (NimBLE passive scanning)
+
+---
+
+## 2. GPIO Pinout
+
+| Hardware Function | ESP32 Pin | Active Level | Notes |
 |---|---|---|---|
-| **Releu 1 (Zona 1: Living + Bucătărie + Hol)** | `GPIO32` | `HIGH` (Activ) | Comandă actuatori electrotermici NC (3 bucle pardoseală) |
-| **Releu 2 (Zona 2: Camera Copilului)** | `GPIO33` | `HIGH` (Activ) | Comandă actuator electrotermic NC (1 buclă pardoseală) |
-| **Releu 3 (Zona 3: Dormitor Matrimonial)** | `GPIO25` | `HIGH` (Activ) | Comandă actuator electrotermic NC (1 buclă pardoseală) |
-| **Releu 4 (Rezervă / Pompă / Bypass)** | `GPIO26` | `HIGH` (Activ) | Contact liber de potențial |
-| **LED de Stare (Integrat)** | `GPIO23` | `LOW` (Aprins) | Clipiri rapide la comenzi, stins în repaus când Wi-Fi e conectat |
-| **Emițător Radio Centrală 433.92 MHz (DATA)** | `GPIO19` | `HIGH` / `LOW` | Modulare OOK (tren 409 tranziții, 65ms preambul, 131ms date) |
-| **UART TX (Transmisie Serial)** | `GPIO1` | — | Conectat la header-ul de programare |
-| **UART RX (Recepție Serial)** | `GPIO3` | — | Conectat la header-ul de programare |
-| **Buton / Pin Bootloader (Download)** | `GPIO0` | `LOW` (Apasat) | Buton marcat `IO0` pe placă |
-| **Buton Reset** | `EN` / `RST` | `LOW` (Apasat) | Buton marcat `RST` pe placă |
+| **Relay 1 (Zone 1)** | `GPIO32` | `HIGH` (Active) | Drives 230 V NC thermal actuators (configurable) |
+| **Relay 2 (Zone 2)** | `GPIO33` | `HIGH` (Active) | Drives 230 V NC thermal actuators (configurable) |
+| **Relay 3 (Zone 3)** | `GPIO25` | `HIGH` (Active) | Drives 230 V NC thermal actuators (configurable) |
+| **Relay 4 (Aux / GPA Pump)** | `GPIO26` | `HIGH` (Active) | Dry contact — optional circulation pump or 4th zone |
+| **Status LED (On-board)** | `GPIO23` | `LOW` (Lit) | Fast blinks on radio/API activity; off when idle on Wi-Fi |
+| **433.92 MHz TX (DATA)** | `GPIO19` | `HIGH` / `LOW` | OOK wireless boiler ON/OFF frame transmitter |
+| **UART TX** | `GPIO1` | — | Connected to programming header |
+| **UART RX** | `GPIO3` | — | Connected to programming header |
+| **BOOT Button** | `GPIO0` | `LOW` (Pressed) | Bootloader entry on reset; hold 10 s at runtime to reset Admin password |
+| **Reset Button** | `EN` / `RST` | `LOW` (Pressed) | Hardware reset |
 
 ---
 
-## 3. Procedura de Programare Inițială prin Cablu (USB-UART Bridge)
+## 3. First-Time USB Flashing (USB-UART Bridge)
 
-Dacă nu ai un programator dedicat USB-TTL (CP2102/FT232), poți folosi orice placă **NodeMCU ESP8266** ca adaptor USB-to-UART transparent.
+Use a 3.3 V USB-to-TTL adapter (CP2102 / FT232 / CH340). If you don't have a dedicated adapter, any **NodeMCU ESP8266** board works as a transparent USB-UART bridge.
 
-### A. Cablare între NodeMCU (Bridge) și Placa Relee ESP32:
-1. **Pe placa veche NodeMCU:**
-   - Pune un fir direct între pinul **`RST`** și **`GND`** (aceasta blochează cipul vechi ESP8266 în reset permanent, lăsând cipul USB CH340 conectat direct la pini).
-2. **Legături de semnal:**
-   - NodeMCU **`RX`** $\rightarrow$ Placă Relee **`RX`** (pe NodeMCU, pinul RX este de fapt ieșirea TX a cipului USB CH340).
-   - NodeMCU **`TX`** $\rightarrow$ Placă Relee **`TX`** (pe NodeMCU, pinul TX este de fapt intrarea RX a cipului USB CH340).
-   - NodeMCU **`GND`** $\rightarrow$ Placă Relee **`GND`** (masă comună obligatorie).
-3. **Alimentare Placă Relee:**
-   - 5V DC conectat la pinii de alimentare ai plăcii de relee.
+### A. Wiring
 
-### B. Intrarea în Modul de Scriere (ROM Bootloader / Download Mode):
-1. **Ține apăsat butonul `IO0`** (sau pune un fir între pinul `IO0` și `GND`).
-2. În timp ce ții apăsat `IO0`, **apasă o dată scurt pe `RST`** pe placa de relee.
-3. Eliberează `IO0`.
-4. **Validare vizuală/auditivă:** Releele se opresc complet din orice zgomot (demo-ul de fabrică tace). ESP32 este în mod de scriere.
+- **Standard USB-TTL adapter:** `TX -> RX`, `RX -> TX`, `GND -> GND`, and power the relay board with 5 V DC.
+- **Using a NodeMCU ESP8266 as a bridge:**
+  1. Jumper **`RST`** to **`GND`** on the NodeMCU (holds the ESP8266 in reset so only its CH340 USB-UART chip is active).
+  2. Connect NodeMCU **`RX`** -> Relay Board **`RX`**, **`TX`** -> **`TX`**, and **`GND`** -> **`GND`**.
+  3. Supply 5 V DC to the relay board power header.
 
-### C. Comandă de Scriere din Terminal (PlatformIO):
+### B. Enter Download Mode
+
+1. Hold the **`IO0` (`BOOT`)** button (or bridge `IO0` to `GND`).
+2. Tap **`RST`** briefly while holding `IO0`.
+3. Release `IO0` — the board is now in ROM Download Mode.
+
+### C. Flash Partition Table, Firmware & Web UI
+
 ```bash
-pio run -e esp32dev --target upload
+python tools/sh_build_flash.py --usb
 ```
 
----
-
-## 4. Actualizări Wireless Fără Fir (Web OTA)
-
-Odată ce firmware-ul a fost încărcat o singură dată prin cablu, **NU mai este nevoie niciodată de conexiuni fizice, fire sau butoane**.
-
-### Procedură OTA:
-1. Deschide browserul pe orice dispozitiv conectat la rețea:
-   ```text
-   http://<IP_ESP32>/update
-   ```
-2. Autentificare:
-   - **Utilizator:** `admin`
-   - **Parolă:** `admin123`
-3. Selectează fișierul compilat:
-   ```text
-   .pio/build/esp32dev/firmware.bin
-   ```
-4. Apasă **Update Firmware**. Placa se rescrie prin Wi-Fi și se repornește automat în 15 secunde.
+This flashes the expanded OTA partition layout (`partitions_sh.csv`, 1.79 MB per OTA slot), firmware, and embedded React PWA in one step.
 
 ---
 
-## 5. Cerințe de Rețea & Alocare IP
+## 4. Wireless OTA Updates
 
-Pentru o funcționare stabilă și acces facil la Web UI și REST API, se recomandă alocarea unei rezervări statice DHCP în routerul local:
+After the initial USB flash, no cables or physical access are required:
 
-| Nume Dispozitiv | Frecvență Wi-Fi | Adresă IP Implicită | Rol / Descriere |
-| :--- | :---: | :---: | :--- |
-| **`SmartHeating-ESP32`** | 2.4 GHz (802.11 b/g/n) | **`192.168.1.20`** | **Controler Centrală & 4 Relee Pardoseală** |
+```bash
+# Build and upload firmware + web UI over Wi-Fi
+python tools/sh_build_flash.py
 
-- **Porturi utilizate:**
-  - HTTP `80` (Web UI & REST API)
-  - Telnet `23` (Consolă interactivă comenzi)
-  - NTP `123` (UDP, sincronizare ceas de rețea)
-  - HTTP/HTTPS `80/443` (Interogare API Open-Meteo)
+# Fast web UI-only update (~15 s, no reboot)
+python tools/sh_build_flash.py --ui-only
+```
 
+Manual web OTA is also available at `http://<controller-ip>/update` (default Admin password: `smarthome`; change it in **Admin → Security**, or hold physical **`BOOT`** for 10 s to reset to default).
+
+---
+
+## 5. Network & Ports
+
+Assign a static DHCP lease on your router (reference IP: `192.168.1.20`).
+
+| Port | Protocol | Purpose |
+|---|---|---|
+| `80` | TCP (HTTP) | Embedded React Web UI & REST API |
+| `23` | TCP (Telnet) | Interactive diagnostic CLI console |
+| `123` | UDP (NTP) | Network time synchronization |
+| `80` / `443` | TCP (Outbound) | Optional Open-Meteo outdoor temperature fetch |
+
+---
+
+## 6. BLE Room Sensors & TelinkMiFlasher Guide
+
+The controller uses passive NimBLE scanning to decode **BTHome v2** (unencrypted) and **PVVX Custom** BLE advertisements. No Bluetooth pairing is needed.
+
+### Option A: Plug-and-Play (No Flashing Required)
+
+- **Shelly BLU H&T** or **Shelly BLU H&T Display ZB**
+  - Broadcasts unencrypted **BTHome v2** out of the box (verify encryption is disabled in the Shelly Smart Control app).
+  - Power it on, open **Admin → Zones & Sensors** in the Smart Home Heating UI, pick its MAC address from the live BLE scan list, and assign it to a room.
+
+### Option B: Xiaomi Mijia Sensors via TelinkMiFlasher
+
+Supported models:
+- **Xiaomi Mijia LYWSD03MMC** (classic square LCD)
+- **Xiaomi Temperature & Humidity Monitor 3 Mini (`MJWSD06MMC`)** (Telink + Sensirion SHTV4)
+
+Stock Xiaomi firmware encrypts BLE payloads. Flash the open-source **PVVX** firmware once (~30 seconds per sensor) directly from Chrome or Edge over Web Bluetooth:
+
+1. Open **[pvvx TelinkMiFlasher](https://pvvx.github.io/ATC_MiThermometer/TelinkMiFlasher.html)** in Chrome/Edge on a laptop or Android phone with Bluetooth enabled.
+2. Click **Connect**, select `LYWSD03MMC` (or `MJWSD06MMC`), and wait for `Connected`.
+3. Click **Do Activation** to fetch the stock bind key (if prompted).
+4. Select the latest **PVVX** firmware for your hardware revision and click **Start Flashing** (~20–30 s).
+5. Once the sensor reboots, reconnect in TelinkMiFlasher and set **Advertising type** to **`BTHome v2`** (or **`Custom`**, unencrypted) with an advertising interval of ~2.5–5 s, then click **Send Config**.
+6. In the Smart Home Heating UI (**Admin → Zones & Sensors**), the sensor appears immediately with live temperature, humidity, battery %, and RSSI — assign it to your zone and save.
