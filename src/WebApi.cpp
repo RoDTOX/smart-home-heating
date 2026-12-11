@@ -296,10 +296,11 @@ static const char* getGasMeterJson() {
   uint32_t baseSec = paramStore.state(StateKey::GasMeterBaseSec);
   uint32_t totalSec = boilerRadio.getRuntimeTotalSec();
   uint32_t elapsedSec = (totalSec >= baseSec) ? (totalSec - baseSec) : 0;
-  float currentEstimatedIndex = lastIndex + (elapsedSec / 3600.0f) * flameRate;
   float gasTodayHeat = ((float)boilerRadio.getRuntimeTodaySec() / 3600.0f) * flameRate;
-  float dhwToday = 0.0f, dhwTotal = 0.0f;
-  telemetryHistory.gasDhwFromReadings(flameRate, dhwToday, dhwTotal);
+  float dhwToday = 0.0f, dhwTotal = 0.0f, estDhwSinceLast = 0.0f;
+  telemetryHistory.gasDhwFromReadings(flameRate, lastEpoch, dhwToday, dhwTotal, estDhwSinceLast);
+  float sinceLastM3 = (elapsedSec / 3600.0f) * flameRate + estDhwSinceLast;
+  float currentEstimatedIndex = lastIndex + sinceLastM3;
   float gasToday = gasTodayHeat + dhwToday;
   float gasYesterday = ((float)boilerRadio.getRuntimeYesterdaySec() / 3600.0f) * flameRate;
   float gasThisMonth = ((float)boilerRadio.getRuntimeThisMonthSec() / 3600.0f) * flameRate + dhwTotal;
@@ -314,7 +315,9 @@ static const char* getGasMeterJson() {
       gasYesterday = fromYest;
     }
     float fromReadings = 0.0f;
-    if (telemetryHistory.gasMonthFromReadings((uint32_t)nowT, fromReadings)) gasThisMonth = fromReadings;
+    if (telemetryHistory.gasMonthFromReadings((uint32_t)nowT, fromReadings)) {
+      gasThisMonth = fromReadings + sinceLastM3;
+    }
   }
 
   char lastIdxStr[16], lastTimeStr[16], estIdxStr[16], measFlowStr[16];

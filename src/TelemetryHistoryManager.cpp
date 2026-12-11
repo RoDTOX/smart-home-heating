@@ -1429,11 +1429,13 @@ struct DhwCtx {
     float flameRate;
     bool havePrev;
     uint32_t prevEpoch, prevIdx, prevRt;
+    uint32_t todayKey, midnightToday, spanSec;
     float dhwToday;
     float dhwTotal;
 };
 
-bool TelemetryHistoryManager::gasDhwFromReadings(float flameRate, float& dhwToday, float& dhwTotal) const {
+bool TelemetryHistoryManager::gasDhwFromReadings(float flameRate, uint32_t lastEpoch, float& dhwToday, float& dhwTotal, float& estDhwSinceLast) const {
+    estDhwSinceLast = 0.0f;
     if (flameRate <= 0.05f) return false;
     DhwCtx c;
     memset(&c, 0, sizeof(c));
@@ -1441,7 +1443,12 @@ bool TelemetryHistoryManager::gasDhwFromReadings(float flameRate, float& dhwToda
     c.flameRate = flameRate;
 
     time_t nowT = time(nullptr);
-    uint32_t todayKey = nowT >= 1700000000 ? gasDayKey((uint32_t)nowT) : 0;
+    if (nowT >= 1700000000) {
+        c.todayKey = gasDayKey((uint32_t)nowT);
+        struct tm tmv;
+        localtime_r(&nowT, &tmv);
+        c.midnightToday = (uint32_t)nowT - (uint32_t)(tmv.tm_hour * 3600 + tmv.tm_min * 60 + tmv.tm_sec);
+    }
 
     gasReadingsForEach([](uint32_t epoch, uint32_t idx, uint32_t rt, void* p) {
         DhwCtx* x = (DhwCtx*)p;
@@ -1455,13 +1462,19 @@ bool TelemetryHistoryManager::gasDhwFromReadings(float flameRate, float& dhwToda
                 ok = x->self->boilerOnSeconds(x->prevEpoch, epoch, sec, five);
             }
             if (ok) {
+                uint32_t wallSec = (epoch > x->prevEpoch) ? (epoch - x->prevEpoch) : 0;
+                x->spanSec += wallSec;
                 float deltaM3 = (float)(idx - x->prevIdx) / 1000.0f;
                 float heatingM3 = ((float)sec / 3600.0f) * x->flameRate;
                 if (deltaM3 > heatingM3) {
                     float dhw = deltaM3 - heatingM3;
                     x->dhwTotal += dhw;
-                    if (x->prevEpoch > 0 && gasDayKey(epoch) == gasDayKey((uint32_t)time(nullptr))) {
-                        x->dhwToday += dhw;
+                    if (x->todayKey != 0 && x->prevEpoch > 0 && gasDayKey(epoch) == x->todayKey) {
+                        uint32_t inToday = (gasDayKey(x->prevEpoch) == x->todayKey || wallSec == 0)
+                                               ? wallSec
+                                               : (epoch > x->midnightToday ? (epoch - x->midnightToday) : 0);
+                        if (inToday > wallSec) inToday = wallSec;
+                        x->dhwToday += (wallSec > 0) ? dhw * ((float)inToday / (float)wallSec) : dhw;
                     }
                 }
             }
@@ -1474,6 +1487,17 @@ bool TelemetryHistoryManager::gasDhwFromReadings(float flameRate, float& dhwToda
 
     dhwToday = c.dhwToday;
     dhwTotal = c.dhwTotal;
+    if (lastEpoch != 0 && c.todayKey != 0 && (uint32_t)nowT > lastEpoch && c.spanSec >= 86400UL) {
+        float rate = c.dhwTotal / ((float)c.spanSec / 86400.0f);
+        if (rate > 3.0f) rate = 3.0f;
+        if (rate > 0.0f) {
+            estDhwSinceLast = ((float)((uint32_t)nowT - lastEpoch) / 86400.0f) * rate;
+            uint32_t unmStart = (lastEpoch > c.midnightToday) ? lastEpoch : c.midnightToday;
+            if ((uint32_t)nowT > unmStart) {
+                dhwToday += ((float)((uint32_t)nowT - unmStart) / 86400.0f) * rate;
+            }
+        }
+    }
     return true;
 }
 

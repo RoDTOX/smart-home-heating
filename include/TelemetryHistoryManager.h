@@ -89,7 +89,7 @@ public:
     // Calibrated flow rate from night intervals (zero DHW during sleep) with fallback to all intervals
     bool gasFlowMeasured(float& m3PerHour) const;
     // Estimated DHW (Apa Calda Menajera) from reading deltas minus heating runtime consumption
-    bool gasDhwFromReadings(float flameRate, float& dhwToday, float& dhwTotal) const;
+    bool gasDhwFromReadings(float flameRate, uint32_t lastEpoch, float& dhwToday, float& dhwTotal, float& estDhwSinceLast) const;
     // Gas of the month of `epoch` from readings: last reading of that month minus last reading of the month before
     bool gasMonthFromReadings(uint32_t epoch, float& m3) const;
     // Gas of the day of `epoch` from readings

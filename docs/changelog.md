@@ -5,6 +5,14 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [11.12.2026] - Gas estimation DHW projection, multi-day DHW proration, and live monthly total
+
+- **Who / when / why:** Owner compared live ESP32 estimate (`2326.31 m³`) against real meter (`2330.10 m³`) and PPC Oct/Nov 2026 gas invoice: `estimatedIndex` omitted daily DHW (ACM) between readings (`~0.46 m³/day`), `gasTodayDhwM3` dumped full multi-day DHW (`3.79 m³`) into today when entering a reading after 6 days, and `gasThisMonthM3` froze at the last manual reading.
+- **Changed:**
+  - `include/TelemetryHistoryManager.h`, `src/TelemetryHistoryManager.cpp`: extended `gasDhwFromReadings()` to prorate multi-day reading intervals into today's fraction (instead of dumping multi-day DHW into today) and project daily DHW rate (`m³/day`, clamped `0..3.0`) since `lastEpoch`.
+  - `src/WebApi.cpp`: added projected DHW since last reading into `estimatedIndex` and `gasTodayDhwM3`, and added post-reading consumption (`sinceLastM3`) onto `gasMonthFromReadings()` so `gasThisMonthM3` updates live.
+- **Verified:** `pio run` (`firmware.bin = 1 306 544 B`, `+80 B` legacy OTA margin), OTA flashed to `192.168.1.20` (`FW v1.12.11.02`, `heap = 101 628 B`), `sh_process_check.py board` PASS (0 errors), live `gasMeter` verified (`2330.101 m³`, `gasTodayDhwM3 = 0.52 m³`, `gasPrice = 2.70 Lei/m³`).
+
 ## [11.12.2026] - NVS-stored Gemini API key, system-aware AI assistant, local chat persistence, and English showcase docs
 
 - **Who / when / why:** Owner requested persisting the Gemini AI API key on the ESP32 chip (surviving OTA flashes and loading across devices, with a Remove button), cleaner/system-aware AI responses with local chat persistence, and a professional English GitHub showcase README + cleaned `docs/` (including Shelly BLU H&T and Xiaomi PVVX `TelinkMiFlasher` sensor guide).
