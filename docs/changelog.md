@@ -5,6 +5,15 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [13.12.2026] - Admin mobile 2-column grid, consistent SVG chart fonts, and AI Auto model routing + low thinking
+
+- **Who / when / why:** Owner reported that the 4 gas/TPI cards stacked vertically on mobile, Admin SVG charts had mismatched `viewBox`/font scaling, and Gemini AI hit the 20 RPD Free Tier quota on `gemini-3.8-flash` (plus requested `thinkingLevel: LOW`).
+- **Changed:**
+  - `webapp/components/AdminView.tsx`: switched `Gaze, Facturare & Reglare TPI` to a 2×2 mobile grid (`grid-cols-2 lg:grid-cols-4`) with compact padding; aligned BLE Battery SVG `viewBox` (`560×176`), `fontSize="10"`, and `max-h-[210px]`.
+  - `webapp/components/AlgoAnalyticsView.tsx`: aligned SVG `viewBox` (`520×176` / `560×176`), `fontSize="10"`, and `max-h` across TPI decomposition, heat-up speed, and boiler gas calibration charts.
+  - `webapp/components/AssistantDrawer.tsx`: changed default model to `auto` (`gemini-3.5-flash-lite` 500 RPD for standard queries, auto-upgrading to `gemini-3.8-flash` for long/diagnostic prompts with fallback to `3.5-flash-lite` -> `3.1-flash-lite`), and set `generationConfig.thinkingConfig.thinkingLevel = 'LOW'`.
+- **Verified:** `npm run lint` (`tsc --noEmit`, 0 errors), `python tools/sh_build_flash.py --ui-only --skip-tests` live on `192.168.1.20` (`index.html.gz = 198 603 B`, HTTP 200, `heap = 96 248 B`).
+
 ## [11.12.2026] - Gas estimation DHW projection, multi-day DHW proration, and live monthly total
 
 - **Who / when / why:** Owner compared live ESP32 estimate (`2326.31 m³`) against real meter (`2330.10 m³`) and PPC Oct/Nov 2026 gas invoice: `estimatedIndex` omitted daily DHW (ACM) between readings (`~0.46 m³/day`), `gasTodayDhwM3` dumped full multi-day DHW (`3.79 m³`) into today when entering a reading after 6 days, and `gasThisMonthM3` froze at the last manual reading.

@@ -65,17 +65,26 @@ const GEMINI_KEY_STORAGE = 'shh-gemini-api-key';
 const GEMINI_MODEL_STORAGE = 'shh-gemini-model';
 const CHAT_HISTORY_STORAGE = 'shh-assistant-chat-v1';
 const MAX_STORED_CHAT_MESSAGES = 40;
-const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+const DEFAULT_GEMINI_MODEL = 'auto';
 
 const GEMINI_MODEL_OPTIONS = [
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Recomandat)' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Rapid)' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Ultra-rapid)' },
+  { id: 'auto', label: 'Auto (3.5 Lite / 3.8 la complex — Recomandat)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Rapid, 500/zi)' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Complex, 20/zi)' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Ultra-rapid, 500/zi)' },
   { id: 'gemini-4-argon', label: 'Gemini 4 Argon (Complex)' },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Preview)' },
 ];
 
-const FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
+
+function isComplexPrompt(prompt: string): boolean {
+  const clean = prompt.trim();
+  if (clean.length >= 160) return true;
+  return /\b(analiz\w*|compar\w*|diagnostic\w*|diagnoz\w*|explic\w*|de ce|optimiz\w*|calibr\w*|algoritm\w*|tpi|overshoot|histerezis|consum|factur\w*|istoric\w*|recomand\w*|anomali\w*)\b/i.test(
+    clean,
+  );
+}
 
 function loadBrowserApiKey(): string {
   try {
@@ -789,7 +798,13 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               setKeyPanelOpen(true);
               throw new Error('Introdu cheia API Gemini pentru a folosi chat-ul direct din browser.');
             }
-            const candidates = [selectedModel, ...FALLBACK_MODELS].filter(
+            const primaryModel =
+              selectedModel === 'auto'
+                ? isComplexPrompt(text)
+                  ? 'gemini-3.8-flash'
+                  : 'gemini-3.5-flash-lite'
+                : selectedModel;
+            const candidates = [primaryModel, ...FALLBACK_MODELS].filter(
               (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx,
             );
             let raw: {
@@ -826,6 +841,11 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                       systemInstruction: { parts: [{ text: buildDirectSystemPrompt(snapshot) }] },
                       contents: workingHistory,
                       tools: [{ functionDeclarations: ASSISTANT_TOOL_DECLARATIONS }],
+                      generationConfig: {
+                        thinkingConfig: {
+                          thinkingLevel: 'LOW',
+                        },
+                      },
                     }),
                   },
                 );

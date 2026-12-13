@@ -402,12 +402,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return { mac, label, color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length], map };
     });
 
-    const W = 720;
-    const H = 200;
-    const padL = 38;
-    const padR = 14;
-    const padT = 14;
-    const padB = 28;
+    const W = 560;
+    const H = 176;
+    const padL = 36;
+    const padR = 12;
+    const padT = 12;
+    const padB = 24;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const yOf = (pct: number) => padT + ((100 - Math.min(100, Math.max(0, pct))) / 100) * plotH;
@@ -435,8 +435,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
             Încă nu există eșantioane lunare salvate. Primul eșantion se înregistrează automat după sincronizarea orei și recepția senzorilor BLE.
           </div>
         ) : (
-          <div className="mt-4">
-            <svg viewBox={`0 0 ${W} ${H}`} className="w-full overflow-visible" role="img" aria-label="Grafic evoluție baterie senzori BLE">
+          <div className="mt-4 overflow-x-auto">
+            <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto max-h-[210px] w-full min-w-[400px] sm:min-w-0 overflow-visible" role="img" aria-label="Grafic evoluție baterie senzori BLE">
               {[100, 60, 20, 0].map((v) => {
                 const y = yOf(v);
                 return (
@@ -1219,10 +1219,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               )}
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4">
               {/* Zi facturare */}
               <div
-                className="flex flex-col justify-between gap-2 rounded-xl border p-2.5"
+                className="flex flex-col justify-between gap-2 rounded-xl border p-2 sm:p-2.5"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
                 <div>
@@ -1261,7 +1261,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 return (
                   <div
                     key={spec.key}
-                    className="flex flex-col justify-between gap-2 rounded-xl border p-2.5"
+                    className="flex flex-col justify-between gap-2 rounded-xl border p-2 sm:p-2.5"
                     style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                   >
                     <div>
@@ -1270,7 +1270,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         {spec.min}–{spec.max} {spec.unit}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1 sm:gap-1.5">
                       <input
                         type="number"
                         step={spec.step}
@@ -1279,14 +1279,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         value={draftVal}
                         onChange={(e) => setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }))}
                         aria-label={spec.label}
-                        className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-2 py-1.5 text-right text-xs font-bold"
+                        className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-1.5 py-1.5 text-right text-xs font-bold sm:px-2"
                         style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                       />
                       <button
                         type="button"
                         disabled={!dirty}
                         onClick={() => handleParamSave(spec.key)}
-                        className="shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold disabled:opacity-40"
+                        className="shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-bold disabled:opacity-40 sm:px-2.5"
                         style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                       >
                         OK

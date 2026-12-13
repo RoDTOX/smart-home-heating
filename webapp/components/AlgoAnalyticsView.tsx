@@ -129,12 +129,12 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
 
   // --- Chart 2: Stacked TPI Duty Breakdown (last 12 cycles) ---
   const recentCycles = cycles.slice(-12);
-  const c3W = 420;
-  const c3H = 182;
-  const c3PadL = 32;
-  const c3PadR = 10;
+  const c3W = 520;
+  const c3H = 176;
+  const c3PadL = 36;
+  const c3PadR = 12;
   const c3PadT = 14;
-  const c3PadB = 28;
+  const c3PadB = 26;
   const c3PlotW = c3W - c3PadL - c3PadR;
   const c3PlotH = c3H - c3PadT - c3PadB;
   const activeS3Idx =
@@ -145,12 +145,12 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
 
   // --- Chart 4: HeatUpModel EMA 80/20 (FR-48 / FR-67) ---
   const heatSamples = hist.heatUpSamples;
-  const c4W = 420;
-  const c4H = 182;
-  const c4PadL = 36;
+  const c4W = 520;
+  const c4H = 176;
+  const c4PadL = 38;
   const c4PadR = 14;
   const c4PadT = 14;
-  const c4PadB = 28;
+  const c4PadB = 26;
   const c4PlotW = c4W - c4PadL - c4PadR;
   const c4PlotH = c4H - c4PadT - c4PadB;
   const hasHeatSamples = heatSamples.length > 0;
@@ -439,7 +439,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           <div className="mt-2.5 w-full">
             <svg
               viewBox={`0 0 ${c3W} ${c3H}`}
-              className="h-auto w-full select-none"
+              className="block h-auto max-h-[210px] w-full select-none"
               role="img"
               aria-label="Descompunerea duty-ului TPI pe ultimele 12 cicluri"
               onMouseLeave={() => setHoverStackIdx(null)}
@@ -457,11 +457,11 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                       strokeDasharray="3 3"
                     />
                     <text
-                      x={c3PadL - 5}
+                      x={c3PadL - 6}
                       y={y + 3.5}
                       textAnchor="end"
                       fill="var(--muted)"
-                      fontSize="9.5"
+                      fontSize="10"
                       className="font-mono-tabular"
                     >
                       {v}%
@@ -541,7 +541,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                         y={c3H - 8}
                         textAnchor="middle"
                         fill="var(--muted)"
-                        fontSize="9"
+                        fontSize="10"
                         className="font-mono-tabular"
                       >
                         {c.label}
@@ -598,7 +598,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           <div className="mt-2.5 w-full">
             <svg
               viewBox={`0 0 ${c4W} ${c4H}`}
-              className="h-auto w-full select-none"
+              className="block h-auto max-h-[210px] w-full select-none"
               role="img"
               aria-label="Grafic evoluție viteză de încălzire HeatUpModel EMA"
               onMouseLeave={() => setHoverHeatIdx(null)}
@@ -617,11 +617,11 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                       strokeDasharray="3 3"
                     />
                     <text
-                      x={c4PadL - 5}
+                      x={c4PadL - 6}
                       y={y + 3.5}
                       textAnchor="end"
                       fill="var(--muted)"
-                      fontSize="9.5"
+                      fontSize="10"
                       className="font-mono-tabular"
                     >
                       {val.toFixed(2)}
@@ -674,7 +674,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                         y={c4H - 8}
                         textAnchor="middle"
                         fill="var(--muted)"
-                        fontSize="9"
+                        fontSize="10"
                         className="font-mono-tabular"
                       >
                         S{h.id}
@@ -891,11 +891,11 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         }
         const recentIntervals = intervals.slice(-8);
         const maxBarM3 = Math.max(1, ...recentIntervals.map((iv) => iv.totalM3));
-        const gW = 760;
-        const gH = 195;
-        const gPadL = 44;
-        const gPadR = 16;
-        const gPadT = 22;
+        const gW = 560;
+        const gH = 176;
+        const gPadL = 36;
+        const gPadR = 12;
+        const gPadT = 20;
         const gPadB = 34;
         const gPlotW = gW - gPadL - gPadR;
         const gPlotH = gH - gPadT - gPadB;
@@ -1005,13 +1005,14 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                   Adaugă cel puțin 2 citiri de contor (ex. seara și dimineața) din panoul „Consum gaz → Citire index” pentru a vedea graficul de calibrare.
                 </div>
               ) : (
-                <svg viewBox={`0 0 ${gW} ${gH}`} className="w-full overflow-visible" role="img" aria-label="Grafic calibrare gaz încălzire vs ACM">
+                <div className="overflow-x-auto">
+                <svg viewBox={`0 0 ${gW} ${gH}`} className="block h-auto max-h-[215px] w-full min-w-[440px] sm:min-w-0 overflow-visible" role="img" aria-label="Grafic calibrare gaz încălzire vs ACM">
                   {[0, 0.5, 1].map((f) => {
                     const y = gPadT + gPlotH * (1 - f);
                     return (
                       <g key={f}>
                         <line x1={gPadL} y1={y} x2={gW - gPadR} y2={y} stroke="var(--border)" strokeDasharray="3 3" />
-                        <text x={gPadL - 6} y={y + 3} textAnchor="end" fill="var(--muted)" fontSize="10" className="font-mono-tabular">
+                        <text x={gPadL - 6} y={y + 3.5} textAnchor="end" fill="var(--muted)" fontSize="10" className="font-mono-tabular">
                           {(maxBarM3 * f).toFixed(1)}
                         </text>
                       </g>
@@ -1019,7 +1020,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                   })}
                   {recentIntervals.map((iv, idx) => {
                     const slotW = gPlotW / recentIntervals.length;
-                    const barW = Math.min(44, slotW * 0.55);
+                    const barW = Math.min(36, slotW * 0.55);
                     const x = gPadL + idx * slotW + (slotW - barW) / 2;
                     const hHeat = (iv.heatM3 / maxBarM3) * gPlotH;
                     const hDhw = (iv.dhwM3 / maxBarM3) * gPlotH;
@@ -1033,14 +1034,14 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                         {hDhw > 0 && (
                           <rect x={x} y={yDhw} width={barW} height={hDhw} rx={3} fill="var(--frost)" opacity={0.85} />
                         )}
-                        <text x={x + barW / 2} y={Math.max(11, yDhw - 4)} textAnchor="middle" fill="var(--fg)" fontSize="9.5" fontWeight="700" className="font-mono-tabular">
+                        <text x={x + barW / 2} y={Math.max(11, yDhw - 4)} textAnchor="middle" fill="var(--fg)" fontSize="10" fontWeight="700" className="font-mono-tabular">
                           {iv.totalM3.toFixed(1)}m³
                         </text>
-                        <text x={x + barW / 2} y={gH - 14} textAnchor="middle" fill="var(--muted)" fontSize="9.5" className="font-mono-tabular">
+                        <text x={x + barW / 2} y={gH - 15} textAnchor="middle" fill="var(--muted)" fontSize="10" className="font-mono-tabular">
                           {iv.label}
                         </text>
                         {iv.measuredRateH !== null && (
-                          <text x={x + barW / 2} y={gH - 3} textAnchor="middle" fill="var(--ok)" fontSize="8.5" className="font-mono-tabular">
+                          <text x={x + barW / 2} y={gH - 3} textAnchor="middle" fill="var(--ok)" fontSize="9" className="font-mono-tabular">
                             {iv.measuredRateH.toFixed(2)}/h
                           </text>
                         )}
@@ -1048,6 +1049,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                     );
                   })}
                 </svg>
+                </div>
               )}
             </div>
           </section>
