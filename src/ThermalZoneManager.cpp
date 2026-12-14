@@ -1081,7 +1081,7 @@ void ThermalZoneManager::evaluateWindowDetection(size_t index, float currentTemp
         bool outdoorCold = (outdoor > -50.0f) ? (currentTemp - outdoor >= 5.0f) : true;
 
         bool fastDrop = (drop5m >= dropThreshold);
-        bool adaptiveDrop = (_heatingType == HEATING_TYPE_FLOOR && drop15m >= 0.40f && outdoorCold);
+        bool adaptiveDrop = (_heatingType == HEATING_TYPE_FLOOR && drop15m >= 0.30f && outdoorCold);
 
         if (fastDrop || adaptiveDrop) {
             w.pauseActive = true;

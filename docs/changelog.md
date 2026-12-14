@@ -5,6 +5,15 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [14.12.2026] - More responsive open-window detection and E-Ink/wall display backlog item
+
+- **Who / when / why:** Owner reported open-window detection was too insensitive for short ventilations on underfloor heating; also requested adding E-Ink / wall display replacement options to the project backlog.
+- **Changed:**
+  - `src/ThermalZoneManager.cpp`: lowered adaptive 15-minute floor-heating window drop threshold from `0.40°C` to `0.30°C` (`+0 B` flash delta, `firmware.bin = 1 306 544 B`).
+  - Live ESP32 NVS (`192.168.1.20`): lowered `windowThreshold` (5-min fast drop) from `1.2°C` to `0.8°C` (FR-40 minimum).
+  - `docs/plan.md`: added §5.2 item 5 (*Wall Display / E-Ink Status Panel*).
+- **Verified:** `sh_build_flash.py --fw-only --skip-tests` OTA flashed to `192.168.1.20` (`FW v1.12.11.03`, `heap = 101 916 B`), `sh_process_check.py board` PASS (0 errors).
+
 ## [13.12.2026] - Admin mobile 2-column grid, consistent SVG chart fonts, and AI Auto model routing + low thinking
 
 - **Who / when / why:** Owner reported that the 4 gas/TPI cards stacked vertically on mobile, Admin SVG charts had mismatched `viewBox`/font scaling, and Gemini AI hit the 20 RPD Free Tier quota on `gemini-3.8-flash` (plus requested `thinkingLevel: LOW`).

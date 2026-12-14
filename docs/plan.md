@@ -178,6 +178,7 @@ Approved by owner (08.11.2026). Strategic expansion beyond the initial 14 migrat
 2. **OpenTherm Interface**: Hardware galvanic isolation bridge for direct flame modulation and flow temperature control (Tier B/C integration).
 3. **Long-Range Sensor Technology**: Evaluation and integration of Sub-1GHz / Zigbee / LoRaWAN sensors for multi-story residential penetration.
 4. **Industrial Open RF Actuation**: Support for open-protocol RF switches, smart plugs, and actuators (433/868 MHz, Tuya RF, Sonoff, Shelly) for secondary pumps/valves.
+5. **Wall Display / E-Ink Status Panel**: Passive battery-powered E-Ink price tags (OpenEPaperLink 2.9"–4.2") or interactive wall display (M5PaperS3 / Sonoff NSPanel Pro / Waveshare ESP32-S3 Touch) consuming the existing REST API / Home Assistant as a tablet replacement.
 
 ### 5.3 Modern User Interface (Lovable UI)
 1. **Unified Dual Interface**: High-performance local device UI + hosted cloud/server web dashboard.
