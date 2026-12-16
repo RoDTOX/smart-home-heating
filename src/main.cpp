@@ -21,6 +21,7 @@
 #include "Version.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <DNSServer.h>
 #include <HTTPUpdateServer.h>
 #include <WebServer.h>
 #include <WiFi.h>
@@ -109,17 +110,88 @@ void printBootBannerAndSelfTest() {
 // Wi-Fi Connection Supervisor State
 static uint32_t _wifiDisconnectMs = 0;
 static bool     _wifiWasConnected = true;
+static DNSServer dnsServer;
+static bool     wifiSetupPinned = false;
+static uint32_t pendingRebootMs = 0;
+static char     g_wifiSsid[33] = {0};
+static char     g_wifiPass[65] = {0};
+
+#pragma pack(push, 1)
+struct WifiCredRecord {
+  uint8_t magic;
+  char ssid[33];
+  char pass[65];
+};
+#pragma pack(pop)
+static const uint8_t WIFI_CRED_MAGIC = 0x5A;
+
+static void loadWifiCreds() {
+  WifiCredRecord rec;
+  if (paramStore.loadBlob("wificfg", &rec, sizeof(rec)) &&
+      rec.magic == WIFI_CRED_MAGIC && rec.ssid[0] != '\0') {
+    strlcpy(g_wifiSsid, rec.ssid, sizeof(g_wifiSsid));
+    strlcpy(g_wifiPass, rec.pass, sizeof(g_wifiPass));
+  } else {
+    strlcpy(g_wifiSsid, DEFAULT_WIFI_SSID, sizeof(g_wifiSsid));
+    strlcpy(g_wifiPass, DEFAULT_WIFI_PASS, sizeof(g_wifiPass));
+  }
+}
+
+bool wifiIsSoftApActive() { return softApActive; }
+
+void wifiGetActiveSsid(char* out, size_t cap) {
+  if (!out || cap == 0) return;
+  strlcpy(out, g_wifiSsid, cap);
+}
+
+bool wifiSaveCredentials(const char* ssid, const char* pass) {
+  if (!ssid || ssid[0] == '\0' || strlen(ssid) > 32) return false;
+  if (pass && strlen(pass) > 63) return false;
+  WifiCredRecord rec;
+  memset(&rec, 0, sizeof(rec));
+  rec.magic = WIFI_CRED_MAGIC;
+  strlcpy(rec.ssid, ssid, sizeof(rec.ssid));
+  if (pass) strlcpy(rec.pass, pass, sizeof(rec.pass));
+  paramStore.saveBlob("wificfg", &rec, sizeof(rec));
+  strlcpy(g_wifiSsid, rec.ssid, sizeof(g_wifiSsid));
+  strlcpy(g_wifiPass, rec.pass, sizeof(g_wifiPass));
+  return true;
+}
+
+void wifiReconnectSaved() {
+  WiFi.begin(g_wifiSsid, g_wifiPass);
+}
+
+void wifiScheduleReboot(uint32_t delayMs) {
+  pendingRebootMs = millis() + delayMs;
+}
+
+void wifiStartSetupPortal(bool pinned) {
+  wifiSetupPinned = wifiSetupPinned || pinned;
+  if (!softApActive) {
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAP(AP_SSID, AP_PASS);
+    dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
+    dnsServer.start(53, "*", WiFi.softAPIP());
+    softApActive = true;
+    Serial.printf("[WiFi] Setup AP active: '%s', IP: %s (pinned=%s)\n",
+                  AP_SSID, WiFi.softAPIP().toString().c_str(), pinned ? "yes" : "no");
+    netConsole.printf("[WiFi] Setup portal active on '%s' (%s)\n",
+                      AP_SSID, WiFi.softAPIP().toString().c_str());
+  }
+}
 
 void setupWifi() {
+  loadWifiCreds();
   WiFi.setHostname("SmartHeating-BoilerRF");
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
 
-  Serial.printf("[WiFi] Connecting to '%s'...\n", DEFAULT_WIFI_SSID);
-  WiFi.begin(DEFAULT_WIFI_SSID, DEFAULT_WIFI_PASS);
+  Serial.printf("[WiFi] Connecting to '%s'...\n", g_wifiSsid);
+  WiFi.begin(g_wifiSsid, g_wifiPass);
 
   uint32_t startAttempt = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 12000) {
+  while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 15000) {
     delay(300);
     Serial.print(F("."));
     ledWrite(!_ledLevel, RS_WIFI, false);
@@ -133,14 +205,11 @@ void setupWifi() {
     _wifiWasConnected = true;
     _wifiDisconnectMs = 0;
   } else {
-    Serial.println(F("[WiFi] Could not connect to router within 12s. Starting "
+    Serial.println(F("[WiFi] Could not connect to router within 15s. Starting "
                      "Fallback Access Point..."));
-    WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(AP_SSID, AP_PASS);
-    softApActive = true;
+    wifiStartSetupPortal(false);
     _wifiWasConnected = false;
     _wifiDisconnectMs = millis();
-    Serial.printf("[WiFi] AP active: '%s', IP: %s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
   }
 }
 
@@ -153,15 +222,16 @@ void updateWifiWatchdog() {
   _lastWifiCheckMs = now;
 
   if (WiFi.status() == WL_CONNECTED) {
+    if (softApActive && !wifiSetupPinned) {
+      dnsServer.stop();
+      WiFi.softAPdisconnect(true);
+      WiFi.mode(WIFI_STA);
+      softApActive = false;
+      netConsole.println(F("[WiFi] Fallback AP stopped after STA connected"));
+    }
     if (!_wifiWasConnected) {
       _wifiWasConnected = true;
       _wifiDisconnectMs = 0;
-      if (softApActive) {
-        WiFi.softAPdisconnect(true);
-        WiFi.mode(WIFI_STA);
-        softApActive = false;
-        netConsole.println(F("[WiFi] Fallback AP stopped after STA connected"));
-      }
       ledWrite(LOW, RS_WIFI);
       netConsole.printf("[WiFi][RECOVERED] Reconnected successfully! Local IP: %s (RSSI: %d dBm)\n",
                         WiFi.localIP().toString().c_str(), WiFi.RSSI());
@@ -177,12 +247,15 @@ void updateWifiWatchdog() {
     }
 
     uint32_t disconnectedDurationSec = (now - _wifiDisconnectMs) / 1000;
+    if (disconnectedDurationSec > 60 && !softApActive) {
+      wifiStartSetupPortal(false);
+    }
 
     if (disconnectedDurationSec > 90) {
       netConsole.println(F("[WiFi][RETRY] Disconnected > 90s. Hard reset Wi-Fi radio and reconnecting..."));
       WiFi.disconnect();
       delay(50);
-      WiFi.begin(DEFAULT_WIFI_SSID, DEFAULT_WIFI_PASS);
+      WiFi.begin(g_wifiSsid, g_wifiPass);
       _wifiDisconnectMs = now;
     } else {
       netConsole.println(F("[WiFi][RETRY] Attempting non-blocking Wi-Fi reconnect..."));
@@ -191,7 +264,7 @@ void updateWifiWatchdog() {
   }
 }
 
-// Hardware Reset Button (GPIO0 / BOOT) Supervisor (10s hold = credentials reset)
+// Hardware Reset Button (GPIO0 / BOOT) Supervisor (5s = Wi-Fi portal, 10s = credentials reset + portal)
 static void checkPhysicalResetButton() {
   static uint32_t pressStartMs = 0;
   static bool wasPressed = false;
@@ -215,8 +288,15 @@ static void checkPhysicalResetButton() {
         blinkState = (blinkState == HIGH) ? LOW : HIGH;
         ledWrite(blinkState, RS_USER, false);
       }
+    } else if (holdMs >= 5000) {
+      // 5s..10s: medium blinking (200 ms toggle = 2.5 Hz) -> Wi-Fi setup hotspot
+      if (millis() - lastBlinkMs >= 200) {
+        lastBlinkMs = millis();
+        blinkState = (blinkState == HIGH) ? LOW : HIGH;
+        ledWrite(blinkState, RS_USER, false);
+      }
     } else if (holdMs >= 3000) {
-      // 3s..10s: slow blinking (500 ms toggle = 1 Hz)
+      // 3s..5s: slow blinking (500 ms toggle = 1 Hz)
       if (millis() - lastBlinkMs >= 500) {
         lastBlinkMs = millis();
         blinkState = (blinkState == HIGH) ? LOW : HIGH;
@@ -230,17 +310,22 @@ static void checkPhysicalResetButton() {
       ledWrite(LOW, RS_USER, false); // Restore LED off
 
       if (holdMs >= 10000 && holdMs < 30000) {
-        // Credential reset to default
-        Serial.println(F("[SYSTEM] BOOT button held 10s+: Resetting admin credentials to default."));
-        netConsole.println(F("[SYSTEM] Hardware reset: Admin credentials restored to default (DTC-403)."));
+        // Credential reset to default + open Wi-Fi setup portal
+        Serial.println(F("[SYSTEM] BOOT button held 10s+: Resetting admin credentials and opening Wi-Fi setup portal."));
+        netConsole.println(F("[SYSTEM] Hardware reset: Admin credentials restored to default (DTC-403) + Wi-Fi AP active."));
         commands.resetToDefault();
         consoleAuth.unlockAll();
         diagEngine.raiseDtc(Dtc::WARN_DEFAULT_CREDENTIALS, "Default credentials active", SEV_WARNING);
+        wifiStartSetupPortal(true);
         blinkLed(3, 80);
+      } else if (holdMs >= 5000 && holdMs < 10000) {
+        Serial.println(F("[WiFi] BOOT button held 5s+: Opening Wi-Fi setup portal."));
+        wifiStartSetupPortal(true);
+        blinkLed(2, 80);
       } else if (holdMs >= 30000) {
         Serial.println(F("[SYSTEM] BOOT button held 30s+: Full factory reset deferred to Step 14."));
       } else {
-        Serial.println(F("[SYSTEM] BOOT button released < 10s (ignored)."));
+        Serial.println(F("[SYSTEM] BOOT button released < 5s (ignored)."));
       }
     }
   }
@@ -347,6 +432,12 @@ void setup() {
 void loop() {
   uint32_t loopStart = millis();
   App::feedLoopWatchdog();
+  if (softApActive) {
+    dnsServer.processNextRequest();
+  }
+  if (pendingRebootMs != 0 && (int32_t)(millis() - pendingRebootMs) >= 0) {
+    ESP.restart();
+  }
   server.handleClient();
   netConsole.update();
   bleScanner.update();

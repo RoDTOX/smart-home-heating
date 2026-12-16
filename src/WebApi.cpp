@@ -56,8 +56,27 @@ static bool pageFileOk() {
 }
 
 static void sendCorsHeaders();
+static bool requireAuth();
+
+static bool isWifiPortalClient() {
+  return wifiIsSoftApActive() && server.client().localIP() == WiFi.softAPIP();
+}
+
+static bool requireWifiPortalOrAuth() {
+  if (isWifiPortalClient()) return true;
+  return requireAuth();
+}
+
+static void sendCaptiveRedirect() {
+  server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/wifi", true);
+  server.send(302, "text/plain", "");
+}
 
 void handleRoot() {
+  if (isWifiPortalClient()) {
+    sendCaptiveRedirect();
+    return;
+  }
   sendCorsHeaders();
   server.sendHeader("Cache-Control", "no-cache");
   if (pageFileOk()) {
@@ -1042,6 +1061,10 @@ void handleApiSetupMapZone() {
     sendSetupError("Relay is the pump output");
     return;
   }
+  if (boilerRadio.getLinkType() == BoilerLinkType::Wired && pin == PIN_RELAY_BOILER_WIRED) {
+    sendSetupError("Relay 4 is reserved for wired boiler ON/OFF");
+    return;
+  }
   if (en && mac.length() == 0 && sname.length() == 0) {
     sendSetupError("A zone is switched on only with a sensor");
     return;
@@ -1812,15 +1835,38 @@ void handleApiConfigSystemPost() {
   if (server.hasArg("boilerFlowObserved")) paramStore.set(Param::BoilerFlowObserved, server.arg("boilerFlowObserved").toInt());
   if (server.hasArg("gasPrice")) paramStore.setf(Param::GasPrice, server.arg("gasPrice").toFloat());
   for (size_t k = 0; k < sizeof(CONFIG_ARGS) / sizeof(CONFIG_ARGS[0]); k++)  // plain parameters (steps 6, 8): the store checks the range
-    if (CONFIG_ARGS[k].param >= Param::ValidMin && server.hasArg(CONFIG_ARGS[k].arg))
+    if (CONFIG_ARGS[k].param >= Param::ValidMin &&
+        CONFIG_ARGS[k].param != Param::BoilerLinkType &&
+        server.hasArg(CONFIG_ARGS[k].arg))
       paramStore.setf(CONFIG_ARGS[k].param, server.arg(CONFIG_ARGS[k].arg).toFloat());
   if (server.hasArg("openLoopBypass")) thermalZones.setOpenLoopBypass(flagOn(server.arg("openLoopBypass")));
   if (server.hasArg("rfSafetyHeartbeatEnabled")) boilerRadio.setSafetyHeartbeatEnabled(flagOn(server.arg("rfSafetyHeartbeatEnabled")));
   if (server.hasArg("boilerLinkHeartbeat")) boilerRadio.setSafetyHeartbeatEnabled(flagOn(server.arg("boilerLinkHeartbeat")));
   if (server.hasArg("rfSafetyHeartbeatSec")) boilerRadio.setHeartbeatSec(server.arg("rfSafetyHeartbeatSec").toInt());
   if (server.hasArg("hbInterval")) boilerRadio.setHeartbeatSec(server.arg("hbInterval").toInt());
-  if (server.hasArg("boilerLinkType")) boilerRadio.setLinkType((BoilerLinkType)server.arg("boilerLinkType").toInt());
-  if (server.hasArg("pumpControlEnabled")) thermalZones.setPumpControlEnabled(flagOn(server.arg("pumpControlEnabled")));
+  if (server.hasArg("boilerLinkType")) {
+    BoilerLinkType nextType = (BoilerLinkType)server.arg("boilerLinkType").toInt();
+    if (nextType == BoilerLinkType::Wired) {
+      if (thermalZones.zoneUsingRelay(PIN_RELAY_BOILER_WIRED, SIZE_MAX) >= 0) {
+        server.send(409, "application/json",
+                    F("{\"status\":\"error\",\"message\":\"Relay 4 is already assigned to a zone\"}"));
+        return;
+      }
+      if (thermalZones.isPumpControlEnabled()) {
+        thermalZones.setPumpControlEnabled(false);
+      }
+    }
+    boilerRadio.setLinkType(nextType);
+  }
+  if (server.hasArg("pumpControlEnabled")) {
+    bool wantPump = flagOn(server.arg("pumpControlEnabled"));
+    if (wantPump && boilerRadio.getLinkType() == BoilerLinkType::Wired) {
+      server.send(409, "application/json",
+                  F("{\"status\":\"error\",\"message\":\"Relay 4 is reserved for wired boiler ON/OFF\"}"));
+      return;
+    }
+    thermalZones.setPumpControlEnabled(wantPump);
+  }
   if (server.hasArg("actuatorNormallyClosed")) thermalZones.setActuatorNormallyClosed(flagOn(server.arg("actuatorNormallyClosed")));
   if (server.hasArg("heatingType")) thermalZones.setHeatingType(server.arg("heatingType").toInt());
   handleApiConfigSystemGet();
@@ -1879,7 +1925,165 @@ void handleApiConfigCredentials() {
   }
 }
 
-// FR-58: Lightweight authentication verification endpoint
+static const char WIFI_PORTAL_HTML[] PROGMEM = R"rawliteral(<!doctype html><html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Configurare Wi-Fi · SmartHeating</title><style>body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f1117;color:#e5e7eb;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px}main{width:100%;max-width:420px;background:#171a23;border:1px solid #2a3040;border-radius:16px;padding:20px;box-sizing:border-box}h1{margin:0 0 6px;font-size:18px}p{margin:0 0 14px;font-size:13px;color:#9ca3af}label{display:block;font-size:12px;font-weight:600;margin:12px 0 6px;color:#cbd5e1}select,input,button{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #334155;background:#0b0d13;color:#f1f5f9;padding:10px 12px;font-size:14px}button{margin-top:14px;background:#f59e0b;color:#111827;font-weight:700;border:none;cursor:pointer}button.sec{background:#1e293b;color:#e2e8f0;border:1px solid #334155;margin-top:0}button:disabled{opacity:.5;cursor:wait}.row{display:flex;gap:8px;align-items:center}.row button{width:auto;white-space:nowrap;padding:10px 14px}.msg{margin-top:12px;padding:10px;border-radius:10px;font-size:13px;display:none}.ok{display:block;background:#064e3b;color:#a7f3d0}.err{display:block;background:#7f1d1d;color:#fecaca}.inf{display:block;background:#1e293b;color:#cbd5e1}#manBox{display:none}a{display:inline-block;margin-top:14px;font-size:12px;color:#93c5fd;text-decoration:none}</style></head><body><main><h1>Configurare Wi-Fi</h1><p id="cur">Se incarca starea...</p><div class="row"><select id="net"><option value="">Se scaneaza retelele...</option></select><button type="button" class="sec" id="scanBtn">Scaneaza</button></div><div id="manBox"><label for="man">Nume retea (SSID manual)</label><input id="man" maxlength="32" placeholder="SSID Wi-Fi"></div><label for="pw">Parola Wi-Fi</label><div class="row"><input id="pw" type="password" maxlength="63" placeholder="Lasa gol doar pentru retea deschisa"><button type="button" class="sec" id="eye">Arata</button></div><div id="authBox" style="display:none"><label for="apw">Parola Admin SmartHeating (LAN)</label><input id="apw" type="password" placeholder="smarthome"></div><button type="button" id="saveBtn">Testeaza &amp; Salveaza</button><div id="msg" class="msg"></div><a href="./">&larr; Inapoi la panou</a></main><script>
+const $=id=>document.getElementById(id);
+function hdrs(){const h={'X-Requested-With':'XMLHttpRequest'};const p=localStorage.getItem('sh_admin_pass_v2')||$('apw').value.trim();if(p)h['X-SH-Pass']=p;return h;}
+function show(cls,txt){const m=$('msg');m.className='msg '+cls;m.textContent=txt;}
+async function scan(){
+  $('scanBtn').disabled=true;show('inf','Scanez retelele Wi-Fi...');
+  try{
+    const r=await fetch('api/wifi/scan',{headers:hdrs()});
+    if(r.status===401||r.status===403){$('authBox').style.display='block';show('err','Introdu parola Admin LAN si apasa Scaneaza.');return;}
+    const d=await r.json();
+    $('cur').textContent=d.connected?('Conectat la: '+d.currentSsid+' ('+d.ip+')'):('Neconectat · SSID curent: '+(d.currentSsid||'—'));
+    const sel=$('net');sel.innerHTML='';
+    (d.networks||[]).forEach(n=>{const o=document.createElement('option');o.value=n.ssid;o.textContent=n.ssid+' ('+n.rssi+' dBm'+(n.secure?' · WPA':'')+')';if(n.ssid===d.currentSsid)o.selected=true;sel.appendChild(o);});
+    const m=document.createElement('option');m.value='__manual__';m.textContent='+ Introdu SSID manual...';sel.appendChild(m);
+    if(!(d.networks||[]).length){sel.value='__manual__';$('manBox').style.display='block';}
+    show('inf','Gasite '+(d.networks||[]).length+' retele.');
+  }catch(e){show('err','Eroare scanare: '+e);}finally{$('scanBtn').disabled=false;}
+}
+$('net').onchange=()=>{$('manBox').style.display=$('net').value==='__manual__'?'block':'none';};
+$('eye').onclick=()=>{const p=$('pw');p.type=p.type==='password'?'text':'password';$('eye').textContent=p.type==='password'?'Arata':'Ascunde';};
+$('scanBtn').onclick=scan;
+$('saveBtn').onclick=async()=>{
+  const ssid=$('net').value==='__manual__'?$('man').value.trim():$('net').value;
+  if(!ssid){show('err','Selecteaza sau introdu un SSID.');return;}
+  $('saveBtn').disabled=true;show('inf','Testez conexiunea Wi-Fi (max 10s)...');
+  try{
+    const ap=$('apw').value.trim();if(ap)localStorage.setItem('sh_admin_pass_v2',ap);
+    const body=new URLSearchParams({ssid,pass:$('pw').value});
+    const r=await fetch('api/wifi/setup',{method:'POST',headers:{...hdrs(),'Content-Type':'application/x-www-form-urlencoded'},body});
+    const d=await r.json();
+    if(r.status===401||r.status===403){$('authBox').style.display='block';show('err','Parola Admin gresita sau lipsa.');return;}
+    if(!r.ok||d.status!=='ok'){show('err',d.error||'Conectare esuata.');return;}
+    show('ok','Conectat la '+d.ssid+' ('+d.ip+')! Repornesc controllerul...');
+  }catch(e){show('err','Eroare: '+e);}finally{$('saveBtn').disabled=false;}
+};
+scan();
+</script></body></html>)rawliteral";
+
+static void jsonEscapeInto(const char* src, char* dst, size_t cap) {
+  size_t j = 0;
+  for (size_t i = 0; src && src[i] && j + 2 < cap; i++) {
+    unsigned char c = (unsigned char)src[i];
+    if (c == '"' || c == '\\') {
+      if (j + 3 >= cap) break;
+      dst[j++] = '\\';
+      dst[j++] = (char)c;
+    } else if (c >= 0x20) {
+      dst[j++] = (char)c;
+    }
+  }
+  dst[j] = '\0';
+}
+
+void handleWifiPortal() {
+  sendCorsHeaders();
+  server.sendHeader("Cache-Control", "no-store");
+  server.send_P(200, "text/html; charset=utf-8", WIFI_PORTAL_HTML);
+}
+
+void handleApiWifiScan() {
+  if (!requireWifiPortalOrAuth()) return;
+  App::feedLoopWatchdog();
+  int n = WiFi.scanNetworks(false, false);
+  App::feedLoopWatchdog();
+  struct NetEntry { String ssid; int32_t rssi; bool sec; };
+  NetEntry best[20];
+  int count = 0;
+  for (int i = 0; i < n; i++) {
+    String s = WiFi.SSID(i);
+    if (s.length() == 0) continue;
+    int32_t rssi = WiFi.RSSI(i);
+    bool sec = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+    int found = -1;
+    for (int k = 0; k < count; k++) {
+      if (best[k].ssid == s) { found = k; break; }
+    }
+    if (found >= 0) {
+      if (rssi > best[found].rssi) { best[found].rssi = rssi; best[found].sec = sec; }
+    } else if (count < 20) {
+      best[count++] = {s, rssi, sec};
+    } else {
+      int weakest = 0;
+      for (int k = 1; k < count; k++) if (best[k].rssi < best[weakest].rssi) weakest = k;
+      if (rssi > best[weakest].rssi) best[weakest] = {s, rssi, sec};
+    }
+  }
+  WiFi.scanDelete();
+  for (int i = 0; i < count; i++) {
+    for (int k = i + 1; k < count; k++) {
+      if (best[k].rssi > best[i].rssi) { NetEntry tmp = best[i]; best[i] = best[k]; best[k] = tmp; }
+    }
+  }
+
+  char curSsid[33], escSsid[72];
+  wifiGetActiveSsid(curSsid, sizeof(curSsid));
+  jsonEscapeInto(curSsid, escSsid, sizeof(escSsid));
+  JsonOut o;
+  o.put("{\"status\":\"ok\",\"currentSsid\":\"%s\",\"connected\":%s,\"ip\":\"%s\",\"networks\":[",
+        escSsid, tf(WiFi.status() == WL_CONNECTED),
+        WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "");
+  for (int i = 0; i < count; i++) {
+    char esc[72];
+    jsonEscapeInto(best[i].ssid.c_str(), esc, sizeof(esc));
+    o.put("%s{\"ssid\":\"%s\",\"rssi\":%ld,\"secure\":%s}",
+          i > 0 ? "," : "", esc, (long)best[i].rssi, tf(best[i].sec));
+  }
+  o.put("]}");
+  o.end();
+}
+
+void handleApiWifiSetup() {
+  if (!requireWifiPortalOrAuth()) return;
+  sendCorsHeaders();
+  if (!server.hasArg("ssid")) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Lipseste parametrul ssid\"}"));
+    return;
+  }
+  String ssid = server.arg("ssid");
+  String pass = server.hasArg("pass") ? server.arg("pass") : "";
+  ssid.trim();
+  if (ssid.length() == 0 || ssid.length() > 32 || pass.length() > 63) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"SSID (1-32) sau parola (max 63) invalida\"}"));
+    return;
+  }
+
+  // Keep AP active during STA test so captive clients keep the connection
+  WiFi.mode(wifiIsSoftApActive() ? WIFI_AP_STA : WIFI_STA);
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && (millis() - t0) < 10000UL) {
+    App::feedLoopWatchdog();
+    delay(250);
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    wifiSaveCredentials(ssid.c_str(), pass.c_str());
+    char esc[72];
+    jsonEscapeInto(ssid.c_str(), esc, sizeof(esc));
+    char resp[192];
+    snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"ssid\":\"%s\",\"ip\":\"%s\"}",
+             esc, WiFi.localIP().toString().c_str());
+    server.send(200, "application/json", resp);
+    wifiScheduleReboot(2500);
+    return;
+  }
+
+  wifiReconnectSaved();
+  server.send(400, "application/json",
+              F("{\"status\":\"error\",\"error\":\"Conectare esuata in 10s. Verifica parola sau semnalul Wi-Fi.\"}"));
+}
+
+void handleCaptiveProbe() {
+  if (isWifiPortalClient()) {
+    sendCaptiveRedirect();
+    return;
+  }
+  server.send(404, "application/json", F("{\"status\":\"error\",\"error\":\"not_found\"}"));
+}
+
 void handleApiAuthVerify() {
   if (!requireAuth()) return;
   sendCorsHeaders();
@@ -2151,6 +2355,15 @@ void registerWebRoutes() {
   server.on("/api/config/export", HTTP_GET, handleApiConfigExport);
   server.on("/api/config/import", HTTP_POST, handleApiConfigImport);
   server.on("/api/config/credentials", HTTP_POST, handleApiConfigCredentials);
+  server.on("/wifi", HTTP_GET, handleWifiPortal);
+  server.on("/api/wifi/scan", HTTP_GET, handleApiWifiScan);
+  server.on("/api/wifi/setup", HTTP_POST, handleApiWifiSetup);
+  server.on("/generate_204", HTTP_GET, handleCaptiveProbe);
+  server.on("/hotspot-detect.html", HTTP_GET, handleCaptiveProbe);
+  server.on("/connecttest.txt", HTTP_GET, handleCaptiveProbe);
+  server.on("/fwlink", HTTP_GET, handleCaptiveProbe);
+  server.on("/ncsi.txt", HTTP_GET, handleCaptiveProbe);
+  server.onNotFound(handleCaptiveProbe);
   server.on("/api/auth/verify", HTTP_POST, handleApiAuthVerify);
   server.on("/api/auth/verify", HTTP_GET, handleApiAuthVerify);
   server.on("/api/maint/status", HTTP_GET, handleApiMaintStatus);

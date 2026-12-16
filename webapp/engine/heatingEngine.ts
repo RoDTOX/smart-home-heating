@@ -217,6 +217,7 @@ export const DEFAULT_PARAMS: SystemParams = {
   openLoopBypass: false,
   actuatorNormallyClosed: true,
   pumpControlEnabled: false,
+  boilerRelayWired: false,
   gasPrice: 3.3,
   gasFlameRate: 0.6,
 };

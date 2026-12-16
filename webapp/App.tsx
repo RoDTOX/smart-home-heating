@@ -903,6 +903,9 @@ export const App: React.FC = () => {
     }
     setSystem((prev) => {
       const nextParams = { ...prev.params, [key]: value };
+      if (key === 'boilerRelayWired' && value === true) {
+        nextParams.pumpControlEnabled = false;
+      }
       const nextGas =
         key === 'gasPrice' && typeof value === 'number'
           ? { ...prev.gas, pricePerM3: value }
@@ -939,6 +942,7 @@ export const App: React.FC = () => {
         openLoopBypass: 'openLoopBypass',
         actuatorNormallyClosed: 'actuatorNormallyClosed',
         pumpControlEnabled: 'pumpControlEnabled',
+        boilerRelayWired: 'boilerLinkType',
         gasPrice: 'gasPrice',
         gasFlameRate: 'gasFlameRate',
       };

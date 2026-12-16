@@ -17,6 +17,7 @@ import {
   Terminal,
   Trash2,
   Upload,
+  Wifi,
   Wind,
 } from 'lucide-react';
 import { AlgoAnalyticsView } from './AlgoAnalyticsView';
@@ -363,19 +364,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
     </div>
   );
 
-  const renderSwitch = (sw: { key: 'boilerLinkHeartbeat' | 'openLoopBypass' | 'pumpControlEnabled'; label: string; val: boolean }) => (
+  const renderSwitch = (sw: {
+    key: 'boilerLinkHeartbeat' | 'openLoopBypass' | 'pumpControlEnabled' | 'boilerRelayWired';
+    label: string;
+    val: boolean;
+    disabled?: boolean;
+    hint?: string;
+  }) => (
     <button
       key={sw.key}
       type="button"
       role="switch"
       aria-checked={sw.val}
+      disabled={sw.disabled}
       onClick={() => onUpdateParam(sw.key, !sw.val)}
-      className="flex items-center justify-between rounded-xl border p-3 text-left text-xs font-semibold"
+      className="flex items-center justify-between gap-2 rounded-xl border p-3 text-left text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
       style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
     >
-      <span>{sw.label}</span>
+      <span className="flex flex-col">
+        <span>{sw.label}</span>
+        {sw.hint && (
+          <span className="mt-0.5 text-[10.5px] font-normal" style={{ color: 'var(--muted)' }}>
+            {sw.hint}
+          </span>
+        )}
+      </span>
       <span
-        className="font-mono-tabular rounded-md px-2 py-0.5 text-[11px] font-bold"
+        className="font-mono-tabular shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold"
         style={
           sw.val
             ? { background: 'var(--ok)', color: '#16171b' }
@@ -1039,7 +1054,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
               key: 'pumpControlEnabled',
               label: 'Pompă auxiliară (Releu 4)',
               val: state.params.pumpControlEnabled,
+              disabled: state.params.boilerRelayWired,
+              hint: state.params.boilerRelayWired ? 'Blocat: Releul 4 este alocat centralei.' : undefined,
             })}
+            <div className="sm:col-span-2 grid grid-cols-1">
+              {renderSwitch({
+                key: 'boilerRelayWired',
+                label: 'Centrală pe ultimul releu (Releu 4 — contact uscat NO)',
+                val: state.params.boilerRelayWired,
+                hint: 'Când e activ, oprește RF 433 MHz și rezervă ultimul releu (GPIO26) pentru pornire/oprire centrală.',
+              })}
+            </div>
           </div>
         </section>
 
@@ -1053,6 +1078,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+              <a
+                href="wifi"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Configurare Wi-Fi</span>
+              </a>
               <button
                 type="button"
                 onClick={handleExportDownload}
@@ -1615,7 +1650,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="flex items-center gap-2 text-xs">
               <Flame className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
               <span>
-                Comandă directă centrală (433.92 MHz OOK):{' '}
+                Comandă directă centrală ({state.params.boilerRelayWired ? 'Releu 4 · contact uscat NO' : '433.92 MHz OOK'}):{' '}
                 <strong>{state.boiler.on ? 'PORNITĂ' : 'OPRITĂ'}</strong>
               </span>
             </div>

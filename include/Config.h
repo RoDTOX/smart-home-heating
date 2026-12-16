@@ -55,6 +55,7 @@
 #define PIN_RELAY_ZONE_2      33   // Relay 2
 #define PIN_RELAY_ZONE_3      25   // Relay 3
 #define PIN_RELAY_SPARE       26   // Relay 4: zone or pump (FR-69)
+#define PIN_RELAY_BOILER_WIRED PIN_RELAY_SPARE  // Last relay on board when BoilerLinkType::Wired is active
 
 // Relay logic levels (ESP32-Relay X4 optocouplers are active HIGH)
 #define RELAY_ACTIVE_LEVEL    HIGH

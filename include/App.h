@@ -21,6 +21,14 @@ const char* getResetReasonStr(esp_reset_reason_t reason);
 void registerWebRoutes();             // WebApi.cpp
 void handleSerialCommand(String cmd); // ConsoleCommands.cpp
 
+// Wi-Fi NVS & Captive Setup Portal helpers (defined in main.cpp)
+bool wifiIsSoftApActive();
+void wifiStartSetupPortal(bool pinned = true);
+void wifiGetActiveSsid(char* out, size_t cap);
+bool wifiSaveCredentials(const char* ssid, const char* pass);
+void wifiReconnectSaved();
+void wifiScheduleReboot(uint32_t delayMs = 2500);
+
 // Module 1: App (AR-21 ControlTask, FR-23 timing metrics, NFR-1.5 task watchdog)
 class App {
 public:

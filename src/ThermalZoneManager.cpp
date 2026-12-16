@@ -325,7 +325,8 @@ int ThermalZoneManager::zoneUsingRelay(uint8_t pin, size_t exceptIndex) const {
 
 bool ThermalZoneManager::setPumpControlEnabled(bool enabled) {
     if (_pumpControlEnabled == enabled) return true;
-    // FR-11.3: the pump relay must not be a zone output
+    // FR-11.3: the pump relay must not be a zone output or the wired boiler relay
+    if (enabled && boilerRadio.getLinkType() == BoilerLinkType::Wired) return false;
     if (enabled && zoneUsingRelay(getPumpRelayPin(), SIZE_MAX) >= 0) return false;
     _pumpControlEnabled = enabled;
     if (!enabled && _pumpActive) {
@@ -602,7 +603,9 @@ void ThermalZoneManager::setLearnedDutyPct(size_t index, float pct) {
 
 int ThermalZoneManager::firstFreeRelayPin() const {
     static const uint8_t ORDER[] = {PIN_RELAY_ZONE_1, PIN_RELAY_ZONE_2, PIN_RELAY_ZONE_3, PIN_RELAY_SPARE};
+    const bool boilerWired = (boilerRadio.getLinkType() == BoilerLinkType::Wired);
     for (uint8_t pin : ORDER) {
+        if (boilerWired && pin == PIN_RELAY_BOILER_WIRED) continue;
         if (zoneUsingRelay(pin, SIZE_MAX) >= 0) continue;
         if (_pumpControlEnabled && pin == getPumpRelayPin()) continue;
         return pin;

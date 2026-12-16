@@ -55,7 +55,6 @@ void BoilerRadioTrigger::saveState() {
 void BoilerRadioTrigger::begin(uint8_t dataPin) {
     _dataPin = dataPin;
     _rfLink.begin(_dataPin);
-    _contactLink.begin(0);
     _activeLink = &_rfLink;
 
     loadState();
@@ -398,10 +397,20 @@ void BoilerRadioTrigger::setSafetyHeartbeatEnabled(bool en) {
 }
 
 void BoilerRadioTrigger::setLinkType(BoilerLinkType type) {
+    App::ControlLock lock;
     if (type == BoilerLinkType::Wired) {
+        _contactLink.begin(PIN_RELAY_BOILER_WIRED);
         _activeLink = &_contactLink;
     } else {
+        if (_activeLink == &_contactLink) {
+            _contactLink.send(false, true);
+        }
         _activeLink = &_rfLink;
     }
     paramStore.set(Param::BoilerLinkType, (int32_t)type);
+    if (!isFailSafe()) {
+        diagEngine.raiseDtc(Dtc::WARN_BOILER_LINK_NOT_FAILSAFE, "Boiler link heartbeat disabled or not fail-safe", SEV_WARNING);
+    } else {
+        diagEngine.clearDtc(Dtc::WARN_BOILER_LINK_NOT_FAILSAFE);
+    }
 }

@@ -224,6 +224,7 @@ export interface SystemParams {
   openLoopBypass: boolean;
   actuatorNormallyClosed: boolean;
   pumpControlEnabled: boolean;
+  boilerRelayWired: boolean;
   gasPrice: number; // 1.0..10.0 Lei/m3
   gasFlameRate: number; // 0.2..2.5 m3/h
 }

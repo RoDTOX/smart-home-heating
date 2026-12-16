@@ -742,6 +742,7 @@ export async function fetchLiveSystemState(
         openLoopBypass: Boolean(sysCfgJson.openLoopBypass ?? prev.params.openLoopBypass),
         actuatorNormallyClosed: Boolean(sysCfgJson.actuatorNormallyClosed ?? prev.params.actuatorNormallyClosed),
         pumpControlEnabled: Boolean(sysCfgJson.pumpControlEnabled ?? prev.params.pumpControlEnabled),
+        boilerRelayWired: Number(sysCfgJson.boilerLinkType ?? (prev.params.boilerRelayWired ? 1 : 0)) === 1,
         gasPrice: Number(sysCfgJson.gasPrice ?? prev.params.gasPrice),
         gasFlameRate: Number(sysCfgJson.gasFlameRate ?? prev.params.gasFlameRate),
       }

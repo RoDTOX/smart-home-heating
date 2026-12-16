@@ -277,6 +277,7 @@ const BOOLEAN_PARAM_KEYS = new Set<keyof SystemParams>([
   'openLoopBypass',
   'actuatorNormallyClosed',
   'pumpControlEnabled',
+  'boilerRelayWired',
 ]);
 
 function normalizeText(raw: string): string {

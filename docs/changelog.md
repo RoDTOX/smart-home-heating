@@ -5,6 +5,15 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [16.12.2026] - Wired Boiler Last-Relay Mode (Etapa 1) & Wi-Fi NVS Captive Portal (Etapa 2)
+
+- **Who / when / why:** Preparing the single firmware binary for multi-site installs (parents' apartment using Relay 4 / GPIO26 dry contact for boiler ON/OFF instead of 433 MHz RF, plus field-recoverable Wi-Fi provisioning without USB re-flashing).
+- **Changed:**
+  - `include/Config.h`, `src/BoilerRadioTrigger.cpp`, `src/ThermalZoneManager.cpp`, `src/WebApi.cpp`: wired `PIN_RELAY_BOILER_WIRED` (`PIN_RELAY_SPARE` / `GPIO26`) into `BoilerRadioTrigger::setLinkType(BoilerLinkType::Wired)`, synced `WARN_BOILER_LINK_NOT_FAILSAFE` DTC, and guarded `GPIO26` from colliding with zones or auxiliary pump across `firstFreeRelayPin()`, `setPumpControlEnabled()`, `handleApiConfigSystemPost()`, and `handleApiSetupMapZone()`.
+  - `include/App.h`, `src/main.cpp`, `src/WebApi.cpp`: added NVS-persisted Wi-Fi credentials (`ParamStore` blob `"wificfg"` with fallback to `secrets.h`), `DNSServer` captive portal on `SmartHeating-Setup` (`192.168.4.1/wifi`), auto-fallback after 60 s disconnect or **5 s `BOOT`** hold (keeping 10 s credential reset + portal), `GET /wifi` wizard (`PROGMEM`), `GET /api/wifi/scan`, and `POST /api/wifi/setup` (tests STA connection inside `WIFI_AP_STA`, saves to NVS + schedules reboot on success, auth-enforced on LAN).
+  - `webapp/engine/types.ts`, `webapp/engine/heatingEngine.ts`, `webapp/engine/esp32Api.ts`, `webapp/engine/assistantTools.ts`, `webapp/App.tsx`, `webapp/components/AdminView.tsx`: added `boilerRelayWired` (`Centrală pe ultimul releu`) switch locking `pumpControlEnabled`, updated Simulator boiler label, and added `Configurare Wi-Fi` link to `/wifi`.
+- **Verified:** `pio test -e native` (43/43 PASSED), `npm run lint` (0 errors), `npm run test` (21/21 PASSED), `python tools/sh_build_flash.py --skip-tests` (firmware `1,327,584 B`, `+503,328 B` margin, `index.html.gz = 203,696 B`, live board `192.168.1.20` `FW v1.12.16.06`, `heap = 96,768 B`, `sh_process_check.py board` PASS `0 errors`), live HTTP `GET /wifi` (`200`), `GET /api/wifi/scan` no-auth (`401`) and auth (`200`).
+
 ## [16.12.2026] - Lot 2 Control Mutex, TPI Cycle, Gas DHW Rollover & Atomic LittleFS Writes (B-04, B-10, B-11, B-13)
 
 - **Who / when / why:** Targeted backend reliability fixes (excluding abandoned solar/legacy test items) after exploratory audit.
