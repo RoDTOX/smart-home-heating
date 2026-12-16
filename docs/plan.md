@@ -184,6 +184,7 @@ Approved by owner (08.11.2026). Strategic expansion beyond the initial 14 migrat
 ### 5.3 Modern User Interface (Lovable UI)
 1. **Unified Dual Interface**: High-performance local device UI + hosted cloud/server web dashboard.
 2. **Client Onboarding & Provisioning**: Guided startup wizard covering account registration, device pairing, WiFi provisioning, and initial zone calibration.
+3. **Email Account Login & Password Recovery**: User login with an email account; first setup starts with the default admin password (no forced upfront password creation), with email-based admin password recovery via the Phase 5.3 cloud/SMTP relay alongside the 10 s physical `BOOT` button offline fallback.
 
 ### 5.4 Ecosystem Integrations
 1. **Home Assistant Integration**: Native MQTT Discovery and REST HVAC entity integration for smart home interoperability.
