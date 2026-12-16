@@ -302,6 +302,7 @@ private:
     uint32_t _zoneRuntimeMsAcc[MAX_THERMAL_ZONES];
     uint32_t _lastZoneRuntimeMs = 0;
     uint8_t _lastDay = 0;
+    bool _runtimeDirty = false;
     void clearZoneSlot(size_t index);
     uint32_t _lastScheduleEvalMs;
 

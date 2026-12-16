@@ -5,6 +5,16 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [16.12.2026] - Lot 2 Control Mutex, TPI Cycle, Gas DHW Rollover & Atomic LittleFS Writes (B-04, B-10, B-11, B-13)
+
+- **Who / when / why:** Targeted backend reliability fixes (excluding abandoned solar/legacy test items) after exploratory audit.
+- **Changed:**
+  - `include/App.h`, `src/App.cpp`, `src/BoilerRadioTrigger.cpp`, `src/ThermalZoneManager.cpp`: added FreeRTOS recursive mutex (`App::ControlLock`) synchronizing the Core 1 `ctl` task (priority 3) with `loopTask`/HTTP/CLI mutators (`B-04`).
+  - `src/ZoneController.cpp`: removed `z.duty >= 1.0f` from the cycle-reset condition in `evaluateTpi()` so non-deficit 100% duty cycles complete normally at 60 min instead of resetting `cycleStartMs` every second (`B-10`).
+  - `src/WebApi.cpp`: stopped adding all-time `dhwTotal` on month rollover in `getGasMeterJson()` (uses `dhwToday` fallback) and reconciled `dhwToday` when `gasDayFromReadings()` overrides `gasToday` (`B-11`).
+  - `src/TelemetryHistoryManager.cpp`, `include/ThermalZoneManager.h`, `src/ThermalZoneManager.cpp`: checked all `out.write()` byte counts in `gasReadingDelete()`/`gasReadingUpdate()` before `LittleFS.rename()` (`B-13`); made `/zone_runtime.bin` writes dirty-gated and atomic via `/zone_runtime.tmp` rename (`B-13`).
+- **Verified:** `pio test -e native` (43/43 PASSED), `python tools/sh_build_flash.py --fw-only --skip-tests` (ESP32 build `1,309,408 B`, `+521,504 B` margin, live Wi-Fi OTA onto `192.168.1.20` `FW v1.12.16.04`, `heap = 100,864 B`, `sh_process_check.py board` PASS `0 errors`).
+
 ## [16.12.2026] - Lot 3 Live UI, Auth Deadlock, Schedule, Admin & Chart Fixes (B-03, B-06, B-07, B-11, B-14, B-18, B-20..B-22)
 
 - **Who / when / why:** Post-exploratory audit fixes for `apiPost` 401/403 slot deadlock, Admin `gasFlameRate` HTTP 400 and unwired controls, Schedule mode/moment mismatches (`daily`/`7days` vs `unified`/`7day`), and live chart/modal glitches.

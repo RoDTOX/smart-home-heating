@@ -331,12 +331,13 @@ static const char* getGasMeterJson() {
   float currentEstimatedIndex = lastIndex + sinceLastM3;
   float gasToday = gasTodayHeat + dhwToday;
   float gasYesterday = ((float)boilerRadio.getRuntimeYesterdaySec() / 3600.0f) * flameRate;
-  float gasThisMonth = ((float)boilerRadio.getRuntimeThisMonthSec() / 3600.0f) * flameRate + dhwTotal;
+  float gasThisMonth = ((float)boilerRadio.getRuntimeThisMonthSec() / 3600.0f) * flameRate + dhwToday;
   time_t nowT = time(nullptr);
   if (nowT >= 1700000000) {
     float fromDay = 0.0f;
     if (telemetryHistory.gasDayFromReadings((uint32_t)nowT, totalSec, flameRate, fromDay)) {
       gasToday = fromDay;
+      dhwToday = (gasToday > gasTodayHeat) ? (gasToday - gasTodayHeat) : 0.0f;
     }
     float fromYest = 0.0f;
     if (telemetryHistory.gasDayFromReadings((uint32_t)(nowT - 86400UL), totalSec, flameRate, fromYest)) {

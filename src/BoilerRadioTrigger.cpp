@@ -1,4 +1,5 @@
 #include "BoilerRadioTrigger.h"
+#include "App.h"
 #include "NetworkConsole.h"
 #include "DiagnosticEngine.h"
 #include <pgmspace.h>
@@ -75,13 +76,17 @@ void BoilerRadioTrigger::setPending(PendingBoilerAction action, uint8_t why) {
     _pendingAction = action;
 }
 
-void BoilerRadioTrigger::cancelPendingAction(uint8_t why) { setPending(PENDING_NONE, why); }
+void BoilerRadioTrigger::cancelPendingAction(uint8_t why) {
+    App::ControlLock lock;
+    setPending(PENDING_NONE, why);
+}
 
 void BoilerRadioTrigger::noteRefusal(uint8_t why, uint32_t waitSec, bool targetOn) {
     eventLog.add(EV_REFUSED, 0, why, 0, waitSec > 0xFFFF ? 0xFFFF : (uint16_t)waitSec, targetOn ? 1 : 0, true);
 }
 
 void BoilerRadioTrigger::setPendingAction(PendingBoilerAction action, uint8_t why) {
+    App::ControlLock lock;
     uint32_t waitSec = 0;
     uint8_t guardWhy = RS_NONE;
     canTransmit(action == PENDING_ON, &waitSec, nullptr, &guardWhy);
@@ -99,6 +104,7 @@ const char* BoilerRadioTrigger::getPendingActionStr() const {
 }
 
 void BoilerRadioTrigger::update() {
+    App::ControlLock lock;
     uint32_t now = millis();
 
     // 1. Process deferred pending commands
@@ -201,6 +207,7 @@ void BoilerRadioTrigger::recordSpamAttempt() {
 }
 
 bool BoilerRadioTrigger::sendBoilerOn(bool force, uint8_t why) {
+    App::ControlLock lock;
     bool isIdempotent = false;
     uint32_t waitSec = 0;
 
@@ -243,6 +250,7 @@ bool BoilerRadioTrigger::sendBoilerOn(bool force, uint8_t why) {
 }
 
 bool BoilerRadioTrigger::sendBoilerOff(bool force, uint8_t why) {
+    App::ControlLock lock;
     bool isIdempotent = false;
     uint32_t waitSec = 0;
 
@@ -319,6 +327,7 @@ uint32_t BoilerRadioTrigger::getRuntimeThisMonthSec() const {
 
 void BoilerRadioTrigger::updateRuntimeDayMonth(uint8_t day, uint8_t month) {
     if (day == 0 || month == 0) return;
+    App::ControlLock lock;
     if (_lastDay == 0) {
         _lastDay = day;
         _lastMonth = month;
@@ -345,6 +354,7 @@ void BoilerRadioTrigger::updateRuntimeDayMonth(uint8_t day, uint8_t month) {
 }
 
 void BoilerRadioTrigger::resetRuntime() {
+    App::ControlLock lock;
     _runtimeTotalSec = 0;
     _runtimeTodaySec = 0;
     _runtimeYesterdaySec = 0;

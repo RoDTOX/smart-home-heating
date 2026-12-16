@@ -128,7 +128,7 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
     uint8_t band = weatherValid ? getOutdoorBand(outdoorTemp) : 3;
 
     // Start a new cycle every 60 min, when leaving deficit, or when target moves > 0.4 C
-    if (z.cycleStartMs == 0 || cycleDone || leavingDeficit || z.duty >= 1.0f || fabsf(target - z.target) > 0.4f) {
+    if (z.cycleStartMs == 0 || cycleDone || leavingDeficit || fabsf(target - z.target) > 0.4f) {
         float dTerm = 0.0f;
         if (cycleDone && z.hasLastCycleTemp) {
             float rateCPerHr = currentTemp - z.lastCycleTemp;

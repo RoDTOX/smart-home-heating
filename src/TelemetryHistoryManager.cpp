@@ -1135,21 +1135,24 @@ bool TelemetryHistoryManager::gasReadingDelete(uint32_t epoch) {
     uint32_t rec[3];
     uint32_t lastEpoch = 0, lastIndex = 0, lastSec = 0;
     bool deleted = false;
+    bool writeOk = true;
     while (in.read((uint8_t*)rec, GAS_REC) == GAS_REC) {
         if (!deleted && rec[0] == epoch) {
             deleted = true;
             continue; // drop this record
         }
-        if (out.write((const uint8_t*)rec, GAS_REC) == GAS_REC) {
-            lastEpoch = rec[0];
-            lastIndex = rec[1];
-            lastSec = rec[2];
+        if (out.write((const uint8_t*)rec, GAS_REC) != GAS_REC) {
+            writeOk = false;
+            break;
         }
+        lastEpoch = rec[0];
+        lastIndex = rec[1];
+        lastSec = rec[2];
     }
     in.close();
     out.close();
 
-    if (!deleted) {
+    if (!deleted || !writeOk) {
         LittleFS.remove(FILE_GAS_LOG_TMP);
         return false;
     }
@@ -1179,21 +1182,24 @@ bool TelemetryHistoryManager::gasReadingUpdate(uint32_t epoch, uint32_t newIndex
     uint32_t rec[3];
     uint32_t lastEpoch = 0, lastIndex = 0, lastSec = 0;
     bool updated = false;
+    bool writeOk = true;
     while (in.read((uint8_t*)rec, GAS_REC) == GAS_REC) {
         if (!updated && rec[0] == epoch) {
             rec[1] = newIndexMilli;
             updated = true;
         }
-        if (out.write((const uint8_t*)rec, GAS_REC) == GAS_REC) {
-            lastEpoch = rec[0];
-            lastIndex = rec[1];
-            lastSec = rec[2];
+        if (out.write((const uint8_t*)rec, GAS_REC) != GAS_REC) {
+            writeOk = false;
+            break;
         }
+        lastEpoch = rec[0];
+        lastIndex = rec[1];
+        lastSec = rec[2];
     }
     in.close();
     out.close();
 
-    if (!updated) {
+    if (!updated || !writeOk) {
         LittleFS.remove(FILE_GAS_LOG_TMP);
         return false;
     }

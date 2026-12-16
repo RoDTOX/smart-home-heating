@@ -9,8 +9,24 @@ volatile uint32_t App::_longestTickDelayMs = 0;
 volatile uint32_t App::_longestLoopPassMs = 0;
 BoilerRadioTrigger* App::_boiler = nullptr;
 ThermalZoneManager* App::_zones = nullptr;
+SemaphoreHandle_t App::_ctlMutex = nullptr;
+
+App::ControlLock::ControlLock() : _locked(false) {
+    if (_ctlMutex && xSemaphoreTakeRecursive(_ctlMutex, portMAX_DELAY) == pdTRUE) {
+        _locked = true;
+    }
+}
+
+App::ControlLock::~ControlLock() {
+    if (_locked) {
+        xSemaphoreGiveRecursive(_ctlMutex);
+    }
+}
 
 void App::init() {
+    if (!_ctlMutex) {
+        _ctlMutex = xSemaphoreCreateRecursiveMutex();
+    }
     _loopTaskHandle = xTaskGetCurrentTaskHandle();
     _longestTickDelayMs = 0;
     _longestLoopPassMs = 0;
@@ -63,11 +79,14 @@ void App::controlTaskLoop(void* param) {
         esp_task_wdt_reset();
 
         // Safety & hydronic control logic
-        if (_boiler) {
-            _boiler->update();
-        }
-        if (_zones && _boiler) {
-            _zones->update(*_boiler);
+        {
+            App::ControlLock lock;
+            if (_boiler) {
+                _boiler->update();
+            }
+            if (_zones && _boiler) {
+                _zones->update(*_boiler);
+            }
         }
     }
 }

@@ -6,6 +6,7 @@
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
 
 // Forward declarations
 class BoilerRadioTrigger;
@@ -23,6 +24,13 @@ void handleSerialCommand(String cmd); // ConsoleCommands.cpp
 // Module 1: App (AR-21 ControlTask, FR-23 timing metrics, NFR-1.5 task watchdog)
 class App {
 public:
+    struct ControlLock {
+        ControlLock();
+        ~ControlLock();
+    private:
+        bool _locked;
+    };
+
     static void init();
     static void startControlTask(BoilerRadioTrigger* boiler, ThermalZoneManager* zones);
 
@@ -45,6 +53,7 @@ private:
     static volatile uint32_t _longestLoopPassMs;
     static BoilerRadioTrigger* _boiler;
     static ThermalZoneManager* _zones;
+    static SemaphoreHandle_t _ctlMutex;
 };
 
 #endif // APP_H

@@ -1,4 +1,5 @@
 #include "ThermalZoneManager.h"
+#include "App.h"
 #include "TelemetryHistoryManager.h"
 #include <LittleFS.h>
 #include "NetworkConsole.h"
@@ -168,6 +169,7 @@ void ThermalZoneManager::persistConfig() {
 
 // Rule R-A8: debounced NVS writes run in loop(), not in the control task
 void ThermalZoneManager::flushPendingNvs() {
+    App::ControlLock lock;
     uint32_t now = millis();
     if (_nvsSavePending && now >= _nvsSavePendingMs) {
         _nvsSavePending = false;
@@ -412,6 +414,7 @@ void ThermalZoneManager::triggerAntiSeizeExercise() {
 }
 
 void ThermalZoneManager::setTargetTemperature(size_t index, float target) {
+    App::ControlLock lock;
     if (index < MAX_THERMAL_ZONES) {
         if (target < 15.0f) target = 15.0f;
         if (target > TARGET_MAX_C) target = TARGET_MAX_C;
@@ -448,6 +451,7 @@ bool ThermalZoneManager::setTargetTemperatureChecked(size_t index, float target)
 }
 
 void ThermalZoneManager::clearManualHold(size_t index) {
+    App::ControlLock lock;
     if (index >= MAX_THERMAL_ZONES) return;
     _statuses[index].isManualHold = false;
     if (_schedule.isEnabled() && timeAndWeather.isTimeSynced()) {
@@ -460,6 +464,7 @@ void ThermalZoneManager::clearManualHold(size_t index) {
 }
 
 void ThermalZoneManager::setZoneEnabled(size_t index, bool enabled) {
+    App::ControlLock lock;
     if (index < MAX_THERMAL_ZONES) {
         _configs[index].enabled = enabled;
         if (!enabled) {
@@ -478,6 +483,7 @@ void ThermalZoneManager::setZoneEnabled(size_t index, bool enabled) {
 }
 
 void ThermalZoneManager::setZoneName(size_t index, const char* name) {
+    App::ControlLock lock;
     if (index < MAX_THERMAL_ZONES && name) {
         strncpy(_configs[index].name, name, sizeof(_configs[index].name) - 1);
         _configs[index].name[sizeof(_configs[index].name) - 1] = '\0';
@@ -486,6 +492,7 @@ void ThermalZoneManager::setZoneName(size_t index, const char* name) {
 }
 
 void ThermalZoneManager::setSensorName(size_t index, const char* sensorName) {
+    App::ControlLock lock;
     if (index < MAX_THERMAL_ZONES && sensorName) {
         strncpy(_configs[index].sensorName, sensorName, sizeof(_configs[index].sensorName) - 1);
         _configs[index].sensorName[sizeof(_configs[index].sensorName) - 1] = '\0';
@@ -496,6 +503,7 @@ void ThermalZoneManager::setSensorName(size_t index, const char* sensorName) {
 }
 
 void ThermalZoneManager::setSensorMac(size_t index, const char* sensorMac) {
+    App::ControlLock lock;
     if (index < MAX_THERMAL_ZONES && sensorMac) {
         strncpy(_configs[index].sensorMac, sensorMac, sizeof(_configs[index].sensorMac) - 1);
         _configs[index].sensorMac[sizeof(_configs[index].sensorMac) - 1] = '\0';
@@ -506,6 +514,7 @@ void ThermalZoneManager::setSensorMac(size_t index, const char* sensorMac) {
 }
 
 void ThermalZoneManager::setRelayPin(size_t index, uint8_t pin) {
+    App::ControlLock lock;
     if (index < MAX_THERMAL_ZONES && ParamStore::validRelayPin(pin)) {
         _configs[index].relayPin = pin;
         outputBank.claim(pin);
@@ -515,6 +524,7 @@ void ThermalZoneManager::setRelayPin(size_t index, uint8_t pin) {
 }
 
 bool ThermalZoneManager::setTempOffset(size_t index, float offset) {
+    App::ControlLock lock;
     if (index >= MAX_THERMAL_ZONES || offset < -3.0f || offset > 3.0f) return false;
     if (fabsf(_configs[index].tempOffset - offset) > 0.01f) {
         _configs[index].tempOffset = offset;
@@ -553,6 +563,7 @@ void ThermalZoneManager::setHeatingType(size_t index, uint8_t type) {
 }
 
 void ThermalZoneManager::mapZone(size_t index, const char* name, const char* sensorMac, const char* sensorName, uint8_t relayPin, float targetTemp, bool enabled) {
+    App::ControlLock lock;
     if (index < MAX_THERMAL_ZONES) {
         if (name && strlen(name) > 0) strncpy(_configs[index].name, name, sizeof(_configs[index].name) - 1);
         if (sensorMac) strncpy(_configs[index].sensorMac, sensorMac, sizeof(_configs[index].sensorMac) - 1);
@@ -600,6 +611,7 @@ int ThermalZoneManager::firstFreeRelayPin() const {
 }
 
 ThermalZoneManager::ZoneResult ThermalZoneManager::addZone(const char* name, size_t& index) {
+    App::ControlLock lock;
     int pin = firstFreeRelayPin();
     if (pin < 0 || _zoneCount >= MAX_THERMAL_ZONES) return ZoneResult::NoFreeOutput;
     index = _zoneCount;
@@ -619,6 +631,7 @@ ThermalZoneManager::ZoneResult ThermalZoneManager::addZone(const char* name, siz
 }
 
 ThermalZoneManager::ZoneResult ThermalZoneManager::deleteZone(size_t index) {
+    App::ControlLock lock;
     if (index >= _zoneCount) return ZoneResult::NoSuchZone;
     if (_statuses[index].relayEngaged) return ZoneResult::ValveEnergised;  // FR-3, as FR-11.3
     applyRelay(_configs[index].relayPin, false, RS_CONFIG);  // closed per FR-15.1, while it still is a zone output
@@ -650,6 +663,7 @@ void ThermalZoneManager::setOpenLoopBypass(bool en) {
 }
 
 void ThermalZoneManager::setAutoMode(bool autoMode) {
+    App::ControlLock lock;
     bool prev = _mode.isAutoMode();
     if (_mode.setAutoMode(autoMode, millis())) {
         eventLog.add(EV_MODE, 0, RS_USER, 0, prev ? 1 : 0, autoMode ? 1 : 0);
@@ -723,6 +737,7 @@ void ThermalZoneManager::modeTick(uint32_t now) {
 }
 
 void ThermalZoneManager::setRelayManual(size_t index, bool on) {
+    App::ControlLock lock;
     if (index >= MAX_THERMAL_ZONES || _mode.isAutoMode()) return;
     uint32_t now = millis();
     ThermalZoneStatus& st = _statuses[index];
@@ -750,6 +765,7 @@ void ThermalZoneManager::setRelayManual(size_t index, bool on) {
 }
 
 void ThermalZoneManager::setPumpManual(bool on) {
+    App::ControlLock lock;
     // Relay 4 is the pump only with pump control on; otherwise it may be a zone output (FR-11.3)
     if (!_mode.isAutoMode() && _pumpControlEnabled) {
         if (on && !anyValveOpen(millis())) {  // FR-14.2, FR-14.5: not before a valve has been open for interlockDelay
@@ -763,6 +779,7 @@ void ThermalZoneManager::setPumpManual(bool on) {
 }
 
 void ThermalZoneManager::setBoilerManual(BoilerRadioTrigger& boiler, bool on) {
+    App::ControlLock lock;
     if (!_mode.isAutoMode()) {
         if (on) {
             if (boiler.sendBoilerOn(false, RS_MANUAL)) {
@@ -790,6 +807,7 @@ const char* ThermalZoneManager::getStateCode(size_t index) const {
 }
 
 void ThermalZoneManager::setScheduleMode(uint8_t mode) {
+    App::ControlLock lock;
     _schedule.setScheduleMode(mode);
     saveSchedule();
     evaluateSchedule(millis());
@@ -803,6 +821,7 @@ bool ThermalZoneManager::setScheduleModeByName(const char* name) {
 }
 
 bool ThermalZoneManager::setMoment(uint8_t dayIndex, uint8_t momentIndex, uint8_t hour, uint8_t minute, const float* temps) {
+    App::ControlLock lock;
     if (!_schedule.setMoment(dayIndex, momentIndex, hour, minute, temps, _zoneCount)) return false;
     saveSchedule();
     evaluateSchedule(millis());
@@ -810,6 +829,7 @@ bool ThermalZoneManager::setMoment(uint8_t dayIndex, uint8_t momentIndex, uint8_
 }
 
 bool ThermalZoneManager::setMomentForGroup(const char* group, uint8_t momentIndex, uint8_t hour, uint8_t minute, const float* temps) {
+    App::ControlLock lock;
     if (!_schedule.setMomentForGroup(group, momentIndex, hour, minute, temps, _zoneCount)) return false;
     saveSchedule();
     evaluateSchedule(millis());
@@ -817,6 +837,7 @@ bool ThermalZoneManager::setMomentForGroup(const char* group, uint8_t momentInde
 }
 
 bool ThermalZoneManager::setAwayTemp(size_t index, float temp) {
+    App::ControlLock lock;
     if (!_schedule.setAwayTemp(index, _zoneCount, temp)) return false;
     saveSchedule();
     evaluateSchedule(millis());
@@ -853,6 +874,7 @@ void ThermalZoneManager::getSlotsString(bool weekend, char* out, size_t cap) con
 }
 
 void ThermalZoneManager::setAway(bool away, uint32_t untilEpoch) {
+    App::ControlLock lock;
     uint32_t nextUntil = away ? untilEpoch : 0u;
     paramStore.saveState(StateKey::AwayUntilEpoch, nextUntil);
     bool changed = _schedule.setAway(away);
@@ -871,6 +893,7 @@ void ThermalZoneManager::setAway(bool away, uint32_t untilEpoch) {
 }
 
 void ThermalZoneManager::resetScheduleToDefault() {
+    App::ControlLock lock;
     _schedule.resetToDefault();
     saveSchedule();
     evaluateSchedule(millis());
@@ -878,6 +901,7 @@ void ThermalZoneManager::resetScheduleToDefault() {
 }
 
 void ThermalZoneManager::setScheduleEnabled(bool enabled) {
+    App::ControlLock lock;
     if (_schedule.setEnabled(enabled)) {
         saveSchedule();
         evaluateSchedule(millis());
@@ -1339,6 +1363,7 @@ void ThermalZoneManager::evaluateFrost(size_t index, bool found, float currentTe
 }
 
 void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
+    App::ControlLock lock;
     uint32_t now = millis();
     if (now - _lastEvaluationMs < 950) {
         return;
@@ -1606,10 +1631,11 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
                     uint32_t addSec = _zoneRuntimeMsAcc[i] / 1000;
                     _zoneRuntimeTodaySec[i] += addSec;
                     _zoneRuntimeMsAcc[i] %= 1000;
+                    if (addSec > 0) _runtimeDirty = true;
                 }
             }
         }
-        if (nowMs - lastFlashSaveMs >= 60000UL) {
+        if (_runtimeDirty && nowMs - lastFlashSaveMs >= 60000UL) {
             saveRuntimeToFlash();
             lastFlashSaveMs = nowMs;
         }
@@ -1618,6 +1644,7 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
 
 void ThermalZoneManager::updateRuntimeDay(uint8_t day) {
     if (day == 0) return;
+    App::ControlLock lock;
     if (_lastDay == 0) {
         _lastDay = day;
         return;
@@ -1629,6 +1656,7 @@ void ThermalZoneManager::updateRuntimeDay(uint8_t day) {
             _zoneRuntimeMsAcc[i] = 0;
         }
         _lastDay = day;
+        _runtimeDirty = true;
         saveRuntimeToFlash();
         netConsole.printf("[Thermal][Runtime] Rollover to new day %u.\n", day);
     }
@@ -1661,12 +1689,19 @@ void ThermalZoneManager::syncRuntimeFromHistory() {
 }
 
 void ThermalZoneManager::saveRuntimeToFlash() {
-    File f = LittleFS.open("/zone_runtime.bin", "w");
-    if (f) {
-        f.write((const uint8_t*)&_lastDay, sizeof(_lastDay));
-        f.write((const uint8_t*)_zoneRuntimeTodaySec, sizeof(_zoneRuntimeTodaySec));
-        f.write((const uint8_t*)_zoneRuntimeYesterdaySec, sizeof(_zoneRuntimeYesterdaySec));
-        f.close();
+    File f = LittleFS.open("/zone_runtime.tmp", "w");
+    if (!f) return;
+    size_t w1 = f.write((const uint8_t*)&_lastDay, sizeof(_lastDay));
+    size_t w2 = f.write((const uint8_t*)_zoneRuntimeTodaySec, sizeof(_zoneRuntimeTodaySec));
+    size_t w3 = f.write((const uint8_t*)_zoneRuntimeYesterdaySec, sizeof(_zoneRuntimeYesterdaySec));
+    f.close();
+    if (w1 == sizeof(_lastDay) &&
+        w2 == sizeof(_zoneRuntimeTodaySec) &&
+        w3 == sizeof(_zoneRuntimeYesterdaySec) &&
+        LittleFS.rename("/zone_runtime.tmp", "/zone_runtime.bin")) {
+        _runtimeDirty = false;
+    } else {
+        LittleFS.remove("/zone_runtime.tmp");
     }
 }
 
