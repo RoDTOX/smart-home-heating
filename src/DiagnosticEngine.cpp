@@ -31,7 +31,9 @@ static const uint8_t EVENT_REPEAT_LIMIT = 6;  // FR-62: same code and zone, per 
 static const uint32_t EVENT_REPEAT_WINDOW_S = 3600;
 
 DiagnosticEngine::DiagnosticEngine()
-    : _lastEvaluationMs(0), _evHead(0), _evCount(0), _evDirty(0), _fsMounted(false) {
+    : _lastEvaluationMs(0), _minHeapSinceCheck(0), _heapHistHead(0), _heapHistCount(0),
+      _evHead(0), _evCount(0), _evDirty(0), _fsMounted(false) {
+  memset(_heapHist, 0, sizeof(_heapHist));
   for (size_t i = 0; i < DTC_COUNT; i++) {
     strlcpy(_dtcRecords[i].code, DTC_TABLE[i].code, sizeof(_dtcRecords[i].code));
     _dtcRecords[i].message[0] = '\0';
@@ -411,17 +413,49 @@ void DiagnosticEngine::evaluateSystem() {
     raiseDtc(Dtc::WARN_WIFI_SIGNAL_DEGRADED, "Wi-Fi link disconnected", SEV_WARNING);
   }
 
-  // Free heap memory check (NFR-2.2, PB-122: hysteresis: raise at <60 KB or dip <60 KB, clear at >=75 KB)
+  // Free heap memory check (NFR-2.2, PB-122: raise at <40 KB instant or <60 KB for 2 consecutive ticks, clear >=75 KB)
+  static uint8_t lowHeapStreak = 0;
   uint32_t heap = ESP.getFreeHeap();
   if (_minHeapSinceCheck == 0 || heap < _minHeapSinceCheck) _minHeapSinceCheck = heap;
+
+  // Record 12-hour min/avg/max free heap ring buffer (one bucket per hour)
+  time_t nowEp = time(nullptr);
+  bool synced = (nowEp >= 1700000000);
+  uint32_t hk = synced ? (uint32_t)(nowEp / 3600) : (uint32_t)(millis() / 3600000UL);
+  int8_t localH = -1;
+  if (synced) {
+    struct tm ti;
+    localtime_r(&nowEp, &ti);
+    localH = (int8_t)ti.tm_hour;
+  }
+  uint16_t curKb = (uint16_t)(heap / 1024);
+  uint16_t dipKb = (uint16_t)(((_minHeapSinceCheck > 0 && _minHeapSinceCheck < heap) ? _minHeapSinceCheck : heap) / 1024);
+  if (_heapHistCount == 0 || _heapHist[_heapHistHead].hourKey != hk) {
+    if (_heapHistCount > 0) _heapHistHead = (uint8_t)((_heapHistHead + 1) % HEAP_HIST_HOURS);
+    _heapHist[_heapHistHead] = {hk, localH, dipKb, curKb, curKb, 1};
+    if (_heapHistCount < HEAP_HIST_HOURS) _heapHistCount++;
+  } else {
+    HeapHourBucket &b = _heapHist[_heapHistHead];
+    if (dipKb < b.minKb) b.minKb = dipKb;
+    if (curKb > b.maxKb) b.maxKb = curKb;
+    b.sumKb += curKb;
+    b.count++;
+    if (b.localHour < 0 && localH >= 0) b.localHour = localH;
+  }
+
   if (heap >= 75000) {
+    lowHeapStreak = 0;
     clearDtc(Dtc::WARN_HEAP_FRAGMENTATION);
     _minHeapSinceCheck = heap;
   } else if (heap < 60000 || _minHeapSinceCheck < 60000) {
-    char buf[48];
-    snprintf(buf, sizeof(buf), "Free heap memory low (%u KB, dip %u KB)",
-             (unsigned int)(heap / 1024), (unsigned int)(_minHeapSinceCheck / 1024));
-    raiseDtc(Dtc::WARN_HEAP_FRAGMENTATION, buf, SEV_WARNING);
+    if (heap < 40000 || ++lowHeapStreak >= 2) {
+      char buf[48];
+      snprintf(buf, sizeof(buf), "Free heap memory low (%u KB, dip %u KB)",
+               (unsigned int)(heap / 1024), (unsigned int)(_minHeapSinceCheck / 1024));
+      raiseDtc(Dtc::WARN_HEAP_FRAGMENTATION, buf, SEV_WARNING);
+    }
+  } else {
+    lowHeapStreak = 0;
   }
 
   // Learned value discarded at load (NFR-5.3); cleared only manually (DIAG CLEAR)
@@ -605,4 +639,21 @@ String DiagnosticEngine::runSelfTest() {
   }
   out += "==================================================\n";
   return out;
+}
+
+size_t DiagnosticEngine::getHeapHistory(HeapHourSample* out, size_t maxCount) const {
+  if (!out || maxCount == 0 || _heapHistCount == 0) return 0;
+  size_t n = (_heapHistCount < maxCount) ? _heapHistCount : maxCount;
+  size_t start = (_heapHistCount < HEAP_HIST_HOURS)
+                     ? 0
+                     : (size_t)((_heapHistHead + 1) % HEAP_HIST_HOURS);
+  size_t skip = _heapHistCount - n;
+  for (size_t i = 0; i < n; i++) {
+    const HeapHourBucket &b = _heapHist[(start + skip + i) % HEAP_HIST_HOURS];
+    out[i].hour = b.localHour;
+    out[i].minKb = b.minKb;
+    out[i].avgKb = b.count ? (uint16_t)(b.sumKb / b.count) : b.minKb;
+    out[i].maxKb = b.maxKb;
+  }
+  return n;
 }

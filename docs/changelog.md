@@ -5,6 +5,18 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [16.12.2026] - 12h RAM history, 4-partition Flash diagnostics, DTC-402 debounce, and chart/UI polish
+
+- **Who / when / why:** Owner investigated transient `DTC-402` low-RAM pulses (`<60 KB`), requested percentage/min/avg/max 12-hour RAM visibility + task stack + OTA/LittleFS partition status in Admin, amber indicator for non-critical warnings (`DTC-403`), and full-scale hourly heating bars in `ZoneMiniChart`.
+- **Changed:**
+  - `src/TimeAndWeatherService.cpp`, `src/DiagnosticEngine.cpp`, `include/DiagnosticEngine.h`: raised `wx` free-heap guard to `>75 KB`, trimmed `wx` stack to `3072 B`, added 2-tick (20 s) debounce on `DTC-402` (<40 KB instant), and added a 24/7 12-hour hourly RAM (`min`/`avg`/`max`) ring buffer.
+  - `src/ConsoleCommands.cpp`: compacted verbose `printHelp()` prose to free ~1.2 KB of legacy OTA flash headroom (`firmware.bin = 1 306 192 B`, `+432 B` margin).
+  - `src/WebApi.cpp`: extended `GET /api/diag/mem` with `appUsed`, `appTotal`, `nextTotal`, `nvsUsed`, `nvsTotal`, `appVer`, `nextVer`, and `heapHistory`.
+  - `webapp/components/SystemResourcesCard.tsx`, `webapp/components/AdminView.tsx`: added live **Resurse Sistem** card in **Admin → Sistem & CLI** (RAM % bar, 4-partition Flash table for Boot+NVS / app0 / app1 / LittleFS, 12h Min/Avg/Max RAM SVG chart, FreeRTOS task stack health).
+  - `webapp/components/RightColumn.tsx`, `webapp/components/Charts.tsx`: downgraded non-critical `warn` DTCs (`DTC-403`) in `Stare sistem` from red to amber (`Atenționare`), and scaled hourly orange heating bars in `ZoneMiniChart` to full `0–60 min/h` height.
+  - `docs/plan.md`: added §5.5 Autonomous Control & Intelligence backlog (MPC, Hydraulic Zone Batching, BLE Presence).
+- **Verified:** `npm run lint` (0 errors), `sh_build_flash.py --skip-tests` live on `192.168.1.20` (`FW v1.12.14.01`, `index.html.gz = 201 650 B`, `sh_process_check.py board` PASS).
+
 ## [14.12.2026] - More responsive open-window detection and E-Ink/wall display backlog item
 
 - **Who / when / why:** Owner reported open-window detection was too insensitive for short ventilations on underfloor heating; also requested adding E-Ink / wall display replacement options to the project backlog.

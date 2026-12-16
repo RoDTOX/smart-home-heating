@@ -192,7 +192,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
         {/* Valve open vertical bars along bottom */}
         {data.map((d, i) => {
           if (d.valve <= 0) return null;
-          const bh = Math.max(4, d.valve * ph * 0.24);
+          const bh = Math.max(4, Math.min(1, d.valve) * ph);
           return (
             <rect
               key={`bar-${i}`}
@@ -202,7 +202,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
               height={bh}
               rx={2}
               fill="#f97316"
-              opacity={hoverIdx === i ? 0.95 : 0.75}
+              opacity={hoverIdx === i ? 0.62 : 0.32}
             />
           );
         })}

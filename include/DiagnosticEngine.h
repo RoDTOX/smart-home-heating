@@ -71,6 +71,14 @@ struct DiagCheck {
 };
 
 #define DIAG_CHECK_COUNT 7
+static constexpr uint8_t HEAP_HIST_HOURS = 12;
+
+struct HeapHourSample {
+    int8_t hour;      // local hour 0..23, or -1 if NTP not synced
+    uint16_t minKb;
+    uint16_t avgKb;
+    uint16_t maxKb;
+};
 
 class DiagnosticEngine {
 public:
@@ -102,11 +110,24 @@ public:
     size_t getActiveDtcCount() const;
 
     const char* getSeverityStr(DtcSeverity sev) const;
+    size_t getHeapHistory(HeapHourSample* out, size_t maxCount) const;
 
 private:
+    struct HeapHourBucket {
+        uint32_t hourKey;
+        int8_t localHour;
+        uint16_t minKb;
+        uint16_t maxKb;
+        uint32_t sumKb;
+        uint16_t count;
+    };
+
     DtcRecord _dtcRecords[DTC_COUNT];
     uint32_t _lastEvaluationMs;
     uint32_t _minHeapSinceCheck;
+    HeapHourBucket _heapHist[HEAP_HIST_HOURS];
+    uint8_t _heapHistHead;
+    uint8_t _heapHistCount;
 
     EventRecord _events[EVENT_RING_SIZE];
     uint8_t _evHead;       // slot of the next record

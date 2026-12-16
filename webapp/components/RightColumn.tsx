@@ -43,7 +43,8 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
       // ignore
     }
   }, [systemOpen]);
-  const hasActiveAlert = state.dtcs.some((d) => d.active && d.severity !== 'ok');
+  const hasDangerAlert = state.dtcs.some((d) => d.active && d.severity === 'danger');
+  const hasWarnAlert = state.dtcs.some((d) => d.active && d.severity === 'warn');
 
   return (
     <div className="sh-right-col-inner sh-wall-gap grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 lg:grid-cols-1">
@@ -138,8 +139,10 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
           className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
         >
           <h2 className="flex items-center gap-2 text-sm font-semibold">
-            {hasActiveAlert ? (
+            {hasDangerAlert ? (
               <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--danger)' }} aria-hidden="true" />
+            ) : hasWarnAlert ? (
+              <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--warn)' }} aria-hidden="true" />
             ) : (
               <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--ok)' }} aria-hidden="true" />
             )}
@@ -149,9 +152,9 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
             {!systemOpen && (
               <span
                 className="font-mono-tabular text-xs font-semibold"
-                style={{ color: hasActiveAlert ? 'var(--danger)' : 'var(--ok)' }}
+                style={{ color: hasDangerAlert ? 'var(--danger)' : hasWarnAlert ? 'var(--warn)' : 'var(--ok)' }}
               >
-                {hasActiveAlert ? 'Alertă activă' : 'OK · Fără alarme'}
+                {hasDangerAlert ? 'Alertă activă' : hasWarnAlert ? 'Atenționare' : 'OK · Fără alarme'}
               </span>
             )}
             <ChevronDown

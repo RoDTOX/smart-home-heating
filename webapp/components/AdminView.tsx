@@ -20,6 +20,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { AlgoAnalyticsView } from './AlgoAnalyticsView';
+import { SystemResourcesCard } from './SystemResourcesCard';
 import {
   clearApiTrace,
   fetchBleBatteryHistory,
@@ -278,7 +279,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     { id: 'algo', label: 'Algoritmi & Calibrare', icon: <LineChart className="h-3.5 w-3.5" /> },
     { id: 'ble', label: 'Senzori BLE & Relee', icon: <Bluetooth className="h-3.5 w-3.5" /> },
     { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" />, simOnly: true },
-    { id: 'console', label: 'Terminal CLI', icon: <Terminal className="h-3.5 w-3.5" /> },
+    { id: 'console', label: 'Sistem & CLI', icon: <Terminal className="h-3.5 w-3.5" /> },
   ];
   const tabs = liveMode ? allTabs.filter((t) => !t.simOnly) : allTabs;
 
@@ -1640,9 +1641,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </section>
       )}
 
-      {/* TAB 4: Virtual Firmware Console CLI */}
+      {/* TAB 4: System Resources & Virtual Firmware Console CLI */}
       {tab === 'console' && (
-        <section className="sh-card p-4 sm:p-5" aria-label="Terminal virtual consolă firmware">
+        <div className="space-y-4">
+          <SystemResourcesCard liveMode={liveMode} />
+          <section className="sh-card p-4 sm:p-5" aria-label="Terminal virtual consolă firmware">
           <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
             <h2 className="flex items-center gap-2 text-sm font-bold">
               <Terminal className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
@@ -1791,6 +1794,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </button>
           </form>
         </section>
+        </div>
       )}
     </div>
   );

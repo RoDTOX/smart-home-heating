@@ -31,6 +31,7 @@
 #include <LittleFS.h>
 #include <esp_ota_ops.h>
 #include <esp_chip_info.h>
+#include <nvs.h>
 
 // FR-8.5 / FR-8.6: the page is a gzip file on LittleFS; an embedded stub answers when it is missing or corrupt
 static const char PAGE_FILE[] = "/index.html.gz";
@@ -1196,13 +1197,21 @@ void handleApiDiagMem() {
   esp_chip_info(&chip);
   const esp_partition_t* running = esp_ota_get_running_partition();
   const esp_partition_t* next = esp_ota_get_next_update_partition(NULL);
+  nvs_stats_t nvsSt = {0};
+  nvs_get_stats(NULL, &nvsSt);
+  esp_app_desc_t nextDesc;
+  const char* nextVer = "";
+  if (next && esp_ota_get_partition_description(next, &nextDesc) == ESP_OK) {
+    nextVer = nextDesc.version;
+  }
   float chipTemp = temperatureRead();
 
-  char b[1200];
+  char b[1650];
   int n = snprintf(b, sizeof(b),
     "{\"free\":%u,\"minFreeEver\":%u,\"largestBlock\":%u,\"allocated\":%u,\"allocBlocks\":%u,\"freeBlocks\":%u,"
     "\"internalFree\":%u,\"internalMin\":%u,\"internalLargest\":%u,\"heapSize\":%u,\"freeIram32\":%u,\"uptime\":%lu,"
-    "\"fsTotal\":%u,\"fsUsed\":%u,\"controlStackFree\":%u,\"loopStackFree\":%u,"
+    "\"fsTotal\":%u,\"fsUsed\":%u,\"appUsed\":%u,\"appTotal\":%u,\"nextTotal\":%u,\"nvsUsed\":%u,\"nvsTotal\":%u,"
+    "\"appVer\":\"%s\",\"nextVer\":\"%s\",\"controlStackFree\":%u,\"loopStackFree\":%u,"
     "\"cpuFreqMHz\":%u,\"chipTemp\":%.1f,\"chipCores\":%u,\"chipRev\":%u,"
     "\"flashSize\":%u,\"flashSpeed\":%u,\"partRunning\":\"%s\",\"partNext\":\"%s\",\"tasks\":[",
     (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
@@ -1212,13 +1221,15 @@ void handleApiDiagMem() {
     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)ESP.getHeapSize(),
     (unsigned)heap_caps_get_free_size(MALLOC_CAP_IRAM_8BIT), (unsigned long)(millis() / 1000),
     (unsigned)LittleFS.totalBytes(), (unsigned)LittleFS.usedBytes(),
+    (unsigned)ESP.getSketchSize(), (unsigned)(running ? running->size : 0), (unsigned)(next ? next->size : 0),
+    (unsigned)nvsSt.used_entries, (unsigned)nvsSt.total_entries, APP_VERSION, nextVer,
     (unsigned)App::getControlStackFree(), (unsigned)App::getLoopStackFree(),
     (unsigned)ESP.getCpuFreqMHz(), chipTemp, (unsigned)chip.cores, (unsigned)chip.revision,
     (unsigned)ESP.getFlashChipSize(), (unsigned)ESP.getFlashChipSpeed(),
     running ? running->label : "unknown", next ? next->label : "none");
   static const char *const names[] = {"loopTask", "ctl", "wifi", "tiT", "btController", "nimble_host", "wx"};
   bool first = true;
-  for (size_t k = 0; k < sizeof(names) / sizeof(names[0]) && n > 0 && n < (int)sizeof(b) - 64; k++) {
+  for (size_t k = 0; k < sizeof(names) / sizeof(names[0]) && n > 0 && n < (int)sizeof(b) - 96; k++) {
     TaskHandle_t h = xTaskGetHandle(names[k]);
     unsigned hw;
     if (h) hw = (unsigned)uxTaskGetStackHighWaterMark(h);
@@ -1226,6 +1237,13 @@ void handleApiDiagMem() {
     else continue;
     n += snprintf(b + n, sizeof(b) - n, "%s{\"name\":\"%s\",\"stackFree\":%u,\"stackFreeMin\":%u}", first ? "" : ",", names[k], hw, hw);
     first = false;
+  }
+  n += snprintf(b + n, sizeof(b) - n, "],\"heapHistory\":[");
+  HeapHourSample hh[HEAP_HIST_HOURS];
+  size_t hhCount = diagEngine.getHeapHistory(hh, HEAP_HIST_HOURS);
+  for (size_t i = 0; i < hhCount && n > 0 && n < (int)sizeof(b) - 48; i++) {
+    n += snprintf(b + n, sizeof(b) - n, "%s{\"h\":%d,\"min\":%u,\"avg\":%u,\"max\":%u}",
+                  i ? "," : "", (int)hh[i].hour, (unsigned)hh[i].minKb, (unsigned)hh[i].avgKb, (unsigned)hh[i].maxKb);
   }
   snprintf(b + n, sizeof(b) - n, "]}");
   sendCorsHeaders();

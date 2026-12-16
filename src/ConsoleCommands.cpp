@@ -49,40 +49,11 @@ static uint32_t getAntiSeizeNextDays(uint32_t epoch) {
 
 void printHelp() {
   netConsole.print(F(
-      "\r\n--- Smart Heating Command Manual ---\r\n"
-      "[Heating & Hydraulic Control]\r\n"
-      "  PASSWD <new>          -> Serial only: set the first console password (8 to 63 characters)\r\n"
-      "  PASSWD <old> <new>    -> change the console password (network: login first)\r\n"
-      "  ADMINPASS <user> <new> -> set admin/API credentials in NVS (FR-59, clears DTC-403)\r\n"
-      "  ON / OFF              -> Start / Stop gas boiler burner flame via 433.92 MHz RF\r\n"
-      "  BOILER RESET RUNTIME  -> Reset flame runtime statistics counter to 0 in NVS\r\n"
-      "  AUTO / MANUAL         -> Thermostat automatic control vs manual override\r\n"
-      "  SET <z 1..3> <temp>   -> Set static target temperature for zone (e.g. SET 1 22.5)\r\n"
-      "  PUMP <ON|OFF>         -> Secondary GPA circulation pump manual override\r\n"
-      "  PUMP <ENABLE|DISABLE> -> Enable / disable automatic pump interlock & overrun\r\n"
-      "  ACTUATOR <NC|NO>      -> Set thermal actuator polarity (Normally Closed vs Open)\r\n"
-      "  EXERCISE              -> Run 20-second anti-seize cycle for pump and valves\r\n\r\n"
-      "[Schedule: day / night / away levels]\r\n"
-      "  SCHEDULE              -> Show levels per zone, weekday/weekend slots and current level\r\n"
-      "  SCHEDULE <ON|OFF>     -> Enable or disable the schedule (OFF = fixed targets)\r\n"
-      "  SCHEDULE LEVEL <z> <day|night|away> <temp> -> Set level temperature for zone (e.g. SCHEDULE LEVEL 2 night 19)\r\n"
-      "  SCHEDULE SLOTS <weekday|weekend> <HH:MM=level,...> -> e.g. SCHEDULE SLOTS weekday 06:30=day,22:30=night\r\n"
-      "  SCHEDULE RESET        -> Restore factory default schedule\r\n"
-      "  AWAY <ON|OFF>         -> Global away mode (all zones at away level)\r\n"
-      "  OFFSET <z> <C>        -> Sensor calibration offset for zone (e.g. OFFSET 2 -0.3)\r\n"
-      "  SCHEDULE PREHEAT <ON|OFF> -> Predictive pre-heating with thermal inertia calculation\r\n"
-      "  SCHEDULE WINDOW <ON|OFF>  -> Rapid temperature drop open window detection guard\r\n\r\n"
-      "[Telemetry, Sensors & Diagnostics]\r\n"
-      "  STATUS or S           -> Comprehensive live dashboard: CPU, boiler, weather, zones\r\n"
-      "  BLE or SENSORS        -> Decoded Xiaomi BLE thermometer registry, signal & battery\r\n"
-      "  WEATHER / TIME        -> Open-Meteo outdoor temperature & NTP local calendar\r\n"
-      "  TIMEOUT [sec]         -> Get or set sensorTimeout (60-3600 s, default 1200 s)\r\n"
-      "  DIAG [SELFTEST]       -> System health score, active DTCs or full 6-subsystem test\r\n"
-      "  DIAG CLEAR            -> Clear active Trouble Codes (DTCs) and restore 100% health\r\n"
-      "  HISTORY [CLEAR]       -> Flash telemetry ring buffer status (24h/5d) or clear\r\n"
-      "  LOCATION [lat,lon]    -> Get or set location used for outdoor weather\r\n"
-      "  CLEAR or CLS          -> Clear console terminal buffer\r\n"
-      "------------------------------------\r\n\r\n"));
+      "\r\n--- Smart Heating CLI ---\r\n"
+      "Control: ON | OFF | BOILER RESET RUNTIME | AUTO | MANUAL | SET <z> <C> | PUMP <ON|OFF|ENABLE|DISABLE> | ACTUATOR <NC|NO> | EXERCISE\r\n"
+      "Schedule: SCHEDULE [ON|OFF|RESET] | SCHEDULE LEVEL <z> <day|night|away> <C> | SCHEDULE SLOTS <weekday|weekend> <HH:MM=lvl,...> | SCHEDULE PREHEAT|WINDOW <ON|OFF> | AWAY <ON|OFF> | OFFSET <z> <C>\r\n"
+      "Diag/Net: STATUS|S | BLE|SENSORS | WEATHER | TIME | TIMEOUT [s] | DIAG [SELFTEST|CLEAR] | HISTORY [CLEAR] | LOCATION [lat,lon] | PASSWD [<old>] <new> | ADMINPASS <user> <new> | CLEAR|CLS\r\n"
+      "-------------------------\r\n\r\n"));
 }
 
 static int utf8VisibleLen(const char* s) {
