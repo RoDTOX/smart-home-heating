@@ -133,7 +133,7 @@ def main() -> int:
             auth=(u, p),
             timeout=60,
         )
-        if r.status_code == 200:
+        if r.status_code != 401:
             break
 
     if r is None:

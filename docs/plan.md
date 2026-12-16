@@ -172,6 +172,7 @@ Approved by owner (08.11.2026). Strategic expansion beyond the initial 14 migrat
 2. **Code & Security Review**: Static analysis, memory leak detection, heap profiling, and elimination of unauthenticated development flags (CRA / RED compliance, PB-104).
 3. **Embedded Footprint Optimization**: Maximize free internal RAM (>100 KB steady), move residual static buffers and web assets to LittleFS, verify OTA headroom.
 4. **Gas Telemetry UI**: Highlight calibrated consumption factor (`gasFlowMeasured`) prominently in Card 3.3.
+5. **Factory Recovery + Single 2.5 MB OTA Partition**: Replace dual 1.28 MB OTA slots with a 768 KB `factory` minimal Wi-Fi/HTTP recovery updater (reading Wi-Fi/admin credentials from NVS, with Browse/Upload `.bin` UI + AP fallback), one 2,560 KB `ota_0` main app slot, and 640 KB `LittleFS` (requires one-time USB flash; eliminates wasted duplicate slot while keeping brick-proof browser recovery).
 
 ### 5.2 Extended Hardware & Communications
 1. **Dedicated Boiler Transceiver**: Fail-safe hardware transceiver with bidirectional ACK/heartbeat and autonomous timeout (resolving R-3, FR-55).

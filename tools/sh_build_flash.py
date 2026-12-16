@@ -85,7 +85,12 @@ def main() -> int:
     ap.add_argument(
         "--expanded-ota",
         action="store_true",
-        help="Use 1.75 MB OTA limit (only after board has been USB-flashed with partitions_sh.csv).",
+        help="Use 1.75 MB OTA limit (default since partitions_sh.csv migration).",
+    )
+    ap.add_argument(
+        "--legacy-ota",
+        action="store_true",
+        help="Use legacy 1.25 MB OTA limit for boards not yet migrated to partitions_sh.csv.",
     )
     args = ap.parse_args()
 
@@ -109,7 +114,7 @@ def main() -> int:
             print(f"[FAIL] Expected firmware binary not found: {BIN_PATH}")
             return 1
         fw_size = os.path.getsize(BIN_PATH)
-        limit = OTA_LIMIT_EXPANDED if (args.expanded_ota or args.usb is not None) else OTA_LIMIT_LEGACY
+        limit = OTA_LIMIT_LEGACY if (args.legacy_ota and args.usb is None) else OTA_LIMIT_EXPANDED
         margin = limit - fw_size
         print(f"[SIZE] firmware.bin = {fw_size:,} B | slot limit = {limit:,} B | margin = {margin:+,} B")
 

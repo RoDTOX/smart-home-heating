@@ -114,6 +114,7 @@ static int g_upErr = 0;      // 0 = fine so far, else the HTTP code of the refus
 static bool g_upSeen = false;
 static size_t g_upBytes = 0;
 static size_t g_upOldBytes = 0;
+static size_t g_upStartFree = 0;
 
 static void upAbort(int code) {
   g_upErr = code;
@@ -124,19 +125,30 @@ static void upAbort(int code) {
 void handleWebUpdateUpload() {
   HTTPUpload &u = server.upload();
   if (u.status == UPLOAD_FILE_START) {
-    g_upSeen = true; g_upErr = 0; g_upBytes = 0; g_upOldBytes = 0;
+    g_upSeen = true; g_upErr = 0; g_upBytes = 0; g_upOldBytes = 0; g_upStartFree = 0;
     if (g_upFile) g_upFile.close();
     if (!webAuthOk()) { g_upErr = 401; return; }
+    LittleFS.remove(PAGE_TMP);
     File old = LittleFS.open(PAGE_FILE, "r");
     if (old) { g_upOldBytes = old.size(); old.close(); }
+    g_upStartFree = fsFreeBytes();
     g_upFile = LittleFS.open(PAGE_TMP, "w");
     if (!g_upFile) g_upErr = 500;
   } else if (u.status == UPLOAD_FILE_WRITE && !g_upErr) {
-    if (g_upBytes == 0 && (u.currentSize < 2 || u.buf[0] != 0x1F || u.buf[1] != 0x8B)) upAbort(400);
-    else if (g_upBytes + u.currentSize > PAGE_MAX_BYTES) upAbort(413);
-    else if (fsFreeBytes() + g_upOldBytes < FS_FLOOR_BYTES + g_upBytes + u.currentSize) upAbort(507);
-    else if (g_upFile.write(u.buf, u.currentSize) != u.currentSize) upAbort(507);
-    else g_upBytes += u.currentSize;
+    if (g_upBytes == 0 && (u.currentSize < 2 || u.buf[0] != 0x1F || u.buf[1] != 0x8B)) {
+      upAbort(400);
+    } else if (g_upBytes + u.currentSize > PAGE_MAX_BYTES) {
+      upAbort(413);
+    } else {
+      if (g_upBytes == 0 && g_upOldBytes > 0 && g_upStartFree < PAGE_MAX_BYTES) {
+        LittleFS.remove(PAGE_FILE);
+        g_upStartFree = fsFreeBytes();
+        g_upOldBytes = 0;
+      }
+      if (g_upStartFree + g_upOldBytes < FS_FLOOR_BYTES + g_upBytes + u.currentSize) upAbort(507);
+      else if (g_upFile.write(u.buf, u.currentSize) != u.currentSize) upAbort(507);
+      else g_upBytes += u.currentSize;
+    }
   } else if (u.status == UPLOAD_FILE_END && !g_upErr) {
     if (g_upFile) g_upFile.close();
     if (g_upBytes < PAGE_MIN_BYTES) upAbort(400);

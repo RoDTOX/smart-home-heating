@@ -5,6 +5,16 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [16.12.2026] - Expanded partitions_sh.csv (2x 1792 KB OTA + 448 KB LittleFS) & LittleFS upload fix
+
+- **Who / when / why:** Owner migrated live board `192.168.1.20` from legacy `1,280 KB` OTA slots (~448 B margin) to `partitions_sh.csv` via USB-UART (ephemeral `sh-esptool` Docker container on Ubuntu server) without touching NVS settings; first UI upload on 448 KB LittleFS exposed an HTTP `507` bug in `WebApi.cpp`.
+- **Changed:**
+  - Live board (`192.168.1.20`): flashed `partitions.bin` (`partitions_sh.csv`: `nvs @ 0x9000` preserved, `app0/app1 = 1,792 KB`, `LittleFS = 448 KB`), `boot_app0.bin`, and `firmware.bin`, then restored `index.html.gz` (`201,647 B`) and all 17 backed-up gas meter readings.
+  - `src/WebApi.cpp`: fixed `handleWebUpdateUpload()` double-counting `g_upBytes` against shrinking `fsFreeBytes()` (captured `g_upStartFree` at `UPLOAD_FILE_START` and removed stale/previous `PAGE_FILE` on valid chunk-0 overwrite when `< PAGE_MAX_BYTES` free).
+  - `tools/sh_deploy_webapp_esp32.py`: stop auth fallback loop on non-`401` status so storage/validation errors (`507`/`413`) are not masked by trailing `401` retries.
+  - `tools/sh_build_flash.py`: made `OTA_LIMIT_EXPANDED` (`1,830,912 B`) the default limit and added `--legacy-ota` for unmigrated boards.
+- **Verified:** `pio run` (`firmware.bin = 1,306,304 B`, margin `+524,608 B`), live Wi-Fi OTA upload (`app0` -> `app1`, `HTTP 200`), LittleFS UI upload (`201,647 B -> HTTP 200`, `fsFree = 217,088 B`), 17/17 gas readings restored, `sh_process_check.py` + `board` PASS.
+
 ## [16.12.2026] - 12h RAM history, 4-partition Flash diagnostics, DTC-402 debounce, and chart/UI polish
 
 - **Who / when / why:** Owner investigated transient `DTC-402` low-RAM pulses (`<60 KB`), requested percentage/min/avg/max 12-hour RAM visibility + task stack + OTA/LittleFS partition status in Admin, amber indicator for non-critical warnings (`DTC-403`), and full-scale hourly heating bars in `ZoneMiniChart`.
