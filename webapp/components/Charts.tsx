@@ -322,7 +322,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
         label: pt.hourLabel,
         zoneTemps,
         outdoor: pt.outdoor,
-        boilerOn: anyHeavyValve || i === 6 || i === 7 || i === 18 || i === 23,
+        boilerOn: anyHeavyValve,
       };
     });
   }, [range, zones, history5d]);
@@ -448,12 +448,13 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
         {labelIndices.map((idx) => {
           const pt = series[idx];
           if (!pt) return null;
+          const anchor = idx === 0 ? 'start' : idx === n - 1 ? 'end' : 'middle';
           return (
             <text
               key={`gx-${idx}`}
               x={x(idx)}
               y={H - 4}
-              textAnchor="middle"
+              textAnchor={anchor}
               fontSize="10"
               fill="var(--muted)"
               className="font-mono-tabular"

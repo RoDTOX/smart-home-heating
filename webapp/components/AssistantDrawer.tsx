@@ -588,8 +588,9 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       outputAudioCtxRef.current = outputCtx;
       nextStartTimeRef.current = 0;
 
-      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${wsProtocol}//${window.location.host}/api/assistant/live`);
+      const wsUrl = new URL('api/assistant/live', window.location.href);
+      wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(wsUrl.toString());
       wsRef.current = ws;
 
       ws.onopen = () => {

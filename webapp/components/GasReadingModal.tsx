@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Gauge, X } from 'lucide-react';
 import type { GasMeterState } from '../engine/types';
 
@@ -19,6 +19,13 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
     gas.estimatedIndex !== null ? gas.estimatedIndex.toFixed(3) : '',
   );
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setValue(gas.estimatedIndex !== null ? gas.estimatedIndex.toFixed(3) : '');
+      setError(null);
+    }
+  }, [open, gas.estimatedIndex]);
 
   if (!open) return null;
 

@@ -1702,6 +1702,7 @@ static const ConfigArg CONFIG_ARGS[] = {
     {"boilerSetTemp", Param::BoilerSetTemp},
     {"boilerFlowObserved", Param::BoilerFlowObserved},
     {"gasPrice", Param::GasPrice},
+    {"gasFlameRate", Param::GasFlameRate},
     {"validMin", Param::ValidMin},
     {"validMax", Param::ValidMax},
     {"maxJump", Param::MaxJump},

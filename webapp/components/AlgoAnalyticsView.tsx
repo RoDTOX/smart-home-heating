@@ -44,16 +44,19 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
   );
 
   const hist = zone ? state.algoHistory[zone.id] : undefined;
+  const hasHist = Boolean(hist);
 
-  if (!zone || !hist) {
+  if (!zone) {
     return (
       <section className="sh-card p-6 text-xs" style={{ color: 'var(--muted)' }}>
-        Nu există date algoritmice disponibile pentru zona selectată.
+        Nu există zone configurate pentru analiza algoritmilor.
       </section>
     );
   }
 
-  const lastCycle = hist.cycles.length > 0 ? hist.cycles[hist.cycles.length - 1] : undefined;
+  const cycles = hist?.cycles ?? [];
+
+  const lastCycle = cycles.length > 0 ? cycles[cycles.length - 1] : undefined;
   const lastDTerm = lastCycle ? (lastCycle.dTermPct ?? lastCycle.learnedAfterPct ?? 0) : 0;
   const lastITerm = lastCycle?.iTermPct ?? 0;
   const liveInDeficit = zone.valveOpen && zone.duty >= 0.995;
@@ -84,7 +87,6 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
   };
 
   // --- Chart 1: TPI Auto-Calibration Evolution vs Outdoor Temp ---
-  const cycles = hist.cycles;
   const c1W = 760;
   const c1H = 220;
   const c1PadL = 38;
@@ -144,7 +146,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
   const activeS3 = recentCycles[activeS3Idx];
 
   // --- Chart 4: HeatUpModel EMA 80/20 (FR-48 / FR-67) ---
-  const heatSamples = hist.heatUpSamples;
+  const heatSamples = hist?.heatUpSamples ?? [];
   const c4W = 520;
   const c4H = 176;
   const c4PadL = 38;
@@ -260,6 +262,14 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         </div>
 
         {/* 6 Live KPI Summary Tiles */}
+        {!hasHist ? (
+          <div
+            className="mt-4 rounded-xl border p-4 text-xs"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+          >
+            Nu există date algoritmice disponibile pentru zona selectată ({zone.name}). Selectează altă zonă mai sus.
+          </div>
+        ) : (
         <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           <div
             className="rounded-xl border p-3"
@@ -383,11 +393,14 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
             </div>
           </div>
         </div>
+        )}
 
         {/* Ghid pas cu pas pentru utilizator (zero jargon) */}
       </section>
 
       {/* CHARTS: TPI Duty Breakdown + HeatUpModel EMA */}
+      {hasHist && (
+      <>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {/* Stacked TPI Duty Decomposition */}
         <section
@@ -844,6 +857,8 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
             </table>
           </div>
       </section>
+      </>
+      )}
 
       {/* SECTION 5: Boiler Gas Flow Calibration & Heating vs DHW (ACM) Split */}
       {(() => {

@@ -43,7 +43,13 @@ import {
   setAuthRequiredHandler,
 } from './engine/esp32Api';
 import { applyThemeTokens, THEMES, type ThemeId } from './engine/themes';
-import type { HeatingSystemState, ScheduleState, SystemParams } from './engine/types';
+import type {
+  HeatingSystemState,
+  ScheduleMode,
+  ScheduleMoment,
+  ScheduleState,
+  SystemParams,
+} from './engine/types';
 
 const DAYS_RO = ['Duminică', 'Luni', 'Marți', 'Miercuri', 'Joi', 'Vineri', 'Sâmbătă'];
 const MONTHS_RO = [
@@ -170,11 +176,13 @@ export const App: React.FC = () => {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [showForgotHint, setShowForgotHint] = useState(false);
-  const pendingAuthRetryRef = React.useRef<(() => Promise<void>) | null>(null);
+  const pendingAuthQueueRef = React.useRef<Array<{ retry: () => Promise<void>; cancel?: () => void }>>([]);
+  const zoneConfigTimerRef = React.useRef<Record<number, number>>({});
+  const zoneConfigPatchRef = React.useRef<Record<number, ZoneConfigPatch>>({});
 
   useEffect(() => {
-    setAuthRequiredHandler((retry) => {
-      pendingAuthRetryRef.current = retry;
+    setAuthRequiredHandler((retry, cancel) => {
+      pendingAuthQueueRef.current.push({ retry, cancel });
       setAuthError(null);
       setAuthModalOpen(true);
     });
@@ -197,10 +205,9 @@ export const App: React.FC = () => {
       setAuthModalOpen(false);
       setAuthPassInput('');
       setShowForgotHint(false);
-      const retry = pendingAuthRetryRef.current;
-      pendingAuthRetryRef.current = null;
-      if (retry) {
-        await retry();
+      const queue = pendingAuthQueueRef.current.splice(0);
+      if (queue.length > 0) {
+        await Promise.all(queue.map((item) => item.retry()));
       } else {
         showToast('Acces autorizat și salvat pe acest dispozitiv.');
       }
@@ -675,12 +682,26 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateSchedule = (nextSchedule: ScheduleState, toastMsg?: string) => {
+    const prevSchedule = system.schedule;
     setSystem((prev) => applyScheduleToZones(prev, nextSchedule));
     if (liveMode) {
       writeEpochRef.current++;
+      const toApiMode = (m: ScheduleMode): string =>
+        m === 'daily' ? 'unified' : m === '7days' ? '7day' : m;
+      const momentsDiffer = (a?: ScheduleMoment, b?: ScheduleMoment): boolean => {
+        if (!a || !b) return true;
+        if (a.time !== b.time) return true;
+        const keysA = Object.keys(a.temps);
+        const keysB = Object.keys(b.temps);
+        if (keysA.length !== keysB.length) return true;
+        return keysA.some((k) => a.temps[Number(k)] !== b.temps[Number(k)]);
+      };
       void (async () => {
         try {
-          await apiPost('api/schedule/mode', { mode: nextSchedule.mode });
+          await apiPost('api/schedule/mode', { mode: toApiMode(nextSchedule.mode) });
+          if (nextSchedule.enabled !== prevSchedule.enabled) {
+            await apiPost('api/schedule/enable', { enabled: nextSchedule.enabled ? 1 : 0 });
+          }
           if (nextSchedule.mode === 'constant') {
             await apiPost(
               'api/schedule/moment',
@@ -688,8 +709,41 @@ export const App: React.FC = () => {
               true,
             );
           }
+          for (let i = 0; i < nextSchedule.weekdayMoments.length; i += 1) {
+            const m = nextSchedule.weekdayMoments[i];
+            if (momentsDiffer(m, prevSchedule.weekdayMoments[i])) {
+              await apiPost('api/schedule/moment', { day: 'weekday', moment: i + 1, time: m.time, temps: m.temps }, true);
+            }
+          }
+          for (let i = 0; i < nextSchedule.weekendMoments.length; i += 1) {
+            const m = nextSchedule.weekendMoments[i];
+            if (momentsDiffer(m, prevSchedule.weekendMoments[i])) {
+              await apiPost('api/schedule/moment', { day: 'weekend', moment: i + 1, time: m.time, temps: m.temps }, true);
+            }
+          }
+          for (let i = 0; i < nextSchedule.dailyMoments.length; i += 1) {
+            const m = nextSchedule.dailyMoments[i];
+            if (momentsDiffer(m, prevSchedule.dailyMoments[i])) {
+              await apiPost('api/schedule/moment', { day: 'all', moment: i + 1, time: m.time, temps: m.temps }, true);
+            }
+          }
+          const dayNames = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+          for (let d = 0; d < 7; d += 1) {
+            const dayKey = d as 0 | 1 | 2 | 3 | 4 | 5 | 6;
+            const nextList = nextSchedule.daysMoments[dayKey] ?? [];
+            const prevList = prevSchedule.daysMoments[dayKey] ?? [];
+            for (let i = 0; i < nextList.length; i += 1) {
+              const m = nextList[i];
+              if (momentsDiffer(m, prevList[i])) {
+                await apiPost('api/schedule/moment', { day: dayNames[d], moment: i + 1, time: m.time, temps: m.temps }, true);
+              }
+            }
+          }
           for (const lvl of nextSchedule.levels) {
-            await apiPost('api/schedule/level', { zone: lvl.zoneId, level: 'away', temp: lvl.away });
+            const prevLvl = prevSchedule.levels.find((p) => p.zoneId === lvl.zoneId);
+            if (!prevLvl || prevLvl.away !== lvl.away) {
+              await apiPost('api/schedule/level', { zone: lvl.zoneId, level: 'away', temp: lvl.away });
+            }
           }
           triggerLiveRefresh();
         } catch (e) {
@@ -725,11 +779,25 @@ export const App: React.FC = () => {
     }
     setSystem(res.state);
     const created = res.state.zones[res.state.zones.length - 1];
+    if (liveMode) {
+      writeEpochRef.current++;
+      void apiPost('api/setup/zone-add', { name: created?.name ?? 'Zonă nouă' })
+        .then(() => {
+          triggerLiveRefresh(true);
+          showToast(`Zonă adăugată: ${created?.name ?? 'Zonă nouă'} (${created?.relayLabel ?? ''}).`);
+        })
+        .catch((e) => {
+          triggerLiveRefresh(true);
+          showToast(`Eroare adăugare zonă: ${e instanceof Error ? e.message : String(e)}`);
+        });
+      return;
+    }
     showToast(`Zonă adăugată: ${created?.name ?? 'Zonă nouă'} (${created?.relayLabel ?? ''}).`);
   };
 
   const handleRemoveZone = (zoneId: number) => {
     const targetName = system.zones.find((z) => z.id === zoneId)?.name ?? `Z${zoneId}`;
+    const zoneNum = Math.max(1, system.zones.findIndex((z) => z.id === zoneId) + 1);
     const res = removeZone(system, zoneId);
     if (!res.ok) {
       showToast(res.error ?? 'Nu se poate șterge zona.');
@@ -739,11 +807,81 @@ export const App: React.FC = () => {
     if (expandedZoneId === zoneId) {
       setExpandedZoneId(res.state.zones[0]?.id ?? null);
     }
+    if (liveMode) {
+      writeEpochRef.current++;
+      void apiPost('api/setup/zone-delete', { zone: zoneNum })
+        .then(() => {
+          triggerLiveRefresh(true);
+          showToast(`Zona „${targetName}” a fost ștearsă.`);
+        })
+        .catch((e) => {
+          triggerLiveRefresh(true);
+          showToast(`Eroare ștergere zonă: ${e instanceof Error ? e.message : String(e)}`);
+        });
+      return;
+    }
     showToast(`Zona „${targetName}” a fost ștearsă.`);
   };
 
   const handleUpdateZoneConfig = (zoneId: number, patch: ZoneConfigPatch) => {
+    const zoneIdx = system.zones.findIndex((z) => z.id === zoneId);
     setSystem((prev) => updateZoneConfig(prev, zoneId, patch));
+    if (!liveMode || zoneIdx < 0) return;
+
+    writeEpochRef.current++;
+    if (patch.enabled !== undefined && Object.keys(patch).length === 1) {
+      void apiPost('api/zones/toggle', { id: zoneIdx + 1 })
+        .then(() => triggerLiveRefresh(true))
+        .catch((e) => {
+          triggerLiveRefresh(true);
+          showToast(`Eroare activare zonă: ${e instanceof Error ? e.message : String(e)}`);
+        });
+      return;
+    }
+
+    const pushMapZone = (pending: ZoneConfigPatch) => {
+      const payload: Record<string, string | number> = { zone: zoneIdx };
+      if (pending.name !== undefined) {
+        const trimmed = pending.name.trim();
+        if (trimmed.length === 0) return;
+        payload.name = trimmed;
+      }
+      if (pending.sensorMac !== undefined) {
+        payload.mac = pending.sensorMac;
+        const ble = system.bleSensors.find((s) => s.mac === pending.sensorMac);
+        if (ble) payload.sname = ble.name;
+      }
+      if (pending.relayPin !== undefined) payload.pin = pending.relayPin;
+      if (pending.tempOffset !== undefined) payload.offset = pending.tempOffset.toFixed(1);
+      if (pending.enabled !== undefined) payload.enabled = pending.enabled ? 1 : 0;
+      void apiPost('api/setup/map-zone', payload)
+        .then(() => triggerLiveRefresh(true))
+        .catch((e) => {
+          triggerLiveRefresh(true);
+          showToast(`Eroare salvare zonă: ${e instanceof Error ? e.message : String(e)}`);
+        });
+    };
+
+    const isTextOrNumericEdit =
+      (patch.name !== undefined || patch.tempOffset !== undefined) &&
+      patch.relayPin === undefined &&
+      patch.sensorMac === undefined &&
+      patch.enabled === undefined;
+
+    if (isTextOrNumericEdit) {
+      zoneConfigPatchRef.current[zoneId] = { ...zoneConfigPatchRef.current[zoneId], ...patch };
+      if (zoneConfigTimerRef.current[zoneId]) {
+        window.clearTimeout(zoneConfigTimerRef.current[zoneId]);
+      }
+      zoneConfigTimerRef.current[zoneId] = window.setTimeout(() => {
+        const merged = zoneConfigPatchRef.current[zoneId];
+        delete zoneConfigPatchRef.current[zoneId];
+        delete zoneConfigTimerRef.current[zoneId];
+        if (merged) pushMapZone(merged);
+      }, 450);
+    } else {
+      pushMapZone(patch);
+    }
   };
 
   const handleRunTpiLearningCycle = (zoneId: number) => {
@@ -912,12 +1050,38 @@ export const App: React.FC = () => {
       ...prev,
       boiler: { ...prev.boiler, autoMode: auto },
     }));
+    if (liveMode) {
+      writeEpochRef.current++;
+      void apiPost('api/mode', { mode: auto ? 'auto' : 'manual' })
+        .then(() => {
+          triggerLiveRefresh(true);
+          showToast(auto ? 'Regim AUTO (TPI) activat.' : 'Regim MANUAL activat.');
+        })
+        .catch((e) => {
+          triggerLiveRefresh(true);
+          showToast(`Eroare schimbare regim: ${e instanceof Error ? e.message : String(e)}`);
+        });
+      return;
+    }
     showToast(auto ? 'Regim AUTO (TPI) activat.' : 'Regim MANUAL activat.');
   };
 
   const handleManualBoilerToggle = (on: boolean) => {
     if (on && !system.zones.some((z) => z.valveOpen)) {
       showToast('Interlock FR-2: deschide cel puțin o vană înainte de pornirea centralei.');
+      return;
+    }
+    if (liveMode) {
+      writeEpochRef.current++;
+      void apiPost(on ? 'api/boiler/on' : 'api/boiler/off')
+        .then(() => {
+          triggerLiveRefresh(true);
+          showToast(on ? 'Comandă radio 433 MHz: Centrală ON.' : 'Comandă radio 433 MHz: Centrală OFF.');
+        })
+        .catch((e) => {
+          triggerLiveRefresh(true);
+          showToast(`Eroare comandă centrală: ${e instanceof Error ? e.message : String(e)}`);
+        });
       return;
     }
     setSystem((prev) => {
@@ -939,6 +1103,10 @@ export const App: React.FC = () => {
   };
 
   const handleManualRelayToggle = (zoneId: number) => {
+    if (liveMode) {
+      showToast('Testul manual individual al releelor este disponibil doar prin consola CLI (comanda TEST) sau în modul simulator.');
+      return;
+    }
     setSystem((prev) =>
       tickSystemState(
         {
@@ -959,6 +1127,15 @@ export const App: React.FC = () => {
   };
 
   const handleScanBle = () => {
+    if (liveMode) {
+      void apiPost('api/setup/sensor-search', { action: 'start' })
+        .then(() => {
+          triggerLiveRefresh(true);
+          showToast('Scanare pasivă NimBLE pornită pe ESP32.');
+        })
+        .catch((e) => showToast(`Eroare scanare BLE: ${e instanceof Error ? e.message : String(e)}`));
+      return;
+    }
     setSystem((prev) => ({
       ...prev,
       bleSensors: prev.bleSensors.map((s) => ({
@@ -1456,7 +1633,11 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setAuthModalOpen(false);
-                    pendingAuthRetryRef.current = null;
+                    setAuthPassInput('');
+                    setAuthError(null);
+                    setShowForgotHint(false);
+                    const queue = pendingAuthQueueRef.current.splice(0);
+                    queue.forEach((item) => item.cancel?.());
                   }}
                   className="sh-spring-tap min-h-[40px] rounded-[12px] px-3 py-2 text-xs font-semibold"
                   style={{ background: 'var(--elev)', color: 'var(--fg)' }}

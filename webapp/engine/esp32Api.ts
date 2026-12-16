@@ -105,9 +105,10 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
 }
 
 const ADMIN_AUTH_STORAGE_KEY = 'sh_admin_pass_v2';
-let authRequiredHandler: ((retry: () => Promise<void>) => void) | null = null;
+type AuthPromptRequest = (retry: () => Promise<void>, cancel?: () => void) => void;
+let authRequiredHandler: AuthPromptRequest | null = null;
 
-export function setAuthRequiredHandler(fn: ((retry: () => Promise<void>) => void) | null): void {
+export function setAuthRequiredHandler(fn: AuthPromptRequest | null): void {
   authRequiredHandler = fn;
 }
 
@@ -234,8 +235,9 @@ export async function apiPost<T = unknown>(
   path: string,
   params?: Record<string, string | number | boolean> | unknown,
   isJson = false,
+  skipAuthModal = false,
 ): Promise<T> {
-  return withEsp32Slot(async () => {
+  const { ok, status, text } = await withEsp32Slot(async () => {
     const headers: Record<string, string> = { ...authHeaders() };
     let body: string | undefined;
     if (params !== undefined) {
@@ -257,43 +259,55 @@ export async function apiPost<T = unknown>(
       const res = await fetch(path, { method: 'POST', headers, body });
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
       recordApiTrace({ method: 'POST', path, payload: payloadPreview, status: res.status, ms, ok: res.ok });
-      if (!res.ok) {
-        if ((res.status === 401 || res.status === 403) && path !== 'api/auth/verify' && authRequiredHandler) {
-          return await new Promise<T>((resolve, reject) => {
-            authRequiredHandler?.(async () => {
-              try {
-                resolve(await apiPost<T>(path, params, isJson));
-              } catch (retryErr) {
-                reject(retryErr);
-              }
-            });
-          });
-        }
-        let msg = `${path} HTTP ${res.status}`;
-        try {
-          const j = (await res.json()) as { message?: string; error?: string };
-          if (j.message) msg = j.message;
-          else if (j.error) msg = j.error;
-        } catch {
-          // ignore non-json error body
-        }
-        throw new Error(msg);
-      }
-      const text = await res.text();
-      if (!text) return {} as T;
-      try {
-        return JSON.parse(text) as T;
-      } catch {
-        return { status: 'ok', raw: text } as unknown as T;
-      }
+      const resText = await res.text();
+      return { ok: res.ok, status: res.status, text: resText };
     } catch (err) {
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
-      if (!(err instanceof Error && err.message.includes(' HTTP '))) {
-        recordApiTrace({ method: 'POST', path, payload: payloadPreview, status: 0, ms, ok: false });
-      }
+      recordApiTrace({ method: 'POST', path, payload: payloadPreview, status: 0, ms, ok: false });
       throw err;
     }
   });
+
+  if (!ok) {
+    if (
+      !skipAuthModal &&
+      (status === 401 || status === 403) &&
+      path !== 'api/auth/verify' &&
+      path !== 'api/console/send' &&
+      authRequiredHandler
+    ) {
+      return await new Promise<T>((resolve, reject) => {
+        authRequiredHandler?.(
+          async () => {
+            try {
+              resolve(await apiPost<T>(path, params, isJson, true));
+            } catch (retryErr) {
+              reject(retryErr);
+            }
+          },
+          () => reject(new Error('Autentificare anulată.')),
+        );
+      });
+    }
+    let msg = `${path} HTTP ${status}`;
+    if (text) {
+      try {
+        const j = JSON.parse(text) as { message?: string; error?: string };
+        if (j.message) msg = j.message;
+        else if (j.error) msg = j.error;
+      } catch {
+        // ignore non-json error body
+      }
+    }
+    throw new Error(msg);
+  }
+
+  if (!text) return {} as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return { status: 'ok', raw: text } as unknown as T;
+  }
 }
 
 function mapZoneStateCode(raw: string | undefined, enabled: boolean, frostActive: boolean, windowPause: boolean, sensorFault: boolean): ZoneStateCode {
@@ -602,10 +616,13 @@ export async function fetchLiveSystemState(
 
   const boilerRuntime = (zJson.boilerRuntime as Record<string, unknown>) ?? {};
   const boilerStateStr = String(zJson.boiler ?? bJson.boiler ?? 'OFF');
-  const pendingStr = String(zJson.pendingAction ?? bJson.pendingAction ?? 'NONE') as
-    | 'NONE'
-    | 'PENDING_ON'
-    | 'PENDING_OFF';
+  const rawPending = String(zJson.pendingAction ?? bJson.pendingAction ?? 'NONE').toUpperCase();
+  const pendingStr: 'NONE' | 'PENDING_ON' | 'PENDING_OFF' =
+    rawPending === 'ON' || rawPending === 'PENDING_ON'
+      ? 'PENDING_ON'
+      : rawPending === 'OFF' || rawPending === 'PENDING_OFF'
+        ? 'PENDING_OFF'
+        : 'NONE';
   const pendingWaitSec = Number(zJson.pendingWaitSec ?? bJson.pendingWaitSec ?? 0);
   const cooldownSec = Number(zJson.boilerCooldownSec ?? bJson.boilerCooldownSec ?? 0);
 
@@ -730,7 +747,17 @@ export async function fetchLiveSystemState(
       }
     : prev.params;
 
-  const rawMode = String(sJson.scheduleMode ?? prev.schedule.mode) as ScheduleMode;
+  const rawModeApi = String(sJson.scheduleMode ?? '').toLowerCase();
+  const rawMode: ScheduleMode =
+    rawModeApi === 'unified' || rawModeApi === 'daily'
+      ? 'daily'
+      : rawModeApi === '7day' || rawModeApi === '7days'
+        ? '7days'
+        : rawModeApi === 'constant'
+          ? 'constant'
+          : rawModeApi === '5+2'
+            ? '5+2'
+            : prev.schedule.mode;
   const momentNames = Array.isArray(sJson.momentNames)
     ? (sJson.momentNames as string[])
     : ['Trezire', 'Muncă', 'Seară', 'Noapte'];
@@ -743,6 +770,27 @@ export async function fetchLiveSystemState(
       temps: (m.temps as Record<number, number>) ?? {},
     }));
   };
+  const weekdayMomentsMapped = mapMoments(sJson.weekday_moments);
+  const weekendMomentsMapped = mapMoments(sJson.weekend_moments);
+  const daysMomentsMapped = { ...prev.schedule.daysMoments };
+  if (Array.isArray(sJson.days) && sJson.days.length >= 7) {
+    // ESP32 days[] is indexed 0=Sun..6=Sat; UI DayOfWeek is 0=Mon..6=Sun
+    for (let uiDay = 0; uiDay < 7; uiDay += 1) {
+      const espDayIdx = uiDay === 6 ? 0 : uiDay + 1;
+      const mapped = mapMoments((sJson.days as unknown[])[espDayIdx]);
+      if (mapped.length > 0) {
+        daysMomentsMapped[uiDay as 0 | 1 | 2 | 3 | 4 | 5 | 6] = mapped;
+      }
+    }
+  }
+  const constantTempsMapped =
+    weekdayMomentsMapped.length > 0 && Object.keys(weekdayMomentsMapped[0].temps).length > 0
+      ? weekdayMomentsMapped[0].temps
+      : prev.schedule.constantTemps;
+  const awayTempsMapped =
+    sJson.awayTemps && typeof sJson.awayTemps === 'object'
+      ? (sJson.awayTemps as Record<number, number>)
+      : prev.schedule.awayTemps;
 
   let algoHistory: Record<number, ZoneAlgoHistory> = prev.algoHistory;
   for (const algoJson of algoJsonList) {
@@ -934,13 +982,17 @@ export async function fetchLiveSystemState(
         const flow = Number(gasRaw.gasFlowMeasured ?? gasRaw.gasFlameRate ?? 0.6);
         const lastMonthM3 = Number(((Number(boilerRuntime.lastMonthSec ?? 0) / 3600) * flow).toFixed(2));
         const thisMonthM3 = Number(gasRaw.gasThisMonthM3 ?? 0);
-        // Check if rawReadings has older month data (2 months ago)
+        // Check if rawReadings has older month data (2 months ago, exact year match)
+        const prev2Date = new Date(now.getFullYear(), curM - 2, 1);
+        const prev2Year = prev2Date.getFullYear();
         let prev2M3 = 0;
         for (let i = 1; i < rawReadings.length; i += 1) {
           const r0 = rawReadings[i - 1];
           const r1 = rawReadings[i];
           const d = new Date(r1.time * 1000);
-          if (d.getMonth() === prev2M) prev2M3 += Math.max(0, r1.index - r0.index);
+          if (d.getMonth() === prev2M && d.getFullYear() === prev2Year) {
+            prev2M3 += Math.max(0, r1.index - r0.index);
+          }
         }
         const out: { dayLabel: string; m3: number; outdoorAvg: number; isToday?: boolean }[] = [];
         if (prev2M3 > 0) {
@@ -966,12 +1018,18 @@ export async function fetchLiveSystemState(
       nextLevel: (String(sJson.nextLevel ?? 'night') as ScheduleLevelName) || 'night',
       minsToNextSlot: Number(sJson.minsToNextSlot ?? 0),
       preHeatActive: Boolean(sJson.preHeatActive ?? false),
-      weekdayMoments: mapMoments(sJson.weekday_moments).length
-        ? mapMoments(sJson.weekday_moments)
+      weekdayMoments: weekdayMomentsMapped.length
+        ? weekdayMomentsMapped
         : prev.schedule.weekdayMoments,
-      weekendMoments: mapMoments(sJson.weekend_moments).length
-        ? mapMoments(sJson.weekend_moments)
+      weekendMoments: weekendMomentsMapped.length
+        ? weekendMomentsMapped
         : prev.schedule.weekendMoments,
+      dailyMoments: weekdayMomentsMapped.length
+        ? weekdayMomentsMapped
+        : prev.schedule.dailyMoments,
+      daysMoments: daysMomentsMapped,
+      constantTemps: constantTempsMapped,
+      awayTemps: awayTempsMapped,
     },
     history5d,
     algoHistory,

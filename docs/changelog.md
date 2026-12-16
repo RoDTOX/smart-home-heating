@@ -5,6 +5,18 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [16.12.2026] - Lot 3 Live UI, Auth Deadlock, Schedule, Admin & Chart Fixes (B-03, B-06, B-07, B-11, B-14, B-18, B-20..B-22)
+
+- **Who / when / why:** Post-exploratory audit fixes for `apiPost` 401/403 slot deadlock, Admin `gasFlameRate` HTTP 400 and unwired controls, Schedule mode/moment mismatches (`daily`/`7days` vs `unified`/`7day`), and live chart/modal glitches.
+- **Changed:**
+  - `src/WebApi.cpp`: added `gasFlameRate` (`Param::GasFlameRate`) to `CONFIG_ARGS[]` so `POST /api/config/system` persists burner nominal flow instead of returning HTTP 400.
+  - `webapp/engine/esp32Api.ts`, `webapp/App.tsx`: released `withEsp32Slot` before awaiting auth modal retry (and queued concurrent retries / clean reject on cancel) eliminating permanent `Verific...` deadlock (B-03); excluded `api/console/send` from `X-SH-Pass` modal loop (B-14); wired `handleAddZone`, `handleRemoveZone`, `handleUpdateZoneConfig` (with debounced name/offset updates), `handleToggleAutoMode`, `handleManualBoilerToggle`, and `handleScanBle` to live ESP32 endpoints (B-06); mapped `unified`/`7day`/`days[]` (`0=Sun..6=Sat`) and diff-persisted changed moments (B-07); normalized `pendingAction` `ON`/`OFF` -> `PENDING_ON`/`PENDING_OFF` (B-18); matched exact year for `prev2M3` gas month bar (B-11).
+  - `webapp/components/AssistantDrawer.tsx`: resolved `/api/assistant/live` WebSocket relative to `window.location.href` for reverse-proxy compatibility (B-20).
+  - `webapp/components/GasReadingModal.tsx`: reset input & error state on modal open (B-21).
+  - `webapp/components/AlgoAnalyticsView.tsx`: kept zone selector accessible when `algoHistory[zone.id]` is missing (B-22).
+  - `webapp/components/Charts.tsx`: removed hardcoded fake `boilerOn` indices (`6, 7, 18, 23`) and fixed 5d edge X-label clipping with `start`/`end` anchors.
+- **Verified:** `pio test -e native` (43/43), `npm run lint` (0 errors), `npm run test` (21/21), live OTA onto `app1` (`FW v1.12.16.03`, `1,306,880 B`, `+524,032 B` margin), UI upload (`203,273 B -> HTTP 200`, `fsFree = 208,896 B`), live `GET /` (`200`), `GET /api/zones` (`200`), `POST /api/config/system?gasFlameRate=0.6` (`200`), and `sh_process_check.py board` PASS (`0 errors`).
+
 ## [16.12.2026] - Lot 1 Security & API Input Validation Hardening (B-01, B-02, B-05, B-08, B-12)
 
 - **Who / when / why:** Post-exploratory audit hardening against unauthenticated key/endpoint exposure, `NaN`/`abc`/`-99` setpoint bypasses, `resetToDefault()` reboot drift, and `snprintf` underflow risk.
