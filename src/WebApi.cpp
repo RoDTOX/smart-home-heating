@@ -23,8 +23,10 @@
 #include "StatusModel.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <HTTPUpdateServer.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <math.h>
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -108,6 +110,19 @@ static bool requireAuth() {
 }
 
 static size_t fsFreeBytes() { return LittleFS.totalBytes() - LittleFS.usedBytes(); }
+
+extern HTTPUpdateServer httpUpdater;
+
+static bool parseStrictFloat(const String &s, float &out) {
+  String t = s;
+  t.trim();
+  if (t.length() == 0) return false;
+  char *end = nullptr;
+  float v = strtof(t.c_str(), &end);
+  if (!end || *end != '\0' || !isfinite(v)) return false;
+  out = v;
+  return true;
+}
 
 static File g_upFile;
 static int g_upErr = 0;      // 0 = fine so far, else the HTTP code of the refusal
@@ -378,6 +393,7 @@ void handleApiStatus();
 
 // FR-35.1: the only call that writes a reading. dryRun=1 validates and answers, stores nothing (test mode).
 void handleApiBoilerGasMeter() {
+  if (!requireAuth()) return;
   sendCorsHeaders();
   String idxArg = server.hasArg("index") ? server.arg("index") : String("");
   char* end = nullptr;
@@ -520,12 +536,16 @@ void handleApiGasReadingUpdate() {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"missing time or index\"}"));
     return;
   }
-  uint32_t epoch = (uint32_t)strtoul(server.arg("time").c_str(), nullptr, 10);
-  float idxF = server.arg("index").toFloat();
-  if (epoch < 1700000000 || idxF < 0.0f || idxF > 1000000.0f) {
+  String tArg = server.arg("time");
+  char *tEnd = nullptr;
+  unsigned long epochUl = strtoul(tArg.c_str(), &tEnd, 10);
+  float idxF = 0.0f;
+  if (tArg.length() == 0 || !tEnd || *tEnd != '\0' || epochUl < 1700000000UL ||
+      !parseStrictFloat(server.arg("index"), idxF) || idxF < 0.0f || idxF > 1000000.0f) {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"invalid epoch or index\"}"));
     return;
   }
+  uint32_t epoch = (uint32_t)epochUl;
   uint32_t idxMilli = (uint32_t)lroundf(idxF * 1000.0f);
   if (!telemetryHistory.gasReadingUpdate(epoch, idxMilli)) {
     server.send(404, "application/json", F("{\"status\":\"error\",\"error\":\"reading not found or update failed\"}"));
@@ -643,8 +663,12 @@ void handleApiZoneSetpoint() {
                 F("{\"error\":\"Invalid zone index\"}"));
     return;
   }
-  float target = server.arg("target").toFloat();
+  float target = 0.0f;
   sendCorsHeaders();
+  if (!parseStrictFloat(server.arg("target"), target) || target < 5.0f || target > TARGET_MAX_C) {
+    server.send(400, "application/json", F("{\"error\":\"Invalid target temperature (5.0 to 28.0 C)\"}"));
+    return;
+  }
   if (!thermalZones.setTargetTemperatureChecked(idx, target)) {  // FR-1.2: boost limits for every source
     server.send(400, "application/json", F("{\"error\":\"A boost is 0.1 to 2.0 C above the schedule level in 0.1 C steps\"}"));
     return;
@@ -779,6 +803,7 @@ void handleApiMode() {
 }
 
 void handleApiZoneSensor() {
+  if (!requireAuth()) return;
   if (!server.hasArg("id") || !server.hasArg("sensor")) {
     server.send(400, "application/json",
                 F("{\"error\":\"Missing parameters (id and sensor)\"}"));
@@ -961,10 +986,16 @@ void handleApiSetupMapZone() {
       server.hasArg("sname") ? server.arg("sname") : String(cur.sensorName);
   uint8_t pin =
       server.hasArg("pin") ? (uint8_t)server.arg("pin").toInt() : cur.relayPin;
-  float target =
-      server.hasArg("target") ? server.arg("target").toFloat() : cur.targetTemp;
-  float offset =
-      server.hasArg("offset") ? server.arg("offset").toFloat() : cur.tempOffset;
+  float target = cur.targetTemp;
+  if (server.hasArg("target") && !parseStrictFloat(server.arg("target"), target)) {
+    sendSetupError("Target out of range (15 to 28 C)");
+    return;
+  }
+  float offset = cur.tempOffset;
+  if (server.hasArg("offset") && !parseStrictFloat(server.arg("offset"), offset)) {
+    sendSetupError("Offset out of range (-3 to +3 C)");
+    return;
+  }
   String enArg = server.hasArg("enabled") ? server.arg("enabled") : String(cur.enabled ? "1" : "0");
   bool en = (enArg == "true" || enArg == "1");
 
@@ -1023,14 +1054,16 @@ void handleApiSetupMapZone() {
     return;
   }
   // `hysteresis` is one global value (requirements §6); "hyst" sets it for all zones.
+  float hystVal = thermalZones.getHysteresis();
   if (server.hasArg("hyst") &&
-      !paramStore.inRange(Param::Hysteresis,
-                          ParamStore::toRaw(Param::Hysteresis, server.arg("hyst").toFloat()))) {
+      (!parseStrictFloat(server.arg("hyst"), hystVal) ||
+       !paramStore.inRange(Param::Hysteresis,
+                           ParamStore::toRaw(Param::Hysteresis, hystVal)))) {
     sendSetupError("hysteresis out of range (0.1 to 1.0 C)");
     return;
   }
 
-  if (server.hasArg("hyst")) thermalZones.setHysteresis(server.arg("hyst").toFloat());
+  if (server.hasArg("hyst")) thermalZones.setHysteresis(hystVal);
   thermalZones.mapZone(z, name.c_str(), mac.c_str(), sname.c_str(), pin, target, en);
   thermalZones.setTempOffset(z, offset);
   if (server.hasArg("solarGain")) {
@@ -1328,6 +1361,7 @@ void handleApiSetupPump() {
 }
 
 void handleApiDiagExercise() {
+  if (!requireAuth()) return;
   thermalZones.triggerAntiSeizeExercise();
   sendCorsHeaders();
   server.send(200, "application/json",
@@ -1603,6 +1637,7 @@ void handleApiHistory() {
 }
 
 void handleApiHistoryClear() {
+  if (!requireAuth()) return;
   sendCorsHeaders();
   telemetryHistory.clearHistory();
   server.send(200, "application/json", F("{\"status\":\"ok\",\"cleared\":true}"));
@@ -1828,11 +1863,14 @@ void handleApiConfigCredentials() {
   String pass = server.arg("pass");
   user.trim();
   pass.trim();
-  if (user.length() == 0 || user.length() > 31 || pass.length() < 8 || pass.length() > 63) {
-    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"user must be 1-31 chars and pass 8-63 chars (FR-59)\"}"));
+  if (!validLabel(user, 32, false) || pass.length() < 8 || pass.length() > 63) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"user must be 1-31 clean chars and pass 8-63 chars (FR-59)\"}"));
     return;
   }
   if (commands.setCredentials(user.c_str(), pass.c_str(), true)) {
+#ifndef SH_DEV_OPEN
+    httpUpdater.setup(&server, "/update", commands.getUser(), commands.getPass());
+#endif
     server.send(200, "application/json", String("{\"status\":\"ok\",\"user\":\"") + user + "\"}");
   } else {
     server.send(500, "application/json", F("{\"status\":\"error\",\"error\":\"failed saving credentials\"}"));
@@ -1928,11 +1966,20 @@ void handleApiMaintSelfTest() {
   char resp[768];
   int n = snprintf(resp, sizeof(resp), "{\"timestamp\":%u,\"allPassed\":%s,\"checks\":[",
                    (unsigned)rep.timestamp, rep.allPassed ? "true" : "false");
-  for (uint8_t i = 0; i < rep.checkCount; i++) {
-    n += snprintf(resp + n, sizeof(resp) - n, "%s{\"name\":\"%s\",\"ok\":%s,\"detail\":\"%s\"}",
-                  i > 0 ? "," : "", rep.checks[i].name, rep.checks[i].ok ? "true" : "false", rep.checks[i].detail);
+  if (n < 0) n = 0;
+  if ((size_t)n >= sizeof(resp)) n = (int)sizeof(resp) - 1;
+  for (uint8_t i = 0; i < rep.checkCount && (size_t)n + 3 < sizeof(resp); i++) {
+    size_t rem = sizeof(resp) - (size_t)n;
+    int w = snprintf(resp + n, rem, "%s{\"name\":\"%s\",\"ok\":%s,\"detail\":\"%s\"}",
+                     i > 0 ? "," : "", rep.checks[i].name, rep.checks[i].ok ? "true" : "false", rep.checks[i].detail);
+    if (w < 0) break;
+    if ((size_t)w >= rem) {
+      n = (int)sizeof(resp) - 3;
+      break;
+    }
+    n += w;
   }
-  snprintf(resp + n, sizeof(resp) - n, "]}");
+  snprintf(resp + n, sizeof(resp) - (size_t)n, "]}");
   server.send(200, "application/json", resp);
 }
 
@@ -1991,6 +2038,7 @@ void handleApiAssistantHealth() {
 }
 
 void handleApiAssistantKeyGet() {
+  if (!requireAuth()) return;
   sendCorsHeaders();
   char kbuf[128];
   bool hasKey = loadGeminiKey(kbuf, sizeof(kbuf));

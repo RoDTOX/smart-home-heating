@@ -5,6 +5,15 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [16.12.2026] - Lot 1 Security & API Input Validation Hardening (B-01, B-02, B-05, B-08, B-12)
+
+- **Who / when / why:** Post-exploratory audit hardening against unauthenticated key/endpoint exposure, `NaN`/`abc`/`-99` setpoint bypasses, `resetToDefault()` reboot drift, and `snprintf` underflow risk.
+- **Changed:**
+  - `src/WebApi.cpp`: added `requireAuth()` to `GET /api/assistant/key`, `POST /api/boiler/gas-meter`, `POST /api/diag/exercise`, `POST /api/history/clear`, and `POST /api/zones/sensor`; added `parseStrictFloat()` rejecting `NaN`/`Inf`/non-numeric/out-of-range inputs on `zones/setpoint`, `gas-meter/update`, and `setup/map-zone`; enforced `validLabel()` + live `/update` `httpUpdater` credential refresh in `handleApiConfigCredentials()`; clamped `snprintf` bounds in `handleApiMaintSelfTest()`.
+  - `src/Commands.cpp`: `resetToDefault()` now persists `{OTA_USER, DEFAULT_ADMIN_PASS}` to NVS `"apicred"` so a 10 s `BOOT` reset stays `"smarthome"` across reboots while keeping `DTC-403` active.
+  - `webapp/engine/esp32Api.ts`, `webapp/components/AssistantDrawer.tsx`: exported `authHeaders()` and sent `X-SH-Pass` when loading `GET api/assistant/key`.
+- **Verified:** `pio test -e native` (43/43), `npm run lint` (0 errors), `npm run test` (21/21), live OTA onto `app0` (`FW v1.12.16.02`, `1,306,880 B`, `+524,032 B` margin), UI upload (`201,654 B -> HTTP 200`), 14/14 targeted live security & `NaN` checks PASS, `tc41` 7/8 PASS (`TC41.5` expected with default creds), `sh_process_check.py board` PASS.
+
 ## [16.12.2026] - Expanded partitions_sh.csv (2x 1792 KB OTA + 448 KB LittleFS) & LittleFS upload fix
 
 - **Who / when / why:** Owner migrated live board `192.168.1.20` from legacy `1,280 KB` OTA slots (~448 B margin) to `partitions_sh.csv` via USB-UART (ephemeral `sh-esptool` Docker container on Ubuntu server) without touching NVS settings; first UI upload on 448 KB LittleFS exposed an HTTP `507` bug in `WebApi.cpp`.

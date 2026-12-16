@@ -44,10 +44,14 @@ bool Commands::isDefaultCredentials() const {
 }
 
 void Commands::resetToDefault() {
-    paramStore.eraseBlob("apicred");
+    ApiCredRecord rec;
+    rec.magic = 0xA5;
+    strlcpy(rec.user, OTA_USER, sizeof(rec.user));
+    strlcpy(rec.pass, DEFAULT_ADMIN_PASS, sizeof(rec.pass));
+    paramStore.saveBlob("apicred", &rec, sizeof(rec));
     strlcpy(_user, OTA_USER, sizeof(_user));
     strlcpy(_pass, DEFAULT_ADMIN_PASS, sizeof(_pass));
-    _customCreds = false;
+    _customCreds = true;
 }
 
 bool Commands::checkCredentials(const char* user, const char* pass) const {

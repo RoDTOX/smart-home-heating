@@ -137,7 +137,7 @@ export function hasAdminPassword(): boolean {
   }
 }
 
-function authHeaders(): Record<string, string> {
+export function authHeaders(): Record<string, string> {
   const h: Record<string, string> = { 'X-Requested-With': 'fetch' };
   try {
     // Use X-SH-Pass instead of Authorization so reverse-proxy Basic Auth (e.g. nginx on hub.mysmarthome.cc) is never overwritten

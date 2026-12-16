@@ -20,7 +20,7 @@ import {
   executeAssistantTool,
   type AssistantToolContext,
 } from '../engine/assistantTools';
-import { apiPost } from '../engine/esp32Api';
+import { apiPost, authHeaders } from '../engine/esp32Api';
 
 interface AssistantDrawerProps {
   open: boolean;
@@ -428,7 +428,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           directBrowserMode: Boolean(data.directBrowserMode),
         });
         if (isEsp) {
-          fetch('api/assistant/key', { credentials: 'same-origin' })
+          fetch('api/assistant/key', { credentials: 'same-origin', headers: authHeaders() })
             .then((kr) => (kr.ok ? kr.json() : null))
             .then((kd) => {
               if (cancelled || !kd || typeof kd !== 'object') return;
