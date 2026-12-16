@@ -23,7 +23,7 @@
 #endif
 
 #ifndef AP_PASS
-#define AP_PASS "12345678"
+#define AP_PASS ""
 #endif
 
 #ifndef OTA_USER

@@ -5,6 +5,14 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [16.12.2026] - Wi-Fi Captive Portal Fixes (Open Hotspot, SoftAP Scan, Deferred LAN Save)
+
+- **Who / when / why:** Real-world testing on `hub.mysmarthome.cc` and `SmartHeating-Setup` revealed reverse-proxy HTTP 502 on synchronous `WiFi.begin()`, `0` networks returned during SoftAP scan while STA reconnect looped, and unnecessary WPA password friction on the setup AP.
+- **Changed:**
+  - `include/Config.h`, `src/main.cpp`: set `AP_PASS` default to `""` and pass `nullptr` to `WiFi.softAP()` so `SmartHeating-Setup` is an open captive portal.
+  - `src/WebApi.cpp`: `handleApiWifiScan()` calls `WiFi.disconnect(false, false)` + 100 ms settle when STA is disconnected so `WiFi.scanNetworks()` succeeds in `WIFI_AP_STA`; `handleApiWifiSetup()` saves and returns HTTP `200` (`deferred: true`) before rebooting on LAN/proxy clients; `WIFI_PORTAL_HTML` safely parses non-JSON responses, disables navigation during reboot, and auto-polls `./api/diag/status` to redirect back cleanly.
+- **Verified:** `pio test -e native` (43/43 PASSED), `python tools/sh_build_flash.py --fw-only --skip-tests` (`firmware.bin = 1,328,928 B`, `+501,984 B` margin, live `192.168.1.20` `FW v1.12.16.07`, `heap = 99,720 B`, `sh_process_check.py board` PASS `0 errors`), live SoftAP scan + reconnect verified by owner.
+
 ## [16.12.2026] - Wired Boiler Last-Relay Mode (Etapa 1) & Wi-Fi NVS Captive Portal (Etapa 2)
 
 - **Who / when / why:** Preparing the single firmware binary for multi-site installs (parents' apartment using Relay 4 / GPIO26 dry contact for boiler ON/OFF instead of 433 MHz RF, plus field-recoverable Wi-Fi provisioning without USB re-flashing).

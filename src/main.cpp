@@ -170,7 +170,7 @@ void wifiStartSetupPortal(bool pinned) {
   wifiSetupPinned = wifiSetupPinned || pinned;
   if (!softApActive) {
     WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(AP_SSID, AP_PASS);
+    WiFi.softAP(AP_SSID, (AP_PASS[0] != '\0') ? AP_PASS : nullptr);
     dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
     dnsServer.start(53, "*", WiFi.softAPIP());
     softApActive = true;

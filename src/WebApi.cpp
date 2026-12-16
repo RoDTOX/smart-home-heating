@@ -1925,7 +1925,7 @@ void handleApiConfigCredentials() {
   }
 }
 
-static const char WIFI_PORTAL_HTML[] PROGMEM = R"rawliteral(<!doctype html><html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Configurare Wi-Fi · SmartHeating</title><style>body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f1117;color:#e5e7eb;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px}main{width:100%;max-width:420px;background:#171a23;border:1px solid #2a3040;border-radius:16px;padding:20px;box-sizing:border-box}h1{margin:0 0 6px;font-size:18px}p{margin:0 0 14px;font-size:13px;color:#9ca3af}label{display:block;font-size:12px;font-weight:600;margin:12px 0 6px;color:#cbd5e1}select,input,button{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #334155;background:#0b0d13;color:#f1f5f9;padding:10px 12px;font-size:14px}button{margin-top:14px;background:#f59e0b;color:#111827;font-weight:700;border:none;cursor:pointer}button.sec{background:#1e293b;color:#e2e8f0;border:1px solid #334155;margin-top:0}button:disabled{opacity:.5;cursor:wait}.row{display:flex;gap:8px;align-items:center}.row button{width:auto;white-space:nowrap;padding:10px 14px}.msg{margin-top:12px;padding:10px;border-radius:10px;font-size:13px;display:none}.ok{display:block;background:#064e3b;color:#a7f3d0}.err{display:block;background:#7f1d1d;color:#fecaca}.inf{display:block;background:#1e293b;color:#cbd5e1}#manBox{display:none}a{display:inline-block;margin-top:14px;font-size:12px;color:#93c5fd;text-decoration:none}</style></head><body><main><h1>Configurare Wi-Fi</h1><p id="cur">Se incarca starea...</p><div class="row"><select id="net"><option value="">Se scaneaza retelele...</option></select><button type="button" class="sec" id="scanBtn">Scaneaza</button></div><div id="manBox"><label for="man">Nume retea (SSID manual)</label><input id="man" maxlength="32" placeholder="SSID Wi-Fi"></div><label for="pw">Parola Wi-Fi</label><div class="row"><input id="pw" type="password" maxlength="63" placeholder="Lasa gol doar pentru retea deschisa"><button type="button" class="sec" id="eye">Arata</button></div><div id="authBox" style="display:none"><label for="apw">Parola Admin SmartHeating (LAN)</label><input id="apw" type="password" placeholder="smarthome"></div><button type="button" id="saveBtn">Testeaza &amp; Salveaza</button><div id="msg" class="msg"></div><a href="./">&larr; Inapoi la panou</a></main><script>
+static const char WIFI_PORTAL_HTML[] PROGMEM = R"rawliteral(<!doctype html><html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Configurare Wi-Fi · SmartHeating</title><style>body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f1117;color:#e5e7eb;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px}main{width:100%;max-width:420px;background:#171a23;border:1px solid #2a3040;border-radius:16px;padding:20px;box-sizing:border-box}h1{margin:0 0 6px;font-size:18px}p{margin:0 0 14px;font-size:13px;color:#9ca3af}label{display:block;font-size:12px;font-weight:600;margin:12px 0 6px;color:#cbd5e1}select,input,button{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #334155;background:#0b0d13;color:#f1f5f9;padding:10px 12px;font-size:14px}button{margin-top:14px;background:#f59e0b;color:#111827;font-weight:700;border:none;cursor:pointer}button.sec{background:#1e293b;color:#e2e8f0;border:1px solid #334155;margin-top:0}button:disabled{opacity:.5;cursor:wait}.row{display:flex;gap:8px;align-items:center}.row button{width:auto;white-space:nowrap;padding:10px 14px}.msg{margin-top:12px;padding:10px;border-radius:10px;font-size:13px;display:none}.ok{display:block;background:#064e3b;color:#a7f3d0}.err{display:block;background:#7f1d1d;color:#fecaca}.inf{display:block;background:#1e293b;color:#cbd5e1}#manBox{display:none}a{display:inline-block;margin-top:14px;font-size:12px;color:#93c5fd;text-decoration:none}</style></head><body><main><h1>Configurare Wi-Fi</h1><p id="cur">Se incarca starea...</p><div class="row"><select id="net"><option value="">Se scaneaza retelele...</option></select><button type="button" class="sec" id="scanBtn">Scaneaza</button></div><div id="manBox"><label for="man">Nume retea (SSID manual)</label><input id="man" maxlength="32" placeholder="SSID Wi-Fi"></div><label for="pw">Parola Wi-Fi</label><div class="row"><input id="pw" type="password" maxlength="63" placeholder="Lasa gol doar pentru retea deschisa"><button type="button" class="sec" id="eye">Arata</button></div><div id="authBox" style="display:none"><label for="apw">Parola Admin SmartHeating (LAN)</label><input id="apw" type="password" placeholder="smarthome"></div><button type="button" id="saveBtn">Testeaza &amp; Salveaza</button><div id="msg" class="msg"></div><a id="backLink" href="./">&larr; Inapoi la panou</a></main><script>
 const $=id=>document.getElementById(id);
 function hdrs(){const h={'X-Requested-With':'XMLHttpRequest'};const p=localStorage.getItem('sh_admin_pass_v2')||$('apw').value.trim();if(p)h['X-SH-Pass']=p;return h;}
 function show(cls,txt){const m=$('msg');m.className='msg '+cls;m.textContent=txt;}
@@ -1946,19 +1946,37 @@ async function scan(){
 $('net').onchange=()=>{$('manBox').style.display=$('net').value==='__manual__'?'block':'none';};
 $('eye').onclick=()=>{const p=$('pw');p.type=p.type==='password'?'text':'password';$('eye').textContent=p.type==='password'?'Arata':'Ascunde';};
 $('scanBtn').onclick=scan;
+function waitOnline(ssid){
+  $('saveBtn').disabled=true;$('scanBtn').disabled=true;
+  const bl=$('backLink');bl.style.pointerEvents='none';bl.style.opacity='.4';
+  show('inf','Salvat! Placa reporneste pe '+ssid+'... Se incarca pagina, asteapta (~10-15s) fara sa inchizi.');
+  let left=10;
+  const tick=async()=>{
+    try{
+      const r=await fetch('./api/diag/status',{cache:'no-store'});
+      if(r.ok){show('ok','Placa este online! Redirectionez catre panou...');setTimeout(()=>location.href='./',600);return;}
+    }catch(_){}
+    if(--left>0){setTimeout(tick,2000);}
+    else{bl.style.pointerEvents='';bl.style.opacity='';$('saveBtn').disabled=false;$('scanBtn').disabled=false;show('err','Placa nu a raspuns inca pe aceasta retea. Daca parola a fost gresita, conecteaza-te la hotspot-ul deschis SmartHeating-Setup (fara parola).');}
+  };
+  setTimeout(tick,4000);
+}
 $('saveBtn').onclick=async()=>{
   const ssid=$('net').value==='__manual__'?$('man').value.trim():$('net').value;
   if(!ssid){show('err','Selecteaza sau introdu un SSID.');return;}
+  let keepLocked=false;
   $('saveBtn').disabled=true;show('inf','Testez conexiunea Wi-Fi (max 10s)...');
   try{
     const ap=$('apw').value.trim();if(ap)localStorage.setItem('sh_admin_pass_v2',ap);
     const body=new URLSearchParams({ssid,pass:$('pw').value});
     const r=await fetch('api/wifi/setup',{method:'POST',headers:{...hdrs(),'Content-Type':'application/x-www-form-urlencoded'},body});
-    const d=await r.json();
     if(r.status===401||r.status===403){$('authBox').style.display='block';show('err','Parola Admin gresita sau lipsa.');return;}
-    if(!r.ok||d.status!=='ok'){show('err',d.error||'Conectare esuata.');return;}
-    show('ok','Conectat la '+d.ssid+' ('+d.ip+')! Repornesc controllerul...');
-  }catch(e){show('err','Eroare: '+e);}finally{$('saveBtn').disabled=false;}
+    const txt=await r.text();let d={};try{d=JSON.parse(txt);}catch(_){}
+    if(!r.ok||d.status!=='ok'){show('err',d.error||('Eroare HTTP '+r.status+' — conexiune intrerupta.'));return;}
+    keepLocked=true;
+    if(d.deferred){waitOnline(d.ssid);return;}
+    show('ok','Conectat la '+d.ssid+' ('+d.ip+')! Placa reporneste (~10s). Reconecteaza telefonul la '+d.ssid+', apoi deschide http://'+d.ip+'/ sau hub.mysmarthome.cc');
+  }catch(e){show('err','Eroare: '+e);}finally{if(!keepLocked)$('saveBtn').disabled=false;}
 };
 scan();
 </script></body></html>)rawliteral";
@@ -1986,6 +2004,11 @@ void handleWifiPortal() {
 
 void handleApiWifiScan() {
   if (!requireWifiPortalOrAuth()) return;
+  if (WiFi.status() != WL_CONNECTED) {
+    // Abort ongoing STA reconnect attempts before scanning in AP_STA mode so scanNetworks() succeeds.
+    WiFi.disconnect(false, false);
+    delay(100);
+  }
   App::feedLoopWatchdog();
   int n = WiFi.scanNetworks(false, false);
   App::feedLoopWatchdog();
@@ -2047,6 +2070,18 @@ void handleApiWifiSetup() {
   ssid.trim();
   if (ssid.length() == 0 || ssid.length() > 32 || pass.length() > 63) {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"SSID (1-32) sau parola (max 63) invalida\"}"));
+    return;
+  }
+
+  // When accessed over LAN/reverse proxy, respond before resetting STA Wi-Fi so the proxy does not emit HTTP 502.
+  if (!isWifiPortalClient()) {
+    wifiSaveCredentials(ssid.c_str(), pass.c_str());
+    char esc[72];
+    jsonEscapeInto(ssid.c_str(), esc, sizeof(esc));
+    char resp[192];
+    snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"deferred\":true,\"ssid\":\"%s\"}", esc);
+    server.send(200, "application/json", resp);
+    wifiScheduleReboot(1500);
     return;
   }
 
