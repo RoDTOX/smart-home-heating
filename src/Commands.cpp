@@ -28,7 +28,7 @@ void Commands::loadCredentials() {
         _customCreds = true;
     } else {
         strlcpy(_user, OTA_USER, sizeof(_user));
-        strlcpy(_pass, OTA_PASS, sizeof(_pass));
+        strlcpy(_pass, DEFAULT_ADMIN_PASS, sizeof(_pass));
     }
 }
 
