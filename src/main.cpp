@@ -18,6 +18,7 @@
 #include "HumidityComp.h"
 #include "SmartWindow.h"
 #include "ZoneController.h"
+#include "OtaPullClient.h"
 #include "Version.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -391,6 +392,7 @@ void setup() {
   // Initialize Flash Telemetry History Manager (LittleFS wear-leveling ring buffer)
   telemetryHistory.begin();
   maintenance.begin();
+  otaPull.begin();
 
   registerWebRoutes();
   // Initialize Hardware Task Watchdog Timer (90 seconds timeout)
@@ -413,7 +415,9 @@ void setup() {
 
   // Feed TWDT during OTA flash writes so watchdog never triggers
   Update.onProgress([](size_t progress, size_t total) {
-    esp_task_wdt_reset();
+    if (esp_task_wdt_status(NULL) == ESP_OK) {
+      esp_task_wdt_reset();
+    }
     telemetryHistory.noteShutdown("OTA Update");
   });
 
@@ -442,6 +446,7 @@ void loop() {
   netConsole.update();
   bleScanner.update();
   timeAndWeather.update();
+  otaPull.update();
   if (timeAndWeather.isTimeSynced()) {
     boilerRadio.updateRuntimeDayMonth(timeAndWeather.getDay(), timeAndWeather.getMonth());
     thermalZones.updateRuntimeDay(timeAndWeather.getDay());

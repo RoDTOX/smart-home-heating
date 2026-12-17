@@ -21,6 +21,7 @@
 #include "HumidityComp.h"
 #include "SmartWindow.h"
 #include "StatusModel.h"
+#include "OtaPullClient.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <HTTPUpdateServer.h>
@@ -2318,6 +2319,103 @@ void handleApiAssistantChat() {
               "{\"error\":\"Pe ESP32 asistentul text apeleaza Gemini API direct din browser (cheia se salveaza in UI).\"}");
 }
 
+static const char* otaStateName(OtaPullState s) {
+  switch (s) {
+    case OtaPullState::Checking:    return "checking";
+    case OtaPullState::Downloading: return "downloading";
+    case OtaPullState::Rebooting:   return "rebooting";
+    case OtaPullState::Error:       return "error";
+    default:                        return "idle";
+  }
+}
+
+void handleApiOtaStatus() {
+  OtaPullStatus st;
+  otaPull.getStatus(st);
+  char escUrl[192], escVer[48], escLatest[48], escNotes[256], escErr[256], escQuiet[128];
+  jsonEscapeInto(st.serverUrl, escUrl, sizeof(escUrl));
+  jsonEscapeInto(st.currentVersion, escVer, sizeof(escVer));
+  jsonEscapeInto(st.latestVersion, escLatest, sizeof(escLatest));
+  jsonEscapeInto(st.releaseNotes, escNotes, sizeof(escNotes));
+  jsonEscapeInto(st.lastError, escErr, sizeof(escErr));
+  jsonEscapeInto(st.quietReason, escQuiet, sizeof(escQuiet));
+
+  JsonOut o;
+  o.put("{\"currentVersion\":\"%s\",\"checkEnabled\":%s,\"serverUrl\":\"%s\",",
+        escVer, tf(st.checkEnabled), escUrl);
+  o.put("\"state\":\"%s\",\"progressPct\":%u,\"updateAvailable\":%s,",
+        otaStateName(st.state), (unsigned)st.progressPct, tf(st.updateAvailable));
+  o.put("\"latestVersion\":\"%s\",\"fwSize\":%lu,\"uiSize\":%lu,\"releaseNotes\":\"%s\",",
+        escLatest, (unsigned long)st.fwSize, (unsigned long)st.uiSize, escNotes);
+  o.put("\"hasChecked\":%s,\"lastCheckSecAgo\":%lu,\"lastError\":\"%s\",",
+        tf(st.hasChecked), (unsigned long)st.lastCheckSecAgo, escErr);
+  o.put("\"canStartOta\":%s,\"quietReason\":\"%s\"}",
+        tf(st.canStartOta), escQuiet);
+  o.end();
+}
+
+void handleApiOtaConfig() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  if (!server.hasArg("checkEnabled")) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"missing checkEnabled\"}"));
+    return;
+  }
+  String ce = server.arg("checkEnabled");
+  ce.trim();
+  bool enabled = (ce == "1" || ce == "true" || ce == "on");
+  String url = server.hasArg("serverUrl") ? server.arg("serverUrl") : String("");
+  url.trim();
+  if (!otaPull.setConfig(enabled, url.length() > 0 ? url.c_str() : nullptr)) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"serverUrl invalid (http/https)\"}"));
+    return;
+  }
+  handleApiOtaStatus();
+}
+
+void handleApiOtaCheck() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  char err[128] = "";
+  if (!otaPull.triggerCheck(err, sizeof(err))) {
+    char esc[192];
+    jsonEscapeInto(err, esc, sizeof(esc));
+    char resp[256];
+    snprintf(resp, sizeof(resp), "{\"status\":\"error\",\"error\":\"%s\"}", esc);
+    server.send(409, "application/json", resp);
+    return;
+  }
+  server.send(200, "application/json", F("{\"status\":\"ok\",\"state\":\"checking\"}"));
+}
+
+void handleApiOtaPull() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  const char* reason = nullptr;
+  if (!maintenance.canStartOta(&reason)) {
+    char esc[128];
+    jsonEscapeInto(reason ? reason : "Centrala activa sau overrun", esc, sizeof(esc));
+    char resp[192];
+    snprintf(resp, sizeof(resp), "{\"status\":\"error\",\"error\":\"%s\"}", esc);
+    server.send(409, "application/json", resp);
+    return;
+  }
+  if (ESP.getFreeHeap() <= 75000UL) {
+    server.send(503, "application/json", F("{\"status\":\"error\",\"error\":\"Memorie RAM insuficienta pentru TLS\"}"));
+    return;
+  }
+  char err[128] = "";
+  if (!otaPull.triggerPull(err, sizeof(err))) {
+    char esc[192];
+    jsonEscapeInto(err, esc, sizeof(esc));
+    char resp[256];
+    snprintf(resp, sizeof(resp), "{\"status\":\"error\",\"error\":\"%s\"}", esc);
+    server.send(400, "application/json", resp);
+    return;
+  }
+  server.send(200, "application/json", F("{\"status\":\"ok\",\"state\":\"downloading\"}"));
+}
+
 void registerWebRoutes() {
   static const char* headerKeys[] = {"Content-Type", "Authorization", "Origin", "X-SH-Pass", "X-Requested-With"};  // FR-58, FR-65.7, FR-75.1
   server.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
@@ -2415,4 +2513,8 @@ void registerWebRoutes() {
   server.on("/api/assistant/key", HTTP_GET, handleApiAssistantKeyGet);
   server.on("/api/assistant/key", HTTP_POST, handleApiAssistantKeyPost);
   server.on("/api/assistant/chat", HTTP_POST, handleApiAssistantChat);
+  server.on("/api/ota/status", HTTP_GET, handleApiOtaStatus);
+  server.on("/api/ota/config", HTTP_POST, handleApiOtaConfig);
+  server.on("/api/ota/check", HTTP_POST, handleApiOtaCheck);
+  server.on("/api/ota/pull", HTTP_POST, handleApiOtaPull);
 }

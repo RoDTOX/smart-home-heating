@@ -37,10 +37,15 @@ import {
   apiPost,
   clearAdminPassword,
   fetchLiveSystemState,
+  fetchOtaStatus,
   hasAdminPassword,
   invalidateWeatherCache,
   setAdminPassword,
   setAuthRequiredHandler,
+  setOtaConfig,
+  triggerOtaCheck,
+  triggerOtaPull,
+  type OtaPullStatus,
 } from './engine/esp32Api';
 import { applyThemeTokens, THEMES, type ThemeId } from './engine/themes';
 import type {
@@ -264,6 +269,8 @@ export const App: React.FC = () => {
   const [liveReady, setLiveReady] = useState<boolean>(() => isSimForced() || initialCache !== null);
   const [liveMode, setLiveMode] = useState<boolean>(() => !isSimForced() && initialCache !== null);
   const [liveFw, setLiveFw] = useState<string | null>(null);
+  const [otaStatus, setOtaStatus] = useState<OtaPullStatus | null>(null);
+  const [otaDismissedVer, setOtaDismissedVer] = useState<string | null>(null);
   const [system, setSystem] = useState<HeatingSystemState>(
     () => initialCache ?? createInitialSystemState(),
   );
@@ -405,6 +412,61 @@ export const App: React.FC = () => {
       clearInterval(id);
     };
   }, []);
+
+  // Poll Pull-OTA status on live mode (fast 2s while checking/downloading/rebooting)
+  const otaBusy =
+    otaStatus?.state === 'checking' ||
+    otaStatus?.state === 'downloading' ||
+    otaStatus?.state === 'rebooting';
+  useEffect(() => {
+    if (!liveMode) return;
+    let cancelled = false;
+    const loadOta = async () => {
+      try {
+        const st = await fetchOtaStatus();
+        if (!cancelled) setOtaStatus(st);
+      } catch {
+        // ignore transient network errors during reboot/offline
+      }
+    };
+    void loadOta();
+    if (!otaBusy) return;
+    const id = setInterval(() => void loadOta(), 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [liveMode, otaBusy]);
+
+  const handleOtaCheck = () => {
+    if (!liveMode) return;
+    void triggerOtaCheck()
+      .then(() => {
+        showToast('Verific update-uri pe Hub...');
+        return fetchOtaStatus().then((st) => setOtaStatus(st));
+      })
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare verificare OTA.'));
+  };
+
+  const handleOtaPull = () => {
+    if (!liveMode) return;
+    void triggerOtaPull()
+      .then(() => {
+        showToast('Descărcare și instalare OTA pornite...');
+        return fetchOtaStatus().then((st) => setOtaStatus(st));
+      })
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Nu pot porni Pull-OTA acum.'));
+  };
+
+  const handleOtaToggleEnabled = (enabled: boolean) => {
+    if (!liveMode) return;
+    void setOtaConfig(enabled)
+      .then((st) => {
+        setOtaStatus(st);
+        showToast(enabled ? 'Verificare OTA automată activată (1x/zi).' : 'Mod 100% Local activat (fără trafic cloud OTA).');
+      })
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare salvare configurare OTA.'));
+  };
 
   const clockHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const clockSs = String(now.getSeconds()).padStart(2, '0');
@@ -1306,6 +1368,53 @@ export const App: React.FC = () => {
             </div>
           ) : (
             <>
+              {liveMode && otaStatus && (otaStatus.updateAvailable || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting') && otaDismissedVer !== otaStatus.latestVersion && (
+                <div
+                  className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--tint)' }}
+                >
+                  <div className="min-w-0 flex-1">
+                    {otaStatus.state === 'rebooting' ? (
+                      <span className="font-bold" style={{ color: 'var(--ok)' }}>
+                        Update v{otaStatus.latestVersion} instalat! Controllerul repornește (~10s)…
+                      </span>
+                    ) : otaStatus.state === 'downloading' ? (
+                      <span className="font-bold">
+                        Se descarcă update-ul v{otaStatus.latestVersion}… {otaStatus.progressPct}%
+                      </span>
+                    ) : (
+                      <span>
+                        <strong style={{ color: 'var(--tint)' }}>Update disponibil v{otaStatus.latestVersion}</strong>
+                        {otaStatus.releaseNotes ? ` · ${otaStatus.releaseNotes}` : ''}
+                        {!otaStatus.canStartOta && otaStatus.quietReason ? (
+                          <span style={{ color: 'var(--warn)' }}> ({otaStatus.quietReason})</span>
+                        ) : null}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {otaStatus.state !== 'downloading' && otaStatus.state !== 'rebooting' && (
+                      <button
+                        type="button"
+                        disabled={!otaStatus.canStartOta}
+                        onClick={handleOtaPull}
+                        className="rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-45"
+                        style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                      >
+                        Instalează acum
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setOtaDismissedVer(otaStatus.latestVersion)}
+                      aria-label="Ascunde notificare update"
+                      className="rounded-lg px-1.5 py-0.5 text-sm font-bold opacity-70 hover:opacity-100"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              )}
               {activeView === 'dashboard' && (
                 <div className="sh-dashboard-grid sh-wall-gap grid grid-cols-1 items-start gap-3 md:grid-cols-[1fr_1.18fr] md:gap-4 lg:grid-cols-[1fr_1.48fr_1fr] lg:gap-4">
                   <div className="order-1 min-w-0">
@@ -1453,6 +1562,10 @@ export const App: React.FC = () => {
                   }}
                   onLogout={handleLogout}
                   onChangeAdminPassword={handleChangeAdminPassword}
+                  otaStatus={otaStatus}
+                  onOtaCheck={handleOtaCheck}
+                  onOtaPull={handleOtaPull}
+                  onOtaToggleEnabled={handleOtaToggleEnabled}
                 />
                 )
               )}

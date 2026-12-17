@@ -1,0 +1,591 @@
+#include "OtaPullClient.h"
+#include "App.h"
+#include "Maintenance.h"
+#include "ParamStore.h"
+#include "TelemetryHistoryManager.h"
+#include "Version.h"
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <LittleFS.h>
+#include <Update.h>
+#include <WiFi.h>
+#include <WiFiClient.h>
+#include <WiFiClientSecure.h>
+#include <esp_idf_version.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <mbedtls/sha256.h>
+#include <memory>
+#include <new>
+#include <string.h>
+
+OtaPullClient otaPull;
+
+namespace {
+constexpr uint8_t OTA_CFG_MAGIC = 0xA7;
+constexpr uint32_t OTA_BOOT_CHECK_DELAY_MS = 90000UL;     // 90 s after boot
+constexpr uint32_t OTA_DAILY_INTERVAL_MS = 86400000UL;    // 24 h
+constexpr uint32_t OTA_MIN_FREE_HEAP = 75000UL;           // leave headroom for TLS (~40 KB)
+constexpr size_t OTA_BUF_SIZE = 1024;
+constexpr const char* UI_FILE_PATH = "/index.html.gz";
+constexpr const char* UI_TMP_PATH = "/index.html.gz.tmp";
+
+struct __attribute__((packed)) OtaPullNvsRecord {
+  uint8_t magic;
+  uint8_t checkEnabled;
+  char serverUrl[96];
+};
+
+static bool isHex64(const char* s) {
+  if (!s || strlen(s) != 64) return false;
+  for (size_t i = 0; i < 64; i++) {
+    char c = s[i];
+    bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    if (!ok) return false;
+  }
+  return true;
+}
+
+static void shaToHex(const uint8_t hash[32], char out[65]) {
+  static const char HEXC[] = "0123456789abcdef";
+  for (size_t i = 0; i < 32; i++) {
+    out[i * 2] = HEXC[(hash[i] >> 4) & 0x0F];
+    out[i * 2 + 1] = HEXC[hash[i] & 0x0F];
+  }
+  out[64] = '\0';
+}
+
+static void shaStarts(mbedtls_sha256_context* ctx) {
+#if defined(ESP_IDF_VERSION_MAJOR) && (ESP_IDF_VERSION_MAJOR >= 5)
+  mbedtls_sha256_starts(ctx, 0);
+#else
+  mbedtls_sha256_starts_ret(ctx, 0);
+#endif
+}
+
+static void shaUpdate(mbedtls_sha256_context* ctx, const uint8_t* data, size_t len) {
+#if defined(ESP_IDF_VERSION_MAJOR) && (ESP_IDF_VERSION_MAJOR >= 5)
+  mbedtls_sha256_update(ctx, data, len);
+#else
+  mbedtls_sha256_update_ret(ctx, data, len);
+#endif
+}
+
+static void shaFinish(mbedtls_sha256_context* ctx, uint8_t out[32]) {
+#if defined(ESP_IDF_VERSION_MAJOR) && (ESP_IDF_VERSION_MAJOR >= 5)
+  mbedtls_sha256_finish(ctx, out);
+#else
+  mbedtls_sha256_finish_ret(ctx, out);
+#endif
+}
+
+static bool computeFileSha256(const char* path, char outHex[65]) {
+  File f = LittleFS.open(path, "r");
+  if (!f || f.isDirectory()) {
+    if (f) f.close();
+    return false;
+  }
+  std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[OTA_BUF_SIZE]);
+  if (!buf) {
+    f.close();
+    return false;
+  }
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  shaStarts(&ctx);
+  while (f.available()) {
+    int n = f.read(buf.get(), OTA_BUF_SIZE);
+    if (n > 0) shaUpdate(&ctx, buf.get(), (size_t)n);
+    vTaskDelay(1);
+  }
+  f.close();
+  uint8_t digest[32];
+  shaFinish(&ctx, digest);
+  mbedtls_sha256_free(&ctx);
+  shaToHex(digest, outHex);
+  return true;
+}
+
+struct HttpSession {
+  // Declared before `http` so `~HTTPClient()` runs `_client->stop()` while `tls`/`plain` remain valid.
+  std::unique_ptr<WiFiClient> plain;
+  std::unique_ptr<WiFiClientSecure> tls;
+  HTTPClient http;
+
+  bool begin(const char* url) {
+    http.setTimeout(15000);
+    http.setReuse(false);
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    if (strncmp(url, "https://", 8) == 0) {
+      tls.reset(new (std::nothrow) WiFiClientSecure());
+      if (!tls) return false;
+      tls->setInsecure();
+      tls->setTimeout(15);
+      if (!http.begin(*tls, url)) return false;
+      http.addHeader("Cache-Control", "no-store");
+      return true;
+    }
+    plain.reset(new (std::nothrow) WiFiClient());
+    if (!plain) return false;
+    plain->setTimeout(15000);
+    if (!http.begin(*plain, url)) return false;
+    http.addHeader("Cache-Control", "no-store");
+    return true;
+  }
+
+  void close() {
+    http.end();
+  }
+};
+
+static void checkTaskEntry(void* arg) {
+  static_cast<OtaPullClient*>(arg)->runCheckTask();
+  vTaskDelete(nullptr);
+}
+
+static void pullTaskEntry(void* arg) {
+  static_cast<OtaPullClient*>(arg)->runPullTask();
+  vTaskDelete(nullptr);
+}
+} // namespace
+
+void OtaPullClient::begin() {
+  _bootMs = millis();
+  loadConfig();
+}
+
+void OtaPullClient::loadConfig() {
+  OtaPullNvsRecord rec;
+  memset(&rec, 0, sizeof(rec));
+  if (paramStore.loadBlob("otacfg", &rec, sizeof(rec)) && rec.magic == OTA_CFG_MAGIC) {
+    _checkEnabled = (rec.checkEnabled != 0);
+    if (strncmp(rec.serverUrl, "http://", 7) == 0 || strncmp(rec.serverUrl, "https://", 8) == 0) {
+      strlcpy(_serverUrl, rec.serverUrl, sizeof(_serverUrl));
+    }
+  }
+}
+
+void OtaPullClient::saveConfig() {
+  OtaPullNvsRecord rec;
+  memset(&rec, 0, sizeof(rec));
+  rec.magic = OTA_CFG_MAGIC;
+  rec.checkEnabled = _checkEnabled ? 1 : 0;
+  strlcpy(rec.serverUrl, _serverUrl, sizeof(rec.serverUrl));
+  paramStore.saveBlob("otacfg", &rec, sizeof(rec));
+}
+
+bool OtaPullClient::setConfig(bool checkEnabled, const char* serverUrl) {
+  if (serverUrl && serverUrl[0] != '\0') {
+    if (strncmp(serverUrl, "http://", 7) != 0 && strncmp(serverUrl, "https://", 8) != 0) {
+      return false;
+    }
+    size_t len = strlen(serverUrl);
+    if (len >= sizeof(_serverUrl)) return false;
+    strlcpy(_serverUrl, serverUrl, sizeof(_serverUrl));
+    while (len > 8 && _serverUrl[len - 1] == '/') {
+      _serverUrl[--len] = '\0';
+    }
+  }
+  _checkEnabled = checkEnabled;
+  if (!_checkEnabled && !_busy) {
+    _updateAvailable = false;
+  }
+  saveConfig();
+  return true;
+}
+
+void OtaPullClient::update() {
+  if (!_checkEnabled || _busy) return;
+  if (WiFi.status() != WL_CONNECTED || wifiIsSoftApActive()) return;
+  if (ESP.getFreeHeap() <= OTA_MIN_FREE_HEAP) return;
+
+  uint32_t now = millis();
+  if (!_bootCheckDone) {
+    if (now - _bootMs < OTA_BOOT_CHECK_DELAY_MS) return;
+    _bootCheckDone = true;
+    triggerCheck();
+    return;
+  }
+  if (_lastCheckMs != 0 && (now - _lastCheckMs >= OTA_DAILY_INTERVAL_MS)) {
+    triggerCheck();
+  }
+}
+
+void OtaPullClient::setError(const char* msg) {
+  strlcpy(_lastError, msg ? msg : "unknown error", sizeof(_lastError));
+  _state = OtaPullState::Error;
+}
+
+bool OtaPullClient::resolveUrl(const char* urlOrPath, char* out, size_t cap) const {
+  if (!urlOrPath || !urlOrPath[0]) return false;
+  if (strncmp(urlOrPath, "http://", 7) == 0 || strncmp(urlOrPath, "https://", 8) == 0) {
+    strlcpy(out, urlOrPath, cap);
+    return true;
+  }
+  if (urlOrPath[0] == '/') {
+    snprintf(out, cap, "%s%s", _serverUrl, urlOrPath);
+  } else {
+    snprintf(out, cap, "%s/%s", _serverUrl, urlOrPath);
+  }
+  return true;
+}
+
+bool OtaPullClient::triggerCheck(char* errBuf, size_t errCap) {
+  if (_busy) {
+    if (errBuf) strlcpy(errBuf, "OTA deja in desfasurare", errCap);
+    return false;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    if (errBuf) strlcpy(errBuf, "Wi-Fi neconectat", errCap);
+    return false;
+  }
+  if (ESP.getFreeHeap() <= OTA_MIN_FREE_HEAP) {
+    if (errBuf) strlcpy(errBuf, "Memorie RAM insuficienta pentru TLS", errCap);
+    return false;
+  }
+  _busy = true;
+  _state = OtaPullState::Checking;
+  _lastError[0] = '\0';
+  if (xTaskCreatePinnedToCore(checkTaskEntry, "ota_chk", 12288, this, 1, nullptr, 0) != pdPASS) {
+    _busy = false;
+    setError("Eroare pornire task verificare");
+    if (errBuf) strlcpy(errBuf, _lastError, errCap);
+    return false;
+  }
+  return true;
+}
+
+bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
+  if (_busy) {
+    if (errBuf) strlcpy(errBuf, "OTA deja in desfasurare", errCap);
+    return false;
+  }
+  const char* reason = nullptr;
+  if (!maintenance.canStartOta(&reason)) {
+    if (errBuf) strlcpy(errBuf, reason ? reason : "Centrala activa sau overrun", errCap);
+    return false;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    if (errBuf) strlcpy(errBuf, "Wi-Fi neconectat", errCap);
+    return false;
+  }
+  if (ESP.getFreeHeap() <= OTA_MIN_FREE_HEAP) {
+    if (errBuf) strlcpy(errBuf, "Memorie RAM insuficienta pentru TLS", errCap);
+    return false;
+  }
+  if (!_fwUrl[0] || !isHex64(_fwSha256)) {
+    if (errBuf) strlcpy(errBuf, "Manifest OTA invalid sau neverificat (apasa Verifica acum)", errCap);
+    return false;
+  }
+  _busy = true;
+  _state = OtaPullState::Downloading;
+  _progressPct = 0;
+  _lastError[0] = '\0';
+  if (xTaskCreatePinnedToCore(pullTaskEntry, "ota_pull", 12288, this, 1, nullptr, 0) != pdPASS) {
+    _busy = false;
+    setError("Eroare pornire task OTA");
+    if (errBuf) strlcpy(errBuf, _lastError, errCap);
+    return false;
+  }
+  return true;
+}
+
+void OtaPullClient::runCheckTask() {
+  char url[160];
+  snprintf(url, sizeof(url), "%s/ota/latest.json", _serverUrl);
+
+  String body;
+  {
+    HttpSession sess;
+    if (!sess.begin(url)) {
+      setError("Nu pot initializa client HTTP");
+      _busy = false;
+      return;
+    }
+
+    int code = sess.http.GET();
+    if (code != HTTP_CODE_OK) {
+      char msg[64];
+      snprintf(msg, sizeof(msg), "Hub raspuns HTTP %d", code);
+      sess.close();
+      setError(msg);
+      _lastCheckMs = millis();
+      _hasChecked = true;
+      _busy = false;
+      return;
+    }
+
+    body = sess.http.getString();
+    sess.close();
+  }
+
+  JsonDocument doc;
+  DeserializationError jerr = deserializeJson(doc, body);
+  if (jerr) {
+    setError("Manifest JSON invalid");
+    _lastCheckMs = millis();
+    _hasChecked = true;
+    _busy = false;
+    return;
+  }
+
+  const char* ver = doc["version"] | "";
+  const char* fwUrl = doc["fwUrl"] | "";
+  const char* fwSha = doc["fwSha256"] | "";
+  uint32_t fwSz = doc["fwSize"] | 0;
+  const char* uiUrl = doc["uiUrl"] | "";
+  const char* uiSha = doc["uiSha256"] | "";
+  uint32_t uiSz = doc["uiSize"] | 0;
+  const char* notes = doc["notes"] | "";
+
+  if (!ver[0] || !fwUrl[0] || !isHex64(fwSha)) {
+    setError("Manifest incomplet (lipseste version/fwSha256)");
+    _lastCheckMs = millis();
+    _hasChecked = true;
+    _busy = false;
+    return;
+  }
+
+  strlcpy(_latestVersion, ver, sizeof(_latestVersion));
+  strlcpy(_fwUrl, fwUrl, sizeof(_fwUrl));
+  strlcpy(_fwSha256, fwSha, sizeof(_fwSha256));
+  _fwSize = fwSz;
+  strlcpy(_uiUrl, uiUrl, sizeof(_uiUrl));
+  strlcpy(_uiSha256, uiSha, sizeof(_uiSha256));
+  _uiSize = uiSz;
+  strlcpy(_releaseNotes, notes, sizeof(_releaseNotes));
+
+  _updateAvailable = (strcmp(_latestVersion, APP_VERSION) != 0);
+  _lastCheckMs = millis();
+  _hasChecked = true;
+  _lastError[0] = '\0';
+  _state = OtaPullState::Idle;
+  _busy = false;
+}
+
+void OtaPullClient::runPullTask() {
+  std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[OTA_BUF_SIZE]);
+  if (!buf) {
+    setError("Memorie RAM insuficienta (buf OTA)");
+    _busy = false;
+    return;
+  }
+
+  // 1. Update UI in LittleFS first (if present in manifest and SHA differs from current file)
+  if (_uiUrl[0] && isHex64(_uiSha256)) {
+    char existingSha[65] = "";
+    bool uiMatches = computeFileSha256(UI_FILE_PATH, existingSha) &&
+                     (strcasecmp(existingSha, _uiSha256) == 0);
+    if (!uiMatches) {
+      LittleFS.remove(UI_TMP_PATH);
+      size_t freeFs = LittleFS.totalBytes() - LittleFS.usedBytes();
+      if (_uiSize > 0 && freeFs < (size_t)_uiSize + 4096U) {
+        // Not enough room for two copies on 448 KB LittleFS; remove old UI first (FR-8.5 stub remains active)
+        LittleFS.remove(UI_FILE_PATH);
+      }
+
+      char uiFullUrl[224];
+      resolveUrl(_uiUrl, uiFullUrl, sizeof(uiFullUrl));
+      int totalLen = -1;
+      size_t written = 0;
+      uint8_t digest[32];
+      char gotHex[65];
+
+      {
+        HttpSession sess;
+        if (!sess.begin(uiFullUrl)) {
+          setError("Eroare conexiune descarcare UI");
+          _busy = false;
+          return;
+        }
+        int code = sess.http.GET();
+        if (code != HTTP_CODE_OK) {
+          char msg[64];
+          snprintf(msg, sizeof(msg), "UI HTTP %d", code);
+          sess.close();
+          setError(msg);
+          _busy = false;
+          return;
+        }
+        totalLen = sess.http.getSize();
+        File out = LittleFS.open(UI_TMP_PATH, "w");
+        if (!out) {
+          sess.close();
+          setError("Nu pot scrie UI in LittleFS");
+          _busy = false;
+          return;
+        }
+
+        mbedtls_sha256_context ctx;
+        mbedtls_sha256_init(&ctx);
+        shaStarts(&ctx);
+        WiFiClient* stream = sess.http.getStreamPtr();
+        uint32_t lastRxMs = millis();
+        while (sess.http.connected() && (totalLen < 0 || (int)written < totalLen)) {
+          size_t avail = stream->available();
+          if (avail > 0) {
+            int n = stream->readBytes(buf.get(), avail > OTA_BUF_SIZE ? OTA_BUF_SIZE : avail);
+            if (n > 0) {
+              if (out.write(buf.get(), (size_t)n) != (size_t)n) {
+                out.close();
+                LittleFS.remove(UI_TMP_PATH);
+                mbedtls_sha256_free(&ctx);
+                sess.close();
+                setError("Eroare scriere UI (spatiu LittleFS)");
+                _busy = false;
+                return;
+              }
+              shaUpdate(&ctx, buf.get(), (size_t)n);
+              written += (size_t)n;
+              lastRxMs = millis();
+              if (totalLen > 0) {
+                _progressPct = (uint8_t)((written * 15UL) / (uint32_t)totalLen);
+              }
+            }
+          } else if (millis() - lastRxMs > 12000UL) {
+            break;
+          }
+          vTaskDelay(1);
+        }
+        out.close();
+        sess.close();
+
+        shaFinish(&ctx, digest);
+        mbedtls_sha256_free(&ctx);
+        shaToHex(digest, gotHex);
+      }
+
+      if ((totalLen > 0 && (int)written != totalLen) || strcasecmp(gotHex, _uiSha256) != 0) {
+        LittleFS.remove(UI_TMP_PATH);
+        setError("UI SHA-256 invalid sau descarcare incompleta");
+        _busy = false;
+        return;
+      }
+      LittleFS.remove(UI_FILE_PATH);
+      if (!LittleFS.rename(UI_TMP_PATH, UI_FILE_PATH)) {
+        LittleFS.remove(UI_TMP_PATH);
+        setError("Eroare activare index.html.gz");
+        _busy = false;
+        return;
+      }
+    }
+  }
+  _progressPct = 15;
+
+  // 2. Stream firmware binary to OTA partition with SHA-256 verification
+  char fwFullUrl[224];
+  resolveUrl(_fwUrl, fwFullUrl, sizeof(fwFullUrl));
+  int totalLen = -1;
+  size_t written = 0;
+  uint8_t digest[32];
+  char gotHex[65];
+
+  {
+    HttpSession sess;
+    if (!sess.begin(fwFullUrl)) {
+      setError("Eroare conexiune descarcare firmware");
+      _busy = false;
+      return;
+    }
+    int code = sess.http.GET();
+    if (code != HTTP_CODE_OK) {
+      char msg[64];
+      snprintf(msg, sizeof(msg), "Firmware HTTP %d", code);
+      sess.close();
+      setError(msg);
+      _busy = false;
+      return;
+    }
+
+    totalLen = sess.http.getSize();
+    size_t expectedSize = (totalLen > 0) ? (size_t)totalLen : (size_t)_fwSize;
+    if (!Update.begin(expectedSize > 0 ? expectedSize : UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+      sess.close();
+      setError("Spatiu OTA insuficient (Update.begin)");
+      _busy = false;
+      return;
+    }
+    maintenance.noteOtaStarted();
+    telemetryHistory.noteShutdown("Pull-OTA");
+
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    shaStarts(&ctx);
+    WiFiClient* stream = sess.http.getStreamPtr();
+    uint32_t lastRxMs = millis();
+    while (sess.http.connected() && (totalLen < 0 || (int)written < totalLen)) {
+      size_t avail = stream->available();
+      if (avail > 0) {
+        int n = stream->readBytes(buf.get(), avail > OTA_BUF_SIZE ? OTA_BUF_SIZE : avail);
+        if (n > 0) {
+          if (Update.write(buf.get(), (size_t)n) != (size_t)n) {
+            Update.abort();
+            mbedtls_sha256_free(&ctx);
+            sess.close();
+            setError("Eroare scriere partitie OTA");
+            _busy = false;
+            return;
+          }
+          shaUpdate(&ctx, buf.get(), (size_t)n);
+          written += (size_t)n;
+          lastRxMs = millis();
+          if (expectedSize > 0) {
+            uint32_t p = 15UL + (uint32_t)((written * 85ULL) / expectedSize);
+            _progressPct = (uint8_t)(p > 99 ? 99 : p);
+          }
+        }
+      } else if (millis() - lastRxMs > 15000UL) {
+        break;
+      }
+      vTaskDelay(1);
+    }
+    sess.close();
+
+    shaFinish(&ctx, digest);
+    mbedtls_sha256_free(&ctx);
+    shaToHex(digest, gotHex);
+  }
+
+  if ((totalLen > 0 && (int)written != totalLen) ||
+      (_fwSize > 0 && written != _fwSize) ||
+      strcasecmp(gotHex, _fwSha256) != 0) {
+    Update.abort();
+    setError("Firmware SHA-256 invalid sau descarcare incompleta");
+    _busy = false;
+    return;
+  }
+
+  if (!Update.end(true)) {
+    setError("Validare Update.end esuata");
+    _busy = false;
+    return;
+  }
+
+  _progressPct = 100;
+  _state = OtaPullState::Rebooting;
+  _busy = false;
+  wifiScheduleReboot(1500);
+}
+
+void OtaPullClient::getStatus(OtaPullStatus& out) const {
+  memset(&out, 0, sizeof(out));
+  strlcpy(out.currentVersion, APP_VERSION, sizeof(out.currentVersion));
+  out.checkEnabled = _checkEnabled;
+  strlcpy(out.serverUrl, _serverUrl, sizeof(out.serverUrl));
+  out.state = _state;
+  out.progressPct = _progressPct;
+  out.updateAvailable = _updateAvailable;
+  strlcpy(out.latestVersion, _latestVersion, sizeof(out.latestVersion));
+  out.fwSize = _fwSize;
+  out.uiSize = _uiSize;
+  strlcpy(out.releaseNotes, _releaseNotes, sizeof(out.releaseNotes));
+  out.hasChecked = _hasChecked;
+  out.lastCheckSecAgo = _hasChecked ? ((millis() - _lastCheckMs) / 1000UL) : 0;
+  strlcpy(out.lastError, _lastError, sizeof(out.lastError));
+
+  const char* reason = nullptr;
+  out.canStartOta = maintenance.canStartOta(&reason);
+  if (reason) strlcpy(out.quietReason, reason, sizeof(out.quietReason));
+}

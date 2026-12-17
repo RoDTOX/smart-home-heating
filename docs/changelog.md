@@ -5,6 +5,16 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [17.12.2026] - Portable Docker Hub & SHA-256 Pull-OTA (Etapa 3A)
+
+- **Who / when / why:** Locked in product architecture (single proprietary `webapp/` locally and on `heating.mysmarthome.cc`, Home Assistant strictly optional) and built Etapa 3A so deployed boards can discover and install firmware + UI updates via outbound HTTPS without USB or port forwarding.
+- **Changed:**
+  - `hub/Dockerfile`, `hub/docker-compose.yml`, `hub/server.py`: created portable `sh-hub` Python HTTP server serving `/health`, `/`, `/ota/{latest.json,firmware.bin,index.html.gz}`, and Bearer-authenticated atomic `/api/admin/ota/upload`; deployed on Lenovo (`0.0.0.0:8098`).
+  - `tools/sh_publish_ota.py`: packages `.pio/build/esp32dev/firmware.bin` + `.pio/build/index.html.gz`, computes SHA-256s, and uploads release + `latest.json` to `sh-hub`.
+  - `include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/main.cpp`, `src/WebApi.cpp`: added NVS-persisted `"otacfg"` (`checkEnabled` default ON 1x/day, `serverUrl = https://heating.mysmarthome.cc`), Core 0 RAII `HttpSession` (destroying `HTTPClient` before `WiFiClientSecure`/`WiFiClient`), `12288 B` task stacks, heap-allocated 1 KB stream buffer, `freeHeap > 75 KB` guard, LittleFS UI + OTA flash streaming with `mbedtls_sha256` verification, `maintenance.canStartOta()` quiet gate (boiler OFF), and `/api/ota/{status,config,check,pull}`.
+  - `webapp/engine/esp32Api.ts`, `webapp/App.tsx`, `webapp/components/AdminView.tsx`: added dismissible update banner and `Update-uri Firmware (Pull-OTA)` Admin card with `100% Local` opt-out toggle, `Verifică acum`, and live progress bar.
+- **Verified:** `pio test -e native` (43/43 PASSED), `npm run lint` (0 errors), `npm run test` (21/21 PASSED), `python tools/sh_build_flash.py --fw-only --skip-tests` (`firmware.bin = 1,481,904 B`, `+349,008 B` margin, `192.168.1.20` `FW v1.12.16.08`, `heap = 89,820 B`, `sh_process_check.py board` PASS `0 errors`), live Cloudflare `https://heating.mysmarthome.cc/ota/latest.json` (`200`, ESP32 `hasChecked: true`, `lastError: ""`, `0` panics), and RF `ON` transmission verified on boiler receiver.
+
 ## [16.12.2026] - Wi-Fi Captive Portal Fixes (Open Hotspot, SoftAP Scan, Deferred LAN Save)
 
 - **Who / when / why:** Real-world testing on `hub.mysmarthome.cc` and `SmartHeating-Setup` revealed reverse-proxy HTTP 502 on synchronous `WiFi.begin()`, `0` networks returned during SoftAP scan while STA reconnect looped, and unnecessary WPA password friction on the setup AP.

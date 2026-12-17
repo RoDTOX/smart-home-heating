@@ -1055,3 +1055,39 @@ export async function fetchBleBatteryHistory(): Promise<Array<{ mac: string; mon
     .filter((r) => typeof r.mac === 'string' && typeof r.month === 'string' && typeof r.pct === 'number')
     .map((r) => ({ mac: r.mac!, month: r.month!, pct: r.pct! }));
 }
+
+export interface OtaPullStatus {
+  currentVersion: string;
+  checkEnabled: boolean;
+  serverUrl: string;
+  state: 'idle' | 'checking' | 'downloading' | 'rebooting' | 'error';
+  progressPct: number;
+  updateAvailable: boolean;
+  latestVersion: string;
+  fwSize: number;
+  uiSize: number;
+  releaseNotes: string;
+  hasChecked: boolean;
+  lastCheckSecAgo: number;
+  lastError: string;
+  canStartOta: boolean;
+  quietReason: string;
+}
+
+export async function fetchOtaStatus(): Promise<OtaPullStatus> {
+  return apiGet<OtaPullStatus>('api/ota/status');
+}
+
+export async function setOtaConfig(checkEnabled: boolean, serverUrl?: string): Promise<OtaPullStatus> {
+  const payload: Record<string, string | number> = { checkEnabled: checkEnabled ? 1 : 0 };
+  if (serverUrl && serverUrl.trim()) payload.serverUrl = serverUrl.trim();
+  return apiPost<OtaPullStatus>('api/ota/config', payload);
+}
+
+export async function triggerOtaCheck(): Promise<{ status: string; state: string }> {
+  return apiPost<{ status: string; state: string }>('api/ota/check');
+}
+
+export async function triggerOtaPull(): Promise<{ status: string; state: string }> {
+  return apiPost<{ status: string; state: string }>('api/ota/pull');
+}

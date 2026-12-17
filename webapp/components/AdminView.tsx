@@ -28,6 +28,7 @@ import {
   getApiTrace,
   subscribeApiTrace,
   type ApiTraceEntry,
+  type OtaPullStatus,
 } from '../engine/esp32Api';
 import {
   buildConfigExport,
@@ -72,6 +73,10 @@ interface AdminViewProps {
   onSelectAlgoZone?: (zoneId: number) => void;
   onLogout?: () => void;
   onChangeAdminPassword?: (oldPass: string, newPass: string) => Promise<{ ok: boolean; error?: string }>;
+  otaStatus?: OtaPullStatus | null;
+  onOtaCheck?: () => void;
+  onOtaPull?: () => void;
+  onOtaToggleEnabled?: (enabled: boolean) => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -100,6 +105,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onSelectAlgoZone,
   onLogout,
   onChangeAdminPassword,
+  otaStatus,
+  onOtaCheck,
+  onOtaPull,
+  onOtaToggleEnabled,
 }) => {
   const [tab, setTab] = useState<AdminTab>('zones');
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
@@ -1228,6 +1237,108 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       : importReport.error}
                   </span>
                 )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Pull-OTA Remote Updates & 100% Local Opt-Out */}
+        <section className="sh-card p-4" aria-label="Update-uri OTA (Pull-OTA)">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold">Update-uri Firmware (Pull-OTA)</h2>
+                {otaStatus && !otaStatus.checkEnabled && (
+                  <span
+                    className="rounded-full border px-2 py-0.5 text-[10px] font-bold"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--ok)', color: 'var(--ok)' }}
+                  >
+                    100% Local
+                  </span>
+                )}
+                {otaStatus?.updateAvailable && (
+                  <span
+                    className="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                    style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                  >
+                    Disponibil v{otaStatus.latestVersion}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Verificare SHA-256 din Hub ({otaStatus?.serverUrl ?? 'https://heating.mysmarthome.cc'}). Pornire permisă doar cu centrala oprită.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {otaStatus && onOtaToggleEnabled && (
+                <button
+                  type="button"
+                  disabled={!liveMode}
+                  onClick={() => onOtaToggleEnabled(!otaStatus.checkEnabled)}
+                  className="min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                  style={{
+                    background: 'var(--elev)',
+                    borderColor: otaStatus.checkEnabled ? 'var(--ok)' : 'var(--border)',
+                    color: otaStatus.checkEnabled ? 'var(--ok)' : 'var(--muted)',
+                  }}
+                >
+                  {otaStatus.checkEnabled ? 'Auto-check 1x/zi: ON' : 'Auto-check: OFF (Local)'}
+                </button>
+              )}
+              {onOtaCheck && (
+                <button
+                  type="button"
+                  disabled={!liveMode || otaStatus?.state === 'checking' || otaStatus?.state === 'downloading'}
+                  onClick={onOtaCheck}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${otaStatus?.state === 'checking' ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>{otaStatus?.state === 'checking' ? 'Verific…' : 'Verifică acum'}</span>
+                </button>
+              )}
+              {otaStatus?.updateAvailable && onOtaPull && (
+                <button
+                  type="button"
+                  disabled={!liveMode || !otaStatus.canStartOta || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting'}
+                  onClick={onOtaPull}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-45"
+                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Instalează v{otaStatus.latestVersion}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {otaStatus && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+              <span>Curent: <strong style={{ color: 'var(--fg)' }}>v{otaStatus.currentVersion}</strong></span>
+              <span>Hub: <strong style={{ color: 'var(--fg)' }}>{otaStatus.latestVersion ? `v${otaStatus.latestVersion}` : '—'}</strong></span>
+              {otaStatus.hasChecked && (
+                <span>Ultima verificare: acum {otaStatus.lastCheckSecAgo < 60 ? `${otaStatus.lastCheckSecAgo}s` : `${Math.round(otaStatus.lastCheckSecAgo / 60)}m`}</span>
+              )}
+              {!otaStatus.canStartOta && otaStatus.quietReason && (
+                <span style={{ color: 'var(--warn)' }}>Blocaj siguranță: {otaStatus.quietReason}</span>
+              )}
+              {otaStatus.lastError && (
+                <span style={{ color: 'var(--danger)' }}>Eroare: {otaStatus.lastError}</span>
+              )}
+            </div>
+          )}
+
+          {otaStatus?.state === 'downloading' && (
+            <div className="mt-2.5">
+              <div className="mb-1 flex justify-between text-[11px] font-semibold">
+                <span>Descărcare &amp; scriere flash OTA…</span>
+                <span>{otaStatus.progressPct}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--elev)' }}>
+                <div
+                  className="h-full transition-all"
+                  style={{ width: `${otaStatus.progressPct}%`, background: 'var(--tint)' }}
+                />
               </div>
             </div>
           )}

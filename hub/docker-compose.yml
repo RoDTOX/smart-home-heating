@@ -1,0 +1,11 @@
+services:
+  sh-hub:
+    build: .
+    container_name: sh-hub
+    ports:
+      - "0.0.0.0:8098:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      - SH_HUB_ADMIN_TOKEN=${SH_HUB_ADMIN_TOKEN}
+    restart: unless-stopped
