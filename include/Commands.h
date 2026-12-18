@@ -53,7 +53,9 @@ public:
     // Configuration / Safety parameters (FR-58: safety params require authentication)
     CmdResult setParameter(Param p, int32_t val, bool authenticated);
 
-    // Credentials (FR-59)
+    // Credentials (FR-59) & optional LAN lock (ADR 2026-12-18: open LAN by default)
+    bool isLanAuthEnabled() const { return _lanAuthEnabled; }
+    bool setLanAuthEnabled(bool enabled);
     bool isDefaultCredentials() const;
     bool setCredentials(const char* user, const char* pass, bool authenticated);
     void resetToDefault();
@@ -65,6 +67,7 @@ private:
     char _user[32];
     char _pass[64];
     bool _customCreds;
+    bool _lanAuthEnabled = false;
 
     void loadCredentials();
 };

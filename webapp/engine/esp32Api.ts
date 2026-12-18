@@ -107,6 +107,20 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
 const ADMIN_AUTH_STORAGE_KEY = 'sh_admin_pass_v2';
 type AuthPromptRequest = (retry: () => Promise<void>, cancel?: () => void) => void;
 let authRequiredHandler: AuthPromptRequest | null = null;
+let activeCloudDeviceId: string | null = null;
+
+export function setCloudDeviceId(deviceId: string | null): void {
+  activeCloudDeviceId = deviceId ? deviceId.trim() : null;
+}
+
+export function resolveEspPath(path: string): string {
+  if (!activeCloudDeviceId) return path;
+  const clean = path.replace(/^\/+/, '');
+  if (clean.startsWith('api/')) {
+    return `/api/devices/${encodeURIComponent(activeCloudDeviceId)}/${clean}`;
+  }
+  return path;
+}
 
 export function setAuthRequiredHandler(fn: AuthPromptRequest | null): void {
   authRequiredHandler = fn;
@@ -211,12 +225,13 @@ export function subscribeApiTrace(fn: () => void): () => void {
 }
 
 export async function apiGet<T = unknown>(path: string): Promise<T> {
+  const target = resolveEspPath(path);
   return withEsp32Slot(async () => {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
-      const res = await fetch(path, { headers: authHeaders() });
+      const res = await fetch(target, { headers: authHeaders(), credentials: 'same-origin' });
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
-      recordApiTrace({ method: 'GET', path, status: res.status, ms, ok: res.ok });
+      recordApiTrace({ method: 'GET', path: target, status: res.status, ms, ok: res.ok });
       if (!res.ok) {
         throw new Error(`${path} HTTP ${res.status}`);
       }
@@ -224,7 +239,7 @@ export async function apiGet<T = unknown>(path: string): Promise<T> {
     } catch (err) {
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
       if (!(err instanceof Error && err.message.startsWith(`${path} HTTP `))) {
-        recordApiTrace({ method: 'GET', path, status: 0, ms, ok: false });
+        recordApiTrace({ method: 'GET', path: target, status: 0, ms, ok: false });
       }
       throw err;
     }
@@ -237,6 +252,7 @@ export async function apiPost<T = unknown>(
   isJson = false,
   skipAuthModal = false,
 ): Promise<T> {
+  const target = resolveEspPath(path);
   const { ok, status, text } = await withEsp32Slot(async () => {
     const headers: Record<string, string> = { ...authHeaders() };
     let body: string | undefined;
@@ -256,20 +272,21 @@ export async function apiPost<T = unknown>(
     const payloadPreview = body ? (body.length > 120 ? `${body.slice(0, 120)}…` : body) : undefined;
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
-      const res = await fetch(path, { method: 'POST', headers, body });
+      const res = await fetch(target, { method: 'POST', headers, body, credentials: 'same-origin' });
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
-      recordApiTrace({ method: 'POST', path, payload: payloadPreview, status: res.status, ms, ok: res.ok });
+      recordApiTrace({ method: 'POST', path: target, payload: payloadPreview, status: res.status, ms, ok: res.ok });
       const resText = await res.text();
       return { ok: res.ok, status: res.status, text: resText };
     } catch (err) {
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
-      recordApiTrace({ method: 'POST', path, payload: payloadPreview, status: 0, ms, ok: false });
+      recordApiTrace({ method: 'POST', path: target, payload: payloadPreview, status: 0, ms, ok: false });
       throw err;
     }
   });
 
   if (!ok) {
     if (
+      !activeCloudDeviceId &&
       !skipAuthModal &&
       (status === 401 || status === 403) &&
       path !== 'api/auth/verify' &&
@@ -347,14 +364,30 @@ export interface LiveFetchResult {
 
 export async function fetchLiveSystemState(
   prev: HeatingSystemState,
-  opts: { selectedZoneId: number; fetchHeavy: boolean },
+  opts: { selectedZoneId: number; fetchHeavy: boolean; fetchAlgo?: boolean },
 ): Promise<LiveFetchResult> {
-  // Sequential fetches: ESP32 WebServer serves one client request per loop pass
-  const zJson = await apiGet<Record<string, unknown>>('api/zones');
-  const bJson = await apiGet<Record<string, unknown>>('api/boiler/status');
-  const dJson = await apiGet<Record<string, unknown>>('api/diag/status');
-  const bleJson = await apiGet<Record<string, unknown>>('api/ble/sensors');
-  const sJson = await apiGet<Record<string, unknown>>('api/schedule');
+  // Single consolidated snapshot request (falls back to 5 sequential GETs on older firmware returning 404)
+  let zJson: Record<string, unknown>;
+  let bJson: Record<string, unknown>;
+  let dJson: Record<string, unknown>;
+  let bleJson: Record<string, unknown>;
+  let sJson: Record<string, unknown>;
+  try {
+    const snap = await apiGet<Record<string, unknown>>('api/snapshot');
+    zJson = (snap.zones as Record<string, unknown>) ?? {};
+    bJson = (snap.boilerStatus as Record<string, unknown>) ?? {};
+    dJson = (snap.diag as Record<string, unknown>) ?? {};
+    bleJson = (snap.ble as Record<string, unknown>) ?? {};
+    sJson = (snap.schedule as Record<string, unknown>) ?? {};
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (!msg.includes('404')) throw err;
+    zJson = await apiGet<Record<string, unknown>>('api/zones');
+    bJson = await apiGet<Record<string, unknown>>('api/boiler/status');
+    dJson = await apiGet<Record<string, unknown>>('api/diag/status');
+    bleJson = await apiGet<Record<string, unknown>>('api/ble/sensors');
+    sJson = await apiGet<Record<string, unknown>>('api/schedule');
+  }
 
   let hist24Json: Record<string, unknown> | null = null;
   let hist5dJson: Record<string, unknown> | null = null;
@@ -379,16 +412,6 @@ export async function fetchLiveSystemState(
     } catch {
       // optional
     }
-    // Fetch algo-history for all zones (1..3) so switching tabs in AlgoAnalyticsView is instant
-    const zoneIdsToFetch = Array.from(new Set([opts.selectedZoneId, 1, 2, 3])).filter((z) => z > 0);
-    for (const zid of zoneIdsToFetch) {
-      try {
-        const aj = await apiGet<Record<string, unknown>>(`api/algo-history?zone=${encodeURIComponent(zid)}`);
-        algoJsonList.push(aj);
-      } catch {
-        // optional
-      }
-    }
     try {
       eventsJson = await apiGet<Record<string, unknown>>('api/diag/events');
     } catch {
@@ -396,6 +419,16 @@ export async function fetchLiveSystemState(
     }
     try {
       sysCfgJson = await apiGet<Record<string, unknown>>('api/config/system');
+    } catch {
+      // optional
+    }
+  }
+
+  // Lazy load algo-history only when explicitly requested (e.g. user opens AlgoAnalyticsView)
+  if (opts.fetchAlgo && opts.selectedZoneId > 0) {
+    try {
+      const aj = await apiGet<Record<string, unknown>>(`api/algo-history?zone=${encodeURIComponent(opts.selectedZoneId)}`);
+      algoJsonList.push(aj);
     } catch {
       // optional
     }

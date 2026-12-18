@@ -2,6 +2,7 @@
 #include "Config.h"
 #include "NetworkConsole.h"
 #include <Preferences.h>
+#include <nvs.h>
 
 ParamStore paramStore;
 
@@ -186,7 +187,42 @@ void ParamStore::begin() {
                               _schema, SCHEMA_VERSION);
         }
         loadAll();
+        cleanupLegacyNamespaces();
     }
+}
+
+// One-time cleanup of pre-1.2.0 legacy namespaces already migrated when schema >= 1.
+// Guarded by cfg/leg_clr so subsequent boots perform zero NVS writes (NFR-2.9).
+void ParamStore::cleanupLegacyNamespaces() {
+    if (_schema < 1) return;
+    Preferences prefs;
+    bool alreadyDone = false;
+    if (prefs.begin(NS_CFG, true)) {
+        alreadyDone = (prefs.getUChar("leg_clr", 0) == 1);
+        prefs.end();
+    }
+    if (alreadyDone) return;
+
+    nvs_stats_t before = {0};
+    nvs_get_stats(NULL, &before);
+    static const char* const LEGACY_NS[] = {"zones", "boiler", "location", "passport", "presets"};
+    for (const char* ns : LEGACY_NS) {
+        if (prefs.begin(ns, false)) {
+            prefs.clear();
+            prefs.end();
+        }
+    }
+    nvs_stats_t after = {0};
+    nvs_get_stats(NULL, &after);
+
+    if (prefs.begin(NS_CFG, false)) {
+        prefs.putUChar("leg_clr", 1);
+        prefs.end();
+    }
+    Serial.printf("[Params] Legacy NVS cleanup: %u -> %u/%u entries used\n",
+                  (unsigned)before.used_entries, (unsigned)after.used_entries, (unsigned)after.total_entries);
+    netConsole.printf("[Params] Legacy NVS cleanup: %u -> %u/%u entries used\n",
+                      (unsigned)before.used_entries, (unsigned)after.used_entries, (unsigned)after.total_entries);
 }
 
 void ParamStore::loadAll() {
@@ -629,9 +665,27 @@ bool ParamStore::loadBlob(const char* key, void* buf, size_t len) {
     return ok;
 }
 
-void ParamStore::saveBlob(const char* key, const void* buf, size_t len) {
+size_t ParamStore::loadBlobVar(const char* key, void* buf, size_t maxLen) {
+    if (!key || !buf || maxLen == 0) return 0;
     Preferences prefs;
-    if (!prefs.begin(NS_BLOB, false)) return;
+    if (!prefs.begin(NS_BLOB, true)) return 0;
+    size_t stored = prefs.getBytesLength(key);
+    if (stored == 0 || stored > maxLen) {
+        prefs.end();
+        return 0;
+    }
+    size_t got = prefs.getBytes(key, buf, stored);
+    prefs.end();
+    return (got == stored) ? got : 0;
+}
+
+bool ParamStore::saveBlob(const char* key, const void* buf, size_t len) {
+    Preferences prefs;
+    if (!prefs.begin(NS_BLOB, false)) {
+        Serial.printf("[Params][ERR] saveBlob(%s, %u B) begin failed\n", key ? key : "?", (unsigned)len);
+        netConsole.printf("[Params][ERR] saveBlob(%s, %u B) begin failed\n", key ? key : "?", (unsigned)len);
+        return false;
+    }
     bool same = false;
     size_t stored = prefs.getBytesLength(key);
     if (stored == len) {
@@ -650,12 +704,33 @@ void ParamStore::saveBlob(const char* key, const void* buf, size_t len) {
             }
         }
     }
-    if (!same) prefs.putBytes(key, buf, len);
+    if (same) {
+        prefs.end();
+        return true;
+    }
+    size_t written = prefs.putBytes(key, buf, len);
     prefs.end();
+    if (written != len) {
+        nvs_stats_t st = {0};
+        nvs_get_stats(NULL, &st);
+        Serial.printf("[Params][ERR] saveBlob(%s, %u B) FAILED (wrote %u, nvs %u/%u)\n",
+                      key ? key : "?", (unsigned)len, (unsigned)written,
+                      (unsigned)st.used_entries, (unsigned)st.total_entries);
+        netConsole.printf("[Params][ERR] saveBlob(%s, %u B) FAILED (wrote %u, nvs %u/%u)\n",
+                          key ? key : "?", (unsigned)len, (unsigned)written,
+                          (unsigned)st.used_entries, (unsigned)st.total_entries);
+        return false;
+    }
+    return true;
 }
 
 void ParamStore::eraseBlob(const char* key) {
     Preferences prefs;
+    if (prefs.begin(NS_BLOB, true)) {
+        bool exists = prefs.isKey(key);
+        prefs.end();
+        if (!exists) return;
+    }
     if (!prefs.begin(NS_BLOB, false)) return;
     prefs.remove(key);
     prefs.end();

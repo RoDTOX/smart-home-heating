@@ -21,6 +21,7 @@
 #include "HumidityComp.h"
 #include "SmartWindow.h"
 #include "StatusModel.h"
+#include "CloudClient.h"
 #include "OtaPullClient.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -111,6 +112,7 @@ static void sendCorsHeaders() {
 }
 
 static bool webAuthOk() {
+  if (!commands.isLanAuthEnabled()) return true;
   if (server.hasHeader("X-SH-Pass") && server.header("X-SH-Pass") == commands.getPass()) {
     return true;
   }
@@ -579,13 +581,25 @@ void handleApiGasReadingUpdate() {
 struct JsonOut {
   char b[384];
   size_t n = 0;
+  String* dst = nullptr;
   JsonOut() {
     sendCorsHeaders();
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200, "application/json", "");
   }
+  explicit JsonOut(String* target, size_t reserveBytes = 1024) : dst(target) {
+    if (dst) dst->reserve(reserveBytes);
+  }
   void flush() {
-    if (n) { server.sendContent(b, n); n = 0; }
+    if (n) {
+      if (dst) {
+        b[n] = '\0';
+        dst->concat(b, n);
+      } else {
+        server.sendContent(b, n);
+      }
+      n = 0;
+    }
   }
   void put(const char *fmt, ...) __attribute__((format(printf, 2, 3))) {
     va_list ap;
@@ -600,13 +614,19 @@ struct JsonOut {
     }
     if (w > 0) n += ((size_t)w < sizeof(b) ? (size_t)w : sizeof(b) - 1);
   }
-  void text(const String &t) { flush(); server.sendContent(t); }
-  void end() { flush(); server.sendContent(""); }
+  void text(const String &t) {
+    flush();
+    if (dst) *dst += t;
+    else server.sendContent(t);
+  }
+  void end() {
+    flush();
+    if (!dst) server.sendContent("");
+  }
 };
 static const char *tf(bool v) { return v ? "true" : "false"; }
 
-void handleApiZones() {
-  JsonOut o;
+static void writeZonesJson(JsonOut& o) {
   uint32_t boilerWaitSec = 0;
   boilerRadio.canTransmit(!boilerRadio.isLastCommandOn(), &boilerWaitSec);
   o.put("{\"autoMode\":%s,\"boiler\":\"%s\",\"boilerCooldownSec\":%lu,\"pendingAction\":\"%s\",\"pendingWaitSec\":%lu,",
@@ -666,7 +686,20 @@ void handleApiZones() {
           thermalZones.getStateCode(i));
   }
   o.put("]}");
+}
+
+void handleApiZones() {
+  JsonOut o;
+  writeZonesJson(o);
   o.end();
+}
+
+String buildZonesJson() {
+  String out;
+  JsonOut o(&out, 1536);
+  writeZonesJson(o);
+  o.end();
+  return out;
 }
 
 void handleApiZoneSetpoint() {
@@ -846,9 +879,8 @@ void handleApiBleBatteryHistory() {
   telemetryHistory.streamBleBatteryHistoryJson(server);
 }
 
-void handleApiBleSensors() {
+static void writeBleSensorsJson(JsonOut& o) {
   if (!bleScanner.isSearching()) bleScanner.prune();
-  JsonOut o;
   o.put("{\"scanning\":%s,\"count\":%u,\"sensors\":[", tf(bleScanner.isScanning()), (unsigned)bleScanner.getSensorCount());
   for (size_t i = 0; i < bleScanner.getSensorCount(); i++) {
     const BleSensorData *s = bleScanner.getSensor(i);
@@ -859,7 +891,20 @@ void handleApiBleSensors() {
           (unsigned long)s->packetCount, bleScanner.getSourceStr(s->source), (unsigned long)((millis() - s->lastSeenMs) / 1000));
   }
   o.put("]}");
+}
+
+void handleApiBleSensors() {
+  JsonOut o;
+  writeBleSensorsJson(o);
   o.end();
+}
+
+String buildBleSensorsJson() {
+  String out;
+  JsonOut o(&out, 512);
+  writeBleSensorsJson(o);
+  o.end();
+  return out;
 }
 
 void handleApiSetupLocation() {
@@ -1121,8 +1166,7 @@ void handleApiSetupTime() {
   server.send(200, "application/json", timeAndWeather.toJson());
 }
 
-void handleApiDiagStatus() {
-  JsonOut o;
+static void writeDiagStatusJson(JsonOut& o) {
   o.put("{\"checks\":");
   o.text(diagEngine.checksJson());
   o.put(",\"dtcCount\":%u,\"dtcs\":[", (unsigned)diagEngine.getActiveDtcCount());
@@ -1147,7 +1191,20 @@ void handleApiDiagStatus() {
     o.put("%s{\"name\":\"%s\",\"gpio\":%d,\"level\":%d}", p > 0 ? "," : "", pinList[p].name, (int)pinList[p].gpio,
           digitalRead(pinList[p].gpio) ? 1 : 0);
   o.put("]}");
+}
+
+void handleApiDiagStatus() {
+  JsonOut o;
+  writeDiagStatusJson(o);
   o.end();
+}
+
+String buildDiagStatusJson() {
+  String out;
+  JsonOut o(&out, 1024);
+  writeDiagStatusJson(o);
+  o.end();
+  return out;
 }
 
 void handleApiPlantStatus() {
@@ -1256,7 +1313,8 @@ void handleApiDiagLog() {
   j.end();
 }
 
-extern volatile uint32_t g_wxStackFreeMin;  // TimeAndWeatherService.cpp
+extern volatile uint32_t g_wxStackFreeMin;   // TimeAndWeatherService.cpp
+extern volatile uint32_t g_tlsStackFreeMin;  // OtaPullClient.cpp
 
 // FR-10.6: read-only memory probe, one fixed buffer, no String
 void handleApiDiagMem() {
@@ -1297,13 +1355,14 @@ void handleApiDiagMem() {
     (unsigned)ESP.getCpuFreqMHz(), chipTemp, (unsigned)chip.cores, (unsigned)chip.revision,
     (unsigned)ESP.getFlashChipSize(), (unsigned)ESP.getFlashChipSpeed(),
     running ? running->label : "unknown", next ? next->label : "none");
-  static const char *const names[] = {"loopTask", "ctl", "wifi", "tiT", "btController", "nimble_host", "wx"};
+  static const char *const names[] = {"loopTask", "ctl", "wifi", "tiT", "btController", "nimble_host", "wx", "tls"};
   bool first = true;
   for (size_t k = 0; k < sizeof(names) / sizeof(names[0]) && n > 0 && n < (int)sizeof(b) - 96; k++) {
-    TaskHandle_t h = xTaskGetHandle(names[k]);
+    TaskHandle_t h = (k < 7) ? xTaskGetHandle(names[k]) : nullptr;
     unsigned hw;
     if (h) hw = (unsigned)uxTaskGetStackHighWaterMark(h);
     else if (k == 6 && g_wxStackFreeMin) hw = g_wxStackFreeMin;  // "wx" lives only while it fetches: report the last figure
+    else if (k == 7 && g_tlsStackFreeMin) hw = g_tlsStackFreeMin;  // "tls" reports min stack across short-lived HTTPS tasks
     else continue;
     n += snprintf(b + n, sizeof(b) - n, "%s{\"name\":\"%s\",\"stackFree\":%u,\"stackFreeMin\":%u}", first ? "" : ",", names[k], hw, hw);
     first = false;
@@ -1413,8 +1472,7 @@ void handleApiSetupSensorTimeout() {
   server.send(200, "application/json", json);
 }
 
-void handleApiStatus() {
-  JsonOut o;
+static void writeBoilerStatusJson(JsonOut& o) {
   uint32_t bWaitSec = 0;
   boilerRadio.canTransmit(!boilerRadio.isLastCommandOn(), &bWaitSec);
   ThermalZoneManager::EffMode em = thermalZones.effectiveMode();
@@ -1472,7 +1530,43 @@ void handleApiStatus() {
     written++;
   }
   o.put("]}");
+}
+
+void handleApiStatus() {
+  JsonOut o;
+  writeBoilerStatusJson(o);
   o.end();
+}
+
+String buildBoilerStatusJson() {
+  String out;
+  JsonOut o(&out, 1536);
+  writeBoilerStatusJson(o);
+  o.end();
+  return out;
+}
+
+void handleApiSnapshot() {
+  JsonOut o;
+  o.put("{\"zones\":");
+  writeZonesJson(o);
+  o.put(",\"boilerStatus\":");
+  writeBoilerStatusJson(o);
+  o.put(",\"diag\":");
+  writeDiagStatusJson(o);
+  o.put(",\"ble\":");
+  writeBleSensorsJson(o);
+  o.put(",\"schedule\":");
+  {
+    String s = statusModel.buildScheduleJson();
+    o.text(s);
+  }
+  o.put("}");
+  o.end();
+}
+
+String buildScheduleJson() {
+  return statusModel.buildScheduleJson();
 }
 
 static void sendScheduleJson() {
@@ -1926,17 +2020,42 @@ void handleApiConfigCredentials() {
   }
 }
 
-static const char WIFI_PORTAL_HTML[] PROGMEM = R"rawliteral(<!doctype html><html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Configurare Wi-Fi · SmartHeating</title><style>body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f1117;color:#e5e7eb;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px}main{width:100%;max-width:420px;background:#171a23;border:1px solid #2a3040;border-radius:16px;padding:20px;box-sizing:border-box}h1{margin:0 0 6px;font-size:18px}p{margin:0 0 14px;font-size:13px;color:#9ca3af}label{display:block;font-size:12px;font-weight:600;margin:12px 0 6px;color:#cbd5e1}select,input,button{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #334155;background:#0b0d13;color:#f1f5f9;padding:10px 12px;font-size:14px}button{margin-top:14px;background:#f59e0b;color:#111827;font-weight:700;border:none;cursor:pointer}button.sec{background:#1e293b;color:#e2e8f0;border:1px solid #334155;margin-top:0}button:disabled{opacity:.5;cursor:wait}.row{display:flex;gap:8px;align-items:center}.row button{width:auto;white-space:nowrap;padding:10px 14px}.msg{margin-top:12px;padding:10px;border-radius:10px;font-size:13px;display:none}.ok{display:block;background:#064e3b;color:#a7f3d0}.err{display:block;background:#7f1d1d;color:#fecaca}.inf{display:block;background:#1e293b;color:#cbd5e1}#manBox{display:none}a{display:inline-block;margin-top:14px;font-size:12px;color:#93c5fd;text-decoration:none}</style></head><body><main><h1>Configurare Wi-Fi</h1><p id="cur">Se incarca starea...</p><div class="row"><select id="net"><option value="">Se scaneaza retelele...</option></select><button type="button" class="sec" id="scanBtn">Scaneaza</button></div><div id="manBox"><label for="man">Nume retea (SSID manual)</label><input id="man" maxlength="32" placeholder="SSID Wi-Fi"></div><label for="pw">Parola Wi-Fi</label><div class="row"><input id="pw" type="password" maxlength="63" placeholder="Lasa gol doar pentru retea deschisa"><button type="button" class="sec" id="eye">Arata</button></div><div id="authBox" style="display:none"><label for="apw">Parola Admin SmartHeating (LAN)</label><input id="apw" type="password" placeholder="smarthome"></div><button type="button" id="saveBtn">Testeaza &amp; Salveaza</button><div id="msg" class="msg"></div><a id="backLink" href="./">&larr; Inapoi la panou</a></main><script>
+static const char WIFI_PORTAL_HTML[] PROGMEM = R"rawliteral(<!doctype html><html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Configurare Wi-Fi · SmartHeating</title><style>body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f1117;color:#e5e7eb;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px}main{width:100%;max-width:420px;background:#171a23;border:1px solid #2a3040;border-radius:16px;padding:20px;box-sizing:border-box}h1{margin:0 0 6px;font-size:18px}p{margin:0 0 14px;font-size:13px;color:#9ca3af}label{display:block;font-size:12px;font-weight:600;margin:12px 0 6px;color:#cbd5e1}select,input,button{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #334155;background:#0b0d13;color:#f1f5f9;padding:10px 12px;font-size:14px}button{margin-top:14px;background:#f59e0b;color:#111827;font-weight:700;border:none;cursor:pointer}button.sec{background:#1e293b;color:#e2e8f0;border:1px solid #334155;margin-top:0}button:disabled{opacity:.5;cursor:wait}.row{display:flex;gap:8px;align-items:center}.row button{width:auto;white-space:nowrap;padding:10px 14px}.msg{margin-top:12px;padding:10px;border-radius:10px;font-size:13px;display:none;line-height:1.45}.ok{display:block;background:#064e3b;color:#a7f3d0}.err{display:block;background:#7f1d1d;color:#fecaca}.inf{display:block;background:#1e293b;color:#cbd5e1}.code{margin:8px 0;padding:8px;border-radius:8px;background:rgba(0,0,0,.28);font-family:monospace;font-size:20px;font-weight:800;letter-spacing:.18em;text-align:center;color:#fde68a}#manBox{display:none}a{display:inline-block;margin-top:14px;font-size:12px;color:#93c5fd;text-decoration:none}</style></head><body><main><h1>Configurare Wi-Fi</h1><p id="cur">Se incarca starea...</p><div class="row"><select id="net"><option value="">Se scaneaza retelele...</option></select><button type="button" class="sec" id="scanBtn">Scaneaza</button></div><div id="manBox"><label for="man">Nume retea (SSID manual)</label><input id="man" maxlength="32" placeholder="SSID Wi-Fi"></div><label for="pw">Parola Wi-Fi</label><div class="row"><input id="pw" type="password" maxlength="63" placeholder="Lasa gol doar pentru retea deschisa"><button type="button" class="sec" id="eye">Arata</button></div><div id="cldRow"><label style="display:flex;gap:8px;align-items:center;font-weight:500;cursor:pointer"><input id="cld" type="checkbox" checked style="width:auto"> Activeaza acces Cloud (heating.mysmarthome.cc)</label></div><div id="authBox" style="display:none"><label for="apw">Parola Admin SmartHeating (LAN)</label><input id="apw" type="password" placeholder="smarthome"></div><button type="button" id="saveBtn">Testeaza &amp; Salveaza</button><div id="msg" class="msg"></div><a id="backLink" href="./">&larr; Inapoi la panou</a></main><script>
 const $=id=>document.getElementById(id);
 function hdrs(){const h={'X-Requested-With':'XMLHttpRequest'};const p=localStorage.getItem('sh_admin_pass_v2')||$('apw').value.trim();if(p)h['X-SH-Pass']=p;return h;}
 function show(cls,txt){const m=$('msg');m.className='msg '+cls;m.textContent=txt;}
+function showOkDone(d){
+  const m=$('msg');m.className='msg ok';m.textContent='';
+  const add=(t,cls)=>{const el=document.createElement('div');if(cls)el.className=cls;el.textContent=t;m.appendChild(el);return el;};
+  add('Conectat la '+d.ssid+' ('+d.ip+')! Placa reporneste (~4s).');
+  if(d.cloudEnabled&&d.serial){
+    add('Cod placa (unic):');
+    add(d.serial,'code');
+    const a=document.createElement('a');
+    a.href=d.claimUrl||('https://heating.mysmarthome.cc/?claim='+encodeURIComponent(d.serial));
+    a.target='_blank';a.rel='noopener';
+    a.textContent='Asociaza automat in Cloud (heating.mysmarthome.cc) ->';
+    a.style.cssText='display:block;margin:8px 0;padding:10px;border-radius:10px;background:#f59e0b;color:#111827;font-weight:700;text-align:center;text-decoration:none';
+    m.appendChild(a);
+    add('Reconecteaza telefonul la Wi-Fi/4G, apoi apasa butonul de mai sus (fara coduri temporare).');
+  }else{
+    add('Mod 100% Local (offline, fara parola):');
+    add('http://'+d.ip,'code');
+    add('Reconecteaza telefonul la '+d.ssid+' si deschide adresa de mai sus (sau '+(d.mdns||'http://smartheating.local')+' pe retele cu mDNS).');
+  }
+  if(d.cloudEnabled){
+    add('Local: http://'+d.ip+' (sau '+(d.mdns||'http://smartheating.local')+')');
+  }
+}
 async function scan(){
   $('scanBtn').disabled=true;show('inf','Scanez retelele Wi-Fi...');
   try{
     const r=await fetch('api/wifi/scan',{headers:hdrs()});
     if(r.status===401||r.status===403){$('authBox').style.display='block';show('err','Introdu parola Admin LAN si apasa Scaneaza.');return;}
     const d=await r.json();
-    $('cur').textContent=d.connected?('Conectat la: '+d.currentSsid+' ('+d.ip+')'):('Neconectat · SSID curent: '+(d.currentSsid||'—'));
+    const ser=d.serial?(' · Serial: '+d.serial):'';
+    $('cur').textContent=(d.connected?('Conectat la: '+d.currentSsid+' ('+d.ip+')'):('Neconectat · SSID curent: '+(d.currentSsid||'—')))+ser;
+    if(d.cloudPaired)$('cldRow').style.display='none';
     const sel=$('net');sel.innerHTML='';
     (d.networks||[]).forEach(n=>{const o=document.createElement('option');o.value=n.ssid;o.textContent=n.ssid+' ('+n.rssi+' dBm'+(n.secure?' · WPA':'')+')';if(n.ssid===d.currentSsid)o.selected=true;sel.appendChild(o);});
     const m=document.createElement('option');m.value='__manual__';m.textContent='+ Introdu SSID manual...';sel.appendChild(m);
@@ -1969,14 +2088,14 @@ $('saveBtn').onclick=async()=>{
   $('saveBtn').disabled=true;show('inf','Testez conexiunea Wi-Fi (max 10s)...');
   try{
     const ap=$('apw').value.trim();if(ap)localStorage.setItem('sh_admin_pass_v2',ap);
-    const body=new URLSearchParams({ssid,pass:$('pw').value});
+    const body=new URLSearchParams({ssid,pass:$('pw').value,cloud:$('cld').checked?'1':'0'});
     const r=await fetch('api/wifi/setup',{method:'POST',headers:{...hdrs(),'Content-Type':'application/x-www-form-urlencoded'},body});
     if(r.status===401||r.status===403){$('authBox').style.display='block';show('err','Parola Admin gresita sau lipsa.');return;}
     const txt=await r.text();let d={};try{d=JSON.parse(txt);}catch(_){}
     if(!r.ok||d.status!=='ok'){show('err',d.error||('Eroare HTTP '+r.status+' — conexiune intrerupta.'));return;}
     keepLocked=true;
     if(d.deferred){waitOnline(d.ssid);return;}
-    show('ok','Conectat la '+d.ssid+' ('+d.ip+')! Placa reporneste (~10s). Reconecteaza telefonul la '+d.ssid+', apoi deschide http://'+d.ip+'/ sau hub.mysmarthome.cc');
+    showOkDone(d);
   }catch(e){show('err','Eroare: '+e);}finally{if(!keepLocked)$('saveBtn').disabled=false;}
 };
 scan();
@@ -2042,13 +2161,16 @@ void handleApiWifiScan() {
     }
   }
 
-  char curSsid[33], escSsid[72];
+  char curSsid[33], escSsid[72], ser[12], escSer[24];
   wifiGetActiveSsid(curSsid, sizeof(curSsid));
   jsonEscapeInto(curSsid, escSsid, sizeof(escSsid));
+  cloudClient.getSerial(ser, sizeof(ser));
+  jsonEscapeInto(ser, escSer, sizeof(escSer));
   JsonOut o;
-  o.put("{\"status\":\"ok\",\"currentSsid\":\"%s\",\"connected\":%s,\"ip\":\"%s\",\"networks\":[",
+  o.put("{\"status\":\"ok\",\"currentSsid\":\"%s\",\"connected\":%s,\"ip\":\"%s\",\"serial\":\"%s\",\"cloudPaired\":%s,\"networks\":[",
         escSsid, tf(WiFi.status() == WL_CONNECTED),
-        WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "");
+        WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "",
+        escSer, tf(cloudClient.isPaired()));
   for (int i = 0; i < count; i++) {
     char esc[72];
     jsonEscapeInto(best[i].ssid.c_str(), esc, sizeof(esc));
@@ -2097,13 +2219,39 @@ void handleApiWifiSetup() {
 
   if (WiFi.status() == WL_CONNECTED) {
     wifiSaveCredentials(ssid.c_str(), pass.c_str());
-    char esc[72];
+    bool wantCloud = !server.hasArg("cloud") || server.arg("cloud") != "0";
+    cloudClient.setEnabled(wantCloud);
+    char pairCode[8] = "";
+    char cloudErr[128] = "";
+    if (wantCloud && !cloudClient.isPaired()) {
+      if (cloudClient.startPairing(cloudErr, sizeof(cloudErr), true)) {
+        uint32_t waitStart = millis();
+        while (cloudClient.isBusy() && (millis() - waitStart) < 7000UL) {
+          App::feedLoopWatchdog();
+          delay(100);
+        }
+        cloudClient.flushPendingSave();
+        CloudStatus cst;
+        cloudClient.getStatus(cst);
+        strlcpy(pairCode, cst.pairCode, sizeof(pairCode));
+        if (!pairCode[0] && cst.lastError[0]) {
+          strlcpy(cloudErr, cst.lastError, sizeof(cloudErr));
+        }
+      }
+    }
+    char ser[12] = "";
+    cloudClient.getSerial(ser, sizeof(ser));
+    char esc[72], escSer[24], escCode[16], escCloudErr[192];
     jsonEscapeInto(ssid.c_str(), esc, sizeof(esc));
-    char resp[192];
-    snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"ssid\":\"%s\",\"ip\":\"%s\"}",
-             esc, WiFi.localIP().toString().c_str());
+    jsonEscapeInto(ser, escSer, sizeof(escSer));
+    jsonEscapeInto(pairCode, escCode, sizeof(escCode));
+    jsonEscapeInto(cloudErr, escCloudErr, sizeof(escCloudErr));
+    char resp[576];
+    snprintf(resp, sizeof(resp),
+             "{\"status\":\"ok\",\"ssid\":\"%s\",\"ip\":\"%s\",\"mdns\":\"http://smartheating.local\",\"serial\":\"%s\",\"cloudEnabled\":%s,\"claimUrl\":\"https://heating.mysmarthome.cc/?claim=%s\",\"pairCode\":\"%s\",\"cloudError\":\"%s\"}",
+             esc, WiFi.localIP().toString().c_str(), escSer, tf(wantCloud), escSer, escCode, escCloudErr);
     server.send(200, "application/json", resp);
-    wifiScheduleReboot(2500);
+    wifiScheduleReboot(4000);
     return;
   }
 
@@ -2123,7 +2271,42 @@ void handleCaptiveProbe() {
 void handleApiAuthVerify() {
   if (!requireAuth()) return;
   sendCorsHeaders();
-  server.send(200, "application/json", F("{\"status\":\"ok\",\"authenticated\":true}"));
+  char resp[96];
+  snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"authenticated\":true,\"lanAuthEnabled\":%s}",
+           tf(commands.isLanAuthEnabled()));
+  server.send(200, "application/json", resp);
+}
+
+void handleApiAuthLanLock() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  if (!server.hasArg("enabled")) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"missing enabled\"}"));
+    return;
+  }
+  bool en = (server.arg("enabled") == "1" || server.arg("enabled") == "true");
+  if (en && server.hasArg("pass")) {
+    String pass = server.arg("pass");
+    pass.trim();
+    if (pass.length() < 8 || pass.length() > 63) {
+      server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Parola trebuie sa aiba 8-63 caractere\"}"));
+      return;
+    }
+    if (!commands.setCredentials(commands.getUser(), pass.c_str(), true)) {
+      server.send(500, "application/json", F("{\"status\":\"error\",\"error\":\"failed saving credentials\"}"));
+      return;
+    }
+#ifndef SH_DEV_OPEN
+    httpUpdater.setup(&server, "/update", commands.getUser(), commands.getPass());
+#endif
+  }
+  if (!commands.setLanAuthEnabled(en)) {
+    server.send(500, "application/json", F("{\"status\":\"error\",\"error\":\"failed saving lanAuthEnabled\"}"));
+    return;
+  }
+  char resp[96];
+  snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"lanAuthEnabled\":%s}", tf(commands.isLanAuthEnabled()));
+  server.send(200, "application/json", resp);
 }
 
 // FR-43: only in MANUAL mode, only an output of a zone or the pump, respecting NC / NO (FR-15.1)
@@ -2329,7 +2512,7 @@ static const char* otaStateName(OtaPullState s) {
   }
 }
 
-void handleApiOtaStatus() {
+static void writeOtaStatusJson(JsonOut& o) {
   OtaPullStatus st;
   otaPull.getStatus(st);
   char escUrl[192], escVer[48], escLatest[48], escNotes[256], escErr[256], escQuiet[128];
@@ -2340,7 +2523,6 @@ void handleApiOtaStatus() {
   jsonEscapeInto(st.lastError, escErr, sizeof(escErr));
   jsonEscapeInto(st.quietReason, escQuiet, sizeof(escQuiet));
 
-  JsonOut o;
   o.put("{\"currentVersion\":\"%s\",\"checkEnabled\":%s,\"serverUrl\":\"%s\",",
         escVer, tf(st.checkEnabled), escUrl);
   o.put("\"state\":\"%s\",\"progressPct\":%u,\"updateAvailable\":%s,",
@@ -2352,6 +2534,18 @@ void handleApiOtaStatus() {
   o.put("\"canStartOta\":%s,\"quietReason\":\"%s\"}",
         tf(st.canStartOta), escQuiet);
   o.end();
+}
+
+void handleApiOtaStatus() {
+  JsonOut o;
+  writeOtaStatusJson(o);
+}
+
+String buildOtaStatusJson() {
+  String out;
+  JsonOut o(&out, 512);
+  writeOtaStatusJson(o);
+  return out;
 }
 
 void handleApiOtaConfig() {
@@ -2416,6 +2610,72 @@ void handleApiOtaPull() {
   server.send(200, "application/json", F("{\"status\":\"ok\",\"state\":\"downloading\"}"));
 }
 
+void handleApiCloudStatus() {
+  CloudStatus st;
+  cloudClient.getStatus(st);
+  char escSer[24], escDev[48], escUrl[192], escCode[16], escErr[256];
+  jsonEscapeInto(st.serial, escSer, sizeof(escSer));
+  jsonEscapeInto(st.deviceId, escDev, sizeof(escDev));
+  jsonEscapeInto(st.serverUrl, escUrl, sizeof(escUrl));
+  jsonEscapeInto(st.pairCode, escCode, sizeof(escCode));
+  jsonEscapeInto(st.lastError, escErr, sizeof(escErr));
+
+  JsonOut o;
+  o.put("{\"enabled\":%s,\"paired\":%s,\"serial\":\"%s\",\"deviceId\":\"%s\",\"serverUrl\":\"%s\",",
+        tf(st.enabled), tf(st.paired), escSer, escDev, escUrl);
+  o.put("\"pairingActive\":%s,\"pairCode\":\"%s\",\"pairExpiresSec\":%lu,",
+        tf(st.pairingActive), escCode, (unsigned long)st.pairExpiresSec);
+  o.put("\"busy\":%s,\"syncedOnce\":%s,\"lastSyncSecAgo\":%lu,\"lastError\":\"%s\"}",
+        tf(st.busy), tf(st.syncedOnce), (unsigned long)st.lastSyncSecAgo, escErr);
+  o.end();
+}
+
+void handleApiCloudPair() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  char err[128] = "";
+  if (!cloudClient.startPairing(err, sizeof(err))) {
+    char esc[192];
+    jsonEscapeInto(err, esc, sizeof(esc));
+    char resp[256];
+    snprintf(resp, sizeof(resp), "{\"status\":\"error\",\"error\":\"%s\"}", esc);
+    server.send(409, "application/json", resp);
+    return;
+  }
+  server.send(200, "application/json", F("{\"status\":\"ok\",\"pairing\":true}"));
+}
+
+void handleApiCloudEnable() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  if (!server.hasArg("enabled")) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"missing enabled\"}"));
+    return;
+  }
+  bool en = (server.arg("enabled") == "1" || server.arg("enabled") == "true");
+  cloudClient.setEnabled(en);
+  if (en && !cloudClient.isPaired()) {
+    char err[128] = "";
+    cloudClient.startPairing(err, sizeof(err));
+  }
+  handleApiCloudStatus();
+}
+
+void handleApiCloudUnpair() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  char err[128] = "";
+  if (!cloudClient.unpair(err, sizeof(err))) {
+    char esc[192];
+    jsonEscapeInto(err, esc, sizeof(esc));
+    char resp[256];
+    snprintf(resp, sizeof(resp), "{\"status\":\"error\",\"error\":\"%s\"}", esc);
+    server.send(409, "application/json", resp);
+    return;
+  }
+  handleApiCloudStatus();
+}
+
 void registerWebRoutes() {
   static const char* headerKeys[] = {"Content-Type", "Authorization", "Origin", "X-SH-Pass", "X-Requested-With"};  // FR-58, FR-65.7, FR-75.1
   server.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
@@ -2445,6 +2705,7 @@ void registerWebRoutes() {
   server.on("/api/boiler/status", HTTP_GET, handleApiStatus);
   server.on("/api/status", HTTP_GET, handleApiStatus);
   server.on("/api/zones", HTTP_GET, handleApiZones);
+  server.on("/api/snapshot", HTTP_GET, handleApiSnapshot);
   server.on("/api/zones/setpoint", HTTP_POST, handleApiZoneSetpoint);
   server.on("/api/zones/toggle", HTTP_POST, handleApiZoneToggle);
   server.on("/api/zones/hold/clear", HTTP_POST, handleApiZoneHoldClear);
@@ -2499,6 +2760,7 @@ void registerWebRoutes() {
   server.onNotFound(handleCaptiveProbe);
   server.on("/api/auth/verify", HTTP_POST, handleApiAuthVerify);
   server.on("/api/auth/verify", HTTP_GET, handleApiAuthVerify);
+  server.on("/api/auth/lan-lock", HTTP_POST, handleApiAuthLanLock);
   server.on("/api/maint/status", HTTP_GET, handleApiMaintStatus);
   server.on("/api/maint/selftest", HTTP_GET, handleApiMaintSelfTest);
   server.on("/api/maint/selftest", HTTP_POST, handleApiMaintSelfTest);
@@ -2517,4 +2779,8 @@ void registerWebRoutes() {
   server.on("/api/ota/config", HTTP_POST, handleApiOtaConfig);
   server.on("/api/ota/check", HTTP_POST, handleApiOtaCheck);
   server.on("/api/ota/pull", HTTP_POST, handleApiOtaPull);
+  server.on("/api/cloud/status", HTTP_GET, handleApiCloudStatus);
+  server.on("/api/cloud/enable", HTTP_POST, handleApiCloudEnable);
+  server.on("/api/cloud/pair", HTTP_POST, handleApiCloudPair);
+  server.on("/api/cloud/unpair", HTTP_POST, handleApiCloudUnpair);
 }

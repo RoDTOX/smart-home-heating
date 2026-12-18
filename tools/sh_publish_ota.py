@@ -13,7 +13,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "hub"))
+from crypto_v1 import sign_ota_manifest  # noqa: E402
+
 DEFAULT_FW = ROOT / ".pio" / "build" / "esp32dev" / "firmware.bin"
+DEFAULT_SIGN_KEY = ROOT / ".secrets" / "ota_sign_priv.pem"
 DEFAULT_UI_PIO = ROOT / ".pio" / "build" / "index.html.gz"
 DEFAULT_UI_DIST = ROOT / "webapp" / "dist" / "index.html.gz"
 DEFAULT_UI_DATA = ROOT / "data" / "index.html.gz"
@@ -62,10 +66,15 @@ def main() -> int:
     parser.add_argument("--notes", default="", help="Optional short release notes")
     parser.add_argument("--fw", default=str(DEFAULT_FW), help="Path to firmware.bin")
     parser.add_argument("--ui", default="", help="Path to index.html.gz")
+    parser.add_argument("--sign-key", default=str(DEFAULT_SIGN_KEY), help="Path to ECDSA P-256 private PEM")
     args = parser.parse_args()
 
     if not args.token:
         raise SystemExit("ERROR: missing admin token (--token or SH_HUB_ADMIN_TOKEN env)")
+
+    sign_key_path = Path(args.sign_key)
+    if not sign_key_path.is_file():
+        raise SystemExit(f"ERROR: OTA signing private key not found: {sign_key_path}")
 
     fw_path = Path(args.fw)
     if not fw_path.is_file():
@@ -99,6 +108,7 @@ def main() -> int:
         "notes": args.notes,
         "publishedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    manifest["sig"] = sign_ota_manifest(sign_key_path, manifest)
     manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
 
     print(f"[sh-publish-ota] Publishing v{version} -> {args.url}")

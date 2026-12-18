@@ -10,7 +10,7 @@
 #include "Schedule.h"
 #include "ModeManager.h"
 
-#define MAX_THERMAL_ZONES 32  // zone slots reserved statically (FR-69); the zones in use are getZoneCount()
+#define MAX_THERMAL_ZONES 12  // zone slots reserved statically (FR-69); the zones in use are getZoneCount()
 
 // Time-proportional (TPI) control: each hour the valve is open for duty * cycle.
 // Floor screed reacts in hours, so dosing energy beats ON/OFF hysteresis (no overshoot).

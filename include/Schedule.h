@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #ifndef MAX_THERMAL_ZONES
-#define MAX_THERMAL_ZONES 32  // zone slots reserved statically (FR-69)
+#define MAX_THERMAL_ZONES 12  // zone slots reserved statically (FR-69)
 #endif
 
 // Comfort levels: each zone has one temperature per level (FR-29)
@@ -148,6 +148,19 @@ public:
 
     void resetZoneLevels(size_t index);
     void onZoneRemoved(size_t index, size_t zoneCount);
+
+    // Compact binary serialization (v4, magic 0x5334 + CRC-16/CCITT-FALSE) for NVS & LittleFS backup.
+    // 3 zones = 273 B (vs 1,492 B raw ScheduleConfig + 436 B legacy ScheduleConfigV1).
+    static constexpr uint16_t COMPACT_MAGIC = 0x5334;
+    static constexpr size_t COMPACT_HEADER_BYTES = 175;
+    static constexpr size_t COMPACT_ZONE_BYTES = 32;
+    static constexpr size_t COMPACT_TRAILER_BYTES = 2;
+    static constexpr size_t MAX_COMPACT_BYTES =
+        COMPACT_HEADER_BYTES + MAX_THERMAL_ZONES * COMPACT_ZONE_BYTES + COMPACT_TRAILER_BYTES;
+
+    static size_t compactSize(uint8_t numZones);
+    static size_t packCompact(const ScheduleConfig& cfg, uint8_t numZones, uint8_t* out, size_t maxLen);
+    static bool unpackCompact(const uint8_t* in, size_t len, ScheduleConfig& out);
 
 private:
     ScheduleConfig _cfg;

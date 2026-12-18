@@ -1,7 +1,9 @@
-FROM python:3.12-alpine
+FROM alpine:3.20
+
+RUN apk add --no-cache python3 py3-cryptography
 
 WORKDIR /app
-COPY server.py .
+COPY server.py db.py crypto_v1.py mailer.py guide.html ./
 
 EXPOSE 8080
-CMD ["python", "-u", "server.py"]
+CMD ["python3", "-u", "server.py"]

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Database,
@@ -37,6 +37,14 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
   const [hoverCycleIdx, setHoverCycleIdx] = useState<number | null>(null);
   const [hoverStackIdx, setHoverStackIdx] = useState<number | null>(null);
   const [hoverHeatIdx, setHoverHeatIdx] = useState<number | null>(null);
+  const onSelectZoneRef = useRef(onSelectZone);
+  onSelectZoneRef.current = onSelectZone;
+
+  useEffect(() => {
+    if (liveMode && selectedZoneId > 0) {
+      onSelectZoneRef.current?.(selectedZoneId);
+    }
+  }, [liveMode, selectedZoneId]);
 
   const zone = useMemo(
     () => state.zones.find((z) => z.id === selectedZoneId) ?? state.zones[0],

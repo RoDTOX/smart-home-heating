@@ -190,8 +190,48 @@ struct ScheduleConfigV1 {
     ScheduleSlot weekend[MAX_SCHEDULE_SLOTS];
 };
 
+static bool g_legacySchedBlobsCleared = false;
+
+static void clearLegacyScheduleBlobs() {
+    if (g_legacySchedBlobsCleared) return;
+    paramStore.eraseBlob("cfg3");
+    paramStore.eraseBlob("cfg2");
+    g_legacySchedBlobsCleared = true;
+}
+
 void ThermalZoneManager::loadSchedule() {
     ScheduleConfig loaded;
+    uint8_t* buf = (uint8_t*)malloc(Schedule::MAX_COMPACT_BYTES);
+    if (buf) {
+        // Priority 1: compact v4 blob in NVS (273 B for 3 zones)
+        size_t n = paramStore.loadBlobVar("cfg4", buf, Schedule::MAX_COMPACT_BYTES);
+        if (n > 0 && Schedule::unpackCompact(buf, n, loaded)) {
+            _schedule.setConfig(loaded);
+            clearLegacyScheduleBlobs();
+            telemetryHistory.saveScheduleBackup(buf, n);
+            free(buf);
+            Serial.printf("[Thermal] Schedule v4 loaded from NVS (%u B).\n", (unsigned)n);
+            return;
+        }
+        // Priority 2: LittleFS atomic backup (/schedule.bin)
+        size_t fn = telemetryHistory.loadScheduleBackup(buf, Schedule::MAX_COMPACT_BYTES);
+        if (fn > 0 && Schedule::unpackCompact(buf, fn, loaded)) {
+            _schedule.setConfig(loaded);
+            if (!paramStore.saveBlob("cfg4", buf, fn)) {
+                paramStore.eraseBlob("cfg3");
+                paramStore.eraseBlob("cfg2");
+                paramStore.saveBlob("cfg4", buf, fn);
+            }
+            clearLegacyScheduleBlobs();
+            free(buf);
+            Serial.printf("[Thermal] Schedule v4 restored from LittleFS backup (%u B).\n", (unsigned)fn);
+            netConsole.printf("[Thermal] Schedule v4 restored from LittleFS backup (%u B).\n", (unsigned)fn);
+            return;
+        }
+        free(buf);
+    }
+
+    // Priority 3: migrate legacy cfg3 (~1.5 KB NVS blob) -> compact cfg4 + LittleFS backup
     if (paramStore.loadBlob("cfg3", &loaded, sizeof(loaded))) {
         _schedule.setConfig(loaded);
         if (_schedule.getConfig().momentNames[0][0] == '\0') {
@@ -199,11 +239,14 @@ void ThermalZoneManager::loadSchedule() {
             _schedule.setMomentName(1, "Plecat");
             _schedule.setMomentName(2, "Sear\xC4\x83");
             _schedule.setMomentName(3, "Noapte");
-            saveSchedule();
         }
-        Serial.println(F("[Thermal] Schedule v3 loaded from NVS."));
+        saveSchedule();
+        Serial.println(F("[Thermal] Schedule migrated from cfg3 to compact cfg4."));
+        netConsole.println(F("[Thermal] Schedule migrated from cfg3 to compact cfg4."));
         return;
     }
+
+    // Priority 4: migrate legacy cfg2 -> compact cfg4 + LittleFS backup
     ScheduleConfigV1 old;
     if (paramStore.loadBlob("cfg2", &old, sizeof(old))) {
         loaded = getFactoryDefaultSchedule();
@@ -223,9 +266,11 @@ void ThermalZoneManager::loadSchedule() {
         memcpy(loaded.weekend, old.weekend, sizeof(loaded.weekend));
         _schedule.setConfig(loaded);
         saveSchedule();
-        Serial.println(F("[Thermal] Schedule migrated from cfg2 to cfg3."));
+        Serial.println(F("[Thermal] Schedule migrated from cfg2 to compact cfg4."));
+        netConsole.println(F("[Thermal] Schedule migrated from cfg2 to compact cfg4."));
         return;
     }
+
     _schedule.setConfig(getFactoryDefaultSchedule());
     saveSchedule();
 }
@@ -233,21 +278,42 @@ void ThermalZoneManager::loadSchedule() {
 void ThermalZoneManager::saveSchedule() {
     if (_scheduleBatch) return;
     const ScheduleConfig& cfg = _schedule.getConfig();
-    paramStore.saveBlob("cfg3", &cfg, sizeof(cfg));
-    ScheduleConfigV1 old;
-    memset(&old, 0, sizeof(old));
-    old.enabled = cfg.enabled;
-    old.preHeatEnabled = cfg.preHeatEnabled;
-    old.windowDetectionEnabled = cfg.windowDetectionEnabled;
-    old.away = cfg.away;
-    for (uint8_t l = 0; l < LEVEL_COUNT; l++) {
-        for (size_t i = 0; i < 3; i++) old.levelTemps[l][i] = cfg.levelTemps[l][i];
+    uint8_t nZones = (_zoneCount > 0 && _zoneCount <= MAX_THERMAL_ZONES) ? _zoneCount : 3;
+    size_t need = Schedule::compactSize(nZones);
+
+    uint8_t stackBuf[448];
+    uint8_t* ptr = stackBuf;
+    uint8_t* heapBuf = nullptr;
+    if (need > sizeof(stackBuf)) {
+        heapBuf = (uint8_t*)malloc(need);
+        if (!heapBuf) {
+            Serial.println(F("[Thermal][ERR] Out of RAM packing schedule"));
+            netConsole.println(F("[Thermal][ERR] Out of RAM packing schedule"));
+            return;
+        }
+        ptr = heapBuf;
     }
-    old.weekdayCount = cfg.weekdayCount;
-    old.weekendCount = cfg.weekendCount;
-    memcpy(old.weekday, cfg.weekday, sizeof(old.weekday));
-    memcpy(old.weekend, cfg.weekend, sizeof(old.weekend));
-    paramStore.saveBlob("cfg2", &old, sizeof(old));
+
+    size_t packed = Schedule::packCompact(cfg, nZones, ptr, need);
+    if (packed > 0) {
+        bool nvsOk = paramStore.saveBlob("cfg4", ptr, packed);
+        if (!nvsOk) {
+            // Reclaim legacy cfg3/cfg2 space immediately and retry once
+            paramStore.eraseBlob("cfg3");
+            paramStore.eraseBlob("cfg2");
+            nvsOk = paramStore.saveBlob("cfg4", ptr, packed);
+        }
+        if (nvsOk) {
+            clearLegacyScheduleBlobs();
+        }
+        bool fsOk = telemetryHistory.saveScheduleBackup(ptr, packed);
+        if (!nvsOk) {
+            Serial.printf("[Thermal][WARN] Schedule NVS save failed (LittleFS backup=%s)\n", fsOk ? "ok" : "FAIL");
+            netConsole.printf("[Thermal][WARN] Schedule NVS save failed (LittleFS backup=%s)\n", fsOk ? "ok" : "FAIL");
+        }
+    }
+
+    if (heapBuf) free(heapBuf);
 }
 
 void ThermalZoneManager::endScheduleBatch() {

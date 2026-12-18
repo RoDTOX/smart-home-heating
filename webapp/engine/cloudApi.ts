@@ -1,0 +1,214 @@
+import { apiGet, apiPost } from './esp32Api';
+
+export interface HubModeInfo {
+  mode: 'cloud' | 'local';
+  stage?: string;
+  smtpConfigured?: boolean;
+}
+
+export interface CloudUser {
+  id: string;
+  email: string;
+  name: string;
+  role: 'superadmin' | 'user' | string;
+  emailVerified?: boolean;
+}
+
+export interface CloudDeviceMember {
+  userId: string;
+  email: string;
+  name: string;
+  role: 'owner' | 'installer' | 'member';
+}
+
+export interface CloudDevice {
+  id: string;
+  mac: string;
+  serial?: string;
+  lanIp?: string;
+  activatedAt?: string;
+  name: string;
+  fwVersion: string;
+  role: 'owner' | 'installer' | 'member';
+  online: boolean;
+  lastSeenSecAgo: number | null;
+  members: CloudDeviceMember[];
+}
+
+export interface NearbyDevice {
+  code: string;
+  serial: string;
+  name: string;
+  lanIp: string;
+  fwVersion: string;
+  expiresInSec: number;
+}
+
+export interface LocalCloudStatus {
+  paired: boolean;
+  serial?: string;
+  deviceId: string;
+  serverUrl: string;
+  pairingActive: boolean;
+  pairCode: string;
+  pairExpiresSec: number;
+  busy: boolean;
+  syncedOnce: boolean;
+  lastSyncSecAgo: number;
+  lastError: string;
+}
+
+async function hubFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers as Record<string, string> | undefined),
+    },
+  });
+  const text = await res.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = {};
+    }
+  }
+  if (!res.ok) {
+    const errCode = String(parsed.error ?? `HTTP ${res.status}`);
+    throw new Error(errCode);
+  }
+  return parsed as T;
+}
+
+export async function detectHubMode(): Promise<HubModeInfo> {
+  try {
+    const res = await fetch('/api/hub/mode', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) return { mode: 'local' };
+    const j = (await res.json()) as { mode?: string; stage?: string; smtpConfigured?: boolean };
+    return j.mode === 'cloud'
+      ? { mode: 'cloud', stage: j.stage, smtpConfigured: j.smtpConfigured }
+      : { mode: 'local' };
+  } catch {
+    return { mode: 'local' };
+  }
+}
+
+export async function cloudMe(): Promise<CloudUser | null> {
+  try {
+    const j = await hubFetch<{ user: CloudUser }>('/api/auth/me');
+    return j.user ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function cloudLogin(email: string, password: string): Promise<CloudUser> {
+  const j = await hubFetch<{ user: CloudUser }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+  return j.user;
+}
+
+export async function cloudRegister(email: string, password: string, name: string): Promise<CloudUser> {
+  const j = await hubFetch<{ user: CloudUser }>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ email, password, name }),
+  });
+  return j.user;
+}
+
+export async function cloudLogout(): Promise<void> {
+  await hubFetch('/api/auth/logout', { method: 'POST', body: '{}' });
+}
+
+export async function cloudForgot(email: string): Promise<void> {
+  await hubFetch('/api/auth/forgot', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function cloudReset(email: string, code: string, newPassword: string): Promise<void> {
+  await hubFetch('/api/auth/reset', {
+    method: 'POST',
+    body: JSON.stringify({ email, code, newPassword }),
+  });
+}
+
+export async function cloudVerifyEmail(token: string): Promise<CloudUser> {
+  const j = await hubFetch<{ user: CloudUser }>('/api/auth/verify', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  });
+  return j.user;
+}
+
+export async function cloudResendVerification(): Promise<{
+  sent: boolean;
+  fallback?: boolean;
+  alreadyVerified?: boolean;
+}> {
+  return hubFetch('/api/auth/resend-verification', { method: 'POST', body: '{}' });
+}
+
+export async function cloudListDevices(): Promise<CloudDevice[]> {
+  const j = await hubFetch<{ devices: CloudDevice[] }>('/api/devices');
+  return Array.isArray(j.devices) ? j.devices : [];
+}
+
+export async function cloudListNearby(): Promise<NearbyDevice[]> {
+  const j = await hubFetch<{ nearby: NearbyDevice[] }>('/api/devices/nearby');
+  return Array.isArray(j.nearby) ? j.nearby : [];
+}
+
+export async function cloudClaimDevice(code: string, name: string): Promise<CloudDevice> {
+  const j = await hubFetch<{ device: CloudDevice }>('/api/devices/claim', {
+    method: 'POST',
+    body: JSON.stringify({ code, name }),
+  });
+  return j.device;
+}
+
+export async function cloudRenameDevice(deviceId: string, name: string): Promise<CloudDevice> {
+  const j = await hubFetch<{ device: CloudDevice }>(`/api/devices/${encodeURIComponent(deviceId)}/rename`, {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
+  return j.device;
+}
+
+export async function cloudAddMember(
+  deviceId: string,
+  email: string,
+  role: 'owner' | 'installer' | 'member',
+): Promise<CloudDevice> {
+  const j = await hubFetch<{ device: CloudDevice }>(`/api/devices/${encodeURIComponent(deviceId)}/members`, {
+    method: 'POST',
+    body: JSON.stringify({ email, role }),
+  });
+  return j.device;
+}
+
+export async function cloudRemoveMember(deviceId: string, userId: string): Promise<CloudDevice> {
+  const j = await hubFetch<{ device: CloudDevice }>(
+    `/api/devices/${encodeURIComponent(deviceId)}/members/${encodeURIComponent(userId)}`,
+    { method: 'DELETE' },
+  );
+  return j.device;
+}
+
+export async function fetchLocalCloudStatus(): Promise<LocalCloudStatus> {
+  return apiGet<LocalCloudStatus>('api/cloud/status');
+}
+
+export async function startLocalCloudPair(): Promise<{ status: string; pairing: boolean }> {
+  return apiPost<{ status: string; pairing: boolean }>('api/cloud/pair');
+}
+
+export async function unpairLocalCloud(): Promise<LocalCloudStatus> {
+  return apiPost<LocalCloudStatus>('api/cloud/unpair');
+}

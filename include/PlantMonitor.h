@@ -34,7 +34,13 @@ public:
     ZoneEvalResult evaluateZone(size_t zoneIndex, uint32_t now, bool enabled, bool sensorValid,
                                 float curTemp, float target, bool valveOpen, float duty,
                                 bool isFloor, float overheatMargin, uint32_t overheatTimeMs,
-                                float noEffectDutyMin, uint32_t noEffectTimeMs, float noEffectRiseMin);
+                                float noEffectDutyMin, uint32_t noEffectTimeMs, float noEffectRiseMin,
+                                bool boilerOn = true);
+
+    bool evaluateMisdirectionZone(size_t zoneIndex, uint32_t now, bool boilerOn, bool anyDemandingStagnant,
+                                  bool enabled, bool sensorValid, bool valveOpen,
+                                  float curTemp, float target,
+                                  uint32_t holdMs = 2700000UL, float riseMin = 0.6f);
 
     static uint32_t effectiveNoEffectTimeMs(bool isFloor, uint32_t configuredNoEffectTimeMs);
 
@@ -45,6 +51,7 @@ public:
     bool isMisdirectionDetected() const { return _misdirectionDetected; }
 
 private:
+    static constexpr size_t MAX_ZONES = 12;  // matches PARAM_ZONES (FR-69)
     struct ZoneTracking {
         uint32_t closedSinceMs;
         float closedStartTemp;
@@ -53,9 +60,13 @@ private:
         uint32_t highDutySinceMs;
         float highDutyStartTemp;
         uint32_t noEffectDetectedMs;
+
+        uint32_t misdirSinceMs;
+        float misdirStartTemp;
+        bool misdirActive;
     };
 
-    ZoneTracking _zones[32];
+    ZoneTracking _zones[MAX_ZONES];
     bool _boilerNotHeating;
     bool _misdirectionDetected;
     uint32_t _boilerDemandingSinceMs;

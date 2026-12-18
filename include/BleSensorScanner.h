@@ -5,8 +5,8 @@
 #include <NimBLEDevice.h>
 #include "Config.h"
 
-// FR-11.5, FR-11.6: 32 static slots for assigned zone sensors + 32 dynamic slots allocated only during search (PB-134)
-#define BLE_STATIC_SLOTS 32
+// FR-11.5, FR-11.6: 12 static slots for assigned zone sensors + 32 dynamic slots allocated only during search (PB-134)
+#define BLE_STATIC_SLOTS 12
 #define BLE_SEARCH_MAX_UNASSIGNED 32
 #define MAX_BLE_SENSORS (BLE_STATIC_SLOTS + BLE_SEARCH_MAX_UNASSIGNED)
 #define BLE_SEARCH_MAX_MS (10UL * 60UL * 1000UL)  // a search ends after 10 min (FR-11.5)

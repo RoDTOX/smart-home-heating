@@ -28,3 +28,20 @@
    ```
 3. Commit with Conventional Commits (`feat(webapp): ...`, `fix(webapp): ...`). Never include `Co-Authored-By` or `Generated with` lines.
 4. Push to `origin/main` and summarize changed files + visual changes so the ESP32 session can deploy `index.html.gz` via `python tools/sh_deploy_webapp_esp32.py`.
+
+## 4. High-Craft Micro-Interactions & Transitions
+
+> Source reference: `https://www.instagram.com/reels/Dg_YniKNg2k/`.
+> Apply these patterns using **pure CSS transforms/keyframes + lightweight inline SVG/React state** (zero external animation libraries, respect `prefers-reduced-motion: reduce`, and keep `.pio/build/index.html.gz` strictly under the `< 200 KB` budget):
+
+1. **Toggle squash** — Brief elastic `scaleX`/`scaleY` squash on toggle/switch thumbs during state flip.
+2. **Hold to confirm** — Press-and-hold progress ring/bar for destructive or high-impact actions (clear DTCs, reboot, unpair, factory reset) instead of abrupt confirm popups.
+3. **Magnetic button** — Subtle pointer-follow translate (2–6px max, fine-pointer desktop only) on primary CTAs with spring snap-back on leave.
+4. **Tab pill glide** — Sliding active indicator (`transform: translateX`) gliding smoothly across tabs/segmented controls instead of hard background jumps.
+5. **Skeleton handoff** — Matched-geometry loading skeleton or clean dark loader that cross-fades into real data with zero layout shift and zero fake placeholder values.
+6. **Button to progress** — Inline button morphing into a compact spinner/progress state and checkmark feedback without shifting layout.
+7. **Origin aware menu** — Popovers, dropdowns, and dialogs animating from the trigger's anchor (`transform-origin`) with spring ease-out.
+8. **Search expand** — Compact icon/pill expanding smoothly into a search input on focus and collapsing cleanly when blurred and empty.
+9. **Velocity tilt** — Subtle damped 3D/tilt response proportional to pointer/drag velocity on interactive cards/controls, settling cleanly to `0deg`.
+10. **Liquid heart** — Elastic pop + micro-ring/particle burst on lightweight confirm/favorite micro-interactions using pure CSS/SVG.
+

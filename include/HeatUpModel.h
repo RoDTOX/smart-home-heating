@@ -54,6 +54,7 @@ public:
     bool popHeatUpSample(HeatUpSampleRecord& out);
 
 private:
+    static constexpr size_t MAX_ZONES = 12;  // matches PARAM_ZONES (FR-69)
     static constexpr size_t PENDING_SAMPLES_CAP = 8;
 
     struct ZoneHeatRate {
@@ -69,7 +70,7 @@ private:
 
     void pushSample(const HeatUpSampleRecord& rec);
 
-    ZoneHeatRate _zones[32];
+    ZoneHeatRate _zones[MAX_ZONES];
     uint32_t _lastUpdateMs;
     IHeatUpStore* _store;
     HeatUpSampleRecord _pendingSamples[PENDING_SAMPLES_CAP];

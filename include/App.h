@@ -21,6 +21,14 @@ const char* getResetReasonStr(esp_reset_reason_t reason);
 void registerWebRoutes();             // WebApi.cpp
 void handleSerialCommand(String cmd); // ConsoleCommands.cpp
 
+// Shared JSON snapshot builders (defined in WebApi.cpp, consumed on Core 1 by WebApi & CloudClient)
+String buildZonesJson();
+String buildBoilerStatusJson();
+String buildDiagStatusJson();
+String buildBleSensorsJson();
+String buildScheduleJson();
+String buildOtaStatusJson();
+
 // Wi-Fi NVS & Captive Setup Portal helpers (defined in main.cpp)
 bool wifiIsSoftApActive();
 void wifiStartSetupPortal(bool pinned = true);

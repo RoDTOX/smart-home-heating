@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""Unit & HTTP integration tests for SmartHeating Cloud Hub (Etapa 3B-1)."""
+
+import gzip
+import http.client
+import http.cookiejar
+import json
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "hub"))
+
+import server as hub_server  # noqa: E402
+import crypto_v1  # noqa: E402
+
+
+class HttpClient:
+    def __init__(self, base_url: str):
+        self.base_url = base_url
+        self.cj = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cj))
+
+    def request(self, method: str, path: str, body=None, headers: dict | None = None):
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        hdrs = {"Content-Type": "application/json"} if body is not None else {}
+        if headers:
+            hdrs.update(headers)
+        req = urllib.request.Request(self.base_url + path, data=data, method=method, headers=hdrs)
+        try:
+            with self.opener.open(req, timeout=5) as resp:
+                raw = resp.read()
+                return resp.status, json.loads(raw.decode("utf-8")) if raw else {}
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            return e.code, json.loads(raw.decode("utf-8")) if raw else {}
+
+
+class TestHubSaaS(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.tmp.name)
+        (self.data_dir / "ota").mkdir(parents=True, exist_ok=True)
+        # Seed gzipped webapp index
+        with gzip.open(self.data_dir / "ota" / "index.html.gz", "wb") as gz:
+            gz.write(b"<!doctype html><html><body>SmartHeating UI</body></html>")
+
+        self.srv = hub_server.make_server("127.0.0.1", 0, self.data_dir, admin_token="test-admin-tok")
+        self.port = self.srv.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.srv.hub_db.close()
+        self.tmp.cleanup()
+
+    def test_hub_mode_and_gzip_index(self):
+        c = HttpClient(self.base_url)
+        code, data = c.request("GET", "/api/hub/mode")
+        self.assertEqual(code, 200)
+        self.assertEqual(data["mode"], "cloud")
+        self.assertIs(data["smtpConfigured"], False)
+
+        req = urllib.request.Request(self.base_url + "/")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Encoding"), "gzip")
+            raw = gzip.decompress(resp.read())
+            self.assertIn(b"SmartHeating UI", raw)
+
+        guide_req = urllib.request.Request(self.base_url + "/guide")
+        with urllib.request.urlopen(guide_req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/html", resp.headers.get("Content-Type", ""))
+            body = resp.read().decode("utf-8")
+            self.assertIn("SmartHeating", body)
+            self.assertIn("smartheating.local", body)
+            self.assertIn("TelinkMiFlasher", body)
+
+    def test_auth_register_login_and_password_reset(self):
+        a = HttpClient(self.base_url)
+        code, reg = a.request("POST", "/api/auth/register", {"email": "Owner@Example.com", "password": "secretpassword1", "name": "Bogdan"})
+        self.assertEqual(code, 201)
+        self.assertEqual(reg["user"]["role"], "superadmin")
+
+        code, me = a.request("GET", "/api/auth/me")
+        self.assertEqual(code, 200)
+        self.assertEqual(me["user"]["email"], "owner@example.com")
+
+        # Second user is normal user
+        b = HttpClient(self.base_url)
+        code, reg_b = b.request("POST", "/api/auth/register", {"email": "tata@example.com", "password": "secretpassword2", "name": "Tata"})
+        self.assertEqual(code, 201)
+        self.assertEqual(reg_b["user"]["role"], "user")
+
+        # Password reset flow via DB token
+        reset_code, _ = self.srv.hub_db.create_reset_token("owner@example.com")
+        self.assertIsNotNone(reset_code)
+        code, r_ok = a.request("POST", "/api/auth/reset", {"email": "owner@example.com", "code": reset_code, "newPassword": "newpassword123"})
+        self.assertEqual(code, 200)
+
+        # Old session invalidated
+        code, _ = a.request("GET", "/api/auth/me")
+        self.assertEqual(code, 401)
+
+        # Old password rejected, new password works
+        code, _ = a.request("POST", "/api/auth/login", {"email": "owner@example.com", "password": "secretpassword1"})
+        self.assertEqual(code, 401)
+        code, _ = a.request("POST", "/api/auth/login", {"email": "owner@example.com", "password": "newpassword123"})
+        self.assertEqual(code, 200)
+
+    def test_pairing_single_delivery_isolation_sharing_and_heartbeat(self):
+        owner = HttpClient(self.base_url)
+        tata = HttpClient(self.base_url)
+        stranger = HttpClient(self.base_url)
+
+        owner.request("POST", "/api/auth/register", {"email": "bogdan@example.com", "password": "password123", "name": "Bogdan"})
+        tata.request("POST", "/api/auth/register", {"email": "tata@example.com", "password": "password123", "name": "Tata"})
+        stranger.request("POST", "/api/auth/register", {"email": "stranger@example.com", "password": "password123", "name": "Stranger"})
+
+        # ESP32 starts pairing (with lanIp)
+        esp = HttpClient(self.base_url)
+        code, start = esp.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:11:22:33", "name": "SmartHeating", "fwVersion": "1.12.16.08", "lanIp": "192.168.1.99"})
+        self.assertEqual(code, 200)
+        pair_code = start["code"]
+        secret = start["claimSecret"]
+        self.assertEqual(len(pair_code), 6)
+
+        # Poll before claim -> pending
+        code, poll1 = esp.request("POST", "/api/device/pair/poll", {"code": pair_code, "claimSecret": secret})
+        self.assertEqual(code, 200)
+        self.assertEqual(poll1["status"], "pending")
+
+        # Verify owner email token works (non-blocking, single-use)
+        owner_uid = owner.request("GET", "/api/auth/me")[1]["user"]["id"]
+        vtok = self.srv.hub_db.create_verify_token(owner_uid)
+        code, vres = owner.request("POST", "/api/auth/verify", {"token": vtok})
+        self.assertEqual(code, 200)
+        self.assertTrue(vres["user"]["emailVerified"])
+        code, _ = owner.request("POST", "/api/auth/verify", {"token": vtok})
+        self.assertEqual(code, 400)
+
+        # Owner claims directly by hardware serial SH-112233 (no temporary code needed)
+        code, claim = owner.request("POST", "/api/devices/claim", {"code": "SH-112233", "name": "Casa Bucuresti"})
+        self.assertEqual(code, 200)
+        dev_id = claim["device"]["id"]
+        self.assertEqual(claim["device"]["name"], "Casa Bucuresti")
+        self.assertEqual(claim["device"]["serial"], "SH-112233")
+
+        # Stranger cannot hijack an already-claimed serial
+        code, hijack = stranger.request("POST", "/api/devices/claim", {"code": "SH-112233", "name": "Hijack"})
+        self.assertEqual(code, 409)
+        self.assertEqual(hijack["error"], "device_already_claimed")
+
+        # ESP32 polls -> gets token ONCE
+        code, poll2 = esp.request("POST", "/api/device/pair/poll", {"code": pair_code, "claimSecret": secret})
+        self.assertEqual(code, 200)
+        self.assertEqual(poll2["status"], "claimed")
+        dev_token = poll2["deviceToken"]
+        self.assertTrue(len(dev_token) >= 32)
+
+        # Second poll must fail (single delivery)
+        code, _ = esp.request("POST", "/api/device/pair/poll", {"code": pair_code, "claimSecret": secret})
+        self.assertEqual(code, 400)
+
+        # Before heartbeat -> 503 waiting_first_heartbeat
+        code, _ = owner.request("GET", f"/api/devices/{dev_id}/api/zones")
+        self.assertEqual(code, 503)
+
+        # ESP32 sends heartbeat with lanIp
+        code, hb = esp.request(
+            "POST",
+            "/api/device/heartbeat",
+            {
+                "fwVersion": "1.12.16.09",
+                "lanIp": "192.168.1.20",
+                "zones": {"zones": [{"id": 1, "name": "Living", "currentTemp": 22.4}]},
+                "boilerStatus": {"boiler": "OFF", "freeHeap": 89000},
+            },
+            headers={"Authorization": f"Bearer {dev_token}"},
+        )
+        self.assertEqual(code, 200)
+
+        # Owner sees online device, serial, lanIp & zones snapshot
+        code, devs = owner.request("GET", "/api/devices")
+        self.assertEqual(code, 200)
+        self.assertTrue(devs["devices"][0]["online"])
+        self.assertEqual(devs["devices"][0]["serial"], "SH-112233")
+        self.assertEqual(devs["devices"][0]["lanIp"], "192.168.1.20")
+
+        code, zones = owner.request("GET", f"/api/devices/{dev_id}/api/zones")
+        self.assertEqual(code, 200)
+        self.assertEqual(zones["zones"][0]["currentTemp"], 22.4)
+
+        # Stranger gets 403
+        code, _ = stranger.request("GET", f"/api/devices/{dev_id}/api/zones")
+        self.assertEqual(code, 403)
+
+        # POST control returns 501 in 3B-1
+        code, _ = owner.request("POST", f"/api/devices/{dev_id}/api/zones/setpoint", {"zone": 1, "target": 23})
+        self.assertEqual(code, 501)
+
+        # Sharing: owner adds Tata as member
+        code, shared = owner.request("POST", f"/api/devices/{dev_id}/members", {"email": "tata@example.com", "role": "member"})
+        self.assertEqual(code, 200)
+        self.assertEqual(len(shared["device"]["members"]), 2)
+
+        # Tata can read zones now, but cannot invite Stranger or remove Owner
+        code, t_zones = tata.request("GET", f"/api/devices/{dev_id}/api/zones")
+        self.assertEqual(code, 200)
+        code, _ = tata.request("POST", f"/api/devices/{dev_id}/members", {"email": "stranger@example.com", "role": "member"})
+        self.assertEqual(code, 403)
+
+        owner_uid = owner.request("GET", "/api/auth/me")[1]["user"]["id"]
+        code, _ = owner.request("DELETE", f"/api/devices/{dev_id}/members/{owner_uid}")
+        self.assertEqual(code, 400)  # cannot remove last owner
+
+    def test_keepalive_unread_post_body_does_not_corrupt_next_request(self):
+        client = HttpClient(self.base_url)
+        code, _ = client.request(
+            "POST",
+            "/api/auth/register",
+            {"email": "keepalive@example.com", "password": "password123", "name": "KeepAlive"},
+        )
+        self.assertEqual(code, 201)
+        session_cookie = next(
+            c.value for c in client.cj if c.name == hub_server.SESSION_COOKIE
+        )
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/api/auth/resend-verification",
+                body=b"{}",
+                headers={
+                    "Content-Type": "application/json",
+                    "Cookie": f"{hub_server.SESSION_COOKIE}={session_cookie}",
+                },
+            )
+            r1 = conn.getresponse()
+            r1.read()
+            self.assertEqual(r1.status, 200)
+
+            conn.request("GET", "/?verify=dummy-token")
+            r2 = conn.getresponse()
+            r2.read()
+            self.assertEqual(r2.status, 200)
+
+            conn.request(
+                "POST",
+                "/api/auth/logout",
+                body=b"{}",
+                headers={
+                    "Content-Type": "application/json",
+                    "Cookie": f"{hub_server.SESSION_COOKIE}={session_cookie}",
+                },
+            )
+            r3 = conn.getresponse()
+            r3.read()
+            self.assertEqual(r3.status, 200)
+
+            conn.request("GET", "/health")
+            r4 = conn.getresponse()
+            r4.read()
+            self.assertEqual(r4.status, 200)
+        finally:
+            conn.close()
+
+    def test_nearby_discovery_by_wan_ip(self):
+        owner = HttpClient(self.base_url)
+        owner.request("POST", "/api/auth/register", {"email": "nearby@example.com", "password": "password123", "name": "Nearby"})
+        owner_uid = owner.request("GET", "/api/auth/me")[1]["user"]["id"]
+        vtok = self.srv.hub_db.create_verify_token(owner_uid)
+        owner.request("POST", "/api/auth/verify", {"token": vtok})
+
+        esp = HttpClient(self.base_url)
+        code, start = esp.request(
+            "POST",
+            "/api/device/pair/start",
+            {"mac": "AA:BB:CC:44:55:66", "name": "SmartHeating", "fwVersion": "1.12.17.01", "lanIp": "192.168.1.20"},
+            headers={"CF-Connecting-IP": "86.120.10.5"},
+        )
+        self.assertEqual(code, 200)
+
+        code, near = owner.request("GET", "/api/devices/nearby", headers={"CF-Connecting-IP": "86.120.10.5"})
+        self.assertEqual(code, 200)
+        self.assertEqual(len(near["nearby"]), 1)
+        self.assertEqual(near["nearby"][0]["serial"], "SH-445566")
+        self.assertEqual(near["nearby"][0]["lanIp"], "192.168.1.20")
+
+        code, other = owner.request("GET", "/api/devices/nearby", headers={"CF-Connecting-IP": "91.1.2.3"})
+        self.assertEqual(code, 200)
+        self.assertEqual(other["nearby"], [])
+
+        code, claimed = owner.request(
+            "POST",
+            "/api/devices/claim",
+            {"code": near["nearby"][0]["code"], "name": "Acasa"},
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(claimed["device"]["serial"], "SH-445566")
+
+        code, after = owner.request("GET", "/api/devices/nearby", headers={"CF-Connecting-IP": "86.120.10.5"})
+        self.assertEqual(code, 200)
+        self.assertEqual(after["nearby"], [])
+
+    def test_encrypted_pairing_heartbeat_replay_and_snapshot(self):
+        import hashlib
+        import os
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        hub_pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), self.srv.hub_pub_bytes)
+
+        def post_pair_enc(path: str, payload: dict):
+            dev_priv = ec.generate_private_key(ec.SECP256R1())
+            dev_pub = dev_priv.public_key().public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+            )
+            shared = dev_priv.exchange(ec.ECDH(), hub_pub)
+            req_key = hashlib.sha256(b"sh-pair-req-v1:" + shared).digest()
+            resp_key = hashlib.sha256(b"sh-pair-resp-v1:" + shared).digest()
+            nonce = os.urandom(12)
+            ct = AESGCM(req_key).encrypt(nonce, json.dumps(payload).encode("utf-8"), path.encode("utf-8"))
+            req = urllib.request.Request(
+                self.base_url + path,
+                data=dev_pub + nonce + ct,
+                method="POST",
+                headers={"Content-Type": "application/octet-stream", "X-SH-Enc": "ecdh-aes256gcm-v1"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    raw = resp.read()
+                    plain = AESGCM(resp_key).decrypt(raw[:12], raw[12:], path.encode("utf-8"))
+                    return resp.status, json.loads(plain.decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8"))
+
+        def post_hb_enc(dev_id: str, dev_token: str, seq: int, payload: dict, tamper: bool = False):
+            hb_key = bytes.fromhex(crypto_v1.derive_hb_key_hex(dev_token))
+            nonce = os.urandom(12)
+            aad = f"hb:{dev_id}:{seq}".encode("utf-8")
+            ct = bytearray(AESGCM(hb_key).encrypt(nonce, json.dumps(payload).encode("utf-8"), aad))
+            if tamper:
+                ct[-1] ^= 0xFF
+            req = urllib.request.Request(
+                self.base_url + "/api/device/heartbeat",
+                data=nonce + bytes(ct),
+                method="POST",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "X-SH-Enc": "aes256gcm-v1",
+                    "X-SH-Device": dev_id,
+                    "X-SH-Seq": str(seq),
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8"))
+
+        owner = HttpClient(self.base_url)
+        owner.request("POST", "/api/auth/register", {"email": "enc@example.com", "password": "password123", "name": "Enc"})
+
+        code, start = post_pair_enc(
+            "/api/device/pair/start",
+            {"mac": "AA:BB:CC:77:88:99", "name": "SmartHeating", "fwVersion": "1.12.17.02", "lanIp": "192.168.1.20"},
+        )
+        self.assertEqual(code, 200)
+        pair_code = start["code"]
+        secret = start["claimSecret"]
+
+        code, claim = owner.request("POST", "/api/devices/claim", {"code": pair_code, "name": "Acasa Enc"})
+        self.assertEqual(code, 200)
+        dev_id = claim["device"]["id"]
+
+        code, poll = post_pair_enc("/api/device/pair/poll", {"code": pair_code, "claimSecret": secret})
+        self.assertEqual(code, 200)
+        self.assertEqual(poll["status"], "claimed")
+        dev_token = poll["deviceToken"]
+
+        hb_payload = {
+            "fwVersion": "1.12.17.02",
+            "lanIp": "192.168.1.20",
+            "zones": {"zones": [{"id": 1, "name": "Living", "currentTemp": 23.0}]},
+            "boilerStatus": {"boiler": "OFF"},
+            "diag": {"dtcCount": 0},
+            "ble": {"sensors": []},
+            "schedule": {"enabled": True},
+        }
+        # First encrypted heartbeat succeeds
+        code, _ = post_hb_enc(dev_id, dev_token, 100, hb_payload)
+        self.assertEqual(code, 200)
+
+        # Replay with same seq fails (409)
+        code, err = post_hb_enc(dev_id, dev_token, 100, hb_payload)
+        self.assertEqual(code, 409)
+        self.assertEqual(err["error"], "replay_rejected")
+
+        # Tampered ciphertext fails (401)
+        code, _ = post_hb_enc(dev_id, dev_token, 101, hb_payload, tamper=True)
+        self.assertEqual(code, 401)
+
+        # Higher valid seq succeeds (200)
+        code, _ = post_hb_enc(dev_id, dev_token, 101, hb_payload)
+        self.assertEqual(code, 200)
+
+        # Combined snapshot endpoint works
+        code, snap = owner.request("GET", f"/api/devices/{dev_id}/api/snapshot")
+        self.assertEqual(code, 200)
+        self.assertEqual(snap["zones"]["zones"][0]["currentTemp"], 23.0)
+        self.assertEqual(snap["boilerStatus"]["boiler"], "OFF")
+        self.assertEqual(snap["diag"]["dtcCount"], 0)
+        self.assertEqual(snap["ble"]["sensors"], [])
+        self.assertIs(snap["schedule"]["enabled"], True)
+
+    def test_ota_manifest_ecdsa_sign_and_verify(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        priv = ec.generate_private_key(ec.SECP256R1())
+        key_path = self.data_dir / "ota_test_priv.pem"
+        key_path.write_bytes(
+            priv.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+        pub_bytes = priv.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+        )
+        manifest = {
+            "version": "1.12.17.02",
+            "fwUrl": "/ota/firmware.bin",
+            "fwSha256": "a" * 64,
+            "fwSize": 123456,
+            "uiUrl": "/ota/index.html.gz",
+            "uiSha256": "b" * 64,
+            "uiSize": 7890,
+        }
+        sig = crypto_v1.sign_ota_manifest(key_path, manifest)
+        self.assertEqual(len(sig), 128)
+        self.assertTrue(crypto_v1.verify_ota_manifest(pub_bytes, manifest, sig))
+
+        tampered = dict(manifest, version="1.12.17.03")
+        self.assertFalse(crypto_v1.verify_ota_manifest(pub_bytes, tampered, sig))
+        tampered_sha = dict(manifest, fwSha256="c" * 64)
+        self.assertFalse(crypto_v1.verify_ota_manifest(pub_bytes, tampered_sha, sig))
+
+
+if __name__ == "__main__":
+    unittest.main()

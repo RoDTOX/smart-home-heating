@@ -1,0 +1,756 @@
+#!/usr/bin/env python3
+"""SQLite SaaS persistence for SmartHeating Cloud Hub (Etapa 3B-1)."""
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+SNAPSHOT_KEYS = ("zones", "boilerStatus", "diag", "ble", "schedule", "ota")
+DEVICE_ROLES = ("owner", "installer", "member")
+
+
+def utc_iso(ts: int | None = None) -> str:
+    dt = datetime.fromtimestamp(ts if ts is not None else int(time.time()), tz=timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sha256_hex(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    iters = 120_000
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
+    return f"pbkdf2_sha256${iters}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, iters_s, salt_hex, dk_hex = stored.split("$", 3)
+        if algo != "pbkdf2_sha256":
+            return False
+        iters = int(iters_s)
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(dk_hex)
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
+        return hmac.compare_digest(actual, expected)
+    except Exception:
+        return False
+
+
+def normalize_code(code: str) -> str:
+    return "".join(ch for ch in (code or "").strip().upper() if ch.isalnum())
+
+
+def serial_from_mac(mac: str) -> str:
+    hex_only = "".join(ch for ch in (mac or "").strip().upper() if ch in "0123456789ABCDEF")
+    if len(hex_only) < 6:
+        return ""
+    return f"SH-{hex_only[-6:]}"
+
+
+class HubDB:
+    def __init__(self, data_dir: Path):
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path = self.data_dir / "hub.db"
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA foreign_keys=ON")
+            self._init_schema()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def _init_schema(self) -> None:
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                email TEXT UNIQUE NOT NULL,
+                name TEXT NOT NULL,
+                pass_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'user',
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS devices (
+                id TEXT PRIMARY KEY,
+                mac TEXT UNIQUE NOT NULL,
+                name TEXT NOT NULL,
+                fw_version TEXT NOT NULL DEFAULT '',
+                token_hash TEXT NOT NULL,
+                last_seen_at INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS device_members (
+                device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL,
+                invited_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (device_id, user_id)
+            );
+            CREATE TABLE IF NOT EXISTS pair_sessions (
+                code TEXT PRIMARY KEY,
+                mac TEXT NOT NULL,
+                name TEXT NOT NULL,
+                fw_version TEXT NOT NULL,
+                claim_secret_hash TEXT NOT NULL,
+                claimed_device_id TEXT NOT NULL DEFAULT '',
+                minted_token TEXT NOT NULL DEFAULT '',
+                expires_at INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS device_snapshots (
+                device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                key TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (device_id, key)
+            );
+            CREATE TABLE IF NOT EXISTS reset_tokens (
+                token_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at INTEGER NOT NULL,
+                used INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS email_verify_tokens (
+                token_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at INTEGER NOT NULL,
+                used INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        self._ensure_columns(
+            "users",
+            {
+                "email_verified": "INTEGER NOT NULL DEFAULT 0",
+                "verified_at": "TEXT NOT NULL DEFAULT ''",
+            },
+        )
+        self._ensure_columns(
+            "devices",
+            {
+                "serial": "TEXT NOT NULL DEFAULT ''",
+                "lan_ip": "TEXT NOT NULL DEFAULT ''",
+                "activated_at": "TEXT NOT NULL DEFAULT ''",
+                "hb_key": "TEXT NOT NULL DEFAULT ''",
+                "last_seq": "INTEGER NOT NULL DEFAULT 0",
+            },
+        )
+        self._ensure_columns(
+            "pair_sessions",
+            {
+                "lan_ip": "TEXT NOT NULL DEFAULT ''",
+                "wan_ip": "TEXT NOT NULL DEFAULT ''",
+            },
+        )
+        rows = self._conn.execute("SELECT id, mac FROM devices WHERE serial = ''").fetchall()
+        for r in rows:
+            ser = serial_from_mac(r["mac"])
+            if ser:
+                self._conn.execute("UPDATE devices SET serial = ? WHERE id = ?", (ser, r["id"]))
+        self._conn.commit()
+
+    def _ensure_columns(self, table: str, cols: dict[str, str]) -> None:
+        existing = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for col_name, col_def in cols.items():
+            if col_name not in existing:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
+    @staticmethod
+    def _user_row_to_dict(row: sqlite3.Row) -> dict:
+        return {
+            "id": row["id"],
+            "email": row["email"],
+            "name": row["name"],
+            "role": row["role"],
+            "emailVerified": bool(row["email_verified"]),
+            "createdAt": row["created_at"],
+        }
+
+    # ---------------- Users & Auth ----------------
+    def create_user(self, email: str, password: str, name: str = "") -> tuple[dict | None, str | None]:
+        norm_email = (email or "").strip().lower()
+        clean_name = (name or "").strip() or norm_email.split("@")[0]
+        if "@" not in norm_email or len(norm_email) < 5:
+            return None, "invalid_email"
+        if not password or len(password) < 8:
+            return None, "password_too_short"
+
+        with self._lock:
+            existing = self._conn.execute("SELECT id FROM users WHERE email = ?", (norm_email,)).fetchone()
+            if existing:
+                return None, "email_exists"
+            cnt = self._conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            role = "superadmin" if cnt == 0 else "user"
+            uid = "usr_" + secrets.token_hex(6)
+            now_s = utc_iso()
+            self._conn.execute(
+                "INSERT INTO users(id, email, name, pass_hash, role, email_verified, verified_at, created_at) VALUES (?, ?, ?, ?, ?, 0, '', ?)",
+                (uid, norm_email, clean_name[:60], hash_password(password), role, now_s),
+            )
+            self._conn.commit()
+            return {
+                "id": uid,
+                "email": norm_email,
+                "name": clean_name[:60],
+                "role": role,
+                "emailVerified": False,
+                "createdAt": now_s,
+            }, None
+
+    def authenticate_user(self, email: str, password: str) -> dict | None:
+        norm_email = (email or "").strip().lower()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, email, name, pass_hash, role, email_verified, created_at FROM users WHERE email = ?",
+                (norm_email,),
+            ).fetchone()
+        if not row or not verify_password(password or "", row["pass_hash"]):
+            return None
+        return self._user_row_to_dict(row)
+
+    def create_session(self, user_id: str, ttl_sec: int = 2592000) -> str:
+        raw_token = secrets.token_hex(32)
+        now = int(time.time())
+        with self._lock:
+            self._conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+            self._conn.execute(
+                "INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+                (sha256_hex(raw_token), user_id, now + ttl_sec, utc_iso(now)),
+            )
+            self._conn.commit()
+        return raw_token
+
+    def get_session_user(self, raw_token: str) -> dict | None:
+        if not raw_token:
+            return None
+        now = int(time.time())
+        th = sha256_hex(raw_token)
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT u.id, u.email, u.name, u.role, u.email_verified, u.created_at, s.expires_at
+                FROM sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token_hash = ?
+                """,
+                (th,),
+            ).fetchone()
+            if not row:
+                return None
+            if row["expires_at"] < now:
+                self._conn.execute("DELETE FROM sessions WHERE token_hash = ?", (th,))
+                self._conn.commit()
+                return None
+        return self._user_row_to_dict(row)
+
+    def create_verify_token(self, user_id: str, ttl_sec: int = 86400) -> str:
+        now = int(time.time())
+        raw = secrets.token_urlsafe(24)
+        th = sha256_hex(raw)
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM email_verify_tokens WHERE user_id = ? OR expires_at < ? OR used = 1",
+                (user_id, now),
+            )
+            self._conn.execute(
+                "INSERT INTO email_verify_tokens(token_hash, user_id, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
+                (th, user_id, now + ttl_sec, utc_iso(now)),
+            )
+            self._conn.commit()
+        return raw
+
+    def consume_verify_token(self, raw_token: str) -> tuple[dict | None, str | None]:
+        tok = (raw_token or "").strip()
+        if not tok:
+            return None, "missing_token"
+        now = int(time.time())
+        th = sha256_hex(tok)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT token_hash, user_id, expires_at, used FROM email_verify_tokens WHERE token_hash = ?",
+                (th,),
+            ).fetchone()
+            if not row or row["used"] != 0 or row["expires_at"] < now:
+                return None, "invalid_or_expired_token"
+            self._conn.execute(
+                "UPDATE users SET email_verified = 1, verified_at = ? WHERE id = ?",
+                (utc_iso(now), row["user_id"]),
+            )
+            self._conn.execute("UPDATE email_verify_tokens SET used = 1 WHERE token_hash = ?", (th,))
+            user_row = self._conn.execute(
+                "SELECT id, email, name, role, email_verified, created_at FROM users WHERE id = ?",
+                (row["user_id"],),
+            ).fetchone()
+            self._conn.commit()
+            return (self._user_row_to_dict(user_row) if user_row else None), None
+
+    def delete_session(self, raw_token: str) -> None:
+        if not raw_token:
+            return
+        with self._lock:
+            self._conn.execute("DELETE FROM sessions WHERE token_hash = ?", (sha256_hex(raw_token),))
+            self._conn.commit()
+
+    def create_reset_token(self, email: str, ttl_sec: int = 900) -> tuple[str | None, dict | None]:
+        norm_email = (email or "").strip().lower()
+        now = int(time.time())
+        with self._lock:
+            user = self._conn.execute("SELECT id, email, name FROM users WHERE email = ?", (norm_email,)).fetchone()
+            if not user:
+                return None, None
+            self._conn.execute("DELETE FROM reset_tokens WHERE expires_at < ? OR used = 1", (now,))
+            code = "".join(secrets.choice(PAIR_ALPHABET) for _ in range(6))
+            th = sha256_hex(f"{norm_email}:{code}")
+            self._conn.execute(
+                "INSERT OR REPLACE INTO reset_tokens(token_hash, user_id, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
+                (th, user["id"], now + ttl_sec, utc_iso(now)),
+            )
+            self._conn.commit()
+            return code, {"id": user["id"], "email": user["email"], "name": user["name"]}
+
+    def consume_reset_token(self, email: str, code: str, new_password: str) -> tuple[bool, str | None]:
+        norm_email = (email or "").strip().lower()
+        norm_code = normalize_code(code)
+        if not new_password or len(new_password) < 8:
+            return False, "password_too_short"
+        if len(norm_code) != 6:
+            return False, "invalid_code"
+        now = int(time.time())
+        th = sha256_hex(f"{norm_email}:{norm_code}")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT token_hash, user_id, expires_at, used FROM reset_tokens WHERE token_hash = ?",
+                (th,),
+            ).fetchone()
+            if not row or row["used"] != 0 or row["expires_at"] < now:
+                return False, "invalid_or_expired_code"
+            self._conn.execute("UPDATE users SET pass_hash = ? WHERE id = ?", (hash_password(new_password), row["user_id"]))
+            self._conn.execute("UPDATE reset_tokens SET used = 1 WHERE token_hash = ?", (th,))
+            self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["user_id"],))
+            self._conn.commit()
+        return True, None
+
+    # ---------------- Pairing & Devices ----------------
+    def start_pair(
+        self,
+        mac: str,
+        name: str = "SmartHeating",
+        fw_version: str = "",
+        ttl_sec: int = 3600,
+        lan_ip: str = "",
+        wan_ip: str = "",
+    ) -> tuple[dict | None, str | None]:
+        norm_mac = (mac or "").strip().upper()
+        if len(norm_mac) < 6:
+            return None, "invalid_mac"
+        clean_name = (name or "SmartHeating").strip()[:48] or "SmartHeating"
+        clean_fw = (fw_version or "").strip()[:32]
+        clean_ip = (lan_ip or "").strip()[:45]
+        clean_wan = (wan_ip or "").strip()[:64]
+        now = int(time.time())
+        claim_secret = secrets.token_hex(24)
+
+        with self._lock:
+            self._conn.execute("DELETE FROM pair_sessions WHERE expires_at < ?", (now,))
+            self._conn.execute(
+                "DELETE FROM pair_sessions WHERE mac = ? AND claimed_device_id = ''",
+                (norm_mac,),
+            )
+            code = ""
+            for _ in range(16):
+                cand = "".join(secrets.choice(PAIR_ALPHABET) for _ in range(6))
+                exists = self._conn.execute("SELECT 1 FROM pair_sessions WHERE code = ?", (cand,)).fetchone()
+                if not exists:
+                    code = cand
+                    break
+            if not code:
+                return None, "code_generation_failed"
+
+            self._conn.execute(
+                """
+                INSERT INTO pair_sessions(code, mac, name, fw_version, lan_ip, wan_ip, claim_secret_hash, claimed_device_id, minted_token, expires_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)
+                """,
+                (code, norm_mac, clean_name, clean_fw, clean_ip, clean_wan, sha256_hex(claim_secret), now + ttl_sec, utc_iso(now)),
+            )
+            self._conn.commit()
+        return {"code": code, "claimSecret": claim_secret, "expiresInSec": ttl_sec}, None
+
+    def list_nearby_pairs(self, wan_ip: str) -> list[dict]:
+        clean_wan = (wan_ip or "").strip()[:64]
+        if not clean_wan:
+            return []
+        now = int(time.time())
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT code, mac, name, fw_version, lan_ip, expires_at
+                FROM pair_sessions
+                WHERE wan_ip = ? AND claimed_device_id = '' AND expires_at >= ?
+                ORDER BY created_at DESC
+                """,
+                (clean_wan, now),
+            ).fetchall()
+            return [
+                {
+                    "code": f"{r['code'][:3]}-{r['code'][3:]}",
+                    "serial": serial_from_mac(r["mac"]),
+                    "name": r["name"],
+                    "lanIp": r["lan_ip"],
+                    "fwVersion": r["fw_version"],
+                    "expiresInSec": max(0, r["expires_at"] - now),
+                }
+                for r in rows
+            ]
+
+    def claim_pair(self, code: str, user_id: str, device_name: str = "") -> tuple[dict | None, str | None]:
+        raw_clean = re.sub(r"[^A-Za-z0-9]", "", (code or "").strip().upper())
+        is_serial_input = raw_clean.startswith("SH") and len(raw_clean) == 8
+        serial_target = f"SH-{raw_clean[2:]}" if is_serial_input else (f"SH-{raw_clean}" if len(raw_clean) == 6 else "")
+        norm_code = normalize_code(code)
+        if not is_serial_input and len(norm_code) != 6:
+            return None, "invalid_code"
+        now = int(time.time())
+
+        with self._lock:
+            ps = None
+            if not is_serial_input:
+                ps = self._conn.execute(
+                    "SELECT * FROM pair_sessions WHERE code = ?",
+                    (norm_code,),
+                ).fetchone()
+            if not ps and serial_target:
+                candidates = self._conn.execute(
+                    """
+                    SELECT * FROM pair_sessions
+                    WHERE claimed_device_id = '' AND expires_at >= ?
+                    ORDER BY created_at DESC
+                    """,
+                    (now,),
+                ).fetchall()
+                for row in candidates:
+                    if serial_from_mac(row["mac"]) == serial_target:
+                        ps = row
+                        break
+            if not ps:
+                if serial_target:
+                    owned = self._conn.execute(
+                        """
+                        SELECT d.id FROM devices d
+                        JOIN device_members dm ON dm.device_id = d.id
+                        WHERE UPPER(d.serial) = ?
+                        LIMIT 1
+                        """,
+                        (serial_target,),
+                    ).fetchone()
+                    if owned:
+                        return None, "device_already_claimed"
+                    return None, "device_not_ready"
+                return None, "code_not_found"
+            if ps["expires_at"] < now:
+                self._conn.execute("DELETE FROM pair_sessions WHERE code = ?", (ps["code"],))
+                self._conn.commit()
+                return None, "code_expired"
+            if ps["claimed_device_id"]:
+                return None, "code_already_claimed"
+
+            raw_token = secrets.token_hex(24)
+            tok_hash = sha256_hex(raw_token)
+            hb_key = hashlib.sha256(b"sh-hb-v1:" + raw_token.encode("utf-8")).hexdigest()
+            clean_name = (device_name or "").strip()[:48]
+            serial = serial_from_mac(ps["mac"])
+            pair_ip = (ps["lan_ip"] or "").strip()[:45]
+            existing = self._conn.execute("SELECT id, name, lan_ip, activated_at FROM devices WHERE mac = ?", (ps["mac"],)).fetchone()
+            if existing:
+                dev_id = existing["id"]
+                final_name = clean_name or existing["name"] or ps["name"]
+                final_ip = pair_ip or existing["lan_ip"]
+                final_act = existing["activated_at"] or utc_iso(now)
+                self._conn.execute(
+                    "UPDATE devices SET name = ?, fw_version = ?, token_hash = ?, hb_key = ?, last_seq = 0, serial = COALESCE(NULLIF(serial, ''), ?), lan_ip = ?, activated_at = ? WHERE id = ?",
+                    (final_name, ps["fw_version"], tok_hash, hb_key, serial, final_ip, final_act, dev_id),
+                )
+            else:
+                dev_id = "dev_" + secrets.token_hex(5)
+                final_name = clean_name or ps["name"] or "SmartHeating"
+                now_iso = utc_iso(now)
+                self._conn.execute(
+                    "INSERT INTO devices(id, mac, serial, lan_ip, activated_at, name, fw_version, token_hash, hb_key, last_seq, last_seen_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)",
+                    (dev_id, ps["mac"], serial, pair_ip, now_iso, final_name, ps["fw_version"], tok_hash, hb_key, now_iso),
+                )
+
+            self._conn.execute(
+                """
+                INSERT INTO device_members(device_id, user_id, role, invited_by, created_at)
+                VALUES (?, ?, 'owner', ?, ?)
+                ON CONFLICT(device_id, user_id) DO UPDATE SET role = 'owner'
+                """,
+                (dev_id, user_id, user_id, utc_iso(now)),
+            )
+            self._conn.execute(
+                "UPDATE pair_sessions SET claimed_device_id = ?, minted_token = ? WHERE code = ?",
+                (dev_id, raw_token, ps["code"]),
+            )
+            self._conn.commit()
+            return self.get_device_for_user(dev_id, user_id), None
+
+    def poll_pair(self, code: str, claim_secret: str) -> tuple[dict | None, str | None]:
+        norm_code = normalize_code(code)
+        if len(norm_code) != 6 or not claim_secret:
+            return None, "invalid_request"
+        now = int(time.time())
+        secret_hash = sha256_hex(claim_secret)
+
+        with self._lock:
+            ps = self._conn.execute("SELECT * FROM pair_sessions WHERE code = ?", (norm_code,)).fetchone()
+            if not ps:
+                return None, "not_found"
+            if ps["expires_at"] < now:
+                self._conn.execute("DELETE FROM pair_sessions WHERE code = ?", (norm_code,))
+                self._conn.commit()
+                return None, "expired"
+            if not hmac.compare_digest(ps["claim_secret_hash"], secret_hash):
+                return None, "forbidden"
+            if not ps["claimed_device_id"]:
+                return {"status": "pending"}, None
+
+            token = ps["minted_token"]
+            dev_id = ps["claimed_device_id"]
+            if not token:
+                return None, "already_delivered"
+            # Wipe raw token immediately after single delivery
+            self._conn.execute("UPDATE pair_sessions SET minted_token = '' WHERE code = ?", (norm_code,))
+            self._conn.commit()
+            return {"status": "claimed", "deviceId": dev_id, "deviceToken": token}, None
+
+    def auth_device_token(self, raw_token: str) -> dict | None:
+        if not raw_token:
+            return None
+        th = sha256_hex(raw_token)
+        with self._lock:
+            row = self._conn.execute("SELECT id, mac, name, fw_version FROM devices WHERE token_hash = ?", (th,)).fetchone()
+        return dict(row) if row else None
+
+    def get_device_crypto(self, device_id: str) -> dict | None:
+        if not device_id:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, mac, name, fw_version, hb_key, last_seq FROM devices WHERE id = ?",
+                (device_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def save_heartbeat(self, device_id: str, fw_version: str, snapshots: dict, lan_ip: str = "", seq: int | None = None) -> bool:
+        now = int(time.time())
+        clean_ip = (lan_ip or "").strip()[:45]
+        with self._lock:
+            if seq is not None:
+                cur = self._conn.execute("SELECT last_seq FROM devices WHERE id = ?", (device_id,)).fetchone()
+                if not cur or int(seq) <= int(cur["last_seq"] or 0):
+                    return False
+
+            sets = ["last_seen_at = ?"]
+            params: list = [now]
+            if fw_version:
+                sets.append("fw_version = ?")
+                params.append(fw_version[:32])
+            if clean_ip:
+                sets.append("lan_ip = ?")
+                params.append(clean_ip)
+            if seq is not None:
+                sets.append("last_seq = ?")
+                params.append(int(seq))
+            params.append(device_id)
+            self._conn.execute(f"UPDATE devices SET {', '.join(sets)} WHERE id = ?", params)
+
+            for key in SNAPSHOT_KEYS:
+                if key in snapshots and snapshots[key] is not None:
+                    payload = json.dumps(snapshots[key], separators=(",", ":"))
+                    self._conn.execute(
+                        """
+                        INSERT INTO device_snapshots(device_id, key, payload, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(device_id, key) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
+                        """,
+                        (device_id, key, payload, now),
+                    )
+            self._conn.commit()
+        return True
+
+    def _device_row_to_dict(self, row: sqlite3.Row, role: str, now: int) -> dict:
+        last_seen = int(row["last_seen_at"] or 0)
+        age = (now - last_seen) if last_seen > 0 else None
+        online = bool(last_seen > 0 and age is not None and age <= 65)
+        members_rows = self._conn.execute(
+            """
+            SELECT u.id AS user_id, u.email, u.name, dm.role
+            FROM device_members dm
+            JOIN users u ON u.id = dm.user_id
+            WHERE dm.device_id = ?
+            ORDER BY CASE dm.role WHEN 'owner' THEN 0 WHEN 'installer' THEN 1 ELSE 2 END, u.email
+            """,
+            (row["id"],),
+        ).fetchall()
+        return {
+            "id": row["id"],
+            "mac": row["mac"],
+            "serial": row["serial"] or serial_from_mac(row["mac"]),
+            "lanIp": row["lan_ip"] or "",
+            "activatedAt": row["activated_at"] or "",
+            "name": row["name"],
+            "fwVersion": row["fw_version"],
+            "role": role,
+            "online": online,
+            "lastSeenSecAgo": age,
+            "members": [
+                {"userId": m["user_id"], "email": m["email"], "name": m["name"], "role": m["role"]}
+                for m in members_rows
+            ],
+        }
+
+    def list_user_devices(self, user_id: str) -> list[dict]:
+        now = int(time.time())
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT d.*, dm.role AS user_role
+                FROM devices d
+                JOIN device_members dm ON dm.device_id = d.id
+                WHERE dm.user_id = ?
+                ORDER BY d.created_at, d.name
+                """,
+                (user_id,),
+            ).fetchall()
+            return [self._device_row_to_dict(r, r["user_role"], now) for r in rows]
+
+    def get_device_for_user(self, device_id: str, user_id: str) -> dict | None:
+        now = int(time.time())
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT d.*, dm.role AS user_role
+                FROM devices d
+                JOIN device_members dm ON dm.device_id = d.id
+                WHERE d.id = ? AND dm.user_id = ?
+                """,
+                (device_id, user_id),
+            ).fetchone()
+            if not row:
+                return None
+            return self._device_row_to_dict(row, row["user_role"], now)
+
+    def get_user_device_role(self, user_id: str, device_id: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT role FROM device_members WHERE device_id = ? AND user_id = ?",
+                (device_id, user_id),
+            ).fetchone()
+            return row["role"] if row else None
+
+    def rename_device(self, device_id: str, actor_user_id: str, name: str) -> tuple[dict | None, str | None]:
+        clean = (name or "").strip()[:48]
+        if not clean:
+            return None, "invalid_name"
+        with self._lock:
+            role = self.get_user_device_role(actor_user_id, device_id)
+            if role not in ("owner", "installer"):
+                return None, "forbidden"
+            self._conn.execute("UPDATE devices SET name = ? WHERE id = ?", (clean, device_id))
+            self._conn.commit()
+            return self.get_device_for_user(device_id, actor_user_id), None
+
+    def add_device_member(
+        self, device_id: str, actor_user_id: str, target_email: str, role: str = "member"
+    ) -> tuple[dict | None, str | None]:
+        if role not in DEVICE_ROLES:
+            return None, "invalid_role"
+        norm_email = (target_email or "").strip().lower()
+        with self._lock:
+            actor_role = self.get_user_device_role(actor_user_id, device_id)
+            if actor_role != "owner":
+                return None, "forbidden"
+            target = self._conn.execute("SELECT id FROM users WHERE email = ?", (norm_email,)).fetchone()
+            if not target:
+                return None, "user_not_found"
+            self._conn.execute(
+                """
+                INSERT INTO device_members(device_id, user_id, role, invited_by, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(device_id, user_id) DO UPDATE SET role = excluded.role, invited_by = excluded.invited_by
+                """,
+                (device_id, target["id"], role, actor_user_id, utc_iso()),
+            )
+            self._conn.commit()
+            return self.get_device_for_user(device_id, actor_user_id), None
+
+    def remove_device_member(
+        self, device_id: str, actor_user_id: str, target_user_id: str
+    ) -> tuple[dict | None, str | None]:
+        with self._lock:
+            actor_role = self.get_user_device_role(actor_user_id, device_id)
+            if actor_role != "owner":
+                return None, "forbidden"
+            target_row = self._conn.execute(
+                "SELECT role FROM device_members WHERE device_id = ? AND user_id = ?",
+                (device_id, target_user_id),
+            ).fetchone()
+            if not target_row:
+                return None, "member_not_found"
+            if target_row["role"] == "owner":
+                owner_cnt = self._conn.execute(
+                    "SELECT COUNT(*) FROM device_members WHERE device_id = ? AND role = 'owner'",
+                    (device_id,),
+                ).fetchone()[0]
+                if owner_cnt <= 1:
+                    return None, "cannot_remove_last_owner"
+            self._conn.execute(
+                "DELETE FROM device_members WHERE device_id = ? AND user_id = ?",
+                (device_id, target_user_id),
+            )
+            self._conn.commit()
+            return self.get_device_for_user(device_id, actor_user_id), None
+
+    def get_device_snapshot(self, device_id: str, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT payload FROM device_snapshots WHERE device_id = ? AND key = ?",
+                (device_id, key),
+            ).fetchone()
+            return row["payload"] if row else None
+
+    def get_device_snapshots(self, device_id: str, keys: tuple[str, ...]) -> dict[str, str]:
+        if not keys:
+            return {}
+        placeholders = ",".join("?" for _ in keys)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT key, payload FROM device_snapshots WHERE device_id = ? AND key IN ({placeholders})",
+                (device_id, *keys),
+            ).fetchall()
+            return {r["key"]: r["payload"] for r in rows}

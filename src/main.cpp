@@ -18,11 +18,13 @@
 #include "HumidityComp.h"
 #include "SmartWindow.h"
 #include "ZoneController.h"
+#include "CloudClient.h"
 #include "OtaPullClient.h"
 #include "Version.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <DNSServer.h>
+#include <ESPmDNS.h>
 #include <HTTPUpdateServer.h>
 #include <WebServer.h>
 #include <WiFi.h>
@@ -111,6 +113,7 @@ void printBootBannerAndSelfTest() {
 // Wi-Fi Connection Supervisor State
 static uint32_t _wifiDisconnectMs = 0;
 static bool     _wifiWasConnected = true;
+static bool     _mdnsStarted = false;
 static DNSServer dnsServer;
 static bool     wifiSetupPinned = false;
 static uint32_t pendingRebootMs = 0;
@@ -182,9 +185,24 @@ void wifiStartSetupPortal(bool pinned) {
   }
 }
 
+static void ensureMdnsStarted(bool forceRestart = false) {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (_mdnsStarted) {
+    if (!forceRestart) return;
+    MDNS.end();
+    _mdnsStarted = false;
+  }
+  if (MDNS.begin("smartheating")) {
+    MDNS.addService("http", "tcp", 80);
+    _mdnsStarted = true;
+    Serial.println(F("[mDNS] Local address active: http://smartheating.local/"));
+    netConsole.println(F("[mDNS] Local address active: http://smartheating.local/"));
+  }
+}
+
 void setupWifi() {
   loadWifiCreds();
-  WiFi.setHostname("SmartHeating-BoilerRF");
+  WiFi.setHostname("smartheating");
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
 
@@ -205,6 +223,7 @@ void setupWifi() {
     ledWrite(LOW, RS_WIFI); // LED off when connected
     _wifiWasConnected = true;
     _wifiDisconnectMs = 0;
+    ensureMdnsStarted();
   } else {
     Serial.println(F("[WiFi] Could not connect to router within 15s. Starting "
                      "Fallback Access Point..."));
@@ -237,11 +256,16 @@ void updateWifiWatchdog() {
       netConsole.printf("[WiFi][RECOVERED] Reconnected successfully! Local IP: %s (RSSI: %d dBm)\n",
                         WiFi.localIP().toString().c_str(), WiFi.RSSI());
       diagEngine.clearDtc(Dtc::WARN_WIFI_SIGNAL_DEGRADED);
+      ensureMdnsStarted(true);
     }
   } else {
     if (_wifiWasConnected) {
       _wifiWasConnected = false;
       _wifiDisconnectMs = now;
+      if (_mdnsStarted) {
+        MDNS.end();
+        _mdnsStarted = false;
+      }
       ledWrite(HIGH, RS_WIFI); // Status LED ON indicates connection lost
       netConsole.println(F("[WiFi][WARN] Wi-Fi connection lost! Initiating auto-recovery..."));
       diagEngine.raiseDtc(Dtc::WARN_WIFI_SIGNAL_DEGRADED, "Wi-Fi link disconnected", SEV_WARNING);
@@ -252,7 +276,15 @@ void updateWifiWatchdog() {
       wifiStartSetupPortal(false);
     }
 
-    if (disconnectedDurationSec > 90) {
+    // While SoftAP is active, never interrupt the radio with STA channel scans if a phone is connected
+    // or if setup mode was explicitly pinned. Only retry saved STA once every 3 min when idle.
+    if (softApActive) {
+      if (!wifiSetupPinned && WiFi.softAPgetStationNum() == 0 && disconnectedDurationSec >= 180) {
+        netConsole.println(F("[WiFi][RETRY] Fallback AP idle 3m — retrying saved Wi-Fi..."));
+        WiFi.begin(g_wifiSsid, g_wifiPass);
+        _wifiDisconnectMs = now;
+      }
+    } else if (disconnectedDurationSec > 90) {
       netConsole.println(F("[WiFi][RETRY] Disconnected > 90s. Hard reset Wi-Fi radio and reconnecting..."));
       WiFi.disconnect();
       delay(50);
@@ -311,12 +343,12 @@ static void checkPhysicalResetButton() {
       ledWrite(LOW, RS_USER, false); // Restore LED off
 
       if (holdMs >= 10000 && holdMs < 30000) {
-        // Credential reset to default + open Wi-Fi setup portal
-        Serial.println(F("[SYSTEM] BOOT button held 10s+: Resetting admin credentials and opening Wi-Fi setup portal."));
-        netConsole.println(F("[SYSTEM] Hardware reset: Admin credentials restored to default (DTC-403) + Wi-Fi AP active."));
+        // Credential reset to default (LAN lock OFF) + open Wi-Fi setup portal
+        Serial.println(F("[SYSTEM] BOOT button held 10s+: Resetting admin credentials (LAN open) and opening Wi-Fi setup portal."));
+        netConsole.println(F("[SYSTEM] Hardware reset: LAN lock disabled + Wi-Fi AP active."));
         commands.resetToDefault();
         consoleAuth.unlockAll();
-        diagEngine.raiseDtc(Dtc::WARN_DEFAULT_CREDENTIALS, "Default credentials active", SEV_WARNING);
+        diagEngine.clearDtc(Dtc::WARN_DEFAULT_CREDENTIALS);
         wifiStartSetupPortal(true);
         blinkLed(3, 80);
       } else if (holdMs >= 5000 && holdMs < 10000) {
@@ -347,6 +379,7 @@ void setup() {
   Serial.printf("[Hardware] Initializing RF transmitter on GPIO%d...\n",
                 PIN_RF_DATA);
   paramStore.begin();  // first: every module reads its settings from it
+  telemetryHistory.mountFs();  // mount LittleFS early so schedule backup fallback is available
   heatUpModel.begin(millis());
   commands.begin();
   boilerRadio.begin(PIN_RF_DATA);
@@ -393,6 +426,7 @@ void setup() {
   telemetryHistory.begin();
   maintenance.begin();
   otaPull.begin();
+  cloudClient.begin();
 
   registerWebRoutes();
   // Initialize Hardware Task Watchdog Timer (90 seconds timeout)
@@ -447,6 +481,7 @@ void loop() {
   bleScanner.update();
   timeAndWeather.update();
   otaPull.update();
+  cloudClient.update();
   if (timeAndWeather.isTimeSynced()) {
     boilerRadio.updateRuntimeDayMonth(timeAndWeather.getDay(), timeAndWeather.getMonth());
     thermalZones.updateRuntimeDay(timeAndWeather.getDay());

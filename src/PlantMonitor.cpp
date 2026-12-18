@@ -18,6 +18,7 @@ PlantMonitor::PlantMonitor()
 }
 
 void PlantMonitor::begin(uint32_t now) {
+    memset(_zones, 0, sizeof(_zones));
     _boilerNotHeating = false;
     _misdirectionDetected = false;
     _boilerDemandingSinceMs = 0;
@@ -36,9 +37,10 @@ PlantMonitor::ZoneEvalResult PlantMonitor::evaluateZone(
     size_t zoneIndex, uint32_t now, bool enabled, bool sensorValid,
     float curTemp, float target, bool valveOpen, float duty,
     bool isFloor, float overheatMargin, uint32_t overheatTimeMs,
-    float noEffectDutyMin, uint32_t noEffectTimeMs, float noEffectRiseMin) {
+    float noEffectDutyMin, uint32_t noEffectTimeMs, float noEffectRiseMin,
+    bool boilerOn) {
     ZoneEvalResult res;
-    if (zoneIndex >= 32) return res;
+    if (zoneIndex >= MAX_ZONES) return res;
 
     ZoneTracking& tr = _zones[zoneIndex];
     if (!enabled || !sensorValid) {
@@ -47,13 +49,13 @@ PlantMonitor::ZoneEvalResult PlantMonitor::evaluateZone(
         return res;
     }
 
-    // --- 1. FR-56: Zone Overheat Check (Valve closed, temp > target + margin, and still rising) ---
-    if (!valveOpen && curTemp > (target + overheatMargin)) {
+    // --- 1. FR-56: Zone Overheat Check (Boiler ON, valve closed, temp > target + margin, and rising >= 0.6 C to ignore passive transit-pipe drift) ---
+    if (boilerOn && !valveOpen && curTemp > (target + overheatMargin)) {
         if (tr.closedSinceMs == 0) {
             tr.closedSinceMs = now;
             tr.closedStartTemp = curTemp;
         } else if (now - tr.closedSinceMs >= overheatTimeMs) {
-            if (curTemp >= tr.closedStartTemp + 0.1f) {
+            if (curTemp >= tr.closedStartTemp + 0.595f) {
                 if (tr.overheatDetectedMs == 0) {
                     tr.overheatDetectedMs = now;
                     res.raiseOverheat = true;
@@ -104,6 +106,38 @@ PlantMonitor::ZoneEvalResult PlantMonitor::evaluateZone(
     return res;
 }
 
+bool PlantMonitor::evaluateMisdirectionZone(
+    size_t zoneIndex, uint32_t now, bool boilerOn, bool anyDemandingStagnant,
+    bool enabled, bool sensorValid, bool valveOpen,
+    float curTemp, float target, uint32_t holdMs, float riseMin) {
+    if (zoneIndex >= MAX_ZONES) return false;
+
+    ZoneTracking& tr = _zones[zoneIndex];
+    if (!enabled || !sensorValid || valveOpen) {
+        tr.misdirSinceMs = 0;
+        if (tr.misdirActive && (!enabled || valveOpen || curTemp <= target)) {
+            tr.misdirActive = false;
+        }
+        return tr.misdirActive;
+    }
+
+    if (boilerOn && anyDemandingStagnant && curTemp >= target + 1.5f) {
+        if (tr.misdirSinceMs == 0) {
+            tr.misdirSinceMs = now;
+            tr.misdirStartTemp = curTemp;
+        } else if (now - tr.misdirSinceMs >= holdMs && (curTemp - tr.misdirStartTemp) >= (riseMin - 0.005f)) {
+            tr.misdirActive = true;
+        }
+    } else {
+        tr.misdirSinceMs = 0;
+        // Clear hysteresis: hold active state until boiler turns OFF or zone cools to target
+        if (tr.misdirActive && (!boilerOn || curTemp <= target)) {
+            tr.misdirActive = false;
+        }
+    }
+    return tr.misdirActive;
+}
+
 void PlantMonitor::update(uint32_t now) {
     // Run evaluation every 5 seconds (lightweight observer, <= 2 ms)
     if (now - _lastCheckMs < 5000) return;
@@ -111,8 +145,9 @@ void PlantMonitor::update(uint32_t now) {
 
 #ifdef ARDUINO
     size_t zoneCount = thermalZones.getZoneCount();
-    if (zoneCount > 32) zoneCount = 32;
+    if (zoneCount > MAX_ZONES) zoneCount = MAX_ZONES;
 
+    const bool boilerOn = boilerRadio.isLastCommandOn();
     float overheatMargin = paramStore.getf(Param::OverheatMargin);
     uint32_t overheatTimeMs = (uint32_t)paramStore.get(Param::OverheatTime) * 60UL * 1000UL;
 
@@ -120,41 +155,45 @@ void PlantMonitor::update(uint32_t now) {
     uint32_t noEffectTimeMs = (uint32_t)paramStore.get(Param::NoEffectTime) * 3600UL * 1000UL;
     float noEffectRiseMin = paramStore.getf(Param::NoEffectRise);
 
+    ZoneEvalResult evs[MAX_ZONES];
     bool anyDemandActive = false;
     bool allDemandingZonesStagnant = true;
+    bool anyZoneStagnant = false;
     size_t demandingCount = 0;
 
     for (size_t i = 0; i < zoneCount; i++) {
         const auto& cfg = thermalZones.getConfig(i);
         const auto& st = thermalZones.getStatus(i);
 
-        ZoneEvalResult ev = evaluateZone(
+        evs[i] = evaluateZone(
             i, now, cfg.enabled, st.sensorValid,
             st.currentTemp, thermalZones.getEffectiveTargetTemp(i), st.relayEngaged, thermalZones.getDuty(i),
             cfg.heatingType == HEATING_TYPE_FLOOR, overheatMargin, overheatTimeMs,
-            noEffectDutyMin, noEffectTimeMs, noEffectRiseMin);
+            noEffectDutyMin, noEffectTimeMs, noEffectRiseMin, boilerOn);
 
-        if (ev.raiseOverheat || ev.raiseNoEffect) {
+        if (evs[i].raiseOverheat) {
             char ff[80];
             snprintf(ff, sizeof(ff), "%s: %.1f/%.1fC, duty %.0f%%, vana %s, centrala %s",
                      cfg.name, st.currentTemp, thermalZones.getEffectiveTargetTemp(i),
                      thermalZones.getDuty(i) * 100.0f,
                      st.relayEngaged ? "ON" : "OFF",
-                     boilerRadio.isLastCommandOn() ? "ON" : "OFF");
-            if (ev.raiseOverheat) diagEngine.raiseDtc(Dtc::ERR_ZONE_OVERHEAT, "Zone overheat with closed valve", SEV_ERROR, i + 1, ff);
-            if (ev.raiseNoEffect) diagEngine.raiseDtc(Dtc::ERR_ZONE_NO_EFFECT, "Zone heating without effect", SEV_ERROR, i + 1, ff);
+                     boilerOn ? "ON" : "OFF");
+            diagEngine.raiseDtc(Dtc::ERR_ZONE_OVERHEAT, "Zone overheat with closed valve", SEV_ERROR, i + 1, ff);
         }
-        if (ev.clearOverheat) diagEngine.clearDtc(Dtc::ERR_ZONE_OVERHEAT, i + 1);
-        if (ev.clearNoEffect) diagEngine.clearDtc(Dtc::ERR_ZONE_NO_EFFECT, i + 1);
-        if (ev.demandActive) {
+        if (evs[i].clearOverheat && !_zones[i].misdirActive) {
+            diagEngine.clearDtc(Dtc::ERR_ZONE_OVERHEAT, i + 1);
+        }
+        if (evs[i].clearNoEffect) diagEngine.clearDtc(Dtc::ERR_ZONE_NO_EFFECT, i + 1);
+        if (evs[i].demandActive) {
             anyDemandActive = true;
             demandingCount++;
-            if (!ev.zoneStagnant) allDemandingZonesStagnant = false;
+            if (evs[i].zoneStagnant) anyZoneStagnant = true;
+            else allDemandingZonesStagnant = false;
         }
     }
 
-    // --- 3. FR-57: Boiler Not Heating Check ---
-    if (anyDemandActive && demandingCount > 0 && boilerRadio.isLastCommandOn()) {
+    // --- 3. FR-57: Boiler Not Heating Check (evaluated before per-zone DTC-202 to avoid duplicate faults) ---
+    if (anyDemandActive && demandingCount > 0 && boilerOn) {
         if (_boilerDemandingSinceMs == 0) {
             _boilerDemandingSinceMs = now;
             _boilerResendAttempted = false;
@@ -184,6 +223,8 @@ void PlantMonitor::update(uint32_t now) {
                     snprintf(ff, sizeof(ff), "Zone active %u, centrala ON de %lus",
                              (unsigned)demandingCount, (unsigned long)(elapsed / 1000UL));
                     diagEngine.raiseDtc(Dtc::ERR_BOILER_NOT_HEATING, "Boiler not heating under demand", SEV_CRITICAL, 0, ff);
+                    // Suppress redundant per-zone DTC-202 when global boiler/TX failure explains all stagnant zones
+                    diagEngine.clearDtc(Dtc::ERR_ZONE_NO_EFFECT, 0);
                 }
             }
         }
@@ -196,51 +237,55 @@ void PlantMonitor::update(uint32_t now) {
         }
     }
 
-    // --- 4. FR-56 / FR-57 (PB-125): Cross-Zone Heat Misdirection Check ---
-    bool crossMisdirection = false;
-    for (size_t d = 0; d < zoneCount; d++) {
-        const auto& cfgD = thermalZones.getConfig(d);
-        uint32_t misdirectionMinMs = effectiveNoEffectTimeMs(cfgD.heatingType == HEATING_TYPE_FLOOR, noEffectTimeMs);
-        if (_zones[d].highDutySinceMs > 0 && (now - _zones[d].highDutySinceMs >= misdirectionMinMs)) {
-            const auto& stD = thermalZones.getStatus(d);
-            if (stD.currentTemp - _zones[d].highDutyStartTemp < noEffectRiseMin) {
-                for (size_t u = 0; u < zoneCount; u++) {
-                    if (u == d) continue;
-                    const auto& cfgU = thermalZones.getConfig(u);
-                    const auto& stU = thermalZones.getStatus(u);
-                    if (cfgU.enabled && stU.sensorValid && !stU.relayEngaged) {
-                        float targetU = thermalZones.getEffectiveTargetTemp(u);
-                        if (stU.currentTemp >= targetU + 0.5f) {
-                            crossMisdirection = true;
-                            break;
-                        }
-                    }
-                }
+    // Raise per-zone DTC-202 only when global boiler fault is NOT active
+    if (!_boilerNotHeating) {
+        for (size_t i = 0; i < zoneCount; i++) {
+            if (evs[i].raiseNoEffect) {
+                const auto& cfg = thermalZones.getConfig(i);
+                const auto& st = thermalZones.getStatus(i);
+                char ff[80];
+                snprintf(ff, sizeof(ff), "%s: %.1f/%.1fC, duty %.0f%%, vana %s, centrala %s",
+                         cfg.name, st.currentTemp, thermalZones.getEffectiveTargetTemp(i),
+                         thermalZones.getDuty(i) * 100.0f,
+                         st.relayEngaged ? "ON" : "OFF",
+                         boilerOn ? "ON" : "OFF");
+                diagEngine.raiseDtc(Dtc::ERR_ZONE_NO_EFFECT, "Zone heating without effect", SEV_ERROR, i + 1, ff);
             }
         }
-        if (crossMisdirection) break;
     }
 
-    if (crossMisdirection) {
-        if (!_misdirectionDetected) {
-            _misdirectionDetected = true;
-            diagEngine.raiseDtc(Dtc::ERR_ZONE_OVERHEAT, "Cross-zone misdirection / inverted circuit", SEV_ERROR, 0);
-        }
-    } else {
-        if (_misdirectionDetected) {
-            _misdirectionDetected = false;
-            diagEngine.clearDtc(Dtc::ERR_ZONE_OVERHEAT, 0);
+    // --- 4. FR-56 / FR-57 (PB-125): Cross-Zone Heat Misdirection Check (per-zone with hysteresis & rise check) ---
+    bool anyMisdirActive = false;
+    for (size_t u = 0; u < zoneCount; u++) {
+        const auto& cfgU = thermalZones.getConfig(u);
+        const auto& stU = thermalZones.getStatus(u);
+        float targetU = thermalZones.getEffectiveTargetTemp(u);
+        bool wasMisdir = _zones[u].misdirActive;
+        bool nowMisdir = evaluateMisdirectionZone(
+            u, now, boilerOn, anyZoneStagnant,
+            cfgU.enabled, stU.sensorValid, stU.relayEngaged,
+            stU.currentTemp, targetU);
+        if (nowMisdir) anyMisdirActive = true;
+
+        if (!wasMisdir && nowMisdir) {
+            char ff[80];
+            snprintf(ff, sizeof(ff), "%s: %.1f/%.1fC, vana OFF, centrala ON",
+                     cfgU.name, stU.currentTemp, targetU);
+            diagEngine.raiseDtc(Dtc::ERR_ZONE_OVERHEAT, "Cross-zone misdirection / inverted circuit", SEV_ERROR, u + 1, ff);
+        } else if (wasMisdir && !nowMisdir && !isZoneOverheating(u)) {
+            diagEngine.clearDtc(Dtc::ERR_ZONE_OVERHEAT, u + 1);
         }
     }
+    _misdirectionDetected = anyMisdirActive;
 #endif
 }
 
 bool PlantMonitor::isZoneOverheating(size_t zoneIndex) const {
-    if (zoneIndex >= 32) return false;
+    if (zoneIndex >= MAX_ZONES) return false;
     return _zones[zoneIndex].overheatDetectedMs != 0;
 }
 
 bool PlantMonitor::isZoneNoEffect(size_t zoneIndex) const {
-    if (zoneIndex >= 32) return false;
+    if (zoneIndex >= MAX_ZONES) return false;
     return _zones[zoneIndex].noEffectDetectedMs != 0;
 }

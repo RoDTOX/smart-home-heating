@@ -36,7 +36,7 @@ class ExportImportTests:
     FR65_LEVELS = ("day", "night", "away")
     FR65_FROZEN = ("actuatorNormallyClosed", "openLoopBypass", "rfSafetyHeartbeatEnabled")
     FR65_MAX_BODY = 16384    # FR-65.7: largest import body in bytes; a larger one gets HTTP 413
-    FR65_MAX_ZONES = 32      # FR-69: 1-32 zones
+    FR65_MAX_ZONES = 12      # FR-69: 1-12 zones
     FR65_NAME_MAX = 31       # FR-11.3 / map-zone: a zone name has at most 31 bytes
     # FR-65.6: the only reasons of a skipped entry
     FR65_REASONS = ("unknown", "invalid", "no-zone", "relay-taken", "pump-relay", "sensor-taken", "valve-energised", "duplicate")
@@ -1148,7 +1148,7 @@ class ExportImportTests:
             assert skipped.get(f"zones[{zid}]") == "invalid" and f"zones[{zid}]" not in applied, \
                 f"zones[{zid}] with a bad offset: {skipped.get(f'zones[{zid}]')!r}, expected skipped 'invalid'"
             # Ids the controller does not have: 0 (ids are 1-based), one past the highest exported id, and 33
-            # (FR-69: at most 32 zones)
+            # (FR-69: at most 12 zones)
             past = max(x.get("id") for x in snap["zones"] if isinstance(x.get("id"), int)) + 1
             ids = sorted({0, past, self.FR65_MAX_ZONES + 1})
             applied, _, skipped = self._fr65_report(self._fr65_post(

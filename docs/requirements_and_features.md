@@ -314,9 +314,10 @@ one example:
   - *Fallback:* sensors absent or implausible → function disabled, DTC-206 `WARN_FLOW_SENSOR_FAULT`; protection
     relies on the boiler setpoint (§2 preconditions).
   - Sensor type is open (wired DS18B20 would need new libraries — owner approval per AGENTS.md).
-- **FR-56 (Zone overheat):** *[phase 4]* {SW; board} If a zone is above target + `overheatMargin` and still rising for
-  `overheatTime` with its valve commanded closed, DTC-203 `ERR_ZONE_OVERHEAT` is raised (valve stuck open or wrong
-  NC/NO setting). Other zones continue normally.
+- **FR-56 (Zone overheat):** *[phase 4]* {SW; board} If a zone is above target + `overheatMargin` and rises by
+  ≥ +0.6 °C for `overheatTime` with the boiler ON and its valve commanded closed (immune to passive transit-pipe drift
+  or boiler-OFF slab coasting), DTC-203 `ERR_ZONE_OVERHEAT` is raised (valve stuck open or wrong NC/NO setting). Other
+  zones continue normally.
 - **FR-57 (Heating without effect & thermal inertia):** *[phase 4]* {SW; board}
   - A zone with duty ≥ `noEffectDuty` for `noEffectTime` that rises less than `noEffectRise` raises
     DTC-202 `ERR_ZONE_NO_EFFECT`.
@@ -324,8 +325,10 @@ one example:
     enforces a 3.5 h threshold (`12600000 ms`) to account for screed thermal inertia, whereas radiator circuits (`radiators`)
     use 45 min (`2700000 ms`). The stagnation timer persists across TPI off-cycle pauses as long as thermal deficit and demand
     are active.
-  - *Cross-zone heat misdirection detection:* if a zone demands heat for ≥ 3.5 h without temperature rise while an uncommanded,
-    closed zone overheats by ≥ +0.5 °C, DTC-203 `ERR_ZONE_OVERHEAT` is raised to flag swapped wiring, inverted relay mapping, or manifold cross-talk.
+  - *Cross-zone heat misdirection detection:* if a zone demands heat for ≥ 3.5 h without temperature rise while the
+    boiler is ON and an uncommanded, closed zone reaches ≥ target + 1.5 °C and rises by ≥ +0.6 °C over 45 min,
+    DTC-203 `ERR_ZONE_OVERHEAT` is raised on that zone to flag swapped wiring, inverted relay mapping, or manifold
+    cross-talk.
   - If all demanding zones show it, or the flow temperature (FR-54) does not rise within 15 min of boiler ON, the
     controller re-sends ON once; if there is still no effect after another 15 min, DTC-204 `ERR_BOILER_NOT_HEATING`
     is raised.
@@ -615,7 +618,7 @@ one example:
     `GET /api/zones`. The step that builds the outdoor bands of FR-47 changes this item and `format`.
   - The number of zones is not a setting of the file; it follows from `zones`.
   - The export is valid JSON whatever text is stored (test: names with non-ASCII UTF-8 and every character FR-11.3
-    accepts). The export of 32 zones (FR-69) with every name at its maximum length of FR-11.3, in its longest JSON
+    accepts). The export of 12 zones (FR-69) with every name at its maximum length of FR-11.3, in its longest JSON
     escaping, is at most 16 384 bytes (analysis).
   - *Purpose:* the settings survive a firmware change or a replaced controller.
 - **FR-65.2 (Not exported):** *[now]* {SW; test} The export has only the keys of FR-65.1 and `api_reference.md`
@@ -670,7 +673,7 @@ one example:
   switched off (FR-11.3) and has the factory levels (FR-29). Zone numbers are 1…N without gaps. A given name must
   pass the name rule of FR-11.3, otherwise HTTP 400 and nothing changes; without a name, or with an empty one, the
   name is `Zone n`. Success answers HTTP 200 with `zone` (its number) and `relayPin` (the output it got). With no
-  free output, or with 32 zones already, the answer is HTTP 409 and nothing changes.
+  free output, or with 12 zones already, the answer is HTTP 409 and nothing changes.
 - **FR-74 (Delete a zone):** *[now]* {SW; test} The user deletes a zone in the engineering view or by API. Its
   mapping, levels and learned duty are removed, its relay output is free again (the valve is closed, because a zone
   with an energised valve is not deleted), and the zones after it move up by one number. Everything that belongs to
@@ -686,10 +689,10 @@ one example:
      doors and drafts;
   3. function — relay test per zone (FR-43), valve opening time measured, boiler ON/OFF confirmed by the full
      self-test (FR-60), radio range (FR-5.2).
-- **FR-69 (Number of zones):** *[now: configuration; hardware later]* {SW, HW; test} 0–32 zones (`number of zones`,
+- **FR-69 (Number of zones):** *[now: configuration; hardware later]* {SW, HW; test} 0–12 zones (`number of zones`,
   §6), each with name, sensor, output, and `heatingType` (`floor` / `radiators`); a new controller has none. The number of outputs is limited by the
   configured hardware; a zone always has an output, it gets one when it is added (FR-73) and an output cannot be
-  removed from a zone. Memory for 32 zones is reserved statically (NFR-2.6).
+  removed from a zone. Memory for 12 zones is reserved statically (NFR-2.6).
   Relay 4 is a zone or the pump. A controller that already has zones keeps them.
   - *Fallback:* an output expansion that stops responding → its outputs count as closed (their unpowered state),
     DTC-208 `ERR_OUTPUT_EXPANSION_FAULT`; other zones continue. Details are fixed with the expansion hardware.
@@ -859,7 +862,7 @@ Set via API and console, stored in NVS (written on change only). A value outside
 | `location` | not set (commissioning) | latitude −90…90, longitude −180…180 | FR-9.2 |
 | `pageLanguage` | `ro` | `ro` / `en` | FR-8.1, NFR-3.1 |
 | credentials (OTA, access point, Wi-Fi) | universal default | 8–63 characters | FR-59 |
-| number of zones | 0 | 0–32 (set by adding and deleting zones) | FR-69, FR-73, FR-74 |
+| number of zones | 0 | 0–12 (set by adding and deleting zones) | FR-69, FR-73, FR-74 |
 | zone mapping (name, sensor MAC, output) | empty (commissioning) | one per zone | FR-11.3, FR-69 |
 | `circuits` per zone | 1 (reference: 3 / 2 / 2) | 1–16 | FR-63 |
 | `humidityComp` | off | on / off per zone | FR-71 |

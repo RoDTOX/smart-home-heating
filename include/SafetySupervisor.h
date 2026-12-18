@@ -11,7 +11,7 @@
  */
 class SafetySupervisor {
 public:
-    static constexpr size_t MAX_ZONES = 32;
+    static constexpr size_t MAX_ZONES = 12;
     static_assert(MAX_ZONES <= 32, "demandMask and frostMask are 32-bit bitmasks");
 
     enum class OverrunTransition : uint8_t {

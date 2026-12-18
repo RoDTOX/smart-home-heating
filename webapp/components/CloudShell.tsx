@@ -1,0 +1,954 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Layers, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  cloudAddMember,
+  cloudClaimDevice,
+  cloudForgot,
+  cloudListNearby,
+  cloudLogin,
+  cloudMe,
+  cloudRegister,
+  cloudRemoveMember,
+  cloudRenameDevice,
+  cloudResendVerification,
+  cloudReset,
+  type CloudDevice,
+  type CloudUser,
+  type NearbyDevice,
+} from '../engine/cloudApi';
+
+const ERR_LABELS: Record<string, string> = {
+  invalid_email: 'Adresă de email invalidă.',
+  password_too_short: 'Parola trebuie să aibă minim 8 caractere.',
+  email_exists: 'Există deja un cont cu acest email.',
+  invalid_credentials: 'Email sau parolă incorectă.',
+  email_not_verified: 'Confirmă mai întâi adresa de email prin link-ul trimis.',
+  invalid_or_expired_token: 'Link-ul de confirmare este invalid sau a expirat. Retrimite altul.',
+  missing_token: 'Lipsește token-ul de confirmare.',
+  invalid_code: 'Introdu codul plăcii (ex. SH-A1B2C3).',
+  invalid_or_expired_code: 'Cod invalid sau expirat.',
+  code_not_found: 'Placa sau codul nu a fost găsit.',
+  code_expired: 'Sesiunea a expirat. Verifică placa online și reîncearcă.',
+  code_already_claimed: 'Această placă a fost deja asociată.',
+  device_already_claimed: 'Această placă este deja asociată altui cont.',
+  device_not_ready: 'Placa nu s-a conectat încă la Cloud. Verifică Wi-Fi-ul și opțiunea Cloud ON.',
+  user_not_found: 'Nu există un cont înregistrat cu acest email.',
+  cannot_remove_last_owner: 'Dispozitivul trebuie să aibă cel puțin un proprietar.',
+};
+
+function fmtErr(e: unknown): string {
+  const raw = e instanceof Error ? e.message : 'Eroare necunoscută';
+  return ERR_LABELS[raw] ?? raw;
+}
+
+export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = ({ onAuthed }) => {
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const [resetSent, setResetSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    setInfo(null);
+    setBusy(true);
+    try {
+      if (mode === 'login') {
+        const u = await cloudLogin(email, password);
+        onAuthed(u);
+      } else if (mode === 'register') {
+        const u = await cloudRegister(email, password, name);
+        onAuthed(u);
+      } else if (!resetSent) {
+        await cloudForgot(email);
+        setResetSent(true);
+        setInfo('Dacă adresa există, codul de 6 caractere a fost trimis pe email (verifică și Spam / log hub).');
+      } else {
+        await cloudReset(email, code, password);
+        setMode('login');
+        setResetSent(false);
+        setCode('');
+        setPassword('');
+        setInfo('Parola a fost actualizată. Te poți autentifica.');
+      }
+    } catch (ex) {
+      setErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto my-8 w-full max-w-sm px-3">
+      <div className="sh-card sh-modal-in p-5">
+        <div className="text-center">
+          <div className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--tint)' }}>
+            SmartHeating Cloud
+          </div>
+          <h1 className="mt-1 text-lg font-bold">
+            {mode === 'login' ? 'Autentificare' : mode === 'register' ? 'Cont nou' : 'Resetare parolă'}
+          </h1>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl p-1" style={{ background: 'var(--elev)' }}>
+          <button
+            type="button"
+            onClick={() => { setMode('login'); setErr(null); setInfo(null); }}
+            className="rounded-lg py-1.5 text-xs font-semibold"
+            style={mode === 'login' ? { background: 'var(--surface)', color: 'var(--fg)' } : { color: 'var(--muted)' }}
+          >
+            Autentificare
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMode('register'); setErr(null); setInfo(null); }}
+            className="rounded-lg py-1.5 text-xs font-semibold"
+            style={mode === 'register' ? { background: 'var(--surface)', color: 'var(--fg)' } : { color: 'var(--muted)' }}
+          >
+            Creează cont
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-2.5">
+          {mode === 'register' && (
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Nume (ex. Bogdan)"
+              className="min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            />
+          )}
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Email"
+            className="min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+          />
+          {mode === 'reset' && resetSent && (
+            <input
+              type="text"
+              required
+              value={code}
+              onChange={(e) => setCode(e.target.value.toUpperCase())}
+              placeholder="Cod 6 caractere"
+              className="font-mono-tabular min-h-[42px] w-full rounded-xl border px-3 text-sm uppercase outline-none"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            />
+          )}
+          {(mode !== 'reset' || resetSent) && (
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === 'reset' ? 'Parolă nouă (min. 8 caractere)' : 'Parolă'}
+              className="min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            />
+          )}
+
+          {err && (
+            <div className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
+              {err}
+            </div>
+          )}
+          {info && (
+            <div className="text-xs font-semibold" style={{ color: 'var(--ok)' }}>
+              {info}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy}
+            className="min-h-[42px] w-full rounded-xl px-4 text-xs font-bold disabled:opacity-50"
+            style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+          >
+            {busy
+              ? 'Se procesează…'
+              : mode === 'login'
+                ? 'Intră în cont'
+                : mode === 'register'
+                  ? 'Creează cont'
+                  : resetSent
+                    ? 'Salvează parola nouă'
+                    : 'Trimite cod pe email'}
+          </button>
+        </form>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMode(mode === 'reset' ? 'login' : 'reset');
+            setResetSent(false);
+            setErr(null);
+            setInfo(null);
+          }}
+          className="mt-3 w-full text-center text-[11px] font-medium underline opacity-75 hover:opacity-100"
+          style={{ color: 'var(--muted)' }}
+        >
+          {mode === 'reset' ? 'Înapoi la autentificare' : 'Ai uitat parola?'}
+        </button>
+
+        <div className="mt-3 border-t pt-2.5 text-center text-[11px]" style={{ borderColor: 'var(--border)' }}>
+          <a
+            href="/guide"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold underline opacity-85 hover:opacity-100"
+            style={{ color: 'var(--tint)' }}
+          >
+            Ghid de instalare &amp; Manual client
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const CloudVerifyEmailScreen: React.FC<{
+  user: CloudUser;
+  smtpConfigured?: boolean;
+  onVerified: (u: CloudUser) => void;
+  onLogout: () => void;
+}> = ({ user, smtpConfigured = true, onVerified, onLogout }) => {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const handleResend = async () => {
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await cloudResendVerification();
+      if (res.alreadyVerified) {
+        const fresh = await cloudMe();
+        if (fresh?.emailVerified) onVerified(fresh);
+        return;
+      }
+      setMsg(
+        res.sent
+          ? `Link-ul de confirmare a fost retrimis către ${user.email}. Verifică și folderul Spam.`
+          : 'SMTP nu este configurat încă pe hub — link-ul a fost scris în log-ul containerului.',
+      );
+    } catch (ex) {
+      setErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCheck = async () => {
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const fresh = await cloudMe();
+      if (fresh?.emailVerified) {
+        onVerified(fresh);
+      } else {
+        setErr('Emailul nu este confirmat încă. Deschide link-ul primit pe email și reîncearcă.');
+      }
+    } catch (ex) {
+      setErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto my-8 w-full max-w-sm px-3">
+      <div className="sh-card sh-modal-in p-5 text-center">
+        <div className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--tint)' }}>
+          SmartHeating Cloud
+        </div>
+        <h1 className="mt-1 text-lg font-bold">Confirmă adresa de email</h1>
+        {smtpConfigured ? (
+          <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+            Am trimis un link de confirmare (valabil 24h) către{' '}
+            <strong style={{ color: 'var(--fg)' }}>{user.email}</strong>. Apasă link-ul din email înainte de a asocia plăcile.
+          </p>
+        ) : (
+          <div
+            className="mt-3 rounded-xl border p-2.5 text-left text-xs leading-relaxed"
+            style={{ borderColor: 'var(--warn)', background: 'var(--elev)', color: 'var(--fg)' }}
+          >
+            <div className="font-bold" style={{ color: 'var(--warn)' }}>
+              SMTP nu este configurat pe serverul Hub
+            </div>
+            <p className="mt-1" style={{ color: 'var(--muted)' }}>
+              Nu s-a trimis un email real către <strong style={{ color: 'var(--fg)' }}>{user.email}</strong>. Configurează cheile Brevo SMTP în <code>.env</code> sau validează contul din log-ul containerului <code>sh-hub</code>.
+            </p>
+          </div>
+        )}
+
+        {msg && (
+          <p className="mt-3 rounded-xl border p-2.5 text-xs font-semibold" style={{ borderColor: 'var(--ok)', color: 'var(--ok)' }}>
+            {msg}
+          </p>
+        )}
+        {err && (
+          <p className="mt-3 text-xs font-semibold" style={{ color: 'var(--danger)' }}>
+            {err}
+          </p>
+        )}
+
+        <div className="mt-4 space-y-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleCheck()}
+            className="min-h-[42px] w-full rounded-xl px-4 text-xs font-bold disabled:opacity-50"
+            style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+          >
+            {busy ? 'Verific…' : 'Am confirmat — continuă'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleResend()}
+            className="min-h-[38px] w-full rounded-xl border px-4 text-xs font-semibold disabled:opacity-50"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+          >
+            Retrimite emailul
+          </button>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between border-t pt-3 text-[11px]" style={{ borderColor: 'var(--border)' }}>
+          <a href="/guide" target="_blank" rel="noopener noreferrer" className="font-semibold underline" style={{ color: 'var(--tint)' }}>
+            Ghid de instalare
+          </a>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="font-semibold underline"
+            style={{ color: 'var(--muted)' }}
+          >
+            Deconectare
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const CloudTopBar: React.FC<{
+  user: CloudUser;
+  devices: CloudDevice[];
+  selectedId: string | null;
+  onSelectDevice: (id: string) => void;
+  onDevicesChanged: (devs: CloudDevice[], selectId?: string) => void;
+  onLogout: () => void;
+  onToast: (msg: string) => void;
+}> = ({ user, devices, selectedId, onSelectDevice, onDevicesChanged, onLogout, onToast }) => {
+  const [claimOpen, setClaimOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [claimCode, setClaimCode] = useState('');
+  const [claimName, setClaimName] = useState('');
+  const [nearby, setNearby] = useState<NearbyDevice[]>([]);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<'member' | 'installer' | 'owner'>('member');
+  const [renameDraft, setRenameDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [modalErr, setModalErr] = useState<string | null>(null);
+
+  const current = devices.find((d) => d.id === selectedId) ?? devices[0] ?? null;
+
+  const refreshNearby = useCallback(async () => {
+    setScanBusy(true);
+    try {
+      setNearby(await cloudListNearby());
+    } catch {
+      setNearby([]);
+    } finally {
+      setScanBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (claimOpen) void refreshNearby();
+  }, [claimOpen, refreshNearby]);
+
+  const finishClaim = (dev: CloudDevice) => {
+    const next = [...devices.filter((d) => d.id !== dev.id), dev];
+    onDevicesChanged(next, dev.id);
+    setClaimOpen(false);
+    setClaimCode('');
+    setClaimName('');
+    onToast(`Dispozitivul „${dev.name}” a fost adăugat.`);
+  };
+
+  const handleClaim = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setModalErr(null);
+    try {
+      const dev = await cloudClaimDevice(claimCode, claimName);
+      finishClaim(dev);
+    } catch (ex) {
+      setModalErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClaimNearby = async (codeVal: string) => {
+    setBusy(true);
+    setModalErr(null);
+    try {
+      const dev = await cloudClaimDevice(codeVal, claimName);
+      finishClaim(dev);
+    } catch (ex) {
+      setModalErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRename = async () => {
+    if (!current || !renameDraft.trim()) return;
+    setBusy(true);
+    setModalErr(null);
+    try {
+      const updated = await cloudRenameDevice(current.id, renameDraft.trim());
+      onDevicesChanged(devices.map((d) => (d.id === updated.id ? updated : d)));
+      onToast('Nume dispozitiv salvat.');
+    } catch (ex) {
+      setModalErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!current) return;
+    setBusy(true);
+    setModalErr(null);
+    try {
+      const updated = await cloudAddMember(current.id, inviteEmail, inviteRole);
+      onDevicesChanged(devices.map((d) => (d.id === updated.id ? updated : d)));
+      setInviteEmail('');
+      onToast('Acces acordat.');
+    } catch (ex) {
+      setModalErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveMember = async (uid: string) => {
+    if (!current) return;
+    setBusy(true);
+    setModalErr(null);
+    try {
+      const updated = await cloudRemoveMember(current.id, uid);
+      onDevicesChanged(devices.map((d) => (d.id === updated.id ? updated : d)));
+    } catch (ex) {
+      setModalErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div
+        className="border-b px-3 py-1.5 text-[11px]"
+        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+      >
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 font-bold" style={{ color: 'var(--tint)' }}>
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              Cloud
+            </span>
+            {devices.length > 0 && (
+              <select
+                aria-label="Selectează locuința"
+                value={current?.id ?? ''}
+                onChange={(e) => onSelectDevice(e.target.value)}
+                className="min-h-[30px] rounded-lg border px-2 py-0.5 text-xs font-semibold outline-none"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              >
+                {devices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.online ? '● ' : '○ '}
+                    {d.name}
+                    {d.lastSeenSecAgo !== null ? ` (${d.lastSeenSecAgo}s)` : ' (neconectat)'}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={() => { setModalErr(null); setClaimOpen(true); }}
+              className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            >
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              <span>Adaugă placă</span>
+            </button>
+            {current && current.role === 'owner' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setModalErr(null);
+                  setRenameDraft(current.name);
+                  setShareOpen(true);
+                }}
+                className="min-h-[28px] rounded-lg border px-2 py-0.5 font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                Partajează / Redenumește
+              </button>
+            )}
+            <span
+              className="rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+              title="Etapa 3B-1: date live prin hub; controlul remote din browser vine în Etapa 3B-2"
+            >
+              3B-1 Vizualizare Live
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <a
+              href="/guide"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg border px-2 py-0.5 font-semibold"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            >
+              Ghid
+            </a>
+            <span className="hidden sm:inline" style={{ color: 'var(--muted)' }}>
+              {user.email}
+            </span>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="min-h-[28px] rounded-lg border px-2 py-0.5 font-semibold"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+            >
+              Deconectare
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {claimOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setClaimOpen(false); }}
+        >
+          <form onSubmit={(e) => void handleClaim(e)} className="sh-card w-full max-w-sm p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold">Adaugă placă SmartHeating</h2>
+              <button
+                type="button"
+                disabled={scanBusy}
+                onClick={() => void refreshNearby()}
+                className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+              >
+                <RefreshCw className={`h-3 w-3 ${scanBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>Caută</span>
+              </button>
+            </div>
+            <NearbyBoardList
+              nearby={nearby}
+              scanning={scanBusy}
+              busy={busy}
+              homeName={claimName}
+              onHomeNameChange={setClaimName}
+              onClaim={(c) => void handleClaimNearby(c)}
+            />
+            <p className="mt-3 text-xs" style={{ color: 'var(--muted)' }}>
+              {nearby.length > 0
+                ? 'Sau introdu manual codul unic al plăcii (SH-XXXXXX):'
+                : 'Introdu codul unic al plăcii (tipărit pe cutie / afișat în setup-ul Wi-Fi sau în Admin):'}
+            </p>
+            <input
+              type="text"
+              required
+              autoFocus={nearby.length === 0}
+              value={claimCode}
+              onChange={(e) => setClaimCode(e.target.value.toUpperCase())}
+              placeholder="Cod placă (ex. SH-A1B2C3)"
+              className="font-mono-tabular mt-2 min-h-[42px] w-full rounded-xl border px-3 text-center text-base font-bold uppercase tracking-widest outline-none"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            />
+            {nearby.length === 0 && (
+              <input
+                type="text"
+                value={claimName}
+                onChange={(e) => setClaimName(e.target.value)}
+                placeholder="Nume locuință / etaj (ex. Parter, Etaj)"
+                className="mt-2.5 min-h-[40px] w-full rounded-xl border px-3 text-sm outline-none"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              />
+            )}
+            {modalErr && <p className="mt-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>{modalErr}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setClaimOpen(false)}
+                className="rounded-xl border px-3 py-2 text-xs font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                Anulează
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+              >
+                {busy ? 'Asociez…' : 'Asociază placa'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {shareOpen && current && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setShareOpen(false); }}
+        >
+          <div className="sh-card w-full max-w-md p-5">
+            <h2 className="text-base font-bold">Administrare &amp; Partajare — {current.name}</h2>
+
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 rounded-xl border px-3 py-2 text-[11px]" style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}>
+              <span>
+                Serial: <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>{current.serial || '—'}</strong>
+              </span>
+              <span>
+                Local: <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>http://smartheating.local</strong>
+                {current.lanIp ? ` (${current.lanIp})` : ''}
+              </span>
+            </div>
+
+            <div className="mt-3 flex gap-2">
+              <input
+                type="text"
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                className="min-h-[38px] flex-1 rounded-xl border px-3 text-xs font-semibold outline-none"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRename()}
+                className="rounded-xl border px-3 text-xs font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                Redenumește
+              </button>
+            </div>
+
+            <div className="mt-4">
+              <div className="text-xs font-bold">Membri cu acces</div>
+              <div className="mt-1.5 space-y-1.5">
+                {current.members.map((m) => (
+                  <div
+                    key={m.userId}
+                    className="flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  >
+                    <span>
+                      <strong>{m.name}</strong> <span style={{ color: 'var(--muted)' }}>({m.email}) · {m.role}</span>
+                    </span>
+                    {m.userId !== user.id && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRemoveMember(m.userId)}
+                        aria-label={`Elimină ${m.email}`}
+                        style={{ color: 'var(--danger)' }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <form onSubmit={(e) => void handleInvite(e)} className="mt-4 flex flex-wrap gap-2">
+              <input
+                type="email"
+                required
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="Email utilizator înregistrat"
+                className="min-h-[38px] min-w-[160px] flex-1 rounded-xl border px-3 text-xs outline-none"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              />
+              <select
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as 'member' | 'installer' | 'owner')}
+                className="min-h-[38px] rounded-xl border px-2 text-xs outline-none"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              >
+                <option value="member">Member</option>
+                <option value="installer">Installer</option>
+                <option value="owner">Co-Owner</option>
+              </select>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[38px] rounded-xl px-3 text-xs font-bold disabled:opacity-50"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+              >
+                Invită
+              </button>
+            </form>
+
+            {modalErr && <p className="mt-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>{modalErr}</p>}
+
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShareOpen(false)}
+                className="rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                Închide
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+const NearbyBoardList: React.FC<{
+  nearby: NearbyDevice[];
+  scanning: boolean;
+  busy: boolean;
+  homeName: string;
+  onHomeNameChange: (v: string) => void;
+  onClaim: (code: string) => void;
+}> = ({ nearby, scanning, busy, homeName, onHomeNameChange, onClaim }) => {
+  if (scanning && nearby.length === 0) {
+    return (
+      <div
+        className="mt-3 rounded-xl border px-3 py-2 text-xs"
+        style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+      >
+        Caut plăci SmartHeating în rețeaua ta…
+      </div>
+    );
+  }
+  if (nearby.length === 0) return null;
+
+  return (
+    <div
+      className="mt-3 space-y-2 rounded-xl border p-3 text-left"
+      style={{ background: 'var(--elev)', borderColor: 'var(--tint)' }}
+    >
+      <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--tint)' }}>
+        Plăci detectate în rețeaua ta ({nearby.length})
+      </div>
+      <input
+        type="text"
+        value={homeName}
+        onChange={(e) => onHomeNameChange(e.target.value)}
+        placeholder="Nume locuință (ex. Casa mea)"
+        className="min-h-[36px] w-full rounded-lg border px-2.5 text-xs outline-none"
+        style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+      />
+      {nearby.map((d) => (
+        <div
+          key={d.serial || d.code}
+          className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2"
+          style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+        >
+          <div className="min-w-0">
+            <div className="truncate text-xs font-bold">{d.name || 'SmartHeating'}</div>
+            <div className="font-mono-tabular truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+              {d.serial}
+              {d.lanIp ? ` • ${d.lanIp}` : ''}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onClaim(d.code)}
+            className="shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+            style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+          >
+            {busy ? 'Asociez…' : 'Asociază automat'}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+export const CloudEmptyDevices: React.FC<{ onClaimed: (dev: CloudDevice) => void }> = ({ onClaimed }) => {
+  const [code, setCode] = useState(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('claim') || '';
+      return q.trim().toUpperCase().slice(0, 12);
+    } catch {
+      return '';
+    }
+  });
+  const [name, setName] = useState('');
+  const [nearby, setNearby] = useState<NearbyDevice[]>([]);
+  const [scanBusy, setScanBusy] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const refreshNearby = useCallback(async () => {
+    setScanBusy(true);
+    try {
+      setNearby(await cloudListNearby());
+    } catch {
+      setNearby([]);
+    } finally {
+      setScanBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshNearby();
+  }, [refreshNearby]);
+
+  const claimWithCode = async (targetCode: string) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const dev = await cloudClaimDevice(targetCode, name);
+      if (window.location.search.includes('claim=')) {
+        const u = new URL(window.location.href);
+        u.searchParams.delete('claim');
+        window.history.replaceState({}, '', u.toString());
+      }
+      onClaimed(dev);
+    } catch (ex) {
+      setErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await claimWithCode(code);
+  };
+
+  return (
+    <form onSubmit={(e) => void submit(e)} className="sh-card mx-auto my-10 max-w-sm p-6 text-center">
+      <RefreshCw className={`mx-auto h-6 w-6 opacity-70 ${scanBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+      <h2 className="mt-2 text-base font-bold">Adaugă primul dispozitiv</h2>
+
+      <NearbyBoardList
+        nearby={nearby}
+        scanning={scanBusy}
+        busy={busy}
+        homeName={name}
+        onHomeNameChange={setName}
+        onClaim={(c) => void claimWithCode(c)}
+      />
+
+      {err && <p className="mt-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>{err}</p>}
+
+      <button
+        type="button"
+        disabled={scanBusy}
+        onClick={() => void refreshNearby()}
+        className="mt-3 text-[11px] font-semibold underline opacity-80 hover:opacity-100"
+        style={{ color: 'var(--tint)' }}
+      >
+        {scanBusy ? 'Caut în rețea…' : 'Caută din nou în rețeaua mea'}
+      </button>
+
+      {nearby.length > 0 ? (
+        <details className="mt-3 text-left">
+          <summary className="cursor-pointer text-center text-[11px] font-medium opacity-75" style={{ color: 'var(--muted)' }}>
+            Sau asociază manual cu codul plăcii (SH-XXXXXX)
+          </summary>
+          <div className="mt-2 space-y-2">
+            <input
+              type="text"
+              required={nearby.length === 0}
+              value={code}
+              onChange={(e) => setCode(e.target.value.toUpperCase())}
+              placeholder="Cod placă (ex. SH-A1B2C3)"
+              className="font-mono-tabular min-h-[40px] w-full rounded-xl border px-3 text-center text-sm font-bold uppercase tracking-widest outline-none"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            />
+            <button
+              type="submit"
+              disabled={busy || !code.trim()}
+              className="min-h-[38px] w-full rounded-xl border px-4 text-xs font-bold disabled:opacity-50"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            >
+              {busy ? 'Asociez…' : 'Asociază manual'}
+            </button>
+          </div>
+        </details>
+      ) : (
+        <>
+          <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+            Introdu codul unic al plăcii (tipărit pe cutie / afișat în setup-ul Wi-Fi sau în <code>http://smartheating.local</code> → Admin):
+          </p>
+          <input
+            type="text"
+            required
+            value={code}
+            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            placeholder="Cod placă (ex. SH-A1B2C3)"
+            className="font-mono-tabular mt-3 min-h-[42px] w-full rounded-xl border px-3 text-center text-base font-bold uppercase tracking-widest outline-none"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+          />
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Nume locuință / etaj (ex. Parter, Etaj)"
+            className="mt-2 min-h-[40px] w-full rounded-xl border px-3 text-sm outline-none"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+          />
+          <button
+            type="submit"
+            disabled={busy}
+            className="mt-3 min-h-[40px] w-full rounded-xl px-4 text-xs font-bold disabled:opacity-50"
+            style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+          >
+            {busy ? 'Asociez…' : 'Asociază placa'}
+          </button>
+        </>
+      )}
+
+      <div className="mt-3 text-[11px]">
+        <a href="/guide" target="_blank" rel="noopener noreferrer" className="font-semibold underline" style={{ color: 'var(--tint)' }}>
+          Ghid de instalare pas cu pas
+        </a>
+      </div>
+    </form>
+  );
+};

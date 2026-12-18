@@ -19,6 +19,8 @@
 
 # Credentials / Secrets
 include/secrets.h
+.secrets/
+*.pem
 
 # Generated build helper files
 compile_commands.json

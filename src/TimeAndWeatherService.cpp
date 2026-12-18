@@ -1,5 +1,7 @@
 #include "TimeAndWeatherService.h"
+#include "CloudClient.h"
 #include "NetworkConsole.h"
+#include "OtaPullClient.h"
 #include "ParamStore.h"
 #include <WiFi.h>
 #include <ArduinoJson.h>
@@ -312,10 +314,11 @@ void TimeAndWeatherService::update() {
             return;
         }
         uint32_t interval = _lastPollOk ? _weatherPollIntervalMs : 300000UL;  // 15 min, retry after 5 min (FR-9)
-        if (!_fetching && (_lastWeatherPollMs == 0 || (now - _lastWeatherPollMs >= interval)) && ESP.getFreeHeap() > 75000) {
+        if (!_fetching && !otaPull.isBusy() && !cloudClient.isBusy() &&
+            (_lastWeatherPollMs == 0 || (now - _lastWeatherPollMs >= interval)) && ESP.getFreeHeap() > 75000) {
             _lastWeatherPollMs = now;
             _fetching = true;
-            if (xTaskCreatePinnedToCore(fetchTask, "wx", 3072, this, 1, nullptr, 0) != pdPASS) _fetching = false;
+            if (xTaskCreatePinnedToCore(fetchTask, "wx", 4096, this, 1, nullptr, 0) != pdPASS) _fetching = false;
         }
     }
 }

@@ -40,6 +40,7 @@ public:
   bool triggerCheck(char* errBuf = nullptr, size_t errCap = 0);
   bool triggerPull(char* errBuf = nullptr, size_t errCap = 0);
   void getStatus(OtaPullStatus& out) const;
+  bool isBusy() const { return _busy; }
 
   // Exposed for background FreeRTOS tasks only
   void runCheckTask();
@@ -47,7 +48,7 @@ public:
 
 private:
   bool _checkEnabled = true;
-  char _serverUrl[96] = "https://heating.mysmarthome.cc";
+  char _serverUrl[96] = "http://heating.mysmarthome.cc";
 
   volatile OtaPullState _state = OtaPullState::Idle;
   volatile uint8_t _progressPct = 0;

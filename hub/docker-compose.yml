@@ -8,4 +8,10 @@ services:
       - ./data:/data
     environment:
       - SH_HUB_ADMIN_TOKEN=${SH_HUB_ADMIN_TOKEN}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - SMTP_FROM=${SMTP_FROM:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-https://heating.mysmarthome.cc}
     restart: unless-stopped

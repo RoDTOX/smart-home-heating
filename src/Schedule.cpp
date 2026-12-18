@@ -403,3 +403,165 @@ void Schedule::onZoneRemoved(size_t index, size_t zoneCount) {
     }
     resetZoneLevels(zoneCount - 1);
 }
+
+namespace {
+uint16_t crc16Ccitt(const uint8_t* data, size_t len) {
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= (uint16_t)data[i] << 8;
+        for (uint8_t b = 0; b < 8; b++) {
+            if (crc & 0x8000) crc = (uint16_t)((crc << 1) ^ 0x1021);
+            else crc = (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+} // namespace
+
+size_t Schedule::compactSize(uint8_t numZones) {
+    if (numZones == 0) numZones = 1;
+    if (numZones > MAX_THERMAL_ZONES) numZones = MAX_THERMAL_ZONES;
+    return COMPACT_HEADER_BYTES + (size_t)numZones * COMPACT_ZONE_BYTES + COMPACT_TRAILER_BYTES;
+}
+
+size_t Schedule::packCompact(const ScheduleConfig& cfg, uint8_t numZones, uint8_t* out, size_t maxLen) {
+    if (numZones == 0) numZones = 1;
+    if (numZones > MAX_THERMAL_ZONES) numZones = MAX_THERMAL_ZONES;
+    size_t total = compactSize(numZones);
+    if (!out || maxLen < total) return 0;
+
+    size_t pos = 0;
+    out[pos++] = (uint8_t)(COMPACT_MAGIC & 0xFF);
+    out[pos++] = (uint8_t)((COMPACT_MAGIC >> 8) & 0xFF);
+
+    uint8_t flags = 0;
+    if (cfg.enabled) flags |= 0x01;
+    if (cfg.preHeatEnabled) flags |= 0x02;
+    if (cfg.windowDetectionEnabled) flags |= 0x04;
+    if (cfg.away) flags |= 0x08;
+    out[pos++] = flags;
+    out[pos++] = (cfg.scheduleMode <= SCHED_MODE_7DAY) ? cfg.scheduleMode : SCHED_MODE_5_2;
+    out[pos++] = numZones;
+
+    uint8_t wkCount = (cfg.weekdayCount <= MAX_SCHEDULE_SLOTS) ? cfg.weekdayCount : MAX_SCHEDULE_SLOTS;
+    out[pos++] = wkCount;
+    for (size_t s = 0; s < MAX_SCHEDULE_SLOTS; s++) {
+        out[pos++] = cfg.weekday[s].hour;
+        out[pos++] = cfg.weekday[s].minute;
+        out[pos++] = cfg.weekday[s].level;
+    }
+
+    uint8_t weCount = (cfg.weekendCount <= MAX_SCHEDULE_SLOTS) ? cfg.weekendCount : MAX_SCHEDULE_SLOTS;
+    out[pos++] = weCount;
+    for (size_t s = 0; s < MAX_SCHEDULE_SLOTS; s++) {
+        out[pos++] = cfg.weekend[s].hour;
+        out[pos++] = cfg.weekend[s].minute;
+        out[pos++] = cfg.weekend[s].level;
+    }
+
+    for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+        memcpy(out + pos, cfg.momentNames[m], 16);
+        out[pos + 15] = '\0';
+        pos += 16;
+    }
+
+    for (size_t d = 0; d < MAX_SCHEDULE_DAYS; d++) {
+        for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+            out[pos++] = cfg.days[d][m].hour;
+            out[pos++] = cfg.days[d][m].minute;
+        }
+    }
+
+    for (size_t z = 0; z < numZones; z++) {
+        for (uint8_t l = 0; l < LEVEL_COUNT; l++) {
+            out[pos++] = encodeTempByte(cfg.levelTemps[l][z]);
+        }
+        out[pos++] = cfg.awayTemps[z];
+        for (size_t d = 0; d < MAX_SCHEDULE_DAYS; d++) {
+            for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+                out[pos++] = cfg.days[d][m].temps[z];
+            }
+        }
+    }
+
+    uint16_t crc = crc16Ccitt(out, pos);
+    out[pos++] = (uint8_t)(crc & 0xFF);
+    out[pos++] = (uint8_t)((crc >> 8) & 0xFF);
+    return pos;
+}
+
+bool Schedule::unpackCompact(const uint8_t* in, size_t len, ScheduleConfig& out) {
+    if (!in || len < COMPACT_HEADER_BYTES + COMPACT_ZONE_BYTES + COMPACT_TRAILER_BYTES) return false;
+    uint16_t magic = (uint16_t)in[0] | ((uint16_t)in[1] << 8);
+    if (magic != COMPACT_MAGIC) return false;
+
+    uint8_t numZones = in[4];
+    if (numZones == 0 || numZones > MAX_THERMAL_ZONES) return false;
+    if (len != compactSize(numZones)) return false;
+
+    size_t payloadLen = len - COMPACT_TRAILER_BYTES;
+    uint16_t gotCrc = (uint16_t)in[payloadLen] | ((uint16_t)in[payloadLen + 1] << 8);
+    if (crc16Ccitt(in, payloadLen) != gotCrc) return false;
+
+    out = getFactoryDefaultSchedule();
+    size_t pos = 2;
+    uint8_t flags = in[pos++];
+    out.enabled = (flags & 0x01) != 0;
+    out.preHeatEnabled = (flags & 0x02) != 0;
+    out.windowDetectionEnabled = (flags & 0x04) != 0;
+    out.away = (flags & 0x08) != 0;
+
+    uint8_t mode = in[pos++];
+    out.scheduleMode = (mode <= SCHED_MODE_7DAY) ? mode : SCHED_MODE_5_2;
+    pos++; // numZones
+
+    uint8_t wkCount = in[pos++];
+    out.weekdayCount = (wkCount <= MAX_SCHEDULE_SLOTS) ? wkCount : MAX_SCHEDULE_SLOTS;
+    for (size_t s = 0; s < MAX_SCHEDULE_SLOTS; s++) {
+        uint8_t h = in[pos++];
+        uint8_t m = in[pos++];
+        uint8_t lv = in[pos++];
+        out.weekday[s].hour = (h <= 23) ? h : 0;
+        out.weekday[s].minute = (m <= 59) ? m : 0;
+        out.weekday[s].level = (lv < LEVEL_COUNT) ? lv : LEVEL_DAY;
+    }
+
+    uint8_t weCount = in[pos++];
+    out.weekendCount = (weCount <= MAX_SCHEDULE_SLOTS) ? weCount : MAX_SCHEDULE_SLOTS;
+    for (size_t s = 0; s < MAX_SCHEDULE_SLOTS; s++) {
+        uint8_t h = in[pos++];
+        uint8_t m = in[pos++];
+        uint8_t lv = in[pos++];
+        out.weekend[s].hour = (h <= 23) ? h : 0;
+        out.weekend[s].minute = (m <= 59) ? m : 0;
+        out.weekend[s].level = (lv < LEVEL_COUNT) ? lv : LEVEL_DAY;
+    }
+
+    for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+        memcpy(out.momentNames[m], in + pos, 16);
+        out.momentNames[m][15] = '\0';
+        pos += 16;
+    }
+
+    for (size_t d = 0; d < MAX_SCHEDULE_DAYS; d++) {
+        for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+            uint8_t h = in[pos++];
+            uint8_t mn = in[pos++];
+            out.days[d][m].hour = (h <= 23) ? h : 0;
+            out.days[d][m].minute = (mn <= 59) ? mn : 0;
+        }
+    }
+
+    for (size_t z = 0; z < numZones; z++) {
+        for (uint8_t l = 0; l < LEVEL_COUNT; l++) {
+            out.levelTemps[l][z] = decodeTempByte(in[pos++]);
+        }
+        out.awayTemps[z] = in[pos++];
+        for (size_t d = 0; d < MAX_SCHEDULE_DAYS; d++) {
+            for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+                out.days[d][m].temps[z] = in[pos++];
+            }
+        }
+    }
+    return true;
+}

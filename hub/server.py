@@ -1,20 +1,34 @@
 #!/usr/bin/env python3
-"""SmartHeating Cloud Hub (Etapa 3A: Pull-OTA server for heating.mysmarthome.cc)."""
+"""SmartHeating Cloud Hub (Etapa 3A + 3B-1: Pull-OTA + Multi-Tenant SaaS)."""
 
 import hashlib
 import hmac
 import html
 import json
 import os
+import re
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
+
+from crypto_v1 import (
+    decrypt_heartbeat,
+    decrypt_pair_request,
+    encrypt_pair_response,
+    load_or_create_hub_key,
+)
+from db import HubDB, SNAPSHOT_KEYS
+from mailer import is_smtp_configured, send_activation_email, send_reset_email, send_verification_email
 
 PORT = int(os.environ.get("PORT", "8080"))
 DATA_DIR = Path(os.environ.get("SH_HUB_DATA_DIR", "/data"))
-OTA_DIR = DATA_DIR / "ota"
 ADMIN_TOKEN = os.environ.get("SH_HUB_ADMIN_TOKEN", "")
-MAX_UPLOAD_BYTES = 4 * 1024 * 1024  # 4 MB safety cap
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024
+MAX_JSON_BYTES = 512 * 1024
+SESSION_COOKIE = "sh_session"
+SESSION_TTL_SEC = 2_592_000
+GUIDE_FILE = Path(__file__).resolve().parent / "guide.html"
 
 ALLOWED_FILES = {
     "latest.json": "application/json; charset=utf-8",
@@ -22,9 +36,18 @@ ALLOWED_FILES = {
     "index.html.gz": "application/gzip",
 }
 
+SNAPSHOT_ROUTE_MAP = {
+    "zones": "zones",
+    "boiler/status": "boilerStatus",
+    "diag/status": "diag",
+    "ble/sensors": "ble",
+    "schedule": "schedule",
+    "ota/status": "ota",
+}
 
-def load_latest_manifest():
-    p = OTA_DIR / "latest.json"
+
+def load_latest_manifest(ota_dir: Path):
+    p = ota_dir / "latest.json"
     if not p.is_file():
         return None
     try:
@@ -36,11 +59,79 @@ def load_latest_manifest():
 class HubHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def parse_request(self) -> bool:
+        self._body_read = False
+        return super().parse_request()
+
+    def _drain_unread_body(self) -> None:
+        if getattr(self, "_body_read", False):
+            return
+        self._body_read = True
+        if not getattr(self, "headers", None):
+            return
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            return
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None:
+            return
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self.close_connection = True
+            return
+        if length <= 0:
+            return
+        if length > 65536:
+            self.close_connection = True
+            return
+        remaining = length
+        while remaining > 0:
+            chunk = self.rfile.read(min(8192, remaining))
+            if not chunk:
+                self.close_connection = True
+                break
+            remaining -= len(chunk)
+
+    def send_response(self, code, message=None):
+        self._drain_unread_body()
+        super().send_response(code, message)
+        if self.close_connection:
+            self.send_header("Connection", "close")
+
     def log_message(self, fmt, *args):
         print(f"[sh-hub] {self.address_string()} - {fmt % args}")
 
-    def send_json(self, code, obj):
+    @property
+    def db(self) -> HubDB:
+        return self.server.hub_db  # type: ignore[attr-defined]
+
+    @property
+    def ota_dir(self) -> Path:
+        return self.server.ota_dir  # type: ignore[attr-defined]
+
+    @property
+    def admin_token(self) -> str:
+        return self.server.admin_token  # type: ignore[attr-defined]
+
+    @property
+    def hub_priv_key(self):
+        return self.server.hub_priv_key  # type: ignore[attr-defined]
+
+    def send_json(self, code: int, obj, extra_headers: list[tuple[str, str]] | None = None):
         body = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers:
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_raw_json(self, code: int, raw_json: str):
+        body = raw_json.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -48,7 +139,7 @@ class HubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_html(self, code, doc):
+    def send_html(self, code: int, doc: str):
         body = doc.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -57,6 +148,117 @@ class HubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_binary(self, code: int, payload: bytes, extra_headers: list[tuple[str, str]] | None = None):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers:
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def read_raw_body(self, max_bytes: int = MAX_JSON_BYTES):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return None, "invalid_content_length"
+        if length <= 0 or length > max_bytes:
+            return None, "size_out_of_range"
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            self._body_read = True
+            self.close_connection = True
+            return None, "unexpected_eof"
+        self._body_read = True
+        return raw, None
+
+    def read_json_body(self, max_bytes: int = MAX_JSON_BYTES):
+        raw, err = self.read_raw_body(max_bytes)
+        if err or raw is None:
+            return None, err or "empty_body"
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return None, "invalid_json"
+        if not isinstance(data, dict):
+            return None, "json_must_be_object"
+        return data, None
+
+    def get_session_token(self) -> str:
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie:
+            return ""
+        c = SimpleCookie()
+        try:
+            c.load(raw_cookie)
+        except Exception:
+            return ""
+        morsel = c.get(SESSION_COOKIE)
+        return morsel.value if morsel else ""
+
+    def current_user(self):
+        tok = self.get_session_token()
+        return self.db.get_session_user(tok) if tok else None
+
+    def require_user(self):
+        user = self.current_user()
+        if not user:
+            self.send_json(401, {"status": "error", "error": "unauthenticated"})
+            return None
+        return user
+
+    def session_cookie_header(self, token: str, clear: bool = False) -> tuple[str, str]:
+        proto = self.headers.get("X-Forwarded-Proto", "").lower()
+        secure_attr = "; Secure" if proto == "https" else ""
+        if clear:
+            return (
+                "Set-Cookie",
+                f"{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure_attr}",
+            )
+        return (
+            "Set-Cookie",
+            f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL_SEC}{secure_attr}",
+        )
+
+    def _bearer_token(self) -> str:
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            return auth[7:].strip()
+        return ""
+
+    def _client_wan_ip(self) -> str:
+        cf_ip = (self.headers.get("CF-Connecting-IP") or "").strip()
+        if cf_ip:
+            return cf_ip[:64]
+        xff = (self.headers.get("X-Forwarded-For") or "").strip()
+        if xff:
+            return xff.split(",")[0].strip()[:64]
+        addr = self.client_address[0] if getattr(self, "client_address", None) else ""
+        return (addr or "").strip()[:64]
+
+    def public_base_url(self) -> str:
+        env_url = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+        if env_url:
+            return env_url
+        host = self.headers.get("Host", "heating.mysmarthome.cc").strip() or "heating.mysmarthome.cc"
+        proto = self.headers.get("X-Forwarded-Proto", "https").strip() or "https"
+        return f"{proto}://{host}"
+
+    def _complete_verify(self, raw_token: str) -> None:
+        user, err = self.db.consume_verify_token(raw_token)
+        if err or not user:
+            self.send_json(400, {"status": "error", "error": err or "invalid_or_expired_token"})
+            return
+        cur = self.current_user()
+        extra_hdrs = None
+        if not cur or cur["id"] != user["id"]:
+            sess = self.db.create_session(user["id"], SESSION_TTL_SEC)
+            extra_hdrs = [self.session_cookie_header(sess)]
+        self.send_json(200, {"status": "ok", "user": user}, extra_hdrs)
+
+    # ---------------- GET ----------------
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
@@ -65,26 +267,59 @@ class HubHandler(BaseHTTPRequestHandler):
             self.send_json(200, {"status": "ok", "service": "sh-hub"})
             return
 
+        if path == "/api/hub/mode":
+            self.send_json(
+                200,
+                {
+                    "mode": "cloud",
+                    "service": "sh-hub",
+                    "stage": "3B-1",
+                    "smtpConfigured": is_smtp_configured(),
+                },
+            )
+            return
+
+        if path in ("/guide", "/guide/"):
+            if not GUIDE_FILE.is_file():
+                self.send_json(404, {"status": "error", "error": "guide_not_found"})
+                return
+            raw = GUIDE_FILE.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "public, max-age=300")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if path == "/":
-            manifest = load_latest_manifest()
+            ui_gz = self.ota_dir / "index.html.gz"
+            if ui_gz.is_file():
+                size = ui_gz.stat().st_size
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Vary", "Accept-Encoding")
+                self.end_headers()
+                with ui_gz.open("rb") as f:
+                    while True:
+                        chunk = f.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                return
+
+            manifest = load_latest_manifest(self.ota_dir)
             ver = html.escape(str(manifest.get("version", "—"))) if manifest else "—"
             pub = html.escape(str(manifest.get("publishedAt", "—"))) if manifest else "—"
-            notes = html.escape(str(manifest.get("notes", ""))) if manifest else ""
             doc = f"""<!doctype html><html lang="ro"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SmartHeating Cloud Hub</title>
-<style>body{{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0b0e14;color:#e5e7eb;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px}}
-main{{max-width:460px;width:100%;background:#131823;border:1px solid #242c3d;border-radius:16px;padding:24px}}
-h1{{margin:0 0 8px;font-size:20px}}p{{color:#9ca3af;font-size:14px;line-height:1.5}}
-.box{{margin-top:16px;padding:12px 14px;background:#0d1119;border:1px solid #1e293b;border-radius:10px;font-size:13px}}
-code{{color:#f59e0b}}</style></head><body><main>
+<title>SmartHeating Cloud Hub</title></head><body>
 <h1>SmartHeating Cloud Hub</h1>
-<p><code>heating.mysmarthome.cc</code> &middot; OTA Release &amp; SaaS Endpoint (Etapa 3A)</p>
-<div class="box">
-<div><strong>Ultimul release OTA:</strong> <code>{ver}</code></div>
-<div><strong>Publicat:</strong> {pub}</div>
-{"<div style='margin-top:6px;color:#cbd5e1'>" + notes + "</div>" if notes else ""}
-</div></main></body></html>"""
+<p>Ultimul release OTA: <code>{ver}</code> ({pub})</p>
+</body></html>"""
             self.send_html(200, doc)
             return
 
@@ -94,7 +329,7 @@ code{{color:#f59e0b}}</style></head><body><main>
             if not ctype:
                 self.send_json(404, {"status": "error", "error": "not_found"})
                 return
-            fpath = OTA_DIR / fname
+            fpath = self.ota_dir / fname
             if not fpath.is_file():
                 self.send_json(404, {"status": "error", "error": "file_not_published"})
                 return
@@ -112,20 +347,409 @@ code{{color:#f59e0b}}</style></head><body><main>
                     self.wfile.write(chunk)
             return
 
+        if path == "/api/auth/me":
+            user = self.require_user()
+            if not user:
+                return
+            self.send_json(200, {"status": "ok", "user": user})
+            return
+
+        if path == "/api/auth/verify":
+            qs = parse_qs(parsed.query)
+            tok = (qs.get("token") or [""])[0]
+            self._complete_verify(tok)
+            return
+
+        if path == "/api/devices":
+            user = self.require_user()
+            if not user:
+                return
+            devices = self.db.list_user_devices(user["id"])
+            self.send_json(200, {"status": "ok", "devices": devices})
+            return
+
+        if path == "/api/devices/nearby":
+            user = self.require_user()
+            if not user:
+                return
+            nearby = self.db.list_nearby_pairs(self._client_wan_ip())
+            self.send_json(200, {"status": "ok", "nearby": nearby})
+            return
+
+        m_snap = re.match(r"^/api/devices/([^/]+)/api/(.+)$", path)
+        if m_snap:
+            user = self.require_user()
+            if not user:
+                return
+            dev_id = unquote(m_snap.group(1))
+            subpath = m_snap.group(2).strip("/")
+            if not self.db.get_user_device_role(user["id"], dev_id):
+                self.send_json(403, {"status": "error", "error": "forbidden"})
+                return
+            if subpath == "snapshot":
+                snaps = self.db.get_device_snapshots(dev_id, ("zones", "boilerStatus", "diag", "ble", "schedule"))
+                if "zones" not in snaps:
+                    self.send_json(503, {"status": "error", "error": "waiting_first_heartbeat"})
+                    return
+                combined = (
+                    '{"zones":' + snaps["zones"]
+                    + ',"boilerStatus":' + snaps.get("boilerStatus", "{}")
+                    + ',"diag":' + snaps.get("diag", "{}")
+                    + ',"ble":' + snaps.get("ble", '{"sensors":[]}')
+                    + ',"schedule":' + snaps.get("schedule", "{}")
+                    + "}"
+                )
+                self.send_raw_json(200, combined)
+                return
+            snap_key = SNAPSHOT_ROUTE_MAP.get(subpath)
+            if not snap_key:
+                self.send_json(404, {"status": "error", "error": "not_available_in_cloud_3b1"})
+                return
+            raw_payload = self.db.get_device_snapshot(dev_id, snap_key)
+            if not raw_payload:
+                self.send_json(503, {"status": "error", "error": "waiting_first_heartbeat"})
+                return
+            self.send_raw_json(200, raw_payload)
+            return
+
         self.send_json(404, {"status": "error", "error": "not_found"})
 
+    # ---------------- POST ----------------
     def do_POST(self):
         parsed = urlparse(self.path)
-        if parsed.path != "/api/admin/ota/upload":
+        path = parsed.path
+
+        if path == "/api/admin/ota/upload":
+            self._handle_admin_ota_upload(parsed)
+            return
+
+        if path == "/api/auth/register":
+            body, err = self.read_json_body(4096)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            user, uerr = self.db.create_user(
+                str(body.get("email", "")),
+                str(body.get("password", "")),
+                str(body.get("name", "")),
+            )
+            if uerr:
+                code = 409 if uerr == "email_exists" else 400
+                self.send_json(code, {"status": "error", "error": uerr})
+                return
+            vtok = self.db.create_verify_token(user["id"])
+            mail_res = send_verification_email(user["email"], user["name"], vtok, self.public_base_url())
+            sess = self.db.create_session(user["id"], SESSION_TTL_SEC)
+            self.send_json(
+                201,
+                {"status": "ok", "user": user, "verificationSent": bool(mail_res["sent"])},
+                [self.session_cookie_header(sess)],
+            )
+            return
+
+        if path == "/api/auth/verify":
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            self._complete_verify(str(body.get("token", "")))
+            return
+
+        if path == "/api/auth/resend-verification":
+            user = self.require_user()
+            if not user:
+                return
+            if user.get("emailVerified"):
+                self.send_json(200, {"status": "ok", "alreadyVerified": True})
+                return
+            vtok = self.db.create_verify_token(user["id"])
+            mail_res = send_verification_email(user["email"], user["name"], vtok, self.public_base_url())
+            self.send_json(
+                200,
+                {"status": "ok", "sent": bool(mail_res["sent"]), "fallback": bool(mail_res["fallback"])},
+            )
+            return
+
+        if path == "/api/auth/login":
+            body, err = self.read_json_body(4096)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            user = self.db.authenticate_user(str(body.get("email", "")), str(body.get("password", "")))
+            if not user:
+                self.send_json(401, {"status": "error", "error": "invalid_credentials"})
+                return
+            sess = self.db.create_session(user["id"], SESSION_TTL_SEC)
+            self.send_json(200, {"status": "ok", "user": user}, [self.session_cookie_header(sess)])
+            return
+
+        if path == "/api/auth/logout":
+            tok = self.get_session_token()
+            if tok:
+                self.db.delete_session(tok)
+            self.send_json(200, {"status": "ok"}, [self.session_cookie_header("", clear=True)])
+            return
+
+        if path == "/api/auth/forgot":
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            email = str(body.get("email", "")).strip().lower()
+            code, user_info = self.db.create_reset_token(email)
+            if code and user_info:
+                host = self.headers.get("Host", "heating.mysmarthome.cc")
+                proto = self.headers.get("X-Forwarded-Proto", "https")
+                send_reset_email(user_info["email"], code, f"{proto}://{host}")
+            # Always 200 to prevent account enumeration
+            self.send_json(200, {"status": "ok"})
+            return
+
+        if path == "/api/auth/reset":
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            ok, rerr = self.db.consume_reset_token(
+                str(body.get("email", "")),
+                str(body.get("code", "")),
+                str(body.get("newPassword", "")),
+            )
+            if not ok:
+                self.send_json(400, {"status": "error", "error": rerr})
+                return
+            self.send_json(200, {"status": "ok"})
+            return
+
+        if path == "/api/device/pair/start":
+            enc = self.headers.get("X-SH-Enc", "").strip()
+            resp_key = None
+            if enc == "ecdh-aes256gcm-v1":
+                raw, err = self.read_raw_body(4096)
+                if err or raw is None:
+                    self.send_json(400, {"status": "error", "error": err or "empty_body"})
+                    return
+                try:
+                    body, resp_key = decrypt_pair_request(self.hub_priv_key, path, raw)
+                except Exception:
+                    self.send_json(400, {"status": "error", "error": "invalid_cipher"})
+                    return
+            else:
+                body, err = self.read_json_body(2048)
+                if err:
+                    self.send_json(400, {"status": "error", "error": err})
+                    return
+            res, perr = self.db.start_pair(
+                str(body.get("mac", "")),
+                str(body.get("name", "SmartHeating")),
+                str(body.get("fwVersion", "")),
+                lan_ip=str(body.get("lanIp", "")),
+                wan_ip=self._client_wan_ip(),
+            )
+            if perr:
+                self.send_json(400, {"status": "error", "error": perr})
+                return
+            if resp_key is not None:
+                self.send_binary(200, encrypt_pair_response(resp_key, path, res), [("X-SH-Enc", "ecdh-aes256gcm-v1")])
+            else:
+                self.send_json(200, res)
+            return
+
+        if path == "/api/device/pair/poll":
+            enc = self.headers.get("X-SH-Enc", "").strip()
+            resp_key = None
+            if enc == "ecdh-aes256gcm-v1":
+                raw, err = self.read_raw_body(4096)
+                if err or raw is None:
+                    self.send_json(400, {"status": "error", "error": err or "empty_body"})
+                    return
+                try:
+                    body, resp_key = decrypt_pair_request(self.hub_priv_key, path, raw)
+                except Exception:
+                    self.send_json(400, {"status": "error", "error": "invalid_cipher"})
+                    return
+            else:
+                body, err = self.read_json_body(2048)
+                if err:
+                    self.send_json(400, {"status": "error", "error": err})
+                    return
+            res, perr = self.db.poll_pair(str(body.get("code", "")), str(body.get("claimSecret", "")))
+            if perr:
+                code = 403 if perr == "forbidden" else 404 if perr == "not_found" else 400
+                self.send_json(code, {"status": "error", "error": perr})
+                return
+            if resp_key is not None:
+                self.send_binary(200, encrypt_pair_response(resp_key, path, res), [("X-SH-Enc", "ecdh-aes256gcm-v1")])
+            else:
+                self.send_json(200, res)
+            return
+
+        if path == "/api/device/heartbeat":
+            enc = self.headers.get("X-SH-Enc", "").strip()
+            if enc == "aes256gcm-v1":
+                dev_id = self.headers.get("X-SH-Device", "").strip()
+                seq_raw = self.headers.get("X-SH-Seq", "").strip()
+                try:
+                    seq = int(seq_raw)
+                except ValueError:
+                    self.send_json(400, {"status": "error", "error": "invalid_seq"})
+                    return
+                if seq <= 0 or not dev_id:
+                    self.send_json(400, {"status": "error", "error": "invalid_seq"})
+                    return
+                dev = self.db.get_device_crypto(dev_id)
+                if not dev or not dev.get("hb_key"):
+                    self.send_json(401, {"status": "error", "error": "invalid_device_token"})
+                    return
+                raw, err = self.read_raw_body(MAX_JSON_BYTES)
+                if err or raw is None:
+                    self.send_json(400, {"status": "error", "error": err or "empty_body"})
+                    return
+                try:
+                    body = decrypt_heartbeat(dev["hb_key"], dev_id, seq, raw)
+                except Exception:
+                    self.send_json(401, {"status": "error", "error": "invalid_cipher"})
+                    return
+                fw = str(body.get("fwVersion", ""))
+                lan_ip = str(body.get("lanIp", "")).strip()
+                if not lan_ip and isinstance(body.get("boilerStatus"), dict):
+                    lan_ip = str(body["boilerStatus"].get("ip", "")).strip()
+                snapshots = {k: body[k] for k in SNAPSHOT_KEYS if k in body}
+                if not self.db.save_heartbeat(dev["id"], fw, snapshots, lan_ip=lan_ip, seq=seq):
+                    self.send_json(409, {"status": "error", "error": "replay_rejected"})
+                    return
+                self.send_json(200, {"status": "ok", "pollSec": 20})
+                return
+
+            tok = self._bearer_token()
+            dev = self.db.auth_device_token(tok)
+            if not dev:
+                self.send_json(401, {"status": "error", "error": "invalid_device_token"})
+                return
+            body, err = self.read_json_body(MAX_JSON_BYTES)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            fw = str(body.get("fwVersion", ""))
+            lan_ip = str(body.get("lanIp", "")).strip()
+            if not lan_ip and isinstance(body.get("boilerStatus"), dict):
+                lan_ip = str(body["boilerStatus"].get("ip", "")).strip()
+            snapshots = {k: body[k] for k in SNAPSHOT_KEYS if k in body}
+            self.db.save_heartbeat(dev["id"], fw, snapshots, lan_ip=lan_ip)
+            self.send_json(200, {"status": "ok", "pollSec": 20})
+            return
+
+        if path == "/api/devices/claim":
+            user = self.require_user()
+            if not user:
+                return
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            dev, cerr = self.db.claim_pair(
+                str(body.get("code", "")),
+                user["id"],
+                str(body.get("name", "")),
+            )
+            if cerr:
+                code = 409 if cerr in ("code_already_claimed", "device_already_claimed") else 404 if cerr in ("code_not_found", "device_not_ready") else 400
+                self.send_json(code, {"status": "error", "error": cerr})
+                return
+            if dev:
+                send_activation_email(
+                    user["email"],
+                    user["name"],
+                    dev["name"],
+                    dev.get("serial", ""),
+                    dev.get("lanIp", ""),
+                    self.public_base_url(),
+                )
+            self.send_json(200, {"status": "ok", "device": dev})
+            return
+
+        m_ren = re.match(r"^/api/devices/([^/]+)/rename$", path)
+        if m_ren:
+            user = self.require_user()
+            if not user:
+                return
+            dev_id = unquote(m_ren.group(1))
+            body, err = self.read_json_body(1024)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            dev, rerr = self.db.rename_device(dev_id, user["id"], str(body.get("name", "")))
+            if rerr:
+                self.send_json(403 if rerr == "forbidden" else 400, {"status": "error", "error": rerr})
+                return
+            self.send_json(200, {"status": "ok", "device": dev})
+            return
+
+        m_mem = re.match(r"^/api/devices/([^/]+)/members$", path)
+        if m_mem:
+            user = self.require_user()
+            if not user:
+                return
+            dev_id = unquote(m_mem.group(1))
+            body, err = self.read_json_body(1024)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            dev, merr = self.db.add_device_member(
+                dev_id,
+                user["id"],
+                str(body.get("email", "")),
+                str(body.get("role", "member")),
+            )
+            if merr:
+                code = 403 if merr == "forbidden" else 404 if merr == "user_not_found" else 400
+                self.send_json(code, {"status": "error", "error": merr})
+                return
+            self.send_json(200, {"status": "ok", "device": dev})
+            return
+
+        m_cmd = re.match(r"^/api/devices/([^/]+)/api/(.+)$", path)
+        if m_cmd:
+            user = self.require_user()
+            if not user:
+                return
+            dev_id = unquote(m_cmd.group(1))
+            if not self.db.get_user_device_role(user["id"], dev_id):
+                self.send_json(403, {"status": "error", "error": "forbidden"})
+                return
+            self.send_json(
+                501,
+                {"status": "error", "error": "Controlul remote prin cloud vine in Etapa 3B-2 (mod vizualizare live)."},
+            )
+            return
+
+        self.send_json(404, {"status": "error", "error": "not_found"})
+
+    # ---------------- DELETE ----------------
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        m_del = re.match(r"^/api/devices/([^/]+)/members/([^/]+)$", parsed.path)
+        if not m_del:
             self.send_json(404, {"status": "error", "error": "not_found"})
             return
+        user = self.require_user()
+        if not user:
+            return
+        dev_id = unquote(m_del.group(1))
+        target_uid = unquote(m_del.group(2))
+        dev, derr = self.db.remove_device_member(dev_id, user["id"], target_uid)
+        if derr:
+            code = 403 if derr == "forbidden" else 404 if derr == "member_not_found" else 400
+            self.send_json(code, {"status": "error", "error": derr})
+            return
+        self.send_json(200, {"status": "ok", "device": dev})
 
-        if not ADMIN_TOKEN:
+    def _handle_admin_ota_upload(self, parsed):
+        if not self.admin_token:
             self.send_json(503, {"status": "error", "error": "admin_token_not_configured"})
             return
-
         auth = self.headers.get("Authorization", "")
-        expected = f"Bearer {ADMIN_TOKEN}"
+        expected = f"Bearer {self.admin_token}"
         if not hmac.compare_digest(auth.encode("utf-8"), expected.encode("utf-8")):
             self.send_json(401, {"status": "error", "error": "unauthorized"})
             return
@@ -146,9 +770,9 @@ code{{color:#f59e0b}}</style></head><body><main>
             self.send_json(413, {"status": "error", "error": "size_out_of_range"})
             return
 
-        OTA_DIR.mkdir(parents=True, exist_ok=True)
-        tmp_path = OTA_DIR / f"{fname}.tmp"
-        dst_path = OTA_DIR / fname
+        self.ota_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path = self.ota_dir / f"{fname}.tmp"
+        dst_path = self.ota_dir / fname
         hasher = hashlib.sha256()
         remaining = length
         try:
@@ -162,8 +786,11 @@ code{{color:#f59e0b}}</style></head><body><main>
                     remaining -= len(chunk)
             if fname == "latest.json":
                 json.loads(tmp_path.read_text(encoding="utf-8"))
+            self._body_read = True
             os.replace(tmp_path, dst_path)
         except Exception as exc:
+            self._body_read = True
+            self.close_connection = True
             if tmp_path.exists():
                 tmp_path.unlink(missing_ok=True)
             self.send_json(400, {"status": "error", "error": str(exc)})
@@ -171,17 +798,22 @@ code{{color:#f59e0b}}</style></head><body><main>
 
         self.send_json(
             200,
-            {
-                "status": "ok",
-                "file": fname,
-                "size": length,
-                "sha256": hasher.hexdigest(),
-            },
+            {"status": "ok", "file": fname, "size": length, "sha256": hasher.hexdigest()},
         )
 
 
+def make_server(host: str = "0.0.0.0", port: int = PORT, data_dir: Path = DATA_DIR, admin_token: str = ADMIN_TOKEN) -> ThreadingHTTPServer:
+    ota_dir = Path(data_dir) / "ota"
+    ota_dir.mkdir(parents=True, exist_ok=True)
+    srv = ThreadingHTTPServer((host, port), HubHandler)
+    srv.hub_db = HubDB(Path(data_dir))  # type: ignore[attr-defined]
+    srv.ota_dir = ota_dir  # type: ignore[attr-defined]
+    srv.admin_token = admin_token  # type: ignore[attr-defined]
+    srv.hub_priv_key, srv.hub_pub_bytes = load_or_create_hub_key(Path(data_dir))  # type: ignore[attr-defined]
+    return srv
+
+
 if __name__ == "__main__":
-    OTA_DIR.mkdir(parents=True, exist_ok=True)
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), HubHandler)
-    print(f"[sh-hub] listening on 0.0.0.0:{PORT}, OTA dir {OTA_DIR}")
+    srv = make_server("0.0.0.0", PORT, DATA_DIR, ADMIN_TOKEN)
+    print(f"[sh-hub] listening on 0.0.0.0:{PORT}, data={DATA_DIR}, ota={srv.ota_dir}")
     srv.serve_forever()

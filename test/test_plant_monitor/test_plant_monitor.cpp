@@ -18,18 +18,18 @@ void setUp(void) {
 
 void tearDown(void) {}
 
-// FR-56: valve closed, temp > target + margin (2 C) and rising >= 0.1 C for overheatTime (60 min) -> DTC-203; clears at <= target
+// FR-56: valve closed, temp > target + margin (2 C) and rising >= 0.6 C for overheatTime (60 min) with boiler ON -> DTC-203; clears at <= target
 void test_fr56_overheat_raise_and_clear(void) {
     auto ev0 = pm.evaluateZone(0, T0, true, true, 24.5f, 22.0f, false, 0.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
     TEST_ASSERT_FALSE(ev0.raiseOverheat);
     TEST_ASSERT_FALSE(pm.isZoneOverheating(0));
 
     // 30 min in (< 60 min): not yet
-    auto ev1 = pm.evaluateZone(0, T0 + 1800000UL, true, true, 24.8f, 22.0f, false, 0.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
+    auto ev1 = pm.evaluateZone(0, T0 + 1800000UL, true, true, 25.1f, 22.0f, false, 0.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
     TEST_ASSERT_FALSE(ev1.raiseOverheat);
 
-    // 60 min in and still rising (+0.3 C >= 0.1 C) -> raises overheat
-    auto ev2 = pm.evaluateZone(0, T0 + OVERHEAT_MS, true, true, 24.8f, 22.0f, false, 0.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
+    // 60 min in and still rising (+0.6 C >= 0.6 C) -> raises overheat
+    auto ev2 = pm.evaluateZone(0, T0 + OVERHEAT_MS, true, true, 25.1f, 22.0f, false, 0.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
     TEST_ASSERT_TRUE(ev2.raiseOverheat);
     TEST_ASSERT_TRUE(pm.isZoneOverheating(0));
 
@@ -62,9 +62,51 @@ void test_fr57_no_effect_floor_vs_radiators(void) {
     TEST_ASSERT_TRUE(pm.isZoneNoEffect(1));
 }
 
+// FR-56: passive overheat when boiler is OFF must NOT raise DTC-203
+void test_fr56_overheat_ignored_when_boiler_off(void) {
+    pm.evaluateZone(0, T0, true, true, 24.5f, 20.0f, false, 0.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f, false);
+    auto ev1 = pm.evaluateZone(0, T0 + OVERHEAT_MS, true, true, 25.0f, 20.0f, false, 0.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f, false);
+    TEST_ASSERT_FALSE(ev1.raiseOverheat);
+    TEST_ASSERT_FALSE(pm.isZoneOverheating(0));
+}
+
+// FR-56: passive transit-pipe drift (+0.4 C < 0.6 C) over 60 min must NOT raise DTC-203
+void test_fr56_overheat_ignores_01c_noise(void) {
+    pm.evaluateZone(0, T0, true, true, 24.5f, 20.0f, false, 0.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f, true);
+    auto ev1 = pm.evaluateZone(0, T0 + OVERHEAT_MS, true, true, 24.9f, 20.0f, false, 0.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f, true);
+    TEST_ASSERT_FALSE(ev1.raiseOverheat);
+    TEST_ASSERT_FALSE(pm.isZoneOverheating(0));
+}
+
+// FR-57 (PB-125): cross-zone misdirection requires boiler ON + target + 1.5 C + >= 0.6 C rise over 45 min, and clears with hysteresis
+void test_fr57_cross_misdirection_requires_rise_and_hysteresis(void) {
+    // 1. Static warm closed zone (23.6 C vs 20.0 C, zero rise over 45 min) -> must NOT trigger
+    TEST_ASSERT_FALSE(pm.evaluateMisdirectionZone(1, T0, true, true, true, true, false, 23.6f, 20.0f));
+    TEST_ASSERT_FALSE(pm.evaluateMisdirectionZone(1, T0 + 2700000UL, true, true, true, true, false, 23.6f, 20.0f));
+
+    // 2. Passive transit-pipe drift (+0.4 C over 45 min while boiler ON) -> must NOT trigger
+    TEST_ASSERT_FALSE(pm.evaluateMisdirectionZone(3, T0, true, true, true, true, false, 21.6f, 20.0f));
+    TEST_ASSERT_FALSE(pm.evaluateMisdirectionZone(3, T0 + 2700000UL, true, true, true, true, false, 22.0f, 20.0f));
+
+    // 3. Boiler OFF while rising +0.7 C over 45 min -> must NOT trigger
+    TEST_ASSERT_FALSE(pm.evaluateMisdirectionZone(2, T0, false, true, true, true, false, 21.6f, 20.0f));
+    TEST_ASSERT_FALSE(pm.evaluateMisdirectionZone(2, T0 + 2700000UL, false, true, true, true, false, 22.3f, 20.0f));
+
+    // 4. Boiler ON + stagnant demand + >= target+1.5 C + rising >= +0.6 C over 45 min -> triggers; no flap at 21.0 C; clears at <= 20.0 C
+    TEST_ASSERT_FALSE(pm.evaluateMisdirectionZone(2, T0 + 3000000UL, true, true, true, true, false, 21.6f, 20.0f));
+    TEST_ASSERT_TRUE(pm.evaluateMisdirectionZone(2, T0 + 3000000UL + 2700000UL, true, true, true, true, false, 22.2f, 20.0f));
+    // Oscillates near threshold (21.0 C > target 20.0 C) -> stays active (no flap)
+    TEST_ASSERT_TRUE(pm.evaluateMisdirectionZone(2, T0 + 3000000UL + 2760000UL, true, true, true, true, false, 21.0f, 20.0f));
+    // Drops to <= target (20.0 C) -> clears cleanly
+    TEST_ASSERT_FALSE(pm.evaluateMisdirectionZone(2, T0 + 3000000UL + 2820000UL, true, true, true, true, false, 20.0f, 20.0f));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_fr56_overheat_raise_and_clear);
     RUN_TEST(test_fr57_no_effect_floor_vs_radiators);
+    RUN_TEST(test_fr56_overheat_ignored_when_boiler_off);
+    RUN_TEST(test_fr56_overheat_ignores_01c_noise);
+    RUN_TEST(test_fr57_cross_misdirection_requires_rise_and_hysteresis);
     return UNITY_END();
 }

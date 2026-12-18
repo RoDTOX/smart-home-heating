@@ -34,8 +34,13 @@ class TelemetryHistoryManager {
 public:
     TelemetryHistoryManager();
 
+    // Initialize LittleFS early (idempotent) so schedule backup is readable before begin()
+    bool mountFs();
     // Initialize LittleFS and load existing history from flash
     void begin();
+    // Atomic write-on-change mirror for compact schedule blob (R-A4: LittleFS stays in History)
+    bool saveScheduleBackup(const void* data, size_t len);
+    size_t loadScheduleBackup(void* buf, size_t maxLen) const;
 
     // Periodic processing loop called from main loop()
     void update();

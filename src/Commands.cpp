@@ -9,9 +9,15 @@ Commands commands;
 
 #pragma pack(push, 1)
 struct ApiCredRecord {
-    uint8_t magic; // 0xA5
+    uint8_t magic; // 0xA5 (legacy)
     char user[32];
     char pass[64];
+};
+struct ApiCredRecordV2 {
+    uint8_t magic; // 0xA6 (adds optional LAN lock, OFF by default)
+    char user[32];
+    char pass[64];
+    uint8_t lanAuthEnabled;
 };
 #pragma pack(pop)
 
@@ -20,8 +26,17 @@ void Commands::begin() {
 }
 
 void Commands::loadCredentials() {
-    ApiCredRecord rec;
+    ApiCredRecordV2 rec2;
     _customCreds = false;
+    _lanAuthEnabled = false;
+    if (paramStore.loadBlob("apicred", &rec2, sizeof(rec2)) && rec2.magic == 0xA6) {
+        strlcpy(_user, rec2.user, sizeof(_user));
+        strlcpy(_pass, rec2.pass, sizeof(_pass));
+        _customCreds = true;
+        _lanAuthEnabled = (rec2.lanAuthEnabled != 0);
+        return;
+    }
+    ApiCredRecord rec;
     if (paramStore.loadBlob("apicred", &rec, sizeof(rec)) && rec.magic == 0xA5) {
         strlcpy(_user, rec.user, sizeof(_user));
         strlcpy(_pass, rec.pass, sizeof(_pass));
@@ -32,8 +47,25 @@ void Commands::loadCredentials() {
     }
 }
 
+bool Commands::setLanAuthEnabled(bool enabled) {
+    ApiCredRecordV2 rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = 0xA6;
+    strlcpy(rec.user, _user, sizeof(rec.user));
+    strlcpy(rec.pass, _pass, sizeof(rec.pass));
+    rec.lanAuthEnabled = enabled ? 1 : 0;
+    paramStore.saveBlob("apicred", &rec, sizeof(rec));
+    _lanAuthEnabled = enabled;
+    _customCreds = true;
+    return true;
+}
+
 bool Commands::isDefaultCredentials() const {
-    // FR-59: reports DTC-403 while any default is active
+    // Open LAN mode (no password required by design): do not raise DTC-403.
+    if (!_lanAuthEnabled) {
+        return false;
+    }
+    // FR-59: reports DTC-403 while LAN lock is enabled with a default credential
     if (!_customCreds) {
         return true;
     }
@@ -44,14 +76,17 @@ bool Commands::isDefaultCredentials() const {
 }
 
 void Commands::resetToDefault() {
-    ApiCredRecord rec;
-    rec.magic = 0xA5;
+    ApiCredRecordV2 rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = 0xA6;
     strlcpy(rec.user, OTA_USER, sizeof(rec.user));
     strlcpy(rec.pass, DEFAULT_ADMIN_PASS, sizeof(rec.pass));
+    rec.lanAuthEnabled = 0;
     paramStore.saveBlob("apicred", &rec, sizeof(rec));
     strlcpy(_user, OTA_USER, sizeof(_user));
     strlcpy(_pass, DEFAULT_ADMIN_PASS, sizeof(_pass));
     _customCreds = true;
+    _lanAuthEnabled = false;
 }
 
 bool Commands::checkCredentials(const char* user, const char* pass) const {
@@ -73,10 +108,12 @@ bool Commands::setCredentials(const char* user, const char* pass, bool authentic
     size_t plen = strlen(pass);
     if (ulen == 0 || ulen >= sizeof(_user) || plen < 8 || plen >= sizeof(_pass)) return false;
 
-    ApiCredRecord rec;
-    rec.magic = 0xA5;
+    ApiCredRecordV2 rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = 0xA6;
     strlcpy(rec.user, user, sizeof(rec.user));
     strlcpy(rec.pass, pass, sizeof(rec.pass));
+    rec.lanAuthEnabled = _lanAuthEnabled ? 1 : 0;
     paramStore.saveBlob("apicred", &rec, sizeof(rec));
 
     strlcpy(_user, user, sizeof(_user));

@@ -53,7 +53,7 @@ enum DtcSeverity {
 struct DtcRecord {
     char code[12];
     char message[48];
-    char freezeFrame[48];
+    char freezeFrame[64];
     uint32_t firstRaisedMs;
     uint32_t lastRaisedMs;
     uint32_t zoneMask;  // per-zone codes: bit n-1 = zone n

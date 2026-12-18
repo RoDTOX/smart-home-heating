@@ -1,8 +1,11 @@
 #include "OtaPullClient.h"
 #include "App.h"
+#include "CloudClient.h"
 #include "Maintenance.h"
 #include "ParamStore.h"
+#include "ShCrypto.h"
 #include "TelemetryHistoryManager.h"
+#include "TimeAndWeatherService.h"
 #include "Version.h"
 
 #include <Arduino.h>
@@ -12,8 +15,9 @@
 #include <Update.h>
 #include <WiFi.h>
 #include <WiFiClient.h>
-#include <WiFiClientSecure.h>
+#include <esp_heap_caps.h>
 #include <esp_idf_version.h>
+#include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <mbedtls/sha256.h>
@@ -22,13 +26,36 @@
 #include <string.h>
 
 OtaPullClient otaPull;
+volatile uint32_t g_tlsStackFreeMin = 0;  // FR-10.6: lowest free stack across OTA/Cloud worker tasks
 
 namespace {
 constexpr uint8_t OTA_CFG_MAGIC = 0xA7;
-constexpr uint32_t OTA_BOOT_CHECK_DELAY_MS = 90000UL;     // 90 s after boot
+constexpr uint32_t OTA_BOOT_CHECK_DELAY_MS = 300000UL;    // 5 min after boot
+constexpr uint32_t OTA_PANIC_BACKOFF_MS = 3600000UL;      // 1 h backoff after ESP_RST_PANIC (avoid crash loop)
 constexpr uint32_t OTA_DAILY_INTERVAL_MS = 86400000UL;    // 24 h
-constexpr uint32_t OTA_MIN_FREE_HEAP = 75000UL;           // leave headroom for TLS (~40 KB)
+constexpr uint32_t OTA_MIN_FREE_HEAP = 35000UL;           // no TLS record buffers; lightweight mbedTLS crypto
+constexpr uint32_t OTA_MIN_FREE_HEAP_8BIT = 30000UL;
+constexpr uint32_t OTA_MIN_LARGEST_BLOCK = 16000UL;
 constexpr size_t OTA_BUF_SIZE = 1024;
+
+static bool hasOtaHeadroom() {
+  return ESP.getFreeHeap() > OTA_MIN_FREE_HEAP &&
+         heap_caps_get_free_size(MALLOC_CAP_8BIT) >= OTA_MIN_FREE_HEAP_8BIT &&
+         heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= OTA_MIN_LARGEST_BLOCK;
+}
+
+static void normalizeHttpUrl(char* url, size_t cap) {
+  if (!url || cap < 8) return;
+  if (strncmp(url, "https://", 8) == 0) {
+    char tmp[160];
+    snprintf(tmp, sizeof(tmp), "http://%s", url + 8);
+    strlcpy(url, tmp, cap);
+  }
+  size_t len = strlen(url);
+  while (len > 8 && url[len - 1] == '/') {
+    url[--len] = '\0';
+  }
+}
 constexpr const char* UI_FILE_PATH = "/index.html.gz";
 constexpr const char* UI_TMP_PATH = "/index.html.gz.tmp";
 
@@ -109,28 +136,21 @@ static bool computeFileSha256(const char* path, char outHex[65]) {
 }
 
 struct HttpSession {
-  // Declared before `http` so `~HTTPClient()` runs `_client->stop()` while `tls`/`plain` remain valid.
+  // Declared before `http` so `~HTTPClient()` runs `_client->stop()` while `plain` remains valid.
   std::unique_ptr<WiFiClient> plain;
-  std::unique_ptr<WiFiClientSecure> tls;
   HTTPClient http;
 
   bool begin(const char* url) {
+    char target[224];
+    strlcpy(target, url ? url : "", sizeof(target));
+    normalizeHttpUrl(target, sizeof(target));
     http.setTimeout(15000);
     http.setReuse(false);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-    if (strncmp(url, "https://", 8) == 0) {
-      tls.reset(new (std::nothrow) WiFiClientSecure());
-      if (!tls) return false;
-      tls->setInsecure();
-      tls->setTimeout(15);
-      if (!http.begin(*tls, url)) return false;
-      http.addHeader("Cache-Control", "no-store");
-      return true;
-    }
     plain.reset(new (std::nothrow) WiFiClient());
     if (!plain) return false;
     plain->setTimeout(15000);
-    if (!http.begin(*plain, url)) return false;
+    if (!http.begin(*plain, target)) return false;
     http.addHeader("Cache-Control", "no-store");
     return true;
   }
@@ -142,11 +162,15 @@ struct HttpSession {
 
 static void checkTaskEntry(void* arg) {
   static_cast<OtaPullClient*>(arg)->runCheckTask();
+  uint32_t hw = uxTaskGetStackHighWaterMark(nullptr);
+  if (g_tlsStackFreeMin == 0 || hw < g_tlsStackFreeMin) g_tlsStackFreeMin = hw;
   vTaskDelete(nullptr);
 }
 
 static void pullTaskEntry(void* arg) {
   static_cast<OtaPullClient*>(arg)->runPullTask();
+  uint32_t hw = uxTaskGetStackHighWaterMark(nullptr);
+  if (g_tlsStackFreeMin == 0 || hw < g_tlsStackFreeMin) g_tlsStackFreeMin = hw;
   vTaskDelete(nullptr);
 }
 } // namespace
@@ -163,6 +187,7 @@ void OtaPullClient::loadConfig() {
     _checkEnabled = (rec.checkEnabled != 0);
     if (strncmp(rec.serverUrl, "http://", 7) == 0 || strncmp(rec.serverUrl, "https://", 8) == 0) {
       strlcpy(_serverUrl, rec.serverUrl, sizeof(_serverUrl));
+      normalizeHttpUrl(_serverUrl, sizeof(_serverUrl));
     }
   }
 }
@@ -184,9 +209,7 @@ bool OtaPullClient::setConfig(bool checkEnabled, const char* serverUrl) {
     size_t len = strlen(serverUrl);
     if (len >= sizeof(_serverUrl)) return false;
     strlcpy(_serverUrl, serverUrl, sizeof(_serverUrl));
-    while (len > 8 && _serverUrl[len - 1] == '/') {
-      _serverUrl[--len] = '\0';
-    }
+    normalizeHttpUrl(_serverUrl, sizeof(_serverUrl));
   }
   _checkEnabled = checkEnabled;
   if (!_checkEnabled && !_busy) {
@@ -197,13 +220,14 @@ bool OtaPullClient::setConfig(bool checkEnabled, const char* serverUrl) {
 }
 
 void OtaPullClient::update() {
-  if (!_checkEnabled || _busy) return;
+  if (!_checkEnabled || _busy || cloudClient.isBusy() || timeAndWeather.isFetching()) return;
   if (WiFi.status() != WL_CONNECTED || wifiIsSoftApActive()) return;
-  if (ESP.getFreeHeap() <= OTA_MIN_FREE_HEAP) return;
+  if (!hasOtaHeadroom()) return;
 
   uint32_t now = millis();
   if (!_bootCheckDone) {
-    if (now - _bootMs < OTA_BOOT_CHECK_DELAY_MS) return;
+    uint32_t bootDelay = (esp_reset_reason() == ESP_RST_PANIC) ? OTA_PANIC_BACKOFF_MS : OTA_BOOT_CHECK_DELAY_MS;
+    if (now - _bootMs < bootDelay) return;
     _bootCheckDone = true;
     triggerCheck();
     return;
@@ -222,6 +246,7 @@ bool OtaPullClient::resolveUrl(const char* urlOrPath, char* out, size_t cap) con
   if (!urlOrPath || !urlOrPath[0]) return false;
   if (strncmp(urlOrPath, "http://", 7) == 0 || strncmp(urlOrPath, "https://", 8) == 0) {
     strlcpy(out, urlOrPath, cap);
+    normalizeHttpUrl(out, cap);
     return true;
   }
   if (urlOrPath[0] == '/') {
@@ -237,18 +262,26 @@ bool OtaPullClient::triggerCheck(char* errBuf, size_t errCap) {
     if (errBuf) strlcpy(errBuf, "OTA deja in desfasurare", errCap);
     return false;
   }
+  if (cloudClient.isBusy()) {
+    if (errBuf) strlcpy(errBuf, "Sincronizare cloud in desfasurare", errCap);
+    return false;
+  }
+  if (timeAndWeather.isFetching()) {
+    if (errBuf) strlcpy(errBuf, "Actualizare meteo in desfasurare, reincearca in 2s", errCap);
+    return false;
+  }
   if (WiFi.status() != WL_CONNECTED) {
     if (errBuf) strlcpy(errBuf, "Wi-Fi neconectat", errCap);
     return false;
   }
-  if (ESP.getFreeHeap() <= OTA_MIN_FREE_HEAP) {
-    if (errBuf) strlcpy(errBuf, "Memorie RAM insuficienta pentru TLS", errCap);
+  if (!hasOtaHeadroom()) {
+    if (errBuf) strlcpy(errBuf, "Memorie RAM insuficienta pentru OTA", errCap);
     return false;
   }
   _busy = true;
   _state = OtaPullState::Checking;
   _lastError[0] = '\0';
-  if (xTaskCreatePinnedToCore(checkTaskEntry, "ota_chk", 12288, this, 1, nullptr, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCore(checkTaskEntry, "ota_chk", 5120, this, 1, nullptr, 0) != pdPASS) {
     _busy = false;
     setError("Eroare pornire task verificare");
     if (errBuf) strlcpy(errBuf, _lastError, errCap);
@@ -262,6 +295,14 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
     if (errBuf) strlcpy(errBuf, "OTA deja in desfasurare", errCap);
     return false;
   }
+  if (cloudClient.isBusy()) {
+    if (errBuf) strlcpy(errBuf, "Sincronizare cloud in desfasurare", errCap);
+    return false;
+  }
+  if (timeAndWeather.isFetching()) {
+    if (errBuf) strlcpy(errBuf, "Actualizare meteo in desfasurare, reincearca in 2s", errCap);
+    return false;
+  }
   const char* reason = nullptr;
   if (!maintenance.canStartOta(&reason)) {
     if (errBuf) strlcpy(errBuf, reason ? reason : "Centrala activa sau overrun", errCap);
@@ -271,8 +312,8 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
     if (errBuf) strlcpy(errBuf, "Wi-Fi neconectat", errCap);
     return false;
   }
-  if (ESP.getFreeHeap() <= OTA_MIN_FREE_HEAP) {
-    if (errBuf) strlcpy(errBuf, "Memorie RAM insuficienta pentru TLS", errCap);
+  if (!hasOtaHeadroom()) {
+    if (errBuf) strlcpy(errBuf, "Memorie RAM insuficienta pentru OTA", errCap);
     return false;
   }
   if (!_fwUrl[0] || !isHex64(_fwSha256)) {
@@ -283,7 +324,7 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
   _state = OtaPullState::Downloading;
   _progressPct = 0;
   _lastError[0] = '\0';
-  if (xTaskCreatePinnedToCore(pullTaskEntry, "ota_pull", 12288, this, 1, nullptr, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCore(pullTaskEntry, "ota_pull", 6144, this, 1, nullptr, 0) != pdPASS) {
     _busy = false;
     setError("Eroare pornire task OTA");
     if (errBuf) strlcpy(errBuf, _lastError, errCap);
@@ -339,9 +380,24 @@ void OtaPullClient::runCheckTask() {
   const char* uiSha = doc["uiSha256"] | "";
   uint32_t uiSz = doc["uiSize"] | 0;
   const char* notes = doc["notes"] | "";
+  const char* sig = doc["sig"] | "";
 
   if (!ver[0] || !fwUrl[0] || !isHex64(fwSha)) {
     setError("Manifest incomplet (lipseste version/fwSha256)");
+    _lastCheckMs = millis();
+    _hasChecked = true;
+    _busy = false;
+    return;
+  }
+
+  char canonical[512];
+  int canonLen = snprintf(canonical, sizeof(canonical),
+                          "sh-ota-v1\n%s\n%s\n%s\n%lu\n%s\n%s\n%lu",
+                          ver, fwUrl, fwSha, (unsigned long)fwSz,
+                          uiUrl, uiSha, (unsigned long)uiSz);
+  if (canonLen <= 0 || (size_t)canonLen >= sizeof(canonical) ||
+      !shVerifyOtaManifestSig(reinterpret_cast<const uint8_t*>(canonical), (size_t)canonLen, sig)) {
+    setError("Semnatura ECDSA manifest OTA invalida");
     _lastCheckMs = millis();
     _hasChecked = true;
     _busy = false;

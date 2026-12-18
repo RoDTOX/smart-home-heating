@@ -282,6 +282,75 @@ bool TelemetryHistoryManager::writePoint5d(uint8_t slot, const TelemetryPoint& p
     return (wr == sizeof(TelemetryPoint));
 }
 
+bool TelemetryHistoryManager::mountFs() {
+    if (_fsMounted) return true;
+    if (!LittleFS.begin(true)) {
+        netConsole.println(F("[HISTORY][WARN] LittleFS mount failed!"));
+        _fsMounted = false;
+        return false;
+    }
+    _fsMounted = true;
+    netConsole.println(F("[HISTORY] LittleFS mounted successfully."));
+    return true;
+}
+
+bool TelemetryHistoryManager::saveScheduleBackup(const void* data, size_t len) {
+    if (!_fsMounted || !data || len == 0) return false;
+    static const char* const SCHED_PATH = "/schedule.bin";
+    static const char* const SCHED_TMP  = "/schedule.bin.tmp";
+
+    // Write-on-change check to minimize flash wear (NFR-2.9)
+    if (LittleFS.exists(SCHED_PATH)) {
+        File rf = LittleFS.open(SCHED_PATH, "r");
+        if (rf) {
+            if (rf.size() == len) {
+                uint8_t* existing = (uint8_t*)malloc(len);
+                if (existing) {
+                    size_t got = rf.read(existing, len);
+                    rf.close();
+                    bool same = (got == len && memcmp(existing, data, len) == 0);
+                    free(existing);
+                    if (same) return true;
+                } else {
+                    rf.close();
+                }
+            } else {
+                rf.close();
+            }
+        }
+    }
+
+    LittleFS.remove(SCHED_TMP);
+    File wf = LittleFS.open(SCHED_TMP, "w");
+    if (!wf) return false;
+    size_t written = wf.write((const uint8_t*)data, len);
+    wf.close();
+    if (written != len) {
+        LittleFS.remove(SCHED_TMP);
+        return false;
+    }
+    LittleFS.remove(SCHED_PATH);
+    if (!LittleFS.rename(SCHED_TMP, SCHED_PATH)) {
+        LittleFS.remove(SCHED_TMP);
+        return false;
+    }
+    return true;
+}
+
+size_t TelemetryHistoryManager::loadScheduleBackup(void* buf, size_t maxLen) const {
+    if (!_fsMounted || !buf || maxLen == 0 || !LittleFS.exists("/schedule.bin")) return 0;
+    File rf = LittleFS.open("/schedule.bin", "r");
+    if (!rf) return 0;
+    size_t sz = rf.size();
+    if (sz == 0 || sz > maxLen) {
+        rf.close();
+        return 0;
+    }
+    size_t got = rf.read((uint8_t*)buf, sz);
+    rf.close();
+    return (got == sz) ? got : 0;
+}
+
 void TelemetryHistoryManager::begin() {
     // Check RTC survival from previous run before resetting
     if (rtc_magic == SH_RTC_MAGIC && rtc_lastAliveEpoch > 1700000000UL) {
@@ -293,13 +362,8 @@ void TelemetryHistoryManager::begin() {
         _savedRtcOffEpoch = 0;
     }
 
-    // Mount LittleFS with format-on-fail
-    if (!LittleFS.begin(true)) {
-        netConsole.println(F("[HISTORY][WARN] LittleFS mount failed!"));
-        _fsMounted = false;
-    } else {
-        _fsMounted = true;
-        netConsole.println(F("[HISTORY] LittleFS mounted successfully."));
+    // Mount LittleFS with format-on-fail (idempotent if already mounted for schedule backup)
+    if (mountFs()) {
         initFlashFiles();
         loadFromFlash();
         gasReadingsBegin();

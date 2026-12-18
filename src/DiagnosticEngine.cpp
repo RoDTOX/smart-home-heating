@@ -446,8 +446,7 @@ void DiagnosticEngine::evaluateSystem() {
   if (heap >= 75000) {
     lowHeapStreak = 0;
     clearDtc(Dtc::WARN_HEAP_FRAGMENTATION);
-    _minHeapSinceCheck = heap;
-  } else if (heap < 60000 || _minHeapSinceCheck < 60000) {
+  } else if (heap < 60000) {
     if (heap < 40000 || ++lowHeapStreak >= 2) {
       char buf[48];
       snprintf(buf, sizeof(buf), "Free heap memory low (%u KB, dip %u KB)",
@@ -457,6 +456,7 @@ void DiagnosticEngine::evaluateSystem() {
   } else {
     lowHeapStreak = 0;
   }
+  _minHeapSinceCheck = heap;
 
   // Learned value discarded at load (NFR-5.3); cleared only manually (DIAG CLEAR)
   static bool learningResetRaised = false;

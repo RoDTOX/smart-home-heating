@@ -1,0 +1,79 @@
+#ifndef CLOUD_CLIENT_H
+#define CLOUD_CLIENT_H
+
+#include <Arduino.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// Et. 3B-1: Outbound encrypted pairing (ECDH P-256 + AES-256-GCM) + 20s heartbeat to heating.mysmarthome.cc
+struct CloudStatus {
+  bool enabled;
+  bool paired;
+  char serial[12];
+  char deviceId[24];
+  char serverUrl[96];
+  bool pairingActive;
+  char pairCode[8];
+  uint32_t pairExpiresSec;
+  bool busy;
+  bool syncedOnce;
+  uint32_t lastSyncSecAgo;
+  char lastError[128];
+};
+
+class CloudClient {
+public:
+  void begin();
+  void update();
+  void flushPendingSave();
+
+  bool isEnabled() const { return _cloudEnabled; }
+  void setEnabled(bool en);
+  bool isPaired() const { return _paired; }
+  bool isBusy() const { return _busy; }
+  bool isPairingActive() const { return _pairingActive; }
+  void getSerial(char* out, size_t cap) const;
+
+  bool startPairing(char* errBuf = nullptr, size_t errCap = 0, bool allowWhileAp = false, bool persist = true);
+  bool unpair(char* errBuf = nullptr, size_t errCap = 0);
+  void getStatus(CloudStatus& out) const;
+
+  // Exposed for background FreeRTOS tasks on Core 0 only
+  void runPairStartTask();
+  void runPairPollTask();
+  void runHeartbeatTask();
+
+private:
+  bool _cloudEnabled = false;
+  bool _paired = false;
+  char _deviceId[24] = "";
+  char _deviceToken[65] = "";
+  char _serverUrl[96] = "http://heating.mysmarthome.cc";
+
+  bool _pairingActive = false;
+  bool _persistPair = false;
+  char _pairCode[8] = "";
+  char _claimSecret[65] = "";
+  uint32_t _pairExpiresMs = 0;
+  uint32_t _lastPairPollMs = 0;
+  uint32_t _lastAutoAnnounceMs = 0;
+
+  volatile bool _busy = false;
+  volatile bool _pendingSave = false;
+  bool _syncedOnce = false;
+  uint32_t _bootMs = 0;
+  uint32_t _lastSyncAttemptMs = 0;
+  uint32_t _lastSyncOkMs = 0;
+  uint64_t _lastSentSeq = 0;
+  uint32_t _hbSeqCounter = 0;
+  char _lastError[128] = "";
+  String _pendingPayload;
+
+  void loadConfig();
+  void saveConfig();
+  void setError(const char* msg);
+};
+
+extern CloudClient cloudClient;
+
+#endif // CLOUD_CLIENT_H

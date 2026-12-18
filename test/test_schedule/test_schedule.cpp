@@ -121,6 +121,59 @@ void test_fr61_fallback_without_time_and_away_override(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.05f, 18.0f, sch.getTargetTemp(0, false, 1, 19.5f));
 }
 
+// FR-29, FR-31: compact v4 serialization roundtrip (273 B for 3 zones) and CRC-16 corruption guard
+void test_schedule_compact_roundtrip(void) {
+    Schedule sch;
+    const ScheduleConfig defaults = Schedule::getFactoryDefaultSchedule();
+    sch.setScheduleMode(SCHED_MODE_CONSTANT);
+    sch.setPreHeatEnabled(false);
+    sch.setWindowDetectionEnabled(true);
+    sch.setEnabled(true);
+    float temps[3] = {23.0f, 23.0f, 23.0f};
+    TEST_ASSERT_TRUE(sch.setMomentForGroup("all", 0, 0, 0, temps, 3));
+    TEST_ASSERT_TRUE(sch.setAwayTemp(0, 3, 16.5f));
+    TEST_ASSERT_TRUE(sch.setAwayTemp(1, 3, 17.0f));
+    TEST_ASSERT_TRUE(sch.setAwayTemp(2, 3, 16.0f));
+    TEST_ASSERT_TRUE(sch.setLevelTemp(0, 3, LEVEL_DAY, 23.0f));
+    TEST_ASSERT_TRUE(sch.setLevelTemp(1, 3, LEVEL_NIGHT, 21.5f));
+    TEST_ASSERT_TRUE(sch.setMomentName(0, "Zi"));
+    TEST_ASSERT_TRUE(sch.setSlots(false, "07:00=day,22:00=night"));
+
+    uint8_t buf[Schedule::MAX_COMPACT_BYTES];
+    size_t packed = Schedule::packCompact(sch.getConfig(), 3, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_UINT32(273, (uint32_t)packed);
+
+    ScheduleConfig out;
+    TEST_ASSERT_TRUE(Schedule::unpackCompact(buf, packed, out));
+    TEST_ASSERT_EQUAL_UINT8(SCHED_MODE_CONSTANT, out.scheduleMode);
+    TEST_ASSERT_TRUE(out.enabled);
+    TEST_ASSERT_FALSE(out.preHeatEnabled);
+    TEST_ASSERT_TRUE(out.windowDetectionEnabled);
+    TEST_ASSERT_FALSE(out.away);
+    TEST_ASSERT_EQUAL_STRING("Zi", out.momentNames[0]);
+    TEST_ASSERT_EQUAL_UINT8(2, out.weekdayCount);
+    TEST_ASSERT_EQUAL_UINT8(7, out.weekday[0].hour);
+    TEST_ASSERT_EQUAL_UINT8(22, out.weekday[1].hour);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 23.0f, out.levelTemps[LEVEL_DAY][0]);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 21.5f, out.levelTemps[LEVEL_NIGHT][1]);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 16.5f, decodeTempByte(out.awayTemps[0]));
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 17.0f, decodeTempByte(out.awayTemps[1]));
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 16.0f, decodeTempByte(out.awayTemps[2]));
+    for (size_t d = 0; d < MAX_SCHEDULE_DAYS; d++) {
+        TEST_ASSERT_EQUAL_UINT8(0, out.days[d][0].hour);
+        TEST_ASSERT_EQUAL_UINT8(0, out.days[d][0].minute);
+        for (size_t z = 0; z < 3; z++) {
+            TEST_ASSERT_FLOAT_WITHIN(0.05f, 23.0f, decodeTempByte(out.days[d][0].temps[z]));
+        }
+    }
+    // Zones >= numZones fall back to factory defaults
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, defaults.levelTemps[LEVEL_DAY][3], out.levelTemps[LEVEL_DAY][3]);
+
+    // Flip 1 byte -> CRC must reject
+    buf[10] ^= 0x40;
+    TEST_ASSERT_FALSE(Schedule::unpackCompact(buf, packed, out));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_fr29_factory_levels_and_slots_parsing);
@@ -128,5 +181,6 @@ int main(int argc, char** argv) {
     RUN_TEST(test_fr31_moment_matrix_and_modes);
     RUN_TEST(test_fr48_preheat_activation_and_target);
     RUN_TEST(test_fr61_fallback_without_time_and_away_override);
+    RUN_TEST(test_schedule_compact_roundtrip);
     return UNITY_END();
 }

@@ -30,6 +30,7 @@ import {
   type ApiTraceEntry,
   type OtaPullStatus,
 } from '../engine/esp32Api';
+import type { LocalCloudStatus } from '../engine/cloudApi';
 import {
   buildConfigExport,
   PARAM_SPECS,
@@ -77,6 +78,10 @@ interface AdminViewProps {
   onOtaCheck?: () => void;
   onOtaPull?: () => void;
   onOtaToggleEnabled?: (enabled: boolean) => void;
+  isCloudMode?: boolean;
+  localCloudStatus?: LocalCloudStatus | null;
+  onCloudPair?: () => void;
+  onCloudUnpair?: () => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -109,6 +114,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onOtaCheck,
   onOtaPull,
   onOtaToggleEnabled,
+  isCloudMode = false,
+  localCloudStatus,
+  onCloudPair,
+  onCloudUnpair,
 }) => {
   const [tab, setTab] = useState<AdminTab>('zones');
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
@@ -142,11 +151,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [newPass2, setNewPass2] = useState('');
   const [passMsg, setPassMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [passBusy, setPassBusy] = useState(false);
+  const [lanLockEnabled, setLanLockEnabled] = useState(false);
+  const [lanLockBusy, setLanLockBusy] = useState(false);
+  const [showLanPassForm, setShowLanPassForm] = useState(false);
+  const [lanNewPass, setLanNewPass] = useState('');
   const [showJsonImport, setShowJsonImport] = useState(false);
   const [apiTrace, setApiTrace] = useState<ApiTraceEntry[]>(() => getApiTrace());
   const [liveEspLogs, setLiveEspLogs] = useState<string[]>([]);
 
   useEffect(() => subscribeApiTrace(() => setApiTrace(getApiTrace())), []);
+
+  useEffect(() => {
+    if (!liveMode || isCloudMode) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const headers: Record<string, string> = { 'X-Requested-With': 'fetch' };
+        const saved = localStorage.getItem('sh_admin_pass_v2');
+        if (saved) headers['X-SH-Pass'] = saved;
+        const r = await fetch('api/auth/verify', { headers });
+        if (!r.ok || cancelled) return;
+        const d = await r.json();
+        if (!cancelled && typeof d?.lanAuthEnabled === 'boolean') {
+          setLanLockEnabled(d.lanAuthEnabled);
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [liveMode, isCloudMode]);
 
   useEffect(() => {
     if (tab !== 'console' || !liveMode) return;
@@ -1128,7 +1164,149 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </div>
 
-          {onChangeAdminPassword && (
+          {!isCloudMode && liveMode && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+              <div className="text-xs">
+                <span className="font-semibold">Acces LAN: </span>
+                <span style={{ color: lanLockEnabled ? 'var(--tint)' : 'var(--ok)' }}>
+                  {lanLockEnabled ? 'Protejat cu parolă' : 'Deschis în rețeaua locală (fără parolă)'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!lanLockEnabled ? (
+                  <button
+                    type="button"
+                    disabled={lanLockBusy}
+                    onClick={() => {
+                      setShowLanPassForm((v) => !v);
+                      setPassMsg(null);
+                    }}
+                    className="min-h-[32px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                  >
+                    {showLanPassForm ? 'Anulează' : 'Activează parolă LAN (opțional)'}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={lanLockBusy}
+                      onClick={() => {
+                        setShowLanPassForm((v) => !v);
+                        setPassMsg(null);
+                      }}
+                      className="min-h-[32px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                    >
+                      {showLanPassForm ? 'Ascunde formular' : 'Schimbă parola'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={lanLockBusy}
+                      onClick={async () => {
+                        setLanLockBusy(true);
+                        setPassMsg(null);
+                        try {
+                          const headers: Record<string, string> = {
+                            'Content-Type': 'application/x-www-form-urlencoded',
+                            'X-Requested-With': 'fetch',
+                          };
+                          const saved = localStorage.getItem('sh_admin_pass_v2');
+                          if (saved) headers['X-SH-Pass'] = saved;
+                          const r = await fetch('api/auth/lan-lock', {
+                            method: 'POST',
+                            headers,
+                            body: 'enabled=0',
+                          });
+                          const d = await r.json().catch(() => ({}));
+                          if (r.ok) {
+                            setLanLockEnabled(false);
+                            setShowLanPassForm(false);
+                            setPassMsg({ ok: true, text: 'Parola LAN a fost dezactivată (acces liber în rețeaua locală).' });
+                          } else {
+                            setPassMsg({ ok: false, text: d.error || 'Nu s-a putut dezactiva parola LAN.' });
+                          }
+                        } catch {
+                          setPassMsg({ ok: false, text: 'Eroare de rețea.' });
+                        } finally {
+                          setLanLockBusy(false);
+                        }
+                      }}
+                      className="min-h-[32px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                      style={{ background: 'var(--surface)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                    >
+                      Dezactivează parola LAN
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!isCloudMode && liveMode && !lanLockEnabled && showLanPassForm && (
+            <form
+              className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const pw = lanNewPass.trim();
+                if (pw.length < 8) {
+                  setPassMsg({ ok: false, text: 'Parola LAN trebuie să aibă minim 8 caractere.' });
+                  return;
+                }
+                setLanLockBusy(true);
+                setPassMsg(null);
+                try {
+                  const body = new URLSearchParams({ enabled: '1', pass: pw }).toString();
+                  const r = await fetch('api/auth/lan-lock', {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/x-www-form-urlencoded',
+                      'X-Requested-With': 'fetch',
+                    },
+                    body,
+                  });
+                  const d = await r.json().catch(() => ({}));
+                  if (r.ok) {
+                    try {
+                      localStorage.setItem('sh_admin_pass_v2', pw);
+                    } catch {
+                      // ignore storage error
+                    }
+                    setLanLockEnabled(true);
+                    setLanNewPass('');
+                    setShowLanPassForm(false);
+                    setPassMsg({ ok: true, text: 'Parola LAN a fost activată și salvată pe ESP32.' });
+                  } else {
+                    setPassMsg({ ok: false, text: d.error || 'Eroare la activare.' });
+                  }
+                } catch {
+                  setPassMsg({ ok: false, text: 'Eroare de rețea.' });
+                } finally {
+                  setLanLockBusy(false);
+                }
+              }}
+            >
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={lanNewPass}
+                onChange={(e) => setLanNewPass(e.target.value)}
+                placeholder="Parolă nouă LAN (min. 8 caractere)"
+                className="min-h-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-medium sm:col-span-2"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              />
+              <button
+                type="submit"
+                disabled={lanLockBusy}
+                className="min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+              >
+                {lanLockBusy ? 'Salvez…' : 'Activează & salvează'}
+              </button>
+            </form>
+          )}
+
+          {onChangeAdminPassword && lanLockEnabled && showLanPassForm && (
             <form
               className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
               onSubmit={async (e) => {
@@ -1153,6 +1331,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   setOldPass('');
                   setNewPass1('');
                   setNewPass2('');
+                  setShowLanPassForm(false);
                   setPassMsg({ ok: true, text: 'Parolă actualizată pe ESP32.' });
                 } else {
                   setPassMsg({ ok: false, text: r.error ?? 'Eroare.' });
@@ -1161,6 +1340,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             >
               <input
                 type="password"
+                autoComplete="current-password"
                 value={oldPass}
                 onChange={(e) => setOldPass(e.target.value)}
                 placeholder="Parola curentă"
@@ -1169,6 +1349,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               />
               <input
                 type="password"
+                autoComplete="new-password"
                 value={newPass1}
                 onChange={(e) => setNewPass1(e.target.value)}
                 placeholder="Parolă nouă (min. 8)"
@@ -1177,6 +1358,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               />
               <input
                 type="password"
+                autoComplete="new-password"
                 value={newPass2}
                 onChange={(e) => setNewPass2(e.target.value)}
                 placeholder="Confirmă parola nouă"
@@ -1266,7 +1448,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 )}
               </div>
               <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                Verificare SHA-256 din Hub ({otaStatus?.serverUrl ?? 'https://heating.mysmarthome.cc'}). Pornire permisă doar cu centrala oprită.
+                Verificare ECDSA + SHA-256 din Hub ({otaStatus?.serverUrl ?? 'http://heating.mysmarthome.cc'}). Pornire permisă doar cu centrala oprită.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1343,6 +1525,119 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           )}
         </section>
+
+        {/* Cloud Remote SaaS Pairing (local ESP32 mode only) */}
+        {!isCloudMode && (
+          <section className="sh-card p-4" aria-label="Cloud Remote SaaS">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-bold">Cloud Remote (heating.mysmarthome.cc)</h2>
+                  <span
+                    className="rounded-full border px-2 py-0.5 text-[10px] font-bold"
+                    style={{
+                      background: 'var(--elev)',
+                      borderColor: localCloudStatus?.paired ? 'var(--ok)' : 'var(--border)',
+                      color: localCloudStatus?.paired ? 'var(--ok)' : 'var(--muted)',
+                    }}
+                  >
+                    {localCloudStatus?.paired ? 'Asociat' : 'Neasociat (Local)'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  Asociere rapidă într-un click prin codul unic al plăcii ({localCloudStatus?.serial || 'SH-XXXXXX'}). Fără activare, placa rămâne 100% offline.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!localCloudStatus?.paired && onCloudPair && (
+                  <button
+                    type="button"
+                    disabled={!liveMode || Boolean(localCloudStatus?.busy)}
+                    onClick={onCloudPair}
+                    className="min-h-[34px] rounded-lg px-3 py-1 text-[11px] font-bold disabled:opacity-50"
+                    style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                  >
+                    {localCloudStatus?.busy && !localCloudStatus.pairingActive ? 'Activez…' : 'Activează acces Cloud'}
+                  </button>
+                )}
+                {!localCloudStatus?.paired && localCloudStatus?.serial && (
+                  <a
+                    href={`https://heating.mysmarthome.cc/?claim=${encodeURIComponent(localCloudStatus.serial)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[34px] items-center rounded-lg border px-3 py-1 text-[11px] font-bold"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--tint)', color: 'var(--tint)' }}
+                  >
+                    Asociază în Cloud →
+                  </a>
+                )}
+                {localCloudStatus?.paired && onCloudUnpair && (
+                  <button
+                    type="button"
+                    disabled={!liveMode || Boolean(localCloudStatus?.busy)}
+                    onClick={onCloudUnpair}
+                    className="min-h-[34px] rounded-lg border px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                  >
+                    Deconectează Cloud
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {localCloudStatus?.pairingActive && localCloudStatus.pairCode && (
+              <div
+                className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2"
+                style={{ background: 'var(--elev)', borderColor: 'var(--tint)' }}
+              >
+                <div>
+                  <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    Introdu acest cod pe <strong style={{ color: 'var(--fg)' }}>heating.mysmarthome.cc</strong>:
+                  </div>
+                  <div className="font-mono-tabular mt-0.5 text-xl font-bold tracking-[0.2em]" style={{ color: 'var(--tint)' }}>
+                    {localCloudStatus.pairCode.slice(0, 3)}-{localCloudStatus.pairCode.slice(3)}
+                  </div>
+                </div>
+                <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  Expiră în {Math.floor(localCloudStatus.pairExpiresSec / 60)}m {localCloudStatus.pairExpiresSec % 60}s
+                </span>
+              </div>
+            )}
+
+            {localCloudStatus && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+                {localCloudStatus.serial && (
+                  <span>
+                    Serial: <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>{localCloudStatus.serial}</strong>
+                  </span>
+                )}
+                <span>
+                  IP Local:{' '}
+                  <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                    {typeof window !== 'undefined' ? window.location.origin : 'http://192.168.1.20'}
+                  </strong>
+                  {' '}· mDNS:{' '}
+                  <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                    http://smartheating.local
+                  </strong>
+                </span>
+                {localCloudStatus.paired && (
+                  <span>
+                    ID: <strong style={{ color: 'var(--fg)' }}>{localCloudStatus.deviceId}</strong>
+                  </span>
+                )}
+                {localCloudStatus.syncedOnce && (
+                  <span>
+                    Ultimul sync: acum {localCloudStatus.lastSyncSecAgo < 60 ? `${localCloudStatus.lastSyncSecAgo}s` : `${Math.round(localCloudStatus.lastSyncSecAgo / 60)}m`}
+                  </span>
+                )}
+                {localCloudStatus.lastError && (
+                  <span style={{ color: 'var(--danger)' }}>Eroare: {localCloudStatus.lastError}</span>
+                )}
+              </div>
+            )}
+          </section>
+        )}
         </>
       )}
 

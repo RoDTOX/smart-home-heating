@@ -99,7 +99,7 @@ struct ParamDef {
     uint8_t flags;
 };
 
-#define PARAM_ZONES 32  // zone slots reserved statically (FR-69, NFR-2.6)
+#define PARAM_ZONES 12  // zone slots reserved statically (FR-69, NFR-2.6)
 #define PARAM_LEARNED_MAX 600  // learned TPI base duty, per mille (0..60 %, FR-47)
 #define PARAM_OUTDOOR_BANDS 7  // AR-12: 7 outdoor temperature bands
 
@@ -224,7 +224,8 @@ public:
 
     // Opaque blob owned by a caller module (schedule); the caller validates the content.
     bool loadBlob(const char* key, void* buf, size_t len);
-    void saveBlob(const char* key, const void* buf, size_t len);
+    size_t loadBlobVar(const char* key, void* buf, size_t maxLen);
+    bool saveBlob(const char* key, const void* buf, size_t len);
     void eraseBlob(const char* key);
 
     uint8_t schemaVersion() const { return _schema; }
@@ -239,6 +240,7 @@ private:
 
     void loadAll();
     void migrateLegacy();
+    void cleanupLegacyNamespaces();
     bool writeParam(Param p);
     bool writeZone(size_t i, const ZoneRecord& z);
     bool writeLearned(size_t i);

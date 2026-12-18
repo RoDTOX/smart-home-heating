@@ -46,7 +46,7 @@ HeatUpModel heatUpModel;
 
 HeatUpModel::HeatUpModel()
     : _lastUpdateMs(0), _store(nullptr), _sampleHead(0), _sampleTail(0) {
-    for (size_t i = 0; i < 32; i++) {
+    for (size_t i = 0; i < MAX_ZONES; i++) {
         _zones[i].rateDegPerHour = 0.5f; // Baseline underfloor screed heat-up rate (0.5 C/h)
         _zones[i].samples = 0;
         _zones[i].learned = false;
@@ -64,7 +64,7 @@ void HeatUpModel::begin(uint32_t now, IHeatUpStore* store) {
     _store = store;
 #endif
     if (!_store) return;
-    for (size_t i = 0; i < 32; i++) {
+    for (size_t i = 0; i < MAX_ZONES; i++) {
         int16_t rateC100 = 0;
         uint16_t samples = 0;
         bool learned = false;
@@ -96,23 +96,23 @@ uint32_t HeatUpModel::getPreHeatLeadMinutes(float outdoorTemp, bool weatherValid
 }
 
 float HeatUpModel::getZoneRateDegPerHour(size_t zoneIndex) const {
-    if (zoneIndex >= 32) return 0.5f;
+    if (zoneIndex >= MAX_ZONES) return 0.5f;
     return _zones[zoneIndex].rateDegPerHour;
 }
 
 bool HeatUpModel::isZoneLearned(size_t zoneIndex) const {
-    if (zoneIndex >= 32) return false;
+    if (zoneIndex >= MAX_ZONES) return false;
     return _zones[zoneIndex].learned;
 }
 
 uint16_t HeatUpModel::getZoneSamples(size_t zoneIndex) const {
-    if (zoneIndex >= 32) return 0;
+    if (zoneIndex >= MAX_ZONES) return 0;
     return _zones[zoneIndex].samples;
 }
 
 void HeatUpModel::evaluateZone(size_t zoneIndex, bool enabled, bool sensorValid,
                                 bool heating, float curTemp, uint32_t now) {
-    if (zoneIndex >= 32) return;
+    if (zoneIndex >= MAX_ZONES) return;
     ZoneHeatRate& z = _zones[zoneIndex];
 
     if (!enabled || !sensorValid) {
@@ -189,7 +189,7 @@ void HeatUpModel::update(uint32_t now) {
 
 #ifdef ARDUINO
     size_t count = thermalZones.getZoneCount();
-    if (count > 32) count = 32;
+    if (count > MAX_ZONES) count = MAX_ZONES;
 
     for (size_t i = 0; i < count; i++) {
         const auto& cfg = thermalZones.getConfig(i);

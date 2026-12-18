@@ -38,6 +38,7 @@ public:
     WeatherState weatherState() const;
     bool isWeatherValid() const { return weatherState() != WX_LOST; }
     uint32_t getWeatherAgeSec() const;
+    bool isFetching() const { return _fetching; }
     void forceWeatherUpdate();
     // Mean outdoor temperature of the previous day, fetched once per day (FR-12.2)
     bool isPrevDayMeanValid() const;

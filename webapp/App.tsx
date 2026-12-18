@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AssistantDrawer } from './components/AssistantDrawer';
+import { CloudAuthScreen, CloudEmptyDevices, CloudTopBar } from './components/CloudShell';
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, MobileTabBar, type ActiveView } from './components/Header';
 import { LeftColumn } from './components/LeftColumn';
@@ -42,11 +43,26 @@ import {
   invalidateWeatherCache,
   setAdminPassword,
   setAuthRequiredHandler,
+  setCloudDeviceId,
   setOtaConfig,
   triggerOtaCheck,
   triggerOtaPull,
   type OtaPullStatus,
 } from './engine/esp32Api';
+import {
+  cloudClaimDevice,
+  cloudListDevices,
+  cloudLogout,
+  cloudMe,
+  cloudVerifyEmail,
+  detectHubMode,
+  fetchLocalCloudStatus,
+  startLocalCloudPair,
+  unpairLocalCloud,
+  type CloudDevice,
+  type CloudUser,
+  type LocalCloudStatus,
+} from './engine/cloudApi';
 import { applyThemeTokens, THEMES, type ThemeId } from './engine/themes';
 import type {
   HeatingSystemState,
@@ -266,11 +282,26 @@ export const App: React.FC = () => {
     }
   };
   const [now, setNow] = useState(() => new Date());
-  const [liveReady, setLiveReady] = useState<boolean>(() => isSimForced() || initialCache !== null);
-  const [liveMode, setLiveMode] = useState<boolean>(() => !isSimForced() && initialCache !== null);
+  const [liveReady, setLiveReady] = useState<boolean>(() => isSimForced());
+  const [liveMode, setLiveMode] = useState<boolean>(false);
+  const [liveConnectError, setLiveConnectError] = useState<string | null>(null);
   const [liveFw, setLiveFw] = useState<string | null>(null);
   const [otaStatus, setOtaStatus] = useState<OtaPullStatus | null>(null);
   const [otaDismissedVer, setOtaDismissedVer] = useState<string | null>(null);
+  const [hubModeChecked, setHubModeChecked] = useState<boolean>(() => isSimForced());
+  const [isCloudMode, setIsCloudMode] = useState(false);
+  const [cloudSmtpConfigured, setCloudSmtpConfigured] = useState(true);
+  const [cloudUser, setCloudUser] = useState<CloudUser | null>(null);
+  const [cloudDevices, setCloudDevices] = useState<CloudDevice[]>([]);
+  const [cloudSelectedId, setCloudSelectedId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('shh-cloud-device-v1');
+    } catch {
+      return null;
+    }
+  });
+  const [cloudWaitingHeartbeat, setCloudWaitingHeartbeat] = useState(false);
+  const [localCloudStatus, setLocalCloudStatus] = useState<LocalCloudStatus | null>(null);
   const [system, setSystem] = useState<HeatingSystemState>(
     () => initialCache ?? createInitialSystemState(),
   );
@@ -334,7 +365,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(new Date());
-      setSystem((prev) => (liveMode ? tickLiveTimers1s(prev) : tickSystemState(prev, prev.simSpeed)));
+      setSystem((prev) =>
+        liveMode ? tickLiveTimers1s(prev) : isSimForced() ? tickSystemState(prev, prev.simSpeed) : prev,
+      );
     }, 1000);
     return () => clearInterval(timer);
   }, [liveMode]);
@@ -368,9 +401,119 @@ export const App: React.FC = () => {
     return changed ? { ...nextState, zones } : nextState;
   };
 
-  // Auto-detect & poll live ESP32 REST API (unless ?sim=1 is forced)
+  // Detect Cloud Hub vs local ESP32 once on startup
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.location.search.includes('sim=1')) return;
+    if (isSimForced()) return;
+    let cancelled = false;
+    const initMode = async () => {
+      const info = await detectHubMode();
+      if (cancelled) return;
+      if (info.mode === 'cloud') {
+        setIsCloudMode(true);
+        setCloudSmtpConfigured(info.smtpConfigured !== false);
+        setLiveMode(false);
+        let u: CloudUser | null = null;
+        try {
+          const urlParams = new URLSearchParams(window.location.search);
+          const verifyTok = urlParams.get('verify');
+          if (verifyTok) {
+            try {
+              u = await cloudVerifyEmail(verifyTok);
+              if (!cancelled) showToast('Email confirmat cu succes!');
+            } catch (ex) {
+              if (!cancelled) {
+                showToast(
+                  ex instanceof Error && ex.message === 'invalid_or_expired_token'
+                    ? 'Link-ul de confirmare este invalid sau a expirat.'
+                    : 'Nu am putut confirma emailul.',
+                );
+              }
+            } finally {
+              const cleanUrl = new URL(window.location.href);
+              cleanUrl.searchParams.delete('verify');
+              window.history.replaceState({}, '', cleanUrl.toString());
+            }
+          }
+        } catch {
+          // ignore invalid URL search params
+        }
+        if (!u) {
+          u = await cloudMe();
+        }
+        if (cancelled) return;
+        setCloudUser(u);
+        if (u) {
+          let devs = await cloudListDevices().catch(() => [] as CloudDevice[]);
+          let autoClaimedId: string | null = null;
+          try {
+            const claimParam = (new URLSearchParams(window.location.search).get('claim') || '').trim();
+            if (claimParam) {
+              const claimed = await cloudClaimDevice(claimParam, '').catch(() => null);
+              if (claimed) {
+                autoClaimedId = claimed.id;
+                devs = [...devs.filter((d) => d.id !== claimed.id), claimed];
+                if (!cancelled) {
+                  setCloudWaitingHeartbeat(true);
+                  showToast(`Placa „${claimed.name}” a fost asociată automat!`);
+                }
+                const cleanUrl = new URL(window.location.href);
+                cleanUrl.searchParams.delete('claim');
+                window.history.replaceState({}, '', cleanUrl.toString());
+              }
+            }
+          } catch {
+            // ignore URL parse issues
+          }
+          if (!cancelled) {
+            setCloudDevices(devs);
+            const pick =
+              autoClaimedId ??
+              (cloudSelectedId && devs.some((d) => d.id === cloudSelectedId)
+                ? cloudSelectedId
+                : (devs[0]?.id ?? null));
+            setCloudSelectedId(pick);
+            setCloudDeviceId(pick);
+          }
+        } else {
+          setCloudDeviceId(null);
+        }
+        setLiveReady(true);
+      }
+      setHubModeChecked(true);
+    };
+    void initMode();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Refresh cloud device list every 20s while authenticated in cloud mode
+  useEffect(() => {
+    if (!isCloudMode || !cloudUser) return;
+    const id = setInterval(() => {
+      void cloudListDevices()
+        .then((devs) => setCloudDevices(devs))
+        .catch(() => {});
+    }, 20000);
+    return () => clearInterval(id);
+  }, [isCloudMode, cloudUser?.id]);
+
+  // Auto-detect & poll live ESP32 REST API or Cloud snapshots (unless ?sim=1 is forced)
+  useEffect(() => {
+    if (isSimForced() || !hubModeChecked) return;
+    if (isCloudMode && (!cloudUser || !cloudSelectedId)) {
+      setCloudDeviceId(null);
+      return;
+    }
+    if (isCloudMode && cloudSelectedId) {
+      setCloudDeviceId(cloudSelectedId);
+      try {
+        localStorage.setItem('shh-cloud-device-v1', cloudSelectedId);
+      } catch {
+        // ignore
+      }
+    }
+
     let cancelled = false;
     let inFlight = false;
     let pollCount = 0;
@@ -381,9 +524,8 @@ export const App: React.FC = () => {
       inFlight = true;
       const startEpoch = writeEpochRef.current;
       try {
-        // First load fetches full state + charts in one atomic paint (no stale chart flash / 3s jump)
         const isFirst = pollCount === 0;
-        const fetchHeavy = isFirst || forceHeavy || pollCount % 12 === 0;
+        const fetchHeavy = !isCloudMode && (isFirst || forceHeavy || pollCount % 12 === 0);
         pollCount++;
         const res = await fetchLiveSystemState(systemRef.current, {
           selectedZoneId: expandedZoneRef.current ?? 1,
@@ -391,27 +533,46 @@ export const App: React.FC = () => {
         });
         if (!cancelled && writeEpochRef.current === startEpoch) {
           const nextState = applyPendingLocks(res.state);
+          setLiveConnectError(null);
+          setCloudWaitingHeartbeat(false);
           setLiveMode(true);
           setLiveReady(true);
           setLiveFw(`${res.fwVersion} (${res.gitCommit})`);
           setSystem(nextState);
-          saveCachedLiveState(nextState);
+          if (!isCloudMode) saveCachedLiveState(nextState);
         }
-      } catch {
-        // Stay in simulator mode if ESP32 API is unreachable (e.g. localhost dev)
-        if (!cancelled) setLiveReady(true);
+      } catch (err) {
+        if (!cancelled) {
+          const errMsg = err instanceof Error ? err.message : '';
+          if (isCloudMode) {
+            if (errMsg.includes('HTTP 503')) {
+              setCloudWaitingHeartbeat(true);
+              setLiveConnectError(null);
+            } else if (!liveMode) {
+              setLiveConnectError('Nu am putut încărca telemetria din Cloud. Reîncerc automat…');
+            }
+            setLiveReady(true);
+          } else if (!liveMode) {
+            setLiveConnectError(
+              errMsg.includes('401') || errMsg.includes('403')
+                ? 'Autentificare necesară pentru accesarea panoului.'
+                : 'Nu mă pot conecta la controller. Reîncerc automat…',
+            );
+          }
+        }
       } finally {
         inFlight = false;
       }
     };
 
     void pull(true);
-    const id = setInterval(() => void pull(false), 5000);
+    const intervalMs = isCloudMode ? 10000 : 5000;
+    const id = setInterval(() => void pull(false), intervalMs);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, []);
+  }, [hubModeChecked, isCloudMode, cloudUser?.id, cloudSelectedId]);
 
   // Poll Pull-OTA status on live mode (fast 2s while checking/downloading/rebooting)
   const otaBusy =
@@ -468,15 +629,96 @@ export const App: React.FC = () => {
       .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare salvare configurare OTA.'));
   };
 
+  // Poll local ESP32 Cloud pairing/sync status
+  const localCloudPolling = Boolean(localCloudStatus?.pairingActive || localCloudStatus?.busy);
+  useEffect(() => {
+    if (!liveMode || isCloudMode) return;
+    let cancelled = false;
+    const loadCloud = async () => {
+      try {
+        const st = await fetchLocalCloudStatus();
+        if (!cancelled) setLocalCloudStatus(st);
+      } catch {
+        // ignore older FW without /api/cloud/status
+      }
+    };
+    void loadCloud();
+    const id = setInterval(() => void loadCloud(), localCloudPolling ? 3000 : 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [liveMode, isCloudMode, localCloudPolling]);
+
+  const handleLocalCloudPair = () => {
+    if (!liveMode || isCloudMode) return;
+    void startLocalCloudPair()
+      .then(() => {
+        showToast('Solicit cod de asociere de pe hub...');
+        return fetchLocalCloudStatus().then((st) => setLocalCloudStatus(st));
+      })
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare generare cod cloud.'));
+  };
+
+  const handleLocalCloudUnpair = () => {
+    if (!liveMode || isCloudMode) return;
+    void unpairLocalCloud()
+      .then((st) => {
+        setLocalCloudStatus(st);
+        showToast('Placa a fost deconectată de la Cloud.');
+      })
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare deconectare cloud.'));
+  };
+
+  const handleCloudAuthed = async (u: CloudUser) => {
+    setCloudUser(u);
+    let devs = await cloudListDevices().catch(() => [] as CloudDevice[]);
+    let autoClaimedId: string | null = null;
+    try {
+      const claimParam = (new URLSearchParams(window.location.search).get('claim') || '').trim();
+      if (claimParam) {
+        const claimed = await cloudClaimDevice(claimParam, '').catch(() => null);
+        if (claimed) {
+          autoClaimedId = claimed.id;
+          devs = [...devs.filter((d) => d.id !== claimed.id), claimed];
+          setCloudWaitingHeartbeat(true);
+          showToast(`Placa „${claimed.name}” a fost asociată automat!`);
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('claim');
+          window.history.replaceState({}, '', cleanUrl.toString());
+        }
+      }
+    } catch {
+      // ignore URL parse issues
+    }
+    setCloudDevices(devs);
+    const pick = autoClaimedId ?? (devs[0]?.id ?? null);
+    setCloudSelectedId(pick);
+    setCloudDeviceId(pick);
+  };
+
+  const handleCloudLogout = () => {
+    void cloudLogout().finally(() => {
+      setCloudUser(null);
+      setCloudDevices([]);
+      setCloudSelectedId(null);
+      setCloudDeviceId(null);
+      setLiveMode(false);
+      setCloudWaitingHeartbeat(false);
+      setAssistantOpen(false);
+    });
+  };
+
   const clockHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const clockSs = String(now.getSeconds()).padStart(2, '0');
   const dateRo = `${DAYS_RO[now.getDay()]}, ${now.getDate()} ${MONTHS_RO[now.getMonth()]} ${now.getFullYear()}`;
 
-  const triggerLiveRefresh = (fetchHeavy = false, algoZoneId?: number) => {
+  const triggerLiveRefresh = (fetchHeavy = false, algoZoneId?: number, fetchAlgo = false) => {
     const startEpoch = writeEpochRef.current;
     void fetchLiveSystemState(systemRef.current, {
       selectedZoneId: algoZoneId ?? expandedZoneId ?? 1,
       fetchHeavy,
+      fetchAlgo,
     })
       .then((res) => {
         if (writeEpochRef.current !== startEpoch) return;
@@ -1328,9 +1570,14 @@ export const App: React.FC = () => {
     onInjectFrostTest: handleInjectFrostTest,
   };
 
+  const showDashboardChrome =
+    liveReady &&
+    (isSimForced() || liveMode) &&
+    (!isCloudMode || (Boolean(cloudUser) && cloudDevices.length > 0 && !cloudWaitingHeartbeat));
+
   return (
     <div className="sh-wall-shell relative flex min-h-dvh flex-col">
-      {themeId === 'meteo-live' && (
+      {showDashboardChrome && themeId === 'meteo-live' && (
         <WeatherBackdrop code={system.weather.code} isDay={system.weather.isDay} />
       )}
 
@@ -1345,25 +1592,116 @@ export const App: React.FC = () => {
             : undefined
         }
       >
-        <Header
-          state={system}
-          themeId={themeId}
-          activeView={activeView}
-          clockHm={clockHm}
-          onThemeChange={setThemeId}
-          onViewChange={setActiveView}
-          onToggleAway={handleToggleAway}
-          assistantOpen={assistantOpen}
-          voiceActive={voiceActive}
-          onToggleAssistant={() => setAssistantOpen((o) => !o)}
-        />
+        {isCloudMode && cloudUser && (
+          <CloudTopBar
+            user={cloudUser}
+            devices={cloudDevices}
+            selectedId={cloudSelectedId}
+            onSelectDevice={(id) => {
+              setCloudSelectedId(id);
+              setCloudDeviceId(id);
+              setCloudWaitingHeartbeat(false);
+            }}
+            onDevicesChanged={(devs, selectId) => {
+              setCloudDevices(devs);
+              if (selectId) {
+                setCloudSelectedId(selectId);
+                setCloudDeviceId(selectId);
+              }
+            }}
+            onLogout={handleCloudLogout}
+            onToast={showToast}
+          />
+        )}
 
-        <main className="sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 pb-24 sm:px-4 sm:pt-3 md:pb-5">
-          {!liveReady ? (
+        {showDashboardChrome && (
+          <Header
+            state={system}
+            themeId={themeId}
+            activeView={activeView}
+            clockHm={clockHm}
+            onThemeChange={setThemeId}
+            onViewChange={setActiveView}
+            onToggleAway={handleToggleAway}
+            assistantOpen={assistantOpen}
+            voiceActive={voiceActive}
+            onToggleAssistant={() => setAssistantOpen((o) => !o)}
+          />
+        )}
+
+        <main className={`sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 sm:px-4 sm:pt-3 ${showDashboardChrome ? 'pb-24 md:pb-5' : 'pb-6'}`}>
+          {!liveReady || (!isSimForced() && !isCloudMode && !liveMode) ? (
+            <div className="flex min-h-[60dvh] items-center justify-center px-3">
+              <div className="sh-card w-full max-w-sm p-6 text-center">
+                {!liveConnectError && (
+                  <div
+                    className="mx-auto mb-3 h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
+                    style={{ borderColor: 'var(--tint)', borderTopColor: 'transparent' }}
+                    aria-hidden="true"
+                  />
+                )}
+                <div className="text-sm font-bold">
+                  {liveConnectError ?? 'Se încarcă datele live…'}
+                </div>
+                <div className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+                  {liveConnectError
+                    ? 'Verifică autentificarea sau conexiunea cu controllerul.'
+                    : 'Conectare la controllerul de încălzire'}
+                </div>
+                {liveConnectError && (
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="mt-4 min-h-[38px] rounded-xl px-4 text-xs font-bold"
+                    style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                  >
+                    Reîncearcă
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : isCloudMode && !cloudUser ? (
+            <CloudAuthScreen onAuthed={(u) => void handleCloudAuthed(u)} />
+          ) : isCloudMode && cloudDevices.length === 0 ? (
+            <CloudEmptyDevices
+              onClaimed={(dev) => {
+                setCloudDevices([dev]);
+                setCloudSelectedId(dev.id);
+                setCloudDeviceId(dev.id);
+                setCloudWaitingHeartbeat(true);
+                showToast(`Dispozitivul „${dev.name}” a fost adăugat!`);
+              }}
+            />
+          ) : isCloudMode && cloudWaitingHeartbeat ? (
             <div className="sh-card mx-auto mt-12 max-w-md p-6 text-center">
-              <div className="text-sm font-bold">Se încarcă datele live de pe ESP32…</div>
+              <div className="text-sm font-bold">Aștept primul pachet de date de la placă…</div>
               <div className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                Conectare la controllerul de încălzire
+                ESP32 confirmă asocierea și trimite prima telemetrie în ~15–25 secunde.
+              </div>
+            </div>
+          ) : isCloudMode && !liveMode ? (
+            <div className="flex min-h-[60dvh] items-center justify-center px-3">
+              <div className="sh-card w-full max-w-sm p-6 text-center">
+                {!liveConnectError && (
+                  <div
+                    className="mx-auto mb-3 h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
+                    style={{ borderColor: 'var(--tint)', borderTopColor: 'transparent' }}
+                    aria-hidden="true"
+                  />
+                )}
+                <div className="text-sm font-bold">
+                  {liveConnectError ?? 'Se încarcă datele live din Cloud…'}
+                </div>
+                {liveConnectError && (
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="mt-4 min-h-[38px] rounded-xl px-4 text-xs font-bold"
+                    style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                  >
+                    Reîncearcă
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -1463,7 +1801,7 @@ export const App: React.FC = () => {
               )}
 
               {activeView === 'admin' && (
-                liveMode && !authUnlocked ? (
+                liveMode && !authUnlocked && !isCloudMode ? (
                   <div className="mx-auto my-8 w-full max-w-xs">
                     <form
                       onSubmit={(e) => void handleAuthSubmit(e)}
@@ -1558,7 +1896,7 @@ export const App: React.FC = () => {
                   onUpdateZoneConfig={handleUpdateZoneConfig}
                   onRunTpiLearningCycle={handleRunTpiLearningCycle}
                   onSelectAlgoZone={(zid) => {
-                    if (liveMode) triggerLiveRefresh(true, zid);
+                    if (liveMode) triggerLiveRefresh(false, zid, true);
                   }}
                   onLogout={handleLogout}
                   onChangeAdminPassword={handleChangeAdminPassword}
@@ -1566,6 +1904,10 @@ export const App: React.FC = () => {
                   onOtaCheck={handleOtaCheck}
                   onOtaPull={handleOtaPull}
                   onOtaToggleEnabled={handleOtaToggleEnabled}
+                  isCloudMode={isCloudMode}
+                  localCloudStatus={localCloudStatus}
+                  onCloudPair={handleLocalCloudPair}
+                  onCloudUnpair={handleLocalCloudUnpair}
                 />
                 )
               )}
@@ -1574,30 +1916,34 @@ export const App: React.FC = () => {
         </main>
 
         {/* Quiet, hairline footer (never competes with primary dashboard) */}
-        <footer
-          className="sh-wall-footer mx-auto mt-1 hidden w-full max-w-[1440px] flex-col items-center justify-between gap-1 border-t px-4 py-2 text-center text-[11px] md:flex md:flex-row md:text-left"
-          style={{ color: 'var(--muted)', borderColor: 'var(--border)' }}
-        >
-          <div className="font-mono-tabular flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 md:justify-start">
-            <span className="whitespace-nowrap font-semibold" style={{ color: 'var(--fg)', opacity: 0.78 }}>
-              FW v{liveFw ?? system.firmwareVersion}
-            </span>
-            <span className="whitespace-nowrap">UI v{APP_UI_LABEL}</span>
-            <span className="whitespace-nowrap">
-              {liveMode ? 'Live ESP32' : `Simulator ×${system.simSpeed}`}
-            </span>
-          </div>
-          <div className="opacity-80">
-            ESP32 ({system.boardRelayCount} relee · {system.zones.length} zone) · Immergas Victrix Tera 24
-          </div>
-        </footer>
+        {showDashboardChrome && (
+          <footer
+            className="sh-wall-footer mx-auto mt-1 hidden w-full max-w-[1440px] flex-col items-center justify-between gap-1 border-t px-4 py-2 text-center text-[11px] md:flex md:flex-row md:text-left"
+            style={{ color: 'var(--muted)', borderColor: 'var(--border)' }}
+          >
+            <div className="font-mono-tabular flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 md:justify-start">
+              <span className="whitespace-nowrap font-semibold" style={{ color: 'var(--fg)', opacity: 0.78 }}>
+                FW v{liveFw ?? system.firmwareVersion}
+              </span>
+              <span className="whitespace-nowrap">UI v{APP_UI_LABEL}</span>
+              <span className="whitespace-nowrap">
+                {isCloudMode ? 'Cloud 3B-1 (Live)' : liveMode ? 'Live ESP32' : `Simulator ×${system.simSpeed}`}
+              </span>
+            </div>
+            <div className="opacity-80">
+              ESP32 ({system.boardRelayCount} relee · {system.zones.length} zone) · Immergas Victrix Tera 24
+            </div>
+          </footer>
+        )}
 
         {/* LAYER 2: iOS 26 Floating Liquid Glass Bottom Tab Bar (Mobile Portrait) */}
-        <MobileTabBar
-          activeView={activeView}
-          awayActive={system.schedule.away}
-          onViewChange={setActiveView}
-        />
+        {showDashboardChrome && (
+          <MobileTabBar
+            activeView={activeView}
+            awayActive={system.schedule.away}
+            onViewChange={setActiveView}
+          />
+        )}
       </div>
 
       {/* Modals, AI Drawer & Toast rendered outside zoomed dashboard shell for full native touch sizing */}
@@ -1792,12 +2138,14 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <AssistantDrawer
-          open={assistantOpen}
-          onClose={() => setAssistantOpen(false)}
-          toolContext={assistantToolContext}
-          onVoiceActiveChange={setVoiceActive}
-        />
+        {showDashboardChrome && (
+          <AssistantDrawer
+            open={assistantOpen}
+            onClose={() => setAssistantOpen(false)}
+            toolContext={assistantToolContext}
+            onVoiceActiveChange={setVoiceActive}
+          />
+        )}
 
         {/* LAYER 2: Floating Liquid Glass Toast Notification */}
         {toast && (

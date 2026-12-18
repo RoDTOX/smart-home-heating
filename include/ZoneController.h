@@ -60,7 +60,7 @@ struct AlgoCycleRecord {
 
 class ZoneController {
 public:
-    static constexpr size_t MAX_ZONES = 32;  // matches PARAM_ZONES (FR-69)
+    static constexpr size_t MAX_ZONES = 12;  // matches PARAM_ZONES (FR-69)
     static constexpr size_t NUM_OUTDOOR_BANDS = 7;
     static constexpr uint32_t CYCLE_MS = 3600000UL;      // 60 min
     static constexpr uint32_t MIN_ON_MS = 600000UL;       // 10 min min valve ON time
