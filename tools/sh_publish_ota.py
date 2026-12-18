@@ -2,6 +2,7 @@
 """Package firmware.bin + index.html.gz, compute SHA-256, and publish to sh-hub."""
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -34,6 +35,20 @@ def read_app_version() -> str:
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def validate_ui_gzip(data: bytes) -> None:
+    if len(data) < 2 or data[:2] != b"\x1f\x8b":
+        raise SystemExit("ERROR: index.html.gz is not gzip")
+    try:
+        raw = gzip.decompress(data)
+    except Exception as exc:
+        raise SystemExit(f"ERROR: index.html.gz failed gzip decompress: {exc}")
+    if raw[:2] == b"\x1f\x8b":
+        raise SystemExit("ERROR: index.html.gz is double-gzipped")
+    head = raw.lstrip()[:64].lower()
+    if not (head.startswith(b"<!doctype html") or head.startswith(b"<html")):
+        raise SystemExit("ERROR: index.html.gz does not decompress to HTML")
 
 
 def upload_file(base_url: str, token: str, filename: str, payload: bytes) -> dict:
@@ -94,6 +109,7 @@ def main() -> int:
     version = args.version.strip() or read_app_version()
     fw_bytes = fw_path.read_bytes()
     ui_bytes = ui_path.read_bytes()
+    validate_ui_gzip(ui_bytes)
     fw_sha = sha256_bytes(fw_bytes)
     ui_sha = sha256_bytes(ui_bytes)
 

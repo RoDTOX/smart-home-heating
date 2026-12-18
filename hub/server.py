@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """SmartHeating Cloud Hub (Etapa 3A + 3B-1: Pull-OTA + Multi-Tenant SaaS)."""
 
+import gzip
 import hashlib
 import hmac
 import html
@@ -786,6 +787,16 @@ class HubHandler(BaseHTTPRequestHandler):
                     remaining -= len(chunk)
             if fname == "latest.json":
                 json.loads(tmp_path.read_text(encoding="utf-8"))
+            if fname == "index.html.gz":
+                ui_raw = tmp_path.read_bytes()
+                if len(ui_raw) < 2 or ui_raw[:2] != b"\x1f\x8b":
+                    raise ValueError("ui_not_gzip")
+                decompressed = gzip.decompress(ui_raw)
+                if decompressed[:2] == b"\x1f\x8b":
+                    raise ValueError("ui_double_gzipped")
+                head = decompressed.lstrip()[:64].lower()
+                if not (head.startswith(b"<!doctype html") or head.startswith(b"<html")):
+                    raise ValueError("ui_not_html")
             self._body_read = True
             os.replace(tmp_path, dst_path)
         except Exception as exc:

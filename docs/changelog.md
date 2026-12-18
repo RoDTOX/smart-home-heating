@@ -5,6 +5,16 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [19.12.2026] - Fix Double-Gzipped `index.html.gz` & Add Upload/Publish Guards
+
+- **Who / when / why:** Owner reported garbled binary bytes rendered on both local and cloud sites. Root cause: `.pio/build/index.html.gz` (`214,646 B`) had been double-gzipped (`gzip(gzip(index.html))`), so browsers decompressed once and rendered the inner gzip stream.
+- **Changed:**
+  - `tools/sh_deploy_webapp_esp32.py`: added `validate_ui_gzip()` (checks `\x1f\x8b`, single decompress, not double-gzipped, starts with `<!doctype html`/`<html`), `--skip-build`/`--pack-only` flags, and `X-SH-Pass` header handling (`401`/`403` retry).
+  - `tools/sh_publish_ota.py`: added `validate_ui_gzip()` check before hashing, signing, or uploading `index.html.gz`.
+  - `hub/server.py`: validated `index.html.gz` in `_handle_admin_ota_upload` (`ui_not_gzip`, `ui_double_gzipped`, `ui_not_html` -> HTTP `400`).
+  - `tests/test_hub.py`: added `test_ota_upload_rejects_double_gzip_ui` covering raw HTML, double-gzipped payload, non-HTML gzip, and valid single-gzipped HTML.
+- **Verified:** `python tests/test_hub.py -v` (8/8 OK), `python tools/sh_deploy_webapp_esp32.py --skip-build` (`214,558 B` -> ESP32 HTTP `200`, `fsFree = 188,416 B`), `tools/sh_publish_ota.py` republished signed `v1.12.17.01` (`fwSize = 1,433,120 B`, `uiSize = 214,558 B`, `sigLen = 128`) to Lenovo `sh-hub`, and live checks on `http://192.168.1.20/`, `http://192.168.1.11:8098/`, and `https://heating.mysmarthome.cc/` all returned HTTP `200`, `Content-Encoding: gzip`, decompressing once to `711,230 B` `<!doctype html>`.
+
 ## [18.12.2026] - Compact Schedule v4, NVS Cleanup, LittleFS Backup, TLS/RAM Guards & Lenovo Hub Deploy
 
 - **Who / when / why:** Owner reported schedule reverting after OTA/reboot (Constant 24/7 lost) and `DTC-402` low-RAM / hard-reboot panics, plus stale `sh-hub` on Lenovo truncating `SH-1A7214` to `SH-1A72`. Root causes: NVS nearly full (`481/504` usable entries) causing silent `cfg3` write failure; overlapping TLS/weather tasks with 12 KB stacks and no `largestBlock` check; stale `_minHeapSinceCheck` latch triggering false `DTC-402`; Arduino ESP32 precompiled `CONFIG_MBEDTLS_SSL_MAX_CONTENT_LEN = 16384` symmetric buffers eating ~69 KB during HTTPS handshakes.

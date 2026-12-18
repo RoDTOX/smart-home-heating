@@ -1,4 +1,5 @@
 """Build webapp/ (Vite) into a single-file gzipped HTML and upload to ESP32 LittleFS."""
+import argparse
 import base64
 import gzip
 import json
@@ -103,15 +104,37 @@ def inline_dist_html(dist_dir: str = "dist") -> bytes:
     return gzip.compress(html.encode("utf-8"), compresslevel=9)
 
 
+def validate_ui_gzip(gz_bytes: bytes) -> bytes:
+    if len(gz_bytes) < 2 or gz_bytes[:2] != b"\x1f\x8b":
+        raise ValueError("index.html.gz is not gzip")
+    raw = gzip.decompress(gz_bytes)
+    if raw[:2] == b"\x1f\x8b":
+        raise ValueError("index.html.gz is double-gzipped")
+    head = raw.lstrip()[:64].lower()
+    if not (head.startswith(b"<!doctype html") or head.startswith(b"<html")):
+        raise ValueError("index.html.gz does not decompress to HTML")
+    return raw
+
+
 def main() -> int:
-    subprocess.run("npm run build", shell=True, check=True)
+    parser = argparse.ArgumentParser(description="Pack and upload React webapp to ESP32 LittleFS.")
+    parser.add_argument("--skip-build", action="store_true", help="Skip npm run build and pack existing dist/")
+    parser.add_argument("--pack-only", action="store_true", help="Write .pio/build/index.html.gz without uploading")
+    args = parser.parse_args()
+
+    if not args.skip_build:
+        subprocess.run("npm run build", shell=True, check=True)
     gz_bytes = inline_dist_html("dist")
+    validate_ui_gzip(gz_bytes)
 
     os.makedirs(".pio/build", exist_ok=True)
     out_pio = ".pio/build/index.html.gz"
     with open(out_pio, "wb") as f:
         f.write(gz_bytes)
     print(f"[sh_deploy_webapp_esp32] Built {out_pio}: {len(gz_bytes)} bytes")
+
+    if args.pack_only:
+        return 0
 
     candidates = [
         ("admin", "smarthome"),
@@ -131,9 +154,10 @@ def main() -> int:
             f"http://{HOST}:{PORT}/api/web/update",
             files={"f": ("index.html.gz", gz_bytes)},
             auth=(u, p),
+            headers={"X-SH-Pass": p},
             timeout=60,
         )
-        if r.status_code != 401:
+        if r.status_code not in (401, 403):
             break
 
     if r is None:

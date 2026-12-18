@@ -459,6 +459,52 @@ class TestHubSaaS(unittest.TestCase):
         tampered_sha = dict(manifest, fwSha256="c" * 64)
         self.assertFalse(crypto_v1.verify_ota_manifest(pub_bytes, tampered_sha, sig))
 
+    def test_ota_upload_rejects_double_gzip_ui(self):
+        def upload_ui(payload: bytes):
+            req = urllib.request.Request(
+                f"{self.base_url}/api/admin/ota/upload?file=index.html.gz",
+                data=payload,
+                method="POST",
+                headers={
+                    "Authorization": "Bearer test-admin-tok",
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(len(payload)),
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8"))
+
+        status, body = upload_ui(b"<!doctype html><html></html>")
+        self.assertEqual(status, 400)
+        self.assertEqual(body.get("error"), "ui_not_gzip")
+
+        double_gz = gzip.compress(gzip.compress(b"<!doctype html><html></html>"))
+        status, body = upload_ui(double_gz)
+        self.assertEqual(status, 400)
+        self.assertEqual(body.get("error"), "ui_double_gzipped")
+
+        non_html_gz = gzip.compress(b'{"not":"html"}')
+        status, body = upload_ui(non_html_gz)
+        self.assertEqual(status, 400)
+        self.assertEqual(body.get("error"), "ui_not_html")
+
+        valid_html = b"<!doctype html><html><body>OK</body></html>"
+        status, body = upload_ui(gzip.compress(valid_html))
+        self.assertEqual(status, 200)
+        self.assertEqual(body.get("status"), "ok")
+
+        req = urllib.request.Request(f"{self.base_url}/", headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Encoding"), "gzip")
+            raw = resp.read()
+        decompressed = gzip.decompress(raw)
+        self.assertNotEqual(decompressed[:2], b"\x1f\x8b")
+        self.assertTrue(decompressed.lower().startswith(b"<!doctype html>"))
+
 
 if __name__ == "__main__":
     unittest.main()
