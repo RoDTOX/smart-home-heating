@@ -313,6 +313,30 @@ class TestHubSaaS(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(after["nearby"], [])
 
+    def test_unverified_user_can_claim_by_serial_non_blocking(self):
+        user = HttpClient(self.base_url)
+        code, reg = user.request("POST", "/api/auth/register", {"email": "fresh@example.com", "password": "password123", "name": "Fresh"})
+        self.assertEqual(code, 201)
+        self.assertFalse(reg["user"]["emailVerified"])
+
+        esp = HttpClient(self.base_url)
+        code, _ = esp.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:77:88:99", "name": "SmartHeating", "fwVersion": "1.12.17.01"})
+        self.assertEqual(code, 200)
+
+        # Unknown serial -> device_not_ready (board has not announced itself)
+        code, err = user.request("POST", "/api/devices/claim", {"code": "SH-000000", "name": "X"})
+        self.assertEqual(code, 404)
+        self.assertEqual(err["error"], "device_not_ready")
+
+        # Unverified account claims by serial from QR/URL (lowercase + no dash tolerated)
+        code, claim = user.request("POST", "/api/devices/claim", {"code": "sh778899", "name": "Parter"})
+        self.assertEqual(code, 200)
+        self.assertEqual(claim["device"]["serial"], "SH-778899")
+
+        code, me = user.request("GET", "/api/auth/me")
+        self.assertEqual(code, 200)
+        self.assertFalse(me["user"]["emailVerified"])
+
     def test_encrypted_pairing_heartbeat_replay_and_snapshot(self):
         import hashlib
         import os

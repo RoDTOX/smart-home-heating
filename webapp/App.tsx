@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AssistantDrawer } from './components/AssistantDrawer';
-import { CloudAuthScreen, CloudEmptyDevices, CloudTopBar } from './components/CloudShell';
+import { CloudAuthScreen, CloudEmptyDevices, CloudTopBar, CloudVerifyBanner, fmtErr as fmtCloudErr } from './components/CloudShell';
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, MobileTabBar, type ActiveView } from './components/Header';
 import { LeftColumn } from './components/LeftColumn';
@@ -448,7 +448,10 @@ export const App: React.FC = () => {
           try {
             const claimParam = (new URLSearchParams(window.location.search).get('claim') || '').trim();
             if (claimParam) {
-              const claimed = await cloudClaimDevice(claimParam, '').catch(() => null);
+              const claimed = await cloudClaimDevice(claimParam, '').catch((ex: unknown) => {
+                if (!cancelled) showToast(fmtCloudErr(ex));
+                return null;
+              });
               if (claimed) {
                 autoClaimedId = claimed.id;
                 devs = [...devs.filter((d) => d.id !== claimed.id), claimed];
@@ -677,7 +680,10 @@ export const App: React.FC = () => {
     try {
       const claimParam = (new URLSearchParams(window.location.search).get('claim') || '').trim();
       if (claimParam) {
-        const claimed = await cloudClaimDevice(claimParam, '').catch(() => null);
+        const claimed = await cloudClaimDevice(claimParam, '').catch((ex: unknown) => {
+          showToast(fmtCloudErr(ex));
+          return null;
+        });
         if (claimed) {
           autoClaimedId = claimed.id;
           devs = [...devs.filter((d) => d.id !== claimed.id), claimed];
@@ -1613,6 +1619,7 @@ export const App: React.FC = () => {
             onToast={showToast}
           />
         )}
+        {isCloudMode && cloudUser && <CloudVerifyBanner user={cloudUser} onToast={showToast} />}
 
         {showDashboardChrome && (
           <Header

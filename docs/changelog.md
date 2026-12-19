@@ -5,6 +5,12 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [19.12.2026] - Non-Blocking Email Verification UX & Visible Auto-Claim Errors
+
+- **Hub:** added regression test `test_unverified_user_can_claim_by_serial_non_blocking` (unverified account claims `SH-XXXXXX` via serial, `device_not_ready` for unknown serial). Hub already matched the 2026-12-18 ADR.
+- **Webapp:** `CloudVerifyBanner` (dismissible, resend link) for unverified users; `?claim=SH-XXXXXX` auto-claim now shows the error toast instead of failing silently.
+- **Deploy:** UI republished to ESP32 and Lenovo hub (214,882 B, single gzip).
+
 ## [19.12.2026] - Fix Double-Gzipped `index.html.gz` & Add Upload/Publish Guards
 
 - **Who / when / why:** Owner reported garbled binary bytes rendered on both local and cloud sites. Root cause: `.pio/build/index.html.gz` (`214,646 B`) had been double-gzipped (`gzip(gzip(index.html))`), so browsers decompressed once and rendered the inner gzip stream.

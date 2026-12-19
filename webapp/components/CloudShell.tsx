@@ -36,7 +36,7 @@ const ERR_LABELS: Record<string, string> = {
   cannot_remove_last_owner: 'Dispozitivul trebuie să aibă cel puțin un proprietar.',
 };
 
-function fmtErr(e: unknown): string {
+export function fmtErr(e: unknown): string {
   const raw = e instanceof Error ? e.message : 'Eroare necunoscută';
   return ERR_LABELS[raw] ?? raw;
 }
@@ -340,6 +340,54 @@ export const CloudVerifyEmailScreen: React.FC<{
           </button>
         </div>
       </div>
+    </div>
+  );
+};
+
+export const CloudVerifyBanner: React.FC<{ user: CloudUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
+  const [busy, setBusy] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  if (user.emailVerified || dismissed) return null;
+
+  const resend = async () => {
+    setBusy(true);
+    try {
+      const res = await cloudResendVerification();
+      onToast(res.sent ? `Link retrimis către ${user.email}. Verifică și Spam.` : 'Email indisponibil acum; încearcă mai târziu.');
+    } catch (ex) {
+      onToast(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      role="status"
+      className="mx-auto mt-2 flex w-full max-w-[1440px] flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs"
+      style={{ borderColor: 'var(--warn)', background: 'var(--elev)', color: 'var(--fg)' }}
+    >
+      <span className="flex-1">
+        Confirmă adresa <strong>{user.email}</strong> pentru recuperarea parolei. Placa funcționează și fără confirmare.
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void resend()}
+        className="min-h-[32px] rounded-lg px-3 text-xs font-bold disabled:opacity-50"
+        style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+      >
+        Retrimite link
+      </button>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        className="min-h-[32px] rounded-lg px-2 text-xs"
+        style={{ color: 'var(--muted)' }}
+        aria-label="Ascunde"
+      >
+        ✕
+      </button>
     </div>
   );
 };
