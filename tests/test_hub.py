@@ -337,6 +337,143 @@ class TestHubSaaS(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertFalse(me["user"]["emailVerified"])
 
+    def test_pb136_rate_limits_login_register_reset_claim_resend(self):
+        victim = HttpClient(self.base_url)
+        victim.request("POST", "/api/auth/register", {"email": "rl@example.com", "password": "password123", "name": "RL"})
+        ip_a = {"CF-Connecting-IP": "203.0.113.10"}
+        ip_b = {"CF-Connecting-IP": "203.0.113.11"}
+        atk = HttpClient(self.base_url)
+
+        # Login: 8 failures per (email, ip) then 429, even with the right password
+        for i in range(8):
+            code, _ = atk.request("POST", "/api/auth/login", {"email": "rl@example.com", "password": f"bad{i}"}, headers=ip_a)
+            self.assertEqual(code, 401)
+        code, res = atk.request("POST", "/api/auth/login", {"email": "rl@example.com", "password": "password123"}, headers=ip_a)
+        self.assertEqual(code, 429)
+        self.assertEqual(res["error"], "too_many_attempts")
+        # The attacker cannot lock the real owner out from another address
+        code, _ = HttpClient(self.base_url).request("POST", "/api/auth/login", {"email": "rl@example.com", "password": "password123"}, headers=ip_b)
+        self.assertEqual(code, 200)
+
+        # Reset code: 6 wrong codes then 429
+        for i in range(6):
+            code, _ = atk.request("POST", "/api/auth/reset", {"email": "rl@example.com", "code": "AAAAA%d" % i, "newPassword": "password999"}, headers=ip_a)
+            self.assertEqual(code, 400)
+        code, res = atk.request("POST", "/api/auth/reset", {"email": "rl@example.com", "code": "AAAAAA", "newPassword": "password999"}, headers=ip_a)
+        self.assertEqual(code, 429)
+
+        # Register: 10 per hour per address
+        reg = HttpClient(self.base_url)
+        codes = []
+        for i in range(11):
+            code, _ = reg.request("POST", "/api/auth/register", {"email": f"bulk{i}@example.com", "password": "password123", "name": "B"}, headers=ip_b)
+            codes.append(code)
+        self.assertEqual(codes[:10], [201] * 10)
+        self.assertEqual(codes[10], 429)
+
+        # Claim: 15 attempts per user, then 429
+        user = HttpClient(self.base_url)
+        user.request("POST", "/api/auth/login", {"email": "bulk0@example.com", "password": "password123"}, headers={"CF-Connecting-IP": "198.51.100.7"})
+        statuses = []
+        for i in range(16):
+            code, _ = user.request("POST", "/api/devices/claim", {"code": "SH-%06X" % (0xA00000 + i), "name": "x"}, headers={"CF-Connecting-IP": "198.51.100.7"})
+            statuses.append(code)
+        self.assertEqual(set(statuses[:15]), {404})
+        self.assertEqual(statuses[15], 429)
+
+        # Resend verification: 3 per 10 minutes
+        rs = HttpClient(self.base_url)
+        rs.request("POST", "/api/auth/login", {"email": "bulk1@example.com", "password": "password123"}, headers={"CF-Connecting-IP": "198.51.100.8"})
+        rc = [rs.request("POST", "/api/auth/resend-verification", {}, headers={"CF-Connecting-IP": "198.51.100.8"})[0] for _ in range(4)]
+        self.assertEqual(rc, [200, 200, 200, 429])
+
+    def test_pb135_claimed_board_cannot_be_taken_over(self):
+        owner = HttpClient(self.base_url)
+        evil = HttpClient(self.base_url)
+        owner.request("POST", "/api/auth/register", {"email": "own@example.com", "password": "password123", "name": "Own"})
+        evil.request("POST", "/api/auth/register", {"email": "evil@example.com", "password": "password123", "name": "Evil"})
+
+        esp = HttpClient(self.base_url)
+        esp.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:11:22:33", "name": "SH", "fwVersion": "1"})
+        code, claim = owner.request("POST", "/api/devices/claim", {"code": "SH-112233", "name": "Casa"})
+        self.assertEqual(code, 200)
+        dev_id = claim["device"]["id"]
+
+        # Attacker announces the victim MAC (plaintext, unauthenticated) and tries to claim by serial
+        HttpClient(self.base_url).request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:11:22:33", "name": "x", "fwVersion": "1"})
+        code, res = evil.request("POST", "/api/devices/claim", {"code": "SH-112233", "name": "Pwn"})
+        self.assertEqual(code, 409)
+        self.assertEqual(res["error"], "device_already_claimed")
+
+        code, devs = owner.request("GET", "/api/devices")
+        self.assertEqual([d["name"] for d in devs["devices"]], ["Casa"])
+        self.assertEqual(devs["devices"][0]["id"], dev_id)
+        self.assertEqual(len(devs["devices"][0]["members"]), 1)
+
+        # The legitimate owner can still re-claim the same board (e.g. after local unpair)
+        code, again = owner.request("POST", "/api/devices/claim", {"code": "SH-112233", "name": "Casa"})
+        self.assertEqual(code, 200)
+        self.assertEqual(again["device"]["id"], dev_id)
+
+    def test_pb135_owner_removes_board_then_new_owner_can_claim(self):
+        owner = HttpClient(self.base_url)
+        guest = HttpClient(self.base_url)
+        nxt = HttpClient(self.base_url)
+        owner.request("POST", "/api/auth/register", {"email": "o2@example.com", "password": "password123", "name": "O2"})
+        guest.request("POST", "/api/auth/register", {"email": "g2@example.com", "password": "password123", "name": "G2"})
+        nxt.request("POST", "/api/auth/register", {"email": "n2@example.com", "password": "password123", "name": "N2"})
+
+        esp = HttpClient(self.base_url)
+        esp.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:AB:CD:EF", "name": "SH", "fwVersion": "1"})
+        code, claim = owner.request("POST", "/api/devices/claim", {"code": "SH-ABCDEF", "name": "Casa"})
+        self.assertEqual(code, 200)
+        dev_id = claim["device"]["id"]
+        owner.request("POST", f"/api/devices/{dev_id}/members", {"email": "g2@example.com", "role": "member"})
+
+        code, _ = guest.request("DELETE", f"/api/devices/{dev_id}")
+        self.assertEqual(code, 403)
+        code, _ = nxt.request("DELETE", f"/api/devices/{dev_id}")
+        self.assertEqual(code, 403)
+
+        code, res = owner.request("DELETE", f"/api/devices/{dev_id}")
+        self.assertEqual(code, 200)
+        self.assertEqual(owner.request("GET", "/api/devices")[1]["devices"], [])
+        self.assertEqual(guest.request("GET", "/api/devices")[1]["devices"], [])
+
+        esp.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:AB:CD:EF", "name": "SH", "fwVersion": "1"})
+        code, claim2 = nxt.request("POST", "/api/devices/claim", {"code": "SH-ABCDEF", "name": "Noul owner"})
+        self.assertEqual(code, 200)
+        self.assertEqual(len(claim2["device"]["members"]), 1)
+
+    def test_pb135_board_release_with_device_token_frees_the_serial(self):
+        owner = HttpClient(self.base_url)
+        nxt = HttpClient(self.base_url)
+        owner.request("POST", "/api/auth/register", {"email": "o3@example.com", "password": "password123", "name": "O3"})
+        nxt.request("POST", "/api/auth/register", {"email": "n3@example.com", "password": "password123", "name": "N3"})
+
+        esp = HttpClient(self.base_url)
+        code, start = esp.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:00:11:22", "name": "SH", "fwVersion": "1"})
+        owner.request("POST", "/api/devices/claim", {"code": "SH-001122", "name": "Casa"})
+        code, poll = esp.request("POST", "/api/device/pair/poll", {"code": start["code"], "claimSecret": start["claimSecret"]})
+        token = poll["deviceToken"]
+
+        # Wrong / missing token cannot release
+        code, _ = esp.request("POST", "/api/device/release", {})
+        self.assertEqual(code, 401)
+        code, _ = esp.request("POST", "/api/device/release", {}, headers={"Authorization": "Bearer nope"})
+        self.assertEqual(code, 401)
+
+        code, res = esp.request("POST", "/api/device/release", {}, headers={"Authorization": "Bearer " + token})
+        self.assertEqual(code, 200)
+        self.assertEqual(owner.request("GET", "/api/devices")[1]["devices"], [])
+        # Old token is dead
+        code, _ = esp.request("POST", "/api/device/heartbeat", {"fwVersion": "1"}, headers={"Authorization": "Bearer " + token})
+        self.assertEqual(code, 401)
+
+        esp.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:00:11:22", "name": "SH", "fwVersion": "1"})
+        code, _ = nxt.request("POST", "/api/devices/claim", {"code": "SH-001122", "name": "Nou"})
+        self.assertEqual(code, 200)
+
     def test_encrypted_pairing_heartbeat_replay_and_snapshot(self):
         import hashlib
         import os
@@ -370,7 +507,7 @@ class TestHubSaaS(unittest.TestCase):
             except urllib.error.HTTPError as e:
                 return e.code, json.loads(e.read().decode("utf-8"))
 
-        def post_hb_enc(dev_id: str, dev_token: str, seq: int, payload: dict, tamper: bool = False):
+        def post_hb_enc(dev_id: str, dev_token: str, seq: int, payload: dict, tamper: bool = False, path: str = "/api/device/heartbeat"):
             hb_key = bytes.fromhex(crypto_v1.derive_hb_key_hex(dev_token))
             nonce = os.urandom(12)
             aad = f"hb:{dev_id}:{seq}".encode("utf-8")
@@ -378,7 +515,7 @@ class TestHubSaaS(unittest.TestCase):
             if tamper:
                 ct[-1] ^= 0xFF
             req = urllib.request.Request(
-                self.base_url + "/api/device/heartbeat",
+                self.base_url + path,
                 data=nonce + bytes(ct),
                 method="POST",
                 headers={
@@ -448,6 +585,16 @@ class TestHubSaaS(unittest.TestCase):
         self.assertEqual(snap["diag"]["dtcCount"], 0)
         self.assertEqual(snap["ble"]["sensors"], [])
         self.assertIs(snap["schedule"]["enabled"], True)
+
+        # Encrypted release: tampered request is refused, valid one frees the board (PB-135)
+        code, _ = post_hb_enc(dev_id, dev_token, 102, {}, tamper=True, path="/api/device/release")
+        self.assertEqual(code, 401)
+        self.assertEqual(len(owner.request("GET", "/api/devices")[1]["devices"]), 1)
+        code, _ = post_hb_enc(dev_id, dev_token, 103, {}, path="/api/device/release")
+        self.assertEqual(code, 200)
+        self.assertEqual(owner.request("GET", "/api/devices")[1]["devices"], [])
+        code, _ = post_hb_enc(dev_id, dev_token, 104, hb_payload)
+        self.assertEqual(code, 401)
 
     def test_ota_manifest_ecdsa_sign_and_verify(self):
         from cryptography.hazmat.primitives import serialization

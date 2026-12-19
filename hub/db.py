@@ -479,6 +479,20 @@ class HubDB:
             if ps["claimed_device_id"]:
                 return None, "code_already_claimed"
 
+            # PB-135: a board that already has members can only be re-claimed by one of them.
+            # Anyone can open a pair session for a MAC, so a session alone proves nothing.
+            owned = self._conn.execute(
+                """
+                SELECT d.id,
+                       EXISTS(SELECT 1 FROM device_members m WHERE m.device_id = d.id AND m.user_id = ?) AS is_member,
+                       (SELECT COUNT(*) FROM device_members m2 WHERE m2.device_id = d.id) AS members
+                FROM devices d WHERE d.mac = ?
+                """,
+                (user_id, ps["mac"]),
+            ).fetchone()
+            if owned and owned["members"] > 0 and not owned["is_member"]:
+                return None, "device_already_claimed"
+
             raw_token = secrets.token_hex(24)
             tok_hash = sha256_hex(raw_token)
             hb_key = hashlib.sha256(b"sh-hb-v1:" + raw_token.encode("utf-8")).hexdigest()
@@ -672,6 +686,21 @@ class HubDB:
                 (device_id, user_id),
             ).fetchone()
             return row["role"] if row else None
+
+    def release_device(self, device_id: str) -> bool:
+        """Forget a board: members, snapshots, token and key are deleted (FK cascade)."""
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+            self._conn.execute("DELETE FROM pair_sessions WHERE claimed_device_id = ?", (device_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def remove_device(self, device_id: str, actor_user_id: str) -> str | None:
+        with self._lock:
+            if self.get_user_device_role(actor_user_id, device_id) != "owner":
+                return "forbidden"
+            self.release_device(device_id)
+            return None
 
     def rename_device(self, device_id: str, actor_user_id: str, name: str) -> tuple[dict | None, str | None]:
         clean = (name or "").strip()[:48]

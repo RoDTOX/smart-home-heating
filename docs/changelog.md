@@ -5,6 +5,15 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [19.12.2026] - Pairing Security Review: Anti-Takeover, Rate Limits, Remove Board (PB-135/136/137)
+
+- **Hub (PB-135):** `claim_pair` refuses a board that already has members unless the claimer is one of them (`device_already_claimed`, 409). Reproduced the takeover first (unauthenticated plaintext `pair/start` with the victim MAC + claim by serial). New `POST /api/device/release` (device token or encrypted channel) and `DELETE /api/devices/<id>` (owner only) forget a board; the board re-announces itself after its next 401.
+- **Hub (PB-136):** new `hub/ratelimit.py` sliding-window limiter (HTTP 429 `too_many_attempts`) on login (8 failures per email+IP, 30 per IP), reset (6/30), register (10/h/IP), forgot (10/IP, 3/email), claim (15/user, 40/IP), resend-verification (3/10 min).
+- **Webapp:** owner button *Elimina placa din cont* in the Share modal; dead `CloudVerifyEmailScreen` removed.
+- **Docs/mail (PB-137):** verification email no longer implies a gate; `hub/guide.html` and `docs/user_guide.md` document email role, Share/roles, ownership change, lockouts, no QR.
+- **Open:** firmware call to `/api/device/release` on local unpair (needs board flash).
+- **Tests:** `python tests/test_hub.py` 13/13 OK. Deployed to Lenovo `sh-hub` (image now copies `ratelimit.py`) and ESP32 UI (215,085 B).
+
 ## [19.12.2026] - Non-Blocking Email Verification UX & Visible Auto-Claim Errors
 
 - **Hub:** added regression test `test_unverified_user_can_claim_by_serial_non_blocking` (unverified account claims `SH-XXXXXX` via serial, `device_not_ready` for unknown serial). Hub already matched the 2026-12-18 ADR.

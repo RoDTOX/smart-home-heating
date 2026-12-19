@@ -201,6 +201,10 @@ export async function cloudRemoveMember(deviceId: string, userId: string): Promi
   return j.device;
 }
 
+export async function cloudRemoveDevice(deviceId: string): Promise<void> {
+  await hubFetch<{ status: string }>(`/api/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
+}
+
 export async function fetchLocalCloudStatus(): Promise<LocalCloudStatus> {
   return apiGet<LocalCloudStatus>('api/cloud/status');
 }

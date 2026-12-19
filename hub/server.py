@@ -21,6 +21,7 @@ from crypto_v1 import (
 )
 from db import HubDB, SNAPSHOT_KEYS
 from mailer import is_smtp_configured, send_activation_email, send_reset_email, send_verification_email
+from ratelimit import RateLimiter
 
 PORT = int(os.environ.get("PORT", "8080"))
 DATA_DIR = Path(os.environ.get("SH_HUB_DATA_DIR", "/data"))
@@ -106,6 +107,24 @@ class HubHandler(BaseHTTPRequestHandler):
     @property
     def db(self) -> HubDB:
         return self.server.hub_db  # type: ignore[attr-defined]
+
+    @property
+    def limiter(self) -> RateLimiter:
+        return self.server.limiter  # type: ignore[attr-defined]
+
+    def _too_many(self, window_sec: int) -> None:
+        self.send_json(
+            429,
+            {"status": "error", "error": "too_many_attempts", "retryAfterSec": window_sec},
+            [("Retry-After", str(window_sec))],
+        )
+
+    def _throttle(self, bucket: str, key: str, limit: int, window_sec: int) -> bool:
+        """Count one attempt; answer 429 and return True when over the limit (PB-136)."""
+        if self.limiter.allow(bucket, key, limit, window_sec):
+            return False
+        self._too_many(window_sec)
+        return True
 
     @property
     def ota_dir(self) -> Path:
@@ -429,6 +448,8 @@ class HubHandler(BaseHTTPRequestHandler):
             if err:
                 self.send_json(400, {"status": "error", "error": err})
                 return
+            if self._throttle("register_ip", self._client_wan_ip(), 10, 3600):
+                return
             user, uerr = self.db.create_user(
                 str(body.get("email", "")),
                 str(body.get("password", "")),
@@ -463,6 +484,8 @@ class HubHandler(BaseHTTPRequestHandler):
             if user.get("emailVerified"):
                 self.send_json(200, {"status": "ok", "alreadyVerified": True})
                 return
+            if self._throttle("resend", user["id"], 3, 600):
+                return
             vtok = self.db.create_verify_token(user["id"])
             mail_res = send_verification_email(user["email"], user["name"], vtok, self.public_base_url())
             self.send_json(
@@ -477,9 +500,17 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.send_json(400, {"status": "error", "error": err})
                 return
             user = self.db.authenticate_user(str(body.get("email", "")), str(body.get("password", "")))
+            ip = self._client_wan_ip()
+            lkey = f"{str(body.get('email', '')).strip().lower()}|{ip}"
+            if self.limiter.blocked("login", lkey, 8, 900) or self.limiter.blocked("login_ip", ip, 30, 900):
+                self._too_many(900)
+                return
             if not user:
+                self.limiter.hit("login", lkey, 900)
+                self.limiter.hit("login_ip", ip, 900)
                 self.send_json(401, {"status": "error", "error": "invalid_credentials"})
                 return
+            self.limiter.clear("login", lkey)
             sess = self.db.create_session(user["id"], SESSION_TTL_SEC)
             self.send_json(200, {"status": "ok", "user": user}, [self.session_cookie_header(sess)])
             return
@@ -497,6 +528,12 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.send_json(400, {"status": "error", "error": err})
                 return
             email = str(body.get("email", "")).strip().lower()
+            ip = self._client_wan_ip()
+            if self._throttle("forgot_ip", ip, 10, 900):
+                return
+            if not self.limiter.allow("forgot_email", email, 3, 900):
+                self.send_json(200, {"status": "ok"})  # silently drop mail floods
+                return
             code, user_info = self.db.create_reset_token(email)
             if code and user_info:
                 host = self.headers.get("Host", "heating.mysmarthome.cc")
@@ -511,14 +548,22 @@ class HubHandler(BaseHTTPRequestHandler):
             if err:
                 self.send_json(400, {"status": "error", "error": err})
                 return
+            rkey = f"{str(body.get('email', '')).strip().lower()}|{self._client_wan_ip()}"
+            rip = self._client_wan_ip()
+            if self.limiter.blocked("reset", rkey, 6, 900) or self.limiter.blocked("reset_ip", rip, 30, 900):
+                self._too_many(900)
+                return
             ok, rerr = self.db.consume_reset_token(
                 str(body.get("email", "")),
                 str(body.get("code", "")),
                 str(body.get("newPassword", "")),
             )
             if not ok:
+                self.limiter.hit("reset", rkey, 900)
+                self.limiter.hit("reset_ip", rip, 900)
                 self.send_json(400, {"status": "error", "error": rerr})
                 return
+            self.limiter.clear("reset", rkey)
             self.send_json(200, {"status": "ok"})
             return
 
@@ -585,6 +630,36 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.send_json(200, res)
             return
 
+        if path == "/api/device/release":
+            # Board-initiated unpair (PB-135): authenticated by device token or encrypted channel.
+            enc = self.headers.get("X-SH-Enc", "").strip()
+            dev_id = ""
+            if enc == "aes256gcm-v1":
+                dev_id = self.headers.get("X-SH-Device", "").strip()
+                try:
+                    seq = int(self.headers.get("X-SH-Seq", "").strip())
+                except ValueError:
+                    seq = 0
+                dev = self.db.get_device_crypto(dev_id) if dev_id and seq > 0 else None
+                raw, err = self.read_raw_body(MAX_JSON_BYTES)
+                if not dev or not dev.get("hb_key") or err or raw is None:
+                    self.send_json(401, {"status": "error", "error": "invalid_device_token"})
+                    return
+                try:
+                    decrypt_heartbeat(dev["hb_key"], dev_id, seq, raw)
+                except Exception:
+                    self.send_json(401, {"status": "error", "error": "invalid_cipher"})
+                    return
+            else:
+                dev = self.db.auth_device_token(self._bearer_token())
+                if not dev:
+                    self.send_json(401, {"status": "error", "error": "invalid_device_token"})
+                    return
+                dev_id = dev["id"]
+            self.db.release_device(dev_id)
+            self.send_json(200, {"status": "ok"})
+            return
+
         if path == "/api/device/heartbeat":
             enc = self.headers.get("X-SH-Enc", "").strip()
             if enc == "aes256gcm-v1":
@@ -647,6 +722,8 @@ class HubHandler(BaseHTTPRequestHandler):
             body, err = self.read_json_body(2048)
             if err:
                 self.send_json(400, {"status": "error", "error": err})
+                return
+            if self._throttle("claim_user", user["id"], 15, 600) or self._throttle("claim_ip", self._client_wan_ip(), 40, 600):
                 return
             dev, cerr = self.db.claim_pair(
                 str(body.get("code", "")),
@@ -729,6 +806,17 @@ class HubHandler(BaseHTTPRequestHandler):
     # ---------------- DELETE ----------------
     def do_DELETE(self):
         parsed = urlparse(self.path)
+        m_dev = re.match(r"^/api/devices/([^/]+)$", parsed.path)
+        if m_dev:
+            user = self.require_user()
+            if not user:
+                return
+            derr = self.db.remove_device(unquote(m_dev.group(1)), user["id"])
+            if derr:
+                self.send_json(403, {"status": "error", "error": derr})
+                return
+            self.send_json(200, {"status": "ok"})
+            return
         m_del = re.match(r"^/api/devices/([^/]+)/members/([^/]+)$", parsed.path)
         if not m_del:
             self.send_json(404, {"status": "error", "error": "not_found"})
@@ -818,6 +906,7 @@ def make_server(host: str = "0.0.0.0", port: int = PORT, data_dir: Path = DATA_D
     ota_dir.mkdir(parents=True, exist_ok=True)
     srv = ThreadingHTTPServer((host, port), HubHandler)
     srv.hub_db = HubDB(Path(data_dir))  # type: ignore[attr-defined]
+    srv.limiter = RateLimiter()  # type: ignore[attr-defined]
     srv.ota_dir = ota_dir  # type: ignore[attr-defined]
     srv.admin_token = admin_token  # type: ignore[attr-defined]
     srv.hub_priv_key, srv.hub_pub_bytes = load_or_create_hub_key(Path(data_dir))  # type: ignore[attr-defined]

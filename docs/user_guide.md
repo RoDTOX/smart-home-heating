@@ -20,10 +20,20 @@ Ghid oficial de instalare si utilizare pentru controlerul **SmartHeating** (`ESP
    *(Optional: poti activa ulterior o parola locala din **Admin -> Securitate LAN**.)*
 
 ### Modul Cloud (control de oriunde)
-1. Dupa salvarea Wi-Fi, portalul afiseaza un **link direct** catre **`https://heating.mysmarthome.cc/?claim=SH-XXXXXX`** (unde `SH-XXXXXX` este codul unic al placii, tiparit si pe cutie).
+1. Dupa salvarea Wi-Fi, portalul afiseaza un **link direct** catre **`https://heating.mysmarthome.cc/?claim=SH-XXXXXX`** (unde `SH-XXXXXX` este codul unic al placii, afisat in portal si in panoul local `http://smartheating.local`).
 2. Reconecteaza telefonul la Wi-Fi/4G si deschide linkul.
-3. Creeaza un cont (email + parola) sau autentifica-te — **placa se asociaza automat la contul tau**, fara coduri temporare si fara sa astepti confirmarea pe email.
-4. *(Fallback manual)* Poti adauga placa oricand si din butonul **`+ Adauga placa`** introducand codul **`SH-XXXXXX`** de pe eticheta (sau alegand-o cu 1 click din lista *Placi gasite in retea*).
+3. Creeaza un cont (email + parola) sau autentifica-te — **placa se asociaza automat la contul tau**, fara coduri temporare. Emailul **nu blocheaza** nimic: placa merge imediat; confirma-l din linkul primit (valabil 24h, retrimitere din bannerul din aplicatie) pentru a putea recupera parola. Dupa asociere primesti si un email *Dispozitiv activat*.
+4. *(Fallback manual)* Poti adauga placa oricand si din butonul **`+ Adauga placa`** introducand codul **`SH-XXXXXX`** (sau alegand-o cu 1 click din lista *Placi gasite in retea*, vizibila de pe acelasi Wi-Fi).
+
+### Acces pentru familie si instalator
+
+Din bara **Cloud** -> **Partajare** poti invita un utilizator care are deja cont: *Member* (vede si regleaza), *Installer* (configurare) sau *Co-Owner*. Doar proprietarul poate invita sau elimina oameni.
+
+### Schimbi proprietarul sau vinzi placa
+
+O placa asociata nu poate fi preluata de alt cont. Proprietarul apasa **Elimina placa din cont** (Partajare), apoi noul utilizator o asociaza normal cu `SH-XXXXXX`. Placa functioneaza local pe toata durata.
+
+Dupa prea multe incercari gresite (autentificare, cod de resetare, cod placa) accesul este blocat cateva minute.
 
 ## 3. Case cu 2 sau mai multe distribuitoare (Etaje)
 

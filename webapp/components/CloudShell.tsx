@@ -6,9 +6,9 @@ import {
   cloudForgot,
   cloudListNearby,
   cloudLogin,
-  cloudMe,
   cloudRegister,
   cloudRemoveMember,
+  cloudRemoveDevice,
   cloudRenameDevice,
   cloudResendVerification,
   cloudReset,
@@ -34,6 +34,7 @@ const ERR_LABELS: Record<string, string> = {
   device_not_ready: 'Placa nu s-a conectat încă la Cloud. Verifică Wi-Fi-ul și opțiunea Cloud ON.',
   user_not_found: 'Nu există un cont înregistrat cu acest email.',
   cannot_remove_last_owner: 'Dispozitivul trebuie să aibă cel puțin un proprietar.',
+  forbidden: 'Doar proprietarul poate face această acțiune.',
 };
 
 export function fmtErr(e: unknown): string {
@@ -217,133 +218,6 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
   );
 };
 
-export const CloudVerifyEmailScreen: React.FC<{
-  user: CloudUser;
-  smtpConfigured?: boolean;
-  onVerified: (u: CloudUser) => void;
-  onLogout: () => void;
-}> = ({ user, smtpConfigured = true, onVerified, onLogout }) => {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  const handleResend = async () => {
-    setBusy(true);
-    setErr(null);
-    setMsg(null);
-    try {
-      const res = await cloudResendVerification();
-      if (res.alreadyVerified) {
-        const fresh = await cloudMe();
-        if (fresh?.emailVerified) onVerified(fresh);
-        return;
-      }
-      setMsg(
-        res.sent
-          ? `Link-ul de confirmare a fost retrimis către ${user.email}. Verifică și folderul Spam.`
-          : 'SMTP nu este configurat încă pe hub — link-ul a fost scris în log-ul containerului.',
-      );
-    } catch (ex) {
-      setErr(fmtErr(ex));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCheck = async () => {
-    setBusy(true);
-    setErr(null);
-    setMsg(null);
-    try {
-      const fresh = await cloudMe();
-      if (fresh?.emailVerified) {
-        onVerified(fresh);
-      } else {
-        setErr('Emailul nu este confirmat încă. Deschide link-ul primit pe email și reîncearcă.');
-      }
-    } catch (ex) {
-      setErr(fmtErr(ex));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="mx-auto my-8 w-full max-w-sm px-3">
-      <div className="sh-card sh-modal-in p-5 text-center">
-        <div className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--tint)' }}>
-          SmartHeating Cloud
-        </div>
-        <h1 className="mt-1 text-lg font-bold">Confirmă adresa de email</h1>
-        {smtpConfigured ? (
-          <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-            Am trimis un link de confirmare (valabil 24h) către{' '}
-            <strong style={{ color: 'var(--fg)' }}>{user.email}</strong>. Apasă link-ul din email înainte de a asocia plăcile.
-          </p>
-        ) : (
-          <div
-            className="mt-3 rounded-xl border p-2.5 text-left text-xs leading-relaxed"
-            style={{ borderColor: 'var(--warn)', background: 'var(--elev)', color: 'var(--fg)' }}
-          >
-            <div className="font-bold" style={{ color: 'var(--warn)' }}>
-              SMTP nu este configurat pe serverul Hub
-            </div>
-            <p className="mt-1" style={{ color: 'var(--muted)' }}>
-              Nu s-a trimis un email real către <strong style={{ color: 'var(--fg)' }}>{user.email}</strong>. Configurează cheile Brevo SMTP în <code>.env</code> sau validează contul din log-ul containerului <code>sh-hub</code>.
-            </p>
-          </div>
-        )}
-
-        {msg && (
-          <p className="mt-3 rounded-xl border p-2.5 text-xs font-semibold" style={{ borderColor: 'var(--ok)', color: 'var(--ok)' }}>
-            {msg}
-          </p>
-        )}
-        {err && (
-          <p className="mt-3 text-xs font-semibold" style={{ color: 'var(--danger)' }}>
-            {err}
-          </p>
-        )}
-
-        <div className="mt-4 space-y-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleCheck()}
-            className="min-h-[42px] w-full rounded-xl px-4 text-xs font-bold disabled:opacity-50"
-            style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-          >
-            {busy ? 'Verific…' : 'Am confirmat — continuă'}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleResend()}
-            className="min-h-[38px] w-full rounded-xl border px-4 text-xs font-semibold disabled:opacity-50"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-          >
-            Retrimite emailul
-          </button>
-        </div>
-
-        <div className="mt-4 flex items-center justify-between border-t pt-3 text-[11px]" style={{ borderColor: 'var(--border)' }}>
-          <a href="/guide" target="_blank" rel="noopener noreferrer" className="font-semibold underline" style={{ color: 'var(--tint)' }}>
-            Ghid de instalare
-          </a>
-          <button
-            type="button"
-            onClick={onLogout}
-            className="font-semibold underline"
-            style={{ color: 'var(--muted)' }}
-          >
-            Deconectare
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 export const CloudVerifyBanner: React.FC<{ user: CloudUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
   const [busy, setBusy] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -505,6 +379,27 @@ export const CloudTopBar: React.FC<{
     try {
       const updated = await cloudRemoveMember(current.id, uid);
       onDevicesChanged(devices.map((d) => (d.id === updated.id ? updated : d)));
+    } catch (ex) {
+      setModalErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveDevice = async () => {
+    if (!current) return;
+    const ok = window.confirm(
+      `Elimini placa „${current.name}” (${current.serial}) din cont? Toți utilizatorii își pierd accesul Cloud. Placa funcționează în continuare local și poate fi asociată din nou.`,
+    );
+    if (!ok) return;
+    setBusy(true);
+    setModalErr(null);
+    try {
+      await cloudRemoveDevice(current.id);
+      const rest = devices.filter((d) => d.id !== current.id);
+      setShareOpen(false);
+      onDevicesChanged(rest, rest[0]?.id);
+      onToast('Placa a fost eliminată din cont.');
     } catch (ex) {
       setModalErr(fmtErr(ex));
     } finally {
@@ -774,7 +669,16 @@ export const CloudTopBar: React.FC<{
 
             {modalErr && <p className="mt-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>{modalErr}</p>}
 
-            <div className="mt-4 flex justify-end">
+            <div className="mt-4 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRemoveDevice()}
+                className="rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                style={{ background: 'var(--elev)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
+              >
+                Elimină placa din cont
+              </button>
               <button
                 type="button"
                 onClick={() => setShareOpen(false)}

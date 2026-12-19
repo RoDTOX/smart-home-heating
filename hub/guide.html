@@ -51,7 +51,7 @@
       <h2>1. Conectare Wi-Fi (Primul pas)</h2>
       <div class="flow">Baga in priza -&gt; Wi-Fi "SmartHeating-Setup" -&gt; Alege Wi-Fi + toggle "Acces Cloud"
   |-- Cloud OFF (Local) -&gt; http://smartheating.local (direct, fara parola)
-  |-- Cloud ON  (SaaS)  -&gt; Link/QR direct -&gt; cont -&gt; placa SH-XXXXXX se leaga automat</div>
+  |-- Cloud ON  (SaaS)  -&gt; Link direct -&gt; cont -&gt; placa SH-XXXXXX se leaga automat</div>
       <ol>
         <li>Alimenteaza placa SmartHeating la priza.</li>
         <li>Conecteaza telefonul la reteaua Wi-Fi deschisa <code>SmartHeating-Setup</code> (fara parola).</li>
@@ -76,7 +76,14 @@
         <li>Reconecteaza telefonul la internet (Wi-Fi / 4G) si deschide linkul.</li>
         <li>Creeaza un cont (email + parola) sau autentifica-te &mdash; <strong>placa se leaga automat la cont</strong>, fara coduri temporare si fara sa astepti confirmarea pe email.</li>
       </ol>
-      <div class="note">Poti adauga placa oricand si manual din <strong>+ Adauga placa</strong> cu codul <code>SH-XXXXXX</code> de pe eticheta (sau cu 1 click din lista <em>Placi gasite in retea</em>).</div>
+      <div class="note">Emailul <strong>nu blocheaza</strong> nimic: placa merge imediat. Confirma-l din linkul primit pe email (valabil 24h, se poate retrimite din bannerul din aplicatie) ca sa poti recupera parola. Dupa asociere primesti si un email "Dispozitiv activat".</div>
+      <div class="note">Ai pierdut linkul? Deschide <code>https://heating.mysmarthome.cc/</code> de pe acelasi Wi-Fi cu placa si alege-o din <em>Placi gasite in retea</em>, sau introdu codul <code>SH-XXXXXX</code> (il vezi in panoul local <code>http://smartheating.local</code>).</div>
+      <h3>Acces pentru familie si instalator</h3>
+      <p>Din bara <strong>Cloud</strong> deschide <strong>Partajare</strong> si invita un utilizator care are deja cont: <em>Member</em> (vede si regleaza), <em>Installer</em> (configurare) sau <em>Co-Owner</em>. Doar proprietarul poate invita sau elimina oameni.</p>
+      <h3>Schimbi proprietarul sau vinzi placa</h3>
+      <p>O placa asociata nu poate fi preluata de alt cont (protectie impotriva furtului de acces). Proprietarul apasa <strong>Elimina placa din cont</strong> (Partajare), apoi noul utilizator o asociaza normal cu <code>SH-XXXXXX</code>. Placa continua sa functioneze local pe toata durata.</p>
+      <div class="note">Din motive de securitate, dupa prea multe incercari gresite (autentificare, cod de resetare, cod placa) accesul este blocat cateva minute.</div>
+      <div class="note">Poti adauga placa oricand si manual din <strong>+ Adauga placa</strong> cu codul <code>SH-XXXXXX</code> (sau cu 1 click din lista <em>Placi gasite in retea</em>).</div>
     </section>
 
     <section class="card">

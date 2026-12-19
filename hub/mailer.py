@@ -92,7 +92,8 @@ def send_verification_email(to_email: str, name: str, token: str, base_url: str)
 
     text = (
         f"Salut {name or 'Utilizator'},\n\n"
-        f"Bine ai venit in SmartHeating Cloud! Confirma adresa de email accesand link-ul de mai jos (valabil 24h):\n"
+        f"Bine ai venit in SmartHeating Cloud! Confirma adresa de email accesand link-ul de mai jos (valabil 24h). "
+        f"Emailul este folosit pentru recuperarea parolei si notificari; placa ta functioneaza si fara confirmare:\n"
         f"{verify_url}\n\n"
         f"Ghid rapid de instalare: {guide_url}\n\n"
         f"Daca nu ai creat acest cont, ignora acest mesaj.\n"
@@ -101,7 +102,8 @@ def send_verification_email(to_email: str, name: str, token: str, base_url: str)
         f"<div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:20px;color:#111827'>"
         f"<h2 style='margin:0 0 12px;color:#2563eb'>SmartHeating Cloud</h2>"
         f"<p>Salut <strong>{safe_name}</strong>,</p>"
-        f"<p>Confirma adresa de email pentru a putea asocia si controla controllerul tau SmartHeating (link valabil 24h):</p>"
+        f"<p>Confirma adresa de email (link valabil 24h). Este folosita pentru recuperarea parolei si notificari; "
+        f"controllerul tau SmartHeating functioneaza si fara confirmare.</p>"
         f"<p style='margin:20px 0'><a href='{safe_verify}' "
         f"style='background:#2563eb;color:#ffffff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700;display:inline-block'>"
         f"Confirma emailul</a></p>"
