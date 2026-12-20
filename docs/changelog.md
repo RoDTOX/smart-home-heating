@@ -5,6 +5,13 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [20.12.2026] - Firmware Release on Unpair (PB-135) & `uiVersion` in OTA Status
+
+- **Firmware (`CloudClient::unpair()`):** preserves `_deviceId`/`_deviceToken` before clearing local pairing state and sends an asynchronous encrypted `POST /api/device/release` (`X-SH-Enc: aes256gcm-v1`, `X-SH-Device`, `X-SH-Seq`, `shDeriveHeartbeatKey`, AAD `hb:<deviceId>:<seq>`, body `{}`) on Core 0 (`cld_rel`, 5120 B), zeroing key/token immediately after encryption. If Wi-Fi/headroom is busy during `unpair()`, `CloudClient::update()` dispatches the pending release before the idle early-return. BOOT 10s remains credential-reset + portal only (does not silently unlink cloud).
+- **Firmware (`WebApi.cpp`):** persists optional `?uiVersion=` from `POST /api/web/update` into LittleFS `/ui_version` (sanitized, cleared on `/api/web/remove`) and exposes `"uiVersion"` in `writeOtaStatusJson()` (fallback `"unknown"`).
+- **Tools (`sh_deploy_webapp_esp32.py`):** computes `uiVersion` (`2.MM.DD.NN`, matching `vite.config.ts`) and passes `?uiVersion=...` on upload.
+- **Tests:** added `SWE.5-TC38.7` (`tools/sh_tests/t_webassets.py`), confirmed Red on old firmware (`uiVersion missing: None`).
+
 ## [19.12.2026] - Pairing Security Review: Anti-Takeover, Rate Limits, Remove Board (PB-135/136/137)
 
 - **Hub (PB-135):** `claim_pair` refuses a board that already has members unless the claimer is one of them (`device_already_claimed`, 409). Reproduced the takeover first (unauthenticated plaintext `pair/start` with the victim MAC + claim by serial). New `POST /api/device/release` (device token or encrypted channel) and `DELETE /api/devices/<id>` (owner only) forget a board; the board re-announces itself after its next 401.

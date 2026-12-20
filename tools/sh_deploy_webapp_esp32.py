@@ -116,6 +116,27 @@ def validate_ui_gzip(gz_bytes: bytes) -> bytes:
     return raw
 
 
+def compute_ui_version() -> str:
+    inputs = ["webapp", "vite.config.ts", "package.json"]
+    try:
+        dates_raw = subprocess.check_output(
+            ["git", "log", "HEAD", "--format=%cd", "--date=format:%m.%d", "--", *inputs],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        if dates_raw:
+            days = dates_raw.splitlines()
+            count = 0
+            for day in days:
+                if day != days[0]:
+                    break
+                count += 1
+            return f"2.{days[0]}.{count:02d}"
+    except Exception:
+        pass
+    return "unknown"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Pack and upload React webapp to ESP32 LittleFS.")
     parser.add_argument("--skip-build", action="store_true", help="Skip npm run build and pack existing dist/")
@@ -148,10 +169,13 @@ def main() -> int:
             sec = dict(re.findall(r'#define\s+(\w+)\s+"([^"]*)"', f.read()))
         candidates.insert(0, (sec.get("OTA_USER", "admin"), sec.get("OTA_PASS", "admin123")))
 
+    ui_ver = compute_ui_version()
+    params = {"uiVersion": ui_ver} if ui_ver and ui_ver != "unknown" else None
     r = None
     for u, p in candidates:
         r = requests.post(
             f"http://{HOST}:{PORT}/api/web/update",
+            params=params,
             files={"f": ("index.html.gz", gz_bytes)},
             auth=(u, p),
             headers={"X-SH-Pass": p},
@@ -163,7 +187,7 @@ def main() -> int:
     if r is None:
         print("Upload failed: no response")
         return 1
-    print(f"Uploaded {len(gz_bytes)} bytes -> HTTP {r.status_code} {r.text[:200]}")
+    print(f"Uploaded {len(gz_bytes)} bytes (uiVersion={ui_ver}) -> HTTP {r.status_code} {r.text[:200]}")
     return 0 if r.status_code == 200 else 1
 
 

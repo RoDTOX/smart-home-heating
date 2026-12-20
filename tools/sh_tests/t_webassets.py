@@ -128,3 +128,38 @@ class WebAssetTests:
             return TestResult(test_id, name, req, "PASS", (time.time() - start) * 1000, f"{m['fsUsed']} of {m['fsTotal']} B used")
         except Exception as e:
             return TestResult(test_id, name, req, "FAIL", (time.time() - start) * 1000, str(e))
+
+    def test_tc38_7_ui_version_in_ota_status(self):
+        """SWE.5-TC38.7: /api/ota/status exposes uiVersion; uploading with ?uiVersion= updates it"""
+        test_id, name, req = "SWE.5-TC38.7", "UI Version Exposed In OTA Status", "FR-8.6"
+        start = time.time()
+        _, saved = self._raw_page()
+        prev_ui = None
+        try:
+            st0 = requests.get(f"{self.base_url}/api/ota/status", timeout=self.timeout).json()
+            assert isinstance(st0.get("uiVersion"), str) and st0["uiVersion"], f"uiVersion missing: {st0.get('uiVersion')!r}"
+            prev_ui = st0["uiVersion"]
+            probe_ver = "2.99.99.01"
+            r = requests.post(
+                f"{self.base_url}/api/web/update",
+                params={"uiVersion": probe_ver},
+                files={"f": ("index.html.gz", saved)},
+                timeout=90,
+            )
+            assert r.status_code == 200, f"upload with uiVersion: HTTP {r.status_code} {r.text[:120]}"
+            st1 = requests.get(f"{self.base_url}/api/ota/status", timeout=self.timeout).json()
+            assert st1.get("uiVersion") == probe_ver, f"expected {probe_ver!r}, got {st1.get('uiVersion')!r}"
+            return TestResult(test_id, name, req, "PASS", (time.time() - start) * 1000, f"uiVersion={st1['uiVersion']}")
+        except Exception as e:
+            return TestResult(test_id, name, req, "FAIL", (time.time() - start) * 1000, str(e))
+        finally:
+            if saved[:2] == b"\x1f\x8b" and prev_ui and prev_ui != "unknown":
+                try:
+                    requests.post(
+                        f"{self.base_url}/api/web/update",
+                        params={"uiVersion": prev_ui},
+                        files={"f": ("index.html.gz", saved)},
+                        timeout=90,
+                    )
+                except Exception:
+                    pass

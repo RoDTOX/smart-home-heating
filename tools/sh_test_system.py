@@ -309,6 +309,7 @@ class SystemTestSuite(SuiteBase, HealthTests, HydraulicsTests, ControlTests, UiH
             self.test_tc38_4_stub_when_page_missing,
             self.test_tc38_5_memory_reports_littlefs,
             self.test_tc38_6_page_up_to_limit_accepted,
+            self.test_tc38_7_ui_version_in_ota_status,
             self.test_tc39_1_target_ceiling_28,
             self.test_tc40_1_log_format,
             self.test_tc40_2_relay_changes_logged,

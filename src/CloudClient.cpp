@@ -168,6 +168,13 @@ static void heartbeatEntry(void* arg) {
   if (g_tlsStackFreeMin == 0 || hw < g_tlsStackFreeMin) g_tlsStackFreeMin = hw;
   vTaskDelete(nullptr);
 }
+
+static void releaseEntry(void* arg) {
+  static_cast<CloudClient*>(arg)->runReleaseTask();
+  uint32_t hw = uxTaskGetStackHighWaterMark(nullptr);
+  if (g_tlsStackFreeMin == 0 || hw < g_tlsStackFreeMin) g_tlsStackFreeMin = hw;
+  vTaskDelete(nullptr);
+}
 } // namespace
 
 void CloudClient::begin() {
@@ -338,6 +345,12 @@ bool CloudClient::unpair(char* errBuf, size_t errCap) {
     if (errBuf) strlcpy(errBuf, "Cloud ocupat, reincearca in 2s", errCap);
     return false;
   }
+  // PB-135: preserve credentials for async encrypted POST /api/device/release before clearing local state
+  if (_paired && _deviceId[0] != '\0' && _deviceToken[0] != '\0') {
+    strlcpy(_releaseDeviceId, _deviceId, sizeof(_releaseDeviceId));
+    strlcpy(_releaseToken, _deviceToken, sizeof(_releaseToken));
+    _releasePending = true;
+  }
   _cloudEnabled = false;
   _paired = false;
   _pairingActive = false;
@@ -351,11 +364,26 @@ bool CloudClient::unpair(char* errBuf, size_t errCap) {
   _lastError[0] = '\0';
   _pendingPayload = "";
   saveConfig();
+  if (_releasePending && WiFi.status() == WL_CONNECTED && !otaPull.isBusy() &&
+      !timeAndWeather.isFetching() && hasCloudHeadroom(true)) {
+    _busy = true;
+    if (xTaskCreatePinnedToCore(releaseEntry, "cld_rel", 5120, this, 1, nullptr, 0) != pdPASS) {
+      _busy = false;
+    }
+  }
   return true;
 }
 
 void CloudClient::update() {
   flushPendingSave();
+
+  if (_releasePending && !_busy && !otaPull.isBusy() && !timeAndWeather.isFetching() &&
+      WiFi.status() == WL_CONNECTED && hasCloudHeadroom(true)) {
+    _busy = true;
+    if (xTaskCreatePinnedToCore(releaseEntry, "cld_rel", 5120, this, 1, nullptr, 0) != pdPASS) {
+      _busy = false;
+    }
+  }
 
   uint32_t now = millis();
   if (_pairingActive && (int32_t)(now - _pairExpiresMs) >= 0) {
@@ -719,6 +747,70 @@ void CloudClient::runHeartbeatTask() {
     char msg[64];
     snprintf(msg, sizeof(msg), "Cloud sync HTTP %d", code);
     setError(msg);
+  }
+  _busy = false;
+}
+
+void CloudClient::runReleaseTask() {
+  char devId[24];
+  char devTok[65];
+  strlcpy(devId, _releaseDeviceId, sizeof(devId));
+  strlcpy(devTok, _releaseToken, sizeof(devTok));
+  _releasePending = false;
+  _releaseDeviceId[0] = '\0';
+  memset(_releaseToken, 0, sizeof(_releaseToken));
+
+  if (devId[0] == '\0' || devTok[0] == '\0') {
+    memset(devTok, 0, sizeof(devTok));
+    _busy = false;
+    return;
+  }
+
+  char url[160];
+  snprintf(url, sizeof(url), "%s/api/device/release", _serverUrl);
+
+  uint64_t nowEpoch = static_cast<uint64_t>(time(nullptr));
+  uint32_t ctr = ++_hbSeqCounter;
+  uint64_t seq = (nowEpoch > 1700000000ULL) ? (nowEpoch * 1000ULL + (ctr % 1000ULL)) : ctr;
+  if (seq <= _lastSentSeq) seq = _lastSentSeq + 1;
+  _lastSentSeq = seq;
+
+  char seqStr[24];
+  snprintf(seqStr, sizeof(seqStr), "%llu", (unsigned long long)seq);
+  char aad[64];
+  int aadLen = snprintf(aad, sizeof(aad), "hb:%s:%s", devId, seqStr);
+  if (aadLen <= 0 || (size_t)aadLen >= sizeof(aad)) {
+    memset(devTok, 0, sizeof(devTok));
+    _busy = false;
+    return;
+  }
+
+  uint8_t hbKey[SH_AES_KEY_LEN];
+  shDeriveHeartbeatKey(devTok, hbKey);
+  memset(devTok, 0, sizeof(devTok));
+
+  static constexpr const char kEmptyJson[] = "{}";
+  uint8_t wire[SH_GCM_OVERHEAD + sizeof(kEmptyJson) - 1];
+  bool encOk = shAes256GcmEncrypt(hbKey,
+                                  reinterpret_cast<const uint8_t*>(aad), (size_t)aadLen,
+                                  reinterpret_cast<const uint8_t*>(kEmptyJson), sizeof(kEmptyJson) - 1,
+                                  wire);
+  memset(hbKey, 0, sizeof(hbKey));
+  if (!encOk) {
+    _busy = false;
+    return;
+  }
+
+  {
+    CloudHttpSession sess;
+    if (sess.begin(url)) {
+      sess.http.addHeader("Content-Type", "application/octet-stream");
+      sess.http.addHeader("X-SH-Enc", "aes256gcm-v1");
+      sess.http.addHeader("X-SH-Device", devId);
+      sess.http.addHeader("X-SH-Seq", seqStr);
+      (void)sess.http.POST(wire, sizeof(wire));
+      sess.close();
+    }
   }
   _busy = false;
 }

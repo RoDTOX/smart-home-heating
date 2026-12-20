@@ -42,12 +42,16 @@ public:
   void runPairStartTask();
   void runPairPollTask();
   void runHeartbeatTask();
+  void runReleaseTask();
 
 private:
   bool _cloudEnabled = false;
   bool _paired = false;
   char _deviceId[24] = "";
   char _deviceToken[65] = "";
+  bool _releasePending = false;
+  char _releaseDeviceId[24] = "";
+  char _releaseToken[65] = "";
   char _serverUrl[96] = "http://heating.mysmarthome.cc";
 
   bool _pairingActive = false;

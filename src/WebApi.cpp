@@ -40,6 +40,54 @@
 // FR-8.5 / FR-8.6: the page is a gzip file on LittleFS; an embedded stub answers when it is missing or corrupt
 static const char PAGE_FILE[] = "/index.html.gz";
 static const char PAGE_TMP[] = "/index.html.tmp";
+static const char UI_VER_FILE[] = "/ui_version";
+static char g_uiVersion[32] = "";
+static bool g_uiVersionLoaded = false;
+
+static bool sanitizeUiVersion(const char* raw, char* out, size_t cap) {
+  if (!raw || !out || cap < 2) return false;
+  size_t n = 0;
+  for (const char* p = raw; *p != '\0' && n + 1 < cap; ++p) {
+    char c = *p;
+    bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              c == '.' || c == '-' || c == '_' || c == '+' || c == '(' || c == ')' || c == ' ';
+    if (!ok) continue;
+    out[n++] = c;
+  }
+  while (n > 0 && out[n - 1] == ' ') --n;
+  out[n] = '\0';
+  return n > 0;
+}
+
+static const char* getUiVersion() {
+  if (!g_uiVersionLoaded) {
+    g_uiVersionLoaded = true;
+    strlcpy(g_uiVersion, "unknown", sizeof(g_uiVersion));
+    File f = LittleFS.open(UI_VER_FILE, "r");
+    if (f) {
+      char buf[32] = "";
+      size_t r = f.readBytes(buf, sizeof(buf) - 1);
+      buf[r] = '\0';
+      f.close();
+      char clean[32] = "";
+      if (sanitizeUiVersion(buf, clean, sizeof(clean))) {
+        strlcpy(g_uiVersion, clean, sizeof(g_uiVersion));
+      }
+    }
+  }
+  return g_uiVersion;
+}
+
+static void saveUiVersion(const char* raw) {
+  char clean[32] = "";
+  if (!sanitizeUiVersion(raw, clean, sizeof(clean))) return;
+  File f = LittleFS.open(UI_VER_FILE, "w");
+  if (!f) return;
+  f.print(clean);
+  f.close();
+  strlcpy(g_uiVersion, clean, sizeof(g_uiVersion));
+  g_uiVersionLoaded = true;
+}
 static const size_t PAGE_MAX_BYTES = 262144;  // FR-8.6 (C-48): the page carries its fonts
 static const size_t PAGE_MIN_BYTES = 100;
 static const size_t FS_FLOOR_BYTES = 24576;  // free LittleFS kept for the gas log, events and history
@@ -199,6 +247,9 @@ void handleWebUpdateDone() {
   if (!webAuthOk()) { server.requestAuthentication(); g_upSeen = false; return; }
   int code = g_upErr ? g_upErr : (g_upSeen ? 200 : 400);
   g_upSeen = false; g_upErr = 0;
+  if (code == 200 && server.hasArg("uiVersion")) {
+    saveUiVersion(server.arg("uiVersion").c_str());
+  }
   char b[96];
   if (code == 200) snprintf(b, sizeof(b), "{\"status\":\"ok\",\"bytes\":%u,\"fsFree\":%u}", (unsigned)g_upBytes, (unsigned)fsFreeBytes());
   else snprintf(b, sizeof(b), "{\"status\":\"error\",\"code\":%d}", code);
@@ -209,6 +260,9 @@ void handleWebUpdateDone() {
 void handleWebRemove() {
   if (!webAuthOk()) { server.requestAuthentication(); return; }
   LittleFS.remove(PAGE_FILE);
+  LittleFS.remove(UI_VER_FILE);
+  strlcpy(g_uiVersion, "unknown", sizeof(g_uiVersion));
+  g_uiVersionLoaded = true;
   sendCorsHeaders();
   server.send(200, "application/json", F("{\"status\":\"ok\"}"));
 }
@@ -2515,16 +2569,17 @@ static const char* otaStateName(OtaPullState s) {
 static void writeOtaStatusJson(JsonOut& o) {
   OtaPullStatus st;
   otaPull.getStatus(st);
-  char escUrl[192], escVer[48], escLatest[48], escNotes[256], escErr[256], escQuiet[128];
+  char escUrl[192], escVer[48], escUiVer[48], escLatest[48], escNotes[256], escErr[256], escQuiet[128];
   jsonEscapeInto(st.serverUrl, escUrl, sizeof(escUrl));
   jsonEscapeInto(st.currentVersion, escVer, sizeof(escVer));
+  jsonEscapeInto(getUiVersion(), escUiVer, sizeof(escUiVer));
   jsonEscapeInto(st.latestVersion, escLatest, sizeof(escLatest));
   jsonEscapeInto(st.releaseNotes, escNotes, sizeof(escNotes));
   jsonEscapeInto(st.lastError, escErr, sizeof(escErr));
   jsonEscapeInto(st.quietReason, escQuiet, sizeof(escQuiet));
 
-  o.put("{\"currentVersion\":\"%s\",\"checkEnabled\":%s,\"serverUrl\":\"%s\",",
-        escVer, tf(st.checkEnabled), escUrl);
+  o.put("{\"currentVersion\":\"%s\",\"uiVersion\":\"%s\",\"checkEnabled\":%s,\"serverUrl\":\"%s\",",
+        escVer, escUiVer, tf(st.checkEnabled), escUrl);
   o.put("\"state\":\"%s\",\"progressPct\":%u,\"updateAvailable\":%s,",
         otaStateName(st.state), (unsigned)st.progressPct, tf(st.updateAvailable));
   o.put("\"latestVersion\":\"%s\",\"fwSize\":%lu,\"uiSize\":%lu,\"releaseNotes\":\"%s\",",
