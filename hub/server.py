@@ -8,6 +8,8 @@ import html
 import json
 import os
 import re
+import secrets
+import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,7 +32,10 @@ MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 MAX_JSON_BYTES = 512 * 1024
 SESSION_COOKIE = "sh_session"
 SESSION_TTL_SEC = 2_592_000
+ADMIN_COOKIE = "sh_admin_session"
+ADMIN_SESSION_TTL_SEC = 43_200
 GUIDE_FILE = Path(__file__).resolve().parent / "guide.html"
+ADMIN_FILE = Path(__file__).resolve().parent / "admin.html"
 
 ALLOWED_FILES = {
     "latest.json": "application/json; charset=utf-8",
@@ -133,6 +138,62 @@ class HubHandler(BaseHTTPRequestHandler):
     @property
     def admin_token(self) -> str:
         return self.server.admin_token  # type: ignore[attr-defined]
+
+    @property
+    def admin_sessions(self) -> dict:
+        return self.server.admin_sessions  # type: ignore[attr-defined]
+
+    def get_admin_cookie(self) -> str:
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie:
+            return ""
+        c = SimpleCookie()
+        try:
+            c.load(raw_cookie)
+        except Exception:
+            return ""
+        morsel = c.get(ADMIN_COOKIE)
+        return morsel.value if morsel else ""
+
+    def admin_cookie_header(self, token: str, clear: bool = False) -> tuple[str, str]:
+        proto = self.headers.get("X-Forwarded-Proto", "").lower()
+        secure_attr = "; Secure" if proto == "https" else ""
+        if clear:
+            return (
+                "Set-Cookie",
+                f"{ADMIN_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure_attr}",
+            )
+        return (
+            "Set-Cookie",
+            f"{ADMIN_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={ADMIN_SESSION_TTL_SEC}{secure_attr}",
+        )
+
+    def is_admin_authenticated(self) -> bool:
+        if not self.admin_token:
+            return False
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            expected = f"Bearer {self.admin_token}"
+            if hmac.compare_digest(auth.encode("utf-8"), expected.encode("utf-8")):
+                return True
+        sid = self.get_admin_cookie()
+        if sid:
+            now = int(time.time())
+            exp = self.admin_sessions.get(sid, 0)
+            if exp >= now:
+                return True
+            if sid in self.admin_sessions:
+                del self.admin_sessions[sid]
+        return False
+
+    def require_admin(self) -> bool:
+        if not self.admin_token:
+            self.send_json(503, {"status": "error", "error": "admin_token_not_configured"})
+            return False
+        if not self.is_admin_authenticated():
+            self.send_json(401, {"status": "error", "error": "unauthorized"})
+            return False
+        return True
 
     @property
     def hub_priv_key(self):
@@ -312,6 +373,42 @@ class HubHandler(BaseHTTPRequestHandler):
             self.wfile.write(raw)
             return
 
+        if path in ("/admin", "/admin/"):
+            if not ADMIN_FILE.is_file():
+                self.send_json(404, {"status": "error", "error": "admin_ui_not_found"})
+                return
+            raw = ADMIN_FILE.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path == "/api/admin/overview":
+            if not self.require_admin():
+                return
+            ov = self.db.admin_overview()
+            ov["status"] = "ok"
+            ov["otaLatest"] = load_latest_manifest(self.ota_dir)
+            ov["smtpConfigured"] = is_smtp_configured()
+            self.send_json(200, ov)
+            return
+
+        m_adm_snap = re.match(r"^/api/admin/devices/([^/]+)/snapshots$", path)
+        if m_adm_snap:
+            if not self.require_admin():
+                return
+            dev_id = unquote(m_adm_snap.group(1))
+            res = self.db.admin_get_device_snapshots(dev_id)
+            if not res:
+                self.send_json(404, {"status": "error", "error": "device_not_found"})
+                return
+            res["status"] = "ok"
+            self.send_json(200, res)
+            return
+
         if path == "/":
             ui_gz = self.ota_dir / "index.html.gz"
             if ui_gz.is_file():
@@ -441,6 +538,84 @@ class HubHandler(BaseHTTPRequestHandler):
 
         if path == "/api/admin/ota/upload":
             self._handle_admin_ota_upload(parsed)
+            return
+
+        if path == "/api/admin/login":
+            if not self.admin_token:
+                self.send_json(503, {"status": "error", "error": "admin_token_not_configured"})
+                return
+            ip = self._client_wan_ip()
+            if self.limiter.blocked("admin_login_ip", ip, 8, 900):
+                self._too_many(900)
+                return
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            tok = str(body.get("token", ""))
+            if not tok or not hmac.compare_digest(tok.encode("utf-8"), self.admin_token.encode("utf-8")):
+                self.limiter.hit("admin_login_ip", ip, 900)
+                self.send_json(401, {"status": "error", "error": "invalid_admin_token"})
+                return
+            self.limiter.clear("admin_login_ip", ip)
+            now = int(time.time())
+            # Prune expired sessions
+            for k in [k for k, v in self.admin_sessions.items() if v < now]:
+                del self.admin_sessions[k]
+            sid = secrets.token_urlsafe(32)
+            self.admin_sessions[sid] = now + ADMIN_SESSION_TTL_SEC
+            self.send_json(
+                200,
+                {"status": "ok"},
+                extra_headers=[self.admin_cookie_header(sid)],
+            )
+            return
+
+        if path == "/api/admin/logout":
+            sid = self.get_admin_cookie()
+            if sid and sid in self.admin_sessions:
+                del self.admin_sessions[sid]
+            self.send_json(200, {"status": "ok"}, extra_headers=[self.admin_cookie_header("", clear=True)])
+            return
+
+        m_adm_rel = re.match(r"^/api/admin/devices/([^/]+)/release$", path)
+        if m_adm_rel:
+            if not self.require_admin():
+                return
+            dev_id = unquote(m_adm_rel.group(1))
+            if not self.db.release_device(dev_id):
+                self.send_json(404, {"status": "error", "error": "device_not_found"})
+                return
+            self.send_json(200, {"status": "ok", "deviceId": dev_id})
+            return
+
+        m_adm_rev = re.match(r"^/api/admin/users/([^/]+)/revoke-sessions$", path)
+        if m_adm_rev:
+            if not self.require_admin():
+                return
+            uid = unquote(m_adm_rev.group(1))
+            revoked, uerr = self.db.admin_revoke_user_sessions(uid)
+            if uerr:
+                self.send_json(404, {"status": "error", "error": uerr})
+                return
+            self.send_json(200, {"status": "ok", "userId": uid, "revoked": revoked})
+            return
+
+        m_adm_ver = re.match(r"^/api/admin/users/([^/]+)/resend-verification$", path)
+        if m_adm_ver:
+            if not self.require_admin():
+                return
+            uid = unquote(m_adm_ver.group(1))
+            user = self.db.admin_get_user(uid)
+            if not user:
+                self.send_json(404, {"status": "error", "error": "user_not_found"})
+                return
+            if user.get("emailVerified"):
+                self.send_json(200, {"status": "ok", "sent": False, "alreadyVerified": True})
+                return
+            vtok = self.db.create_verify_token(uid)
+            mail_res = send_verification_email(user["email"], user["name"], vtok, self.public_base_url())
+            self.send_json(200, {"status": "ok", "sent": bool(mail_res.get("sent")), "email": user["email"]})
             return
 
         if path == "/api/auth/register":
@@ -834,13 +1009,7 @@ class HubHandler(BaseHTTPRequestHandler):
         self.send_json(200, {"status": "ok", "device": dev})
 
     def _handle_admin_ota_upload(self, parsed):
-        if not self.admin_token:
-            self.send_json(503, {"status": "error", "error": "admin_token_not_configured"})
-            return
-        auth = self.headers.get("Authorization", "")
-        expected = f"Bearer {self.admin_token}"
-        if not hmac.compare_digest(auth.encode("utf-8"), expected.encode("utf-8")):
-            self.send_json(401, {"status": "error", "error": "unauthorized"})
+        if not self.require_admin():
             return
 
         qs = parse_qs(parsed.query)
@@ -909,6 +1078,7 @@ def make_server(host: str = "0.0.0.0", port: int = PORT, data_dir: Path = DATA_D
     srv.limiter = RateLimiter()  # type: ignore[attr-defined]
     srv.ota_dir = ota_dir  # type: ignore[attr-defined]
     srv.admin_token = admin_token  # type: ignore[attr-defined]
+    srv.admin_sessions = {}  # type: ignore[attr-defined]
     srv.hub_priv_key, srv.hub_pub_bytes = load_or_create_hub_key(Path(data_dir))  # type: ignore[attr-defined]
     return srv
 

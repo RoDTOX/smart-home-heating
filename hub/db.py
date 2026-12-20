@@ -783,3 +783,189 @@ class HubDB:
                 (device_id, *keys),
             ).fetchall()
             return {r["key"]: r["payload"] for r in rows}
+
+    # ---------------- Admin ----------------
+    def admin_get_user(self, user_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._user_row_to_dict(row) if row else None
+
+    def admin_revoke_user_sessions(self, user_id: str) -> tuple[int | None, str | None]:
+        with self._lock:
+            exists = self._conn.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not exists:
+                return None, "user_not_found"
+            cur = self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            self._conn.commit()
+            return cur.rowcount, None
+
+    def admin_get_device_snapshots(self, device_id: str) -> dict | None:
+        with self._lock:
+            dev = self._conn.execute(
+                "SELECT id, serial, mac, name, fw_version, lan_ip, last_seen_at, activated_at, created_at, last_seq FROM devices WHERE id = ?",
+                (device_id,),
+            ).fetchone()
+            if not dev:
+                return None
+            rows = self._conn.execute(
+                "SELECT key, payload, updated_at FROM device_snapshots WHERE device_id = ?",
+                (device_id,),
+            ).fetchall()
+            snaps: dict[str, dict] = {}
+            for r in rows:
+                try:
+                    data = json.loads(r["payload"])
+                except Exception:
+                    data = r["payload"]
+                snaps[r["key"]] = {"data": data, "updatedAt": r["updated_at"]}
+            return {
+                "device": {
+                    "id": dev["id"],
+                    "serial": dev["serial"] or serial_from_mac(dev["mac"]),
+                    "mac": dev["mac"],
+                    "name": dev["name"],
+                    "fwVersion": dev["fw_version"],
+                    "lanIp": dev["lan_ip"],
+                    "lastSeenAt": dev["last_seen_at"],
+                    "activatedAt": dev["activated_at"],
+                    "createdAt": dev["created_at"],
+                    "lastSeq": dev["last_seq"],
+                },
+                "snapshots": snaps,
+            }
+
+    def admin_overview(self, online_window_sec: int = 180) -> dict:
+        now = int(time.time())
+        with self._lock:
+            user_rows = self._conn.execute(
+                """
+                SELECT u.*,
+                       (SELECT COUNT(*) FROM device_members dm WHERE dm.user_id = u.id) AS device_count,
+                       (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at >= ?) AS active_sessions
+                FROM users u
+                ORDER BY u.created_at DESC
+                """,
+                (now,),
+            ).fetchall()
+
+            users = []
+            users_verified = 0
+            for u in user_rows:
+                verified = bool(u["email_verified"])
+                if verified:
+                    users_verified += 1
+                users.append(
+                    {
+                        "id": u["id"],
+                        "email": u["email"],
+                        "name": u["name"],
+                        "role": u["role"],
+                        "emailVerified": verified,
+                        "verifiedAt": u["verified_at"] or "",
+                        "createdAt": u["created_at"],
+                        "deviceCount": int(u["device_count"]),
+                        "activeSessions": int(u["active_sessions"]),
+                    }
+                )
+
+            dev_rows = self._conn.execute(
+                "SELECT id, serial, mac, name, fw_version, lan_ip, last_seen_at, activated_at, created_at, last_seq FROM devices ORDER BY last_seen_at DESC, created_at DESC"
+            ).fetchall()
+
+            member_rows = self._conn.execute(
+                """
+                SELECT dm.device_id, dm.role, u.id AS user_id, u.email, u.name, u.email_verified
+                FROM device_members dm
+                JOIN users u ON u.id = dm.user_id
+                ORDER BY CASE dm.role WHEN 'owner' THEN 0 WHEN 'installer' THEN 1 ELSE 2 END, u.email ASC
+                """
+            ).fetchall()
+            members_by_dev: dict[str, list[dict]] = {}
+            for m in member_rows:
+                members_by_dev.setdefault(m["device_id"], []).append(
+                    {
+                        "userId": m["user_id"],
+                        "email": m["email"],
+                        "name": m["name"],
+                        "role": m["role"],
+                        "emailVerified": bool(m["email_verified"]),
+                    }
+                )
+
+            snap_rows = self._conn.execute(
+                "SELECT device_id, key, payload FROM device_snapshots WHERE key IN ('ota', 'diag')"
+            ).fetchall()
+            snaps_by_dev: dict[str, dict[str, dict]] = {}
+            for s in snap_rows:
+                try:
+                    parsed = json.loads(s["payload"])
+                    if isinstance(parsed, dict):
+                        snaps_by_dev.setdefault(s["device_id"], {})[s["key"]] = parsed
+                except Exception:
+                    pass
+
+            devices = []
+            online_cnt = 0
+            offline_cnt = 0
+            never_seen_cnt = 0
+            fw_dist: dict[str, int] = {}
+            ui_dist: dict[str, int] = {}
+
+            for d in dev_rows:
+                did = d["id"]
+                last_seen = int(d["last_seen_at"] or 0)
+                online = last_seen > 0 and (now - last_seen) <= online_window_sec
+                if last_seen == 0:
+                    never_seen_cnt += 1
+                elif online:
+                    online_cnt += 1
+                else:
+                    offline_cnt += 1
+
+                dsnaps = snaps_by_dev.get(did, {})
+                ota_snap = dsnaps.get("ota", {})
+                diag_snap = dsnaps.get("diag", {})
+                fw_ver = (d["fw_version"] or str(ota_snap.get("fwVersion") or "")).strip() or "unknown"
+                ui_ver = str(ota_snap.get("uiVersion") or ota_snap.get("uiVer") or "").strip() or "unknown"
+                fw_dist[fw_ver] = fw_dist.get(fw_ver, 0) + 1
+                ui_dist[ui_ver] = ui_dist.get(ui_ver, 0) + 1
+
+                raw_dtcs = diag_snap.get("activeDtcs") or diag_snap.get("dtcs") or []
+                active_dtcs = raw_dtcs if isinstance(raw_dtcs, list) else []
+
+                devices.append(
+                    {
+                        "id": did,
+                        "serial": d["serial"] or serial_from_mac(d["mac"]),
+                        "mac": d["mac"],
+                        "name": d["name"],
+                        "fwVersion": fw_ver,
+                        "uiVersion": ui_ver,
+                        "lanIp": d["lan_ip"] or "",
+                        "lastSeenAt": last_seen,
+                        "online": online,
+                        "activatedAt": d["activated_at"] or "",
+                        "createdAt": d["created_at"],
+                        "lastSeq": int(d["last_seq"] or 0),
+                        "activeDtcs": active_dtcs,
+                        "dtcCount": len(active_dtcs),
+                        "members": members_by_dev.get(did, []),
+                    }
+                )
+
+            return {
+                "summary": {
+                    "usersTotal": len(users),
+                    "usersVerified": users_verified,
+                    "devicesTotal": len(devices),
+                    "devicesOnline": online_cnt,
+                    "devicesOffline": offline_cnt,
+                    "devicesNeverSeen": never_seen_cnt,
+                    "fwDistribution": fw_dist,
+                    "uiDistribution": ui_dist,
+                    "onlineWindowSec": online_window_sec,
+                    "serverTime": now,
+                },
+                "devices": devices,
+                "users": users,
+            }

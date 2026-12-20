@@ -677,5 +677,139 @@ class TestHubSaaS(unittest.TestCase):
         self.assertTrue(decompressed.lower().startswith(b"<!doctype html>"))
 
 
+    def test_admin_auth_overview_debug_and_support_actions(self):
+        # 1. /admin HTML shell is served
+        req = urllib.request.Request(f"{self.base_url}/admin")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/html", resp.headers.get("Content-Type", ""))
+
+        # 2. Protected endpoints reject unauthenticated access
+        admin = HttpClient(self.base_url)
+        st, _ = admin.request("GET", "/api/admin/overview")
+        self.assertEqual(st, 401)
+        st, _ = admin.request("POST", "/api/admin/login", {"token": "wrong-token"})
+        self.assertEqual(st, 401)
+
+        # 3. Admin login with correct token sets HttpOnly cookie
+        r_login = urllib.request.Request(
+            f"{self.base_url}/api/admin/login",
+            data=json.dumps({"token": "test-admin-tok"}).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(r_login, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            set_cookie = resp.headers.get("Set-Cookie", "")
+            self.assertIn("sh_admin_session=", set_cookie)
+            self.assertIn("HttpOnly", set_cookie)
+            admin_cookie = set_cookie.split(";", 1)[0]
+
+        st, _ = admin.request("POST", "/api/admin/login", {"token": "test-admin-tok"})
+        self.assertEqual(st, 200)
+
+        # 4. Seed a user + paired device + snapshots
+        user_cli = HttpClient(self.base_url)
+        st, reg = user_cli.request(
+            "POST",
+            "/api/auth/register",
+            {"email": "client@example.com", "password": "Password123!", "name": "Client"},
+        )
+        self.assertEqual(st, 201)
+        user_id = reg["user"]["id"]
+
+        dev_cli = HttpClient(self.base_url)
+        st, ps = dev_cli.request(
+            "POST",
+            "/api/device/pair/start",
+            {"mac": "AA:BB:CC:DD:EE:11", "name": "Casa", "fwVersion": "1.12.17.01"},
+        )
+        self.assertEqual(st, 200)
+        st, claimed = user_cli.request("POST", "/api/devices/claim", {"code": ps["code"]})
+        self.assertEqual(st, 200)
+        dev_id = claimed["device"]["id"]
+
+        st, polled = dev_cli.request("POST", "/api/device/pair/poll", {"code": ps["code"], "claimSecret": ps["claimSecret"]})
+        self.assertEqual(st, 200)
+        dev_token = polled["deviceToken"]
+
+        st, _ = dev_cli.request(
+            "POST",
+            "/api/device/heartbeat",
+            {
+                "fwVersion": "1.12.17.01",
+                "lanIp": "192.168.1.55",
+                "ota": {"uiVersion": "ui-2026-12-19", "fwVersion": "1.12.17.01"},
+                "diag": {"activeDtcs": ["DTC-101"]},
+            },
+            headers={"Authorization": f"Bearer {dev_token}"},
+        )
+        self.assertEqual(st, 200)
+
+        # 5. Overview returns KPIs, FW/UI distributions, device & user details
+        st, ov = admin.request("GET", "/api/admin/overview")
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(ov["summary"]["usersTotal"], 1)
+        self.assertGreaterEqual(ov["summary"]["devicesTotal"], 1)
+        self.assertGreaterEqual(ov["summary"]["devicesOnline"], 1)
+        self.assertEqual(ov["summary"]["fwDistribution"].get("1.12.17.01"), 1)
+        self.assertEqual(ov["summary"]["uiDistribution"].get("ui-2026-12-19"), 1)
+        dev_row = next(d for d in ov["devices"] if d["id"] == dev_id)
+        self.assertEqual(dev_row["serial"], "SH-DDEE11")
+        self.assertEqual(dev_row["lanIp"], "192.168.1.55")
+        self.assertEqual(dev_row["uiVersion"], "ui-2026-12-19")
+        self.assertEqual(dev_row["activeDtcs"], ["DTC-101"])
+        self.assertTrue(dev_row["online"])
+        self.assertEqual(dev_row["members"][0]["email"], "client@example.com")
+
+        # 6. Bearer token also works on /api/admin/overview
+        bearer_cli = HttpClient(self.base_url)
+        st, ov_bearer = bearer_cli.request(
+            "GET", "/api/admin/overview", headers={"Authorization": "Bearer test-admin-tok"}
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(ov_bearer["summary"]["devicesTotal"], ov["summary"]["devicesTotal"])
+
+        # 7. Debug snapshots endpoint
+        st, snaps = admin.request("GET", f"/api/admin/devices/{dev_id}/snapshots")
+        self.assertEqual(st, 200)
+        self.assertEqual(snaps["snapshots"]["ota"]["data"]["uiVersion"], "ui-2026-12-19")
+        self.assertEqual(snaps["snapshots"]["diag"]["data"]["activeDtcs"], ["DTC-101"])
+
+        # 8. Admin can upload OTA using session cookie
+        valid_ui = gzip.compress(b"<!doctype html><html><body>AdminOTA</body></html>")
+        r = urllib.request.Request(
+            f"{self.base_url}/api/admin/ota/upload?file=index.html.gz",
+            data=valid_ui,
+            method="POST",
+            headers={
+                "Cookie": admin_cookie,
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(len(valid_ui)),
+            },
+        )
+        with urllib.request.urlopen(r, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+
+        # 9. Support action: revoke user sessions
+        st, rev = admin.request("POST", f"/api/admin/users/{user_id}/revoke-sessions")
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(rev["revoked"], 1)
+        st, _ = user_cli.request("GET", "/api/auth/me")
+        self.assertEqual(st, 401)
+
+        # 10. Support action: release orphan device
+        st, _ = admin.request("POST", f"/api/admin/devices/{dev_id}/release")
+        self.assertEqual(st, 200)
+        st, _ = admin.request("GET", f"/api/admin/devices/{dev_id}/snapshots")
+        self.assertEqual(st, 404)
+
+        # 11. Admin logout clears session
+        st, _ = admin.request("POST", "/api/admin/logout")
+        self.assertEqual(st, 200)
+        st, _ = admin.request("GET", "/api/admin/overview")
+        self.assertEqual(st, 401)
+
+
 if __name__ == "__main__":
     unittest.main()

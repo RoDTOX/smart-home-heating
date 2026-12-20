@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SmartHeating · Server Admin</title>
+<style>
+  :root{
+    --bg:#0b0e14;--panel:#131823;--panel2:#192030;--border:#263044;
+    --text:#e5e7eb;--muted:#94a3b8;--accent:#f59e0b;--accent2:#d97706;
+    --ok:#22c55e;--ok-bg:#06321b;--err:#ef4444;--err-bg:#3b1114;
+    --warn:#f59e0b;--warn-bg:#3b2908;--info:#60a5fa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.45}
+  .wrap{max-width:1280px;margin:0 auto;padding:20px 16px 48px}
+  .login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px}
+  .login-card{width:100%;max-width:400px}
+  h1{margin:0 0 6px;font-size:20px;display:flex;align-items:center;gap:8px}
+  h2{margin:0 0 12px;font-size:16px}
+  .muted{color:var(--muted);font-size:12px}
+  label{display:block;font-size:12px;font-weight:600;color:#cbd5e1;margin:12px 0 6px}
+  input,select{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--border);background:#090c11;color:var(--text);font-size:13px}
+  input:focus,select:focus{outline:none;border-color:var(--accent)}
+  button{cursor:pointer;border-radius:9px;border:1px solid var(--border);background:var(--panel2);color:var(--text);padding:8px 13px;font-size:13px;font-weight:600;transition:.15s}
+  button:hover{border-color:#3b4b6b}
+  button.pri{background:var(--accent);border-color:var(--accent);color:#111827}
+  button.pri:hover{background:var(--accent2)}
+  button.danger{background:var(--err-bg);border-color:#7f1d1d;color:#fecaca}
+  button.danger:hover{background:#521519}
+  button.sm{padding:5px 9px;font-size:12px}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .topbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:16px}
+  .topbar-right{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+  .kpi{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+  .kpi .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+  .kpi .val{font-size:26px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
+  .kpi .sub{font-size:12px;color:var(--muted);margin-top:2px}
+  .dists{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:16px}
+  .pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:12px;background:var(--panel2);border:1px solid var(--border);font-family:ui-monospace,Consolas,monospace}
+  .pill.ok{background:var(--ok-bg);border-color:#14532d;color:#86efac}
+  .pill.err{background:var(--err-bg);border-color:#7f1d1d;color:#fca5a5}
+  .pill.warn{background:var(--warn-bg);border-color:#78350f;color:#fde68a}
+  .tabs{display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:14px}
+  .tab{background:transparent;border:none;border-bottom:2px solid transparent;border-radius:0;padding:10px 14px;color:var(--muted)}
+  .tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+  .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .toolbar input{max-width:340px}
+  .tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+  table{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
+  th,td{padding:10px 12px;border-bottom:1px solid #1e2738;text-align:left;vertical-align:top}
+  th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);background:#0f141e;position:sticky;top:0}
+  tr:last-child td{border-bottom:none}
+  tr:hover td{background:#161c2a}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px rgba(34,197,94,.6)}
+  .dot.off{background:var(--err)}
+  .dot.nev{background:#64748b}
+  .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+  .actions{display:flex;flex-wrap:wrap;gap:6px}
+  .msg{margin-top:10px;padding:9px 12px;border-radius:9px;font-size:13px;display:none}
+  .msg.show{display:block}
+  .msg.ok{background:var(--ok-bg);border:1px solid #14532d;color:#bbf7d0}
+  .msg.err{background:var(--err-bg);border:1px solid #7f1d1d;color:#fecaca}
+  .toast{position:fixed;right:18px;bottom:18px;z-index:200;max-width:360px;padding:10px 14px;border-radius:10px;font-size:13px;background:#1e293b;border:1px solid var(--border);box-shadow:0 10px 28px rgba(0,0,0,.45);display:none}
+  .toast.show{display:block}
+  .toast.ok{border-color:#15803d;background:var(--ok-bg);color:#bbf7d0}
+  .toast.err{border-color:#b91c1c;background:var(--err-bg);color:#fecaca}
+  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:100;display:none;align-items:center;justify-content:center;padding:16px}
+  .modal-bg.open{display:flex}
+  .modal{background:var(--panel);border:1px solid var(--border);border-radius:14px;width:100%;max-width:920px;max-height:88vh;display:flex;flex-direction:column}
+  .modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border)}
+  .modal-body{padding:16px 18px;overflow:auto}
+  pre{margin:8px 0 0;padding:12px;border-radius:10px;background:#090c11;border:1px solid #1e2738;overflow:auto;font-size:12px;line-height:1.4;color:#cbd5e1}
+  .snap-block{margin-bottom:16px}
+  .snap-head{display:flex;align-items:center;justify-content:space-between}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="loginView" class="login-wrap">
+  <div class="card login-card">
+    <h1>SmartHeating Admin</h1>
+    <p class="muted">Introdu tokenul de administrare (<code>SH_HUB_ADMIN_TOKEN</code>) pentru a accesa analiza clientilor, debug si OTA.</p>
+    <form id="loginForm">
+      <label for="tokInput">Admin Token</label>
+      <input id="tokInput" type="password" autocomplete="current-password" placeholder="SH_HUB_ADMIN_TOKEN" required>
+      <div style="margin-top:14px">
+        <button type="submit" class="pri" style="width:100%" id="loginBtn">Autentificare</button>
+      </div>
+      <div id="loginMsg" class="msg err"></div>
+    </form>
+  </div>
+</div>
+
+<div id="appView" class="wrap hidden">
+  <div class="topbar">
+    <div>
+      <h1>SmartHeating · Server Admin <span id="smtpBadge" class="pill">SMTP —</span></h1>
+      <div class="muted" id="lastRefresh">Se incarca datele...</div>
+    </div>
+    <div class="topbar-right">
+      <label style="margin:0;display:flex;align-items:center;gap:6px;font-weight:500;cursor:pointer">
+        <input id="autoRefresh" type="checkbox" checked style="width:auto"> Auto 30s
+      </label>
+      <button id="refreshBtn">Reincarca</button>
+      <button id="logoutBtn" class="danger">Deconectare</button>
+    </div>
+  </div>
+
+  <div class="kpis" id="kpiGrid"></div>
+  <div class="dists" id="distGrid"></div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="devices">Placi &amp; Debug</button>
+    <button class="tab" data-tab="users">Clienti</button>
+    <button class="tab" data-tab="ota">OTA Release</button>
+  </div>
+
+  <section id="tab-devices">
+    <div class="toolbar">
+      <input id="devSearch" type="search" placeholder="Cauta serial, MAC, email, IP, FW, UI, DTC...">
+      <div class="muted" id="devCount"></div>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Stare</th>
+            <th>Placa / Serial</th>
+            <th>FW / UI</th>
+            <th>IP LAN &amp; Activitate</th>
+            <th>Membri</th>
+            <th>DTC / Debug</th>
+            <th>Actiuni</th>
+          </tr>
+        </thead>
+        <tbody id="devBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-users" class="hidden">
+    <div class="toolbar">
+      <input id="userSearch" type="search" placeholder="Cauta email, nume, rol...">
+      <div class="muted" id="userCount"></div>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Email</th>
+            <th>Nume / Rol</th>
+            <th>Verificat</th>
+            <th>Placi</th>
+            <th>Sesiuni active</th>
+            <th>Creat la</th>
+            <th>Actiuni</th>
+          </tr>
+        </thead>
+        <tbody id="userBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-ota" class="hidden">
+    <div class="grid2">
+      <div class="card">
+        <h2>Manifest OTA curent (<code>latest.json</code>)</h2>
+        <div id="otaManifestBox" class="muted">Niciun release publicat.</div>
+      </div>
+      <div class="card">
+        <h2>Upload fisier OTA (Pull-OTA)</h2>
+        <p class="muted">Incarca un fisier in depozitul OTA al hub-ului. Placa il preia la urmatorul ciclu Pull-OTA; push-ul instant per placa vine in Etapa 3B-2.</p>
+        <form id="otaForm">
+          <label for="otaFileType">Tip fisier</label>
+          <select id="otaFileType">
+            <option value="firmware.bin">firmware.bin (ESP32)</option>
+            <option value="index.html.gz">index.html.gz (Web UI gzip simplu)</option>
+            <option value="latest.json">latest.json (Manifest)</option>
+          </select>
+          <label for="otaFileInput">Fisier local</label>
+          <input id="otaFileInput" type="file" required>
+          <div style="margin-top:14px">
+            <button type="submit" class="pri" id="otaUploadBtn">Publica fisierul</button>
+          </div>
+          <div id="otaMsg" class="msg"></div>
+        </form>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="snapModal" class="modal-bg">
+  <div class="modal">
+    <div class="modal-head">
+      <div>
+        <strong id="snapTitle">Debug Snapshot</strong>
+        <div class="muted mono" id="snapMeta"></div>
+      </div>
+      <div class="actions">
+        <button id="snapCopyBtn" class="sm">Copiaza JSON</button>
+        <button id="snapCloseBtn" class="sm">Inchide</button>
+      </div>
+    </div>
+    <div class="modal-body" id="snapBody"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = { overview: null, timer: null, activeTab: 'devices', lastSnapJson: '' };
+
+function esc(s){
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function toast(msg, kind='ok'){
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast show ' + kind;
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.className = 'toast'; }, 3500);
+}
+
+function relTime(epochSec, serverNow){
+  if(!epochSec) return 'niciodata';
+  const diff = Math.max(0, (serverNow || Math.floor(Date.now()/1000)) - epochSec);
+  if(diff < 60) return `acum ${diff}s`;
+  if(diff < 3600) return `acum ${Math.floor(diff/60)}m`;
+  if(diff < 86400) return `acum ${Math.floor(diff/3600)}h`;
+  return `acum ${Math.floor(diff/86400)}z`;
+}
+
+function fmtDate(epochSec){
+  if(!epochSec) return '—';
+  return new Date(epochSec * 1000).toLocaleString('ro-RO');
+}
+
+function showLogin(errText=''){
+  $('loginView').classList.remove('hidden');
+  $('appView').classList.add('hidden');
+  const m = $('loginMsg');
+  if(errText){ m.textContent = errText; m.classList.add('show'); }
+  else { m.classList.remove('show'); }
+  if(state.timer){ clearInterval(state.timer); state.timer = null; }
+}
+
+function showApp(){
+  $('loginView').classList.add('hidden');
+  $('appView').classList.remove('hidden');
+  scheduleRefresh();
+}
+
+function scheduleRefresh(){
+  if(state.timer){ clearInterval(state.timer); state.timer = null; }
+  if($('autoRefresh').checked){
+    state.timer = setInterval(() => loadOverview(true), 30000);
+  }
+}
+
+async function api(path, opts={}){
+  const res = await fetch(path, opts);
+  let data = {};
+  try { data = await res.json(); } catch(_) {}
+  return { status: res.status, ok: res.ok, data };
+}
+
+async function loadOverview(silent=false){
+  const r = await api('/api/admin/overview');
+  if(r.status === 401){ showLogin(); return; }
+  if(!r.ok){
+    if(!silent) toast('Eroare la incarcare: ' + (r.data.error || r.status), 'err');
+    return;
+  }
+  state.overview = r.data;
+  showApp();
+  renderAll();
+  $('lastRefresh').textContent = 'Actualizat: ' + new Date().toLocaleTimeString('ro-RO');
+}
+
+function renderDist(title, obj){
+  const entries = Object.entries(obj || {}).sort((a,b) => b[1] - a[1]);
+  const pills = entries.length
+    ? entries.map(([k,v]) => `<span class="pill"><span>${esc(k)}</span><strong>${v}</strong></span>`).join('')
+    : '<span class="muted">—</span>';
+  return `<div class="card"><div class="muted">${esc(title)}</div><div class="pills">${pills}</div></div>`;
+}
+
+function renderAll(){
+  const ov = state.overview;
+  if(!ov) return;
+  const s = ov.summary || {};
+
+  const badge = $('smtpBadge');
+  badge.textContent = ov.smtpConfigured ? 'SMTP OK' : 'SMTP OPRIT';
+  badge.className = 'pill ' + (ov.smtpConfigured ? 'ok' : 'warn');
+
+  const totalDtcs = (ov.devices || []).reduce((acc, d) => acc + (d.dtcCount || 0), 0);
+  $('kpiGrid').innerHTML = `
+    <div class="kpi"><div class="lbl">Clienti</div><div class="val">${s.usersTotal ?? 0}</div><div class="sub">${s.usersVerified ?? 0} emailuri verificate</div></div>
+    <div class="kpi"><div class="lbl">Placi Online</div><div class="val" style="color:var(--ok)">${s.devicesOnline ?? 0}</div><div class="sub">din ${s.devicesTotal ?? 0} inregistrate</div></div>
+    <div class="kpi"><div class="lbl">Placi Offline</div><div class="val" style="color:${(s.devicesOffline||0)>0?'var(--err)':'var(--text)'}">${s.devicesOffline ?? 0}</div><div class="sub">${s.devicesNeverSeen ?? 0} fara heartbeat</div></div>
+    <div class="kpi"><div class="lbl">Erori DTC active</div><div class="val" style="color:${totalDtcs>0?'var(--warn)':'var(--text)'}">${totalDtcs}</div><div class="sub">fereastra online: ${s.onlineWindowSec ?? 180}s</div></div>
+  `;
+
+  $('distGrid').innerHTML =
+    renderDist('Distributie Firmware (FW)', s.fwDistribution) +
+    renderDist('Distributie Interfata (UI)', s.uiDistribution);
+
+  renderDevices();
+  renderUsers();
+  renderOta();
+}
+
+function renderDevices(){
+  const ov = state.overview;
+  if(!ov) return;
+  const q = ($('devSearch').value || '').trim().toLowerCase();
+  const sNow = ov.summary?.serverTime || 0;
+  const rows = (ov.devices || []).filter(d => {
+    if(!q) return true;
+    const hay = [
+      d.id, d.serial, d.mac, d.name, d.fwVersion, d.uiVersion, d.lanIp,
+      (d.activeDtcs || []).join(' '),
+      (d.members || []).map(m => `${m.email} ${m.name} ${m.role}`).join(' ')
+    ].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  $('devCount').textContent = `${rows.length} / ${(ov.devices||[]).length} placi`;
+  $('devBody').innerHTML = rows.length ? rows.map(d => {
+    const dotCls = !d.lastSeenAt ? 'nev' : (d.online ? 'on' : 'off');
+    const statusTxt = !d.lastSeenAt ? 'Fara HB' : (d.online ? 'Online' : 'Offline');
+    const members = (d.members || []).map(m =>
+      `<div>${esc(m.email)} <span class="pill" style="padding:1px 6px;font-size:10px">${esc(m.role)}</span>${m.emailVerified?'':' <span class="pill warn" style="padding:1px 6px;font-size:10px">neverificat</span>'}</div>`
+    ).join('') || '<span class="muted">fara membri</span>';
+    const dtcs = (d.activeDtcs && d.activeDtcs.length)
+      ? d.activeDtcs.map(x => `<span class="pill err">${esc(x)}</span>`).join(' ')
+      : '<span class="pill ok">0</span>';
+    return `<tr>
+      <td><span class="dot ${dotCls}"></span>${statusTxt}<div class="muted mono">seq ${d.lastSeq||0}</div></td>
+      <td><strong>${esc(d.serial)}</strong> · ${esc(d.name)}<div class="muted mono">${esc(d.mac)}</div><div class="muted mono">${esc(d.id)}</div></td>
+      <td class="mono"><div>FW: <strong>${esc(d.fwVersion)}</strong></div><div>UI: ${esc(d.uiVersion)}</div></td>
+      <td class="mono"><div>${esc(d.lanIp || '—')}</div><div>${relTime(d.lastSeenAt, sNow)}</div><div class="muted">${fmtDate(d.lastSeenAt)}</div></td>
+      <td>${members}</td>
+      <td><div class="pills" style="margin:0">${dtcs}</div></td>
+      <td>
+        <div class="actions">
+          <button class="sm" data-snap="${esc(d.id)}">Debug</button>
+          <button class="sm danger" data-rel="${esc(d.id)}" data-ser="${esc(d.serial)}">Elibereaza</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">Nicio placa gasita.</td></tr>';
+}
+
+function renderUsers(){
+  const ov = state.overview;
+  if(!ov) return;
+  const q = ($('userSearch').value || '').trim().toLowerCase();
+  const rows = (ov.users || []).filter(u => {
+    if(!q) return true;
+    return [u.id, u.email, u.name, u.role].join(' ').toLowerCase().includes(q);
+  });
+  $('userCount').textContent = `${rows.length} / ${(ov.users||[]).length} clienti`;
+  $('userBody').innerHTML = rows.length ? rows.map(u => `<tr>
+    <td><strong>${esc(u.email)}</strong><div class="muted mono">${esc(u.id)}</div></td>
+    <td>${esc(u.name || '—')}<div class="muted">${esc(u.role)}</div></td>
+    <td>${u.emailVerified ? '<span class="pill ok">Da</span>' : '<span class="pill warn">Nu</span>'}</td>
+    <td class="mono">${u.deviceCount}</td>
+    <td class="mono">${u.activeSessions}</td>
+    <td class="mono">${esc(u.createdAt)}</td>
+    <td>
+      <div class="actions">
+        <button class="sm" data-rev="${esc(u.id)}" data-email="${esc(u.email)}">Revoca sesiuni</button>
+        ${u.emailVerified ? '' : `<button class="sm" data-ver="${esc(u.id)}" data-email="${esc(u.email)}">Retrimite mail</button>`}
+      </div>
+    </td>
+  </tr>`).join('') : '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">Niciun client gasit.</td></tr>';
+}
+
+function renderOta(){
+  const m = state.overview?.otaLatest;
+  if(!m){
+    $('otaManifestBox').innerHTML = '<div class="muted">Niciun <code>latest.json</code> publicat inca.</div>';
+    return;
+  }
+  $('otaManifestBox').innerHTML = `<pre>${esc(JSON.stringify(m, null, 2))}</pre>`;
+}
+
+async function openSnapshots(devId){
+  const r = await api(`/api/admin/devices/${encodeURIComponent(devId)}/snapshots`);
+  if(!r.ok){ toast('Eroare snapshot: ' + (r.data.error || r.status), 'err'); return; }
+  const d = r.data.device || {};
+  const snaps = r.data.snapshots || {};
+  state.lastSnapJson = JSON.stringify(r.data, null, 2);
+  $('snapTitle').textContent = `${d.serial || devId} · ${d.name || ''}`;
+  $('snapMeta').textContent = `${d.id} | ${d.mac || ''} | FW ${d.fwVersion || '—'} | LAN ${d.lanIp || '—'}`;
+  const keys = Object.keys(snaps).sort();
+  $('snapBody').innerHTML = keys.length ? keys.map(k => `
+    <div class="snap-block">
+      <div class="snap-head"><strong>${esc(k)}</strong><span class="muted mono">${esc(snaps[k].updatedAt || '')}</span></div>
+      <pre>${esc(JSON.stringify(snaps[k].data, null, 2))}</pre>
+    </div>
+  `).join('') : '<div class="muted">Nu exista snapshot-uri salvate pentru aceasta placa.</div>';
+  $('snapModal').classList.add('open');
+}
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('loginBtn').disabled = true;
+  const r = await api('/api/admin/login', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ token: $('tokInput').value })
+  });
+  $('loginBtn').disabled = false;
+  if(!r.ok){ showLogin(r.data.error || 'Token invalid'); return; }
+  $('tokInput').value = '';
+  loadOverview();
+});
+
+$('logoutBtn').addEventListener('click', async () => {
+  await api('/api/admin/logout', { method: 'POST' });
+  showLogin();
+});
+
+$('refreshBtn').addEventListener('click', () => loadOverview());
+$('autoRefresh').addEventListener('change', scheduleRefresh);
+$('devSearch').addEventListener('input', renderDevices);
+$('userSearch').addEventListener('input', renderUsers);
+
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const t = btn.dataset.tab;
+    ['devices','users','ota'].forEach(id => $('tab-' + id).classList.toggle('hidden', id !== t));
+  });
+});
+
+$('devBody').addEventListener('click', async e => {
+  const snapBtn = e.target.closest('[data-snap]');
+  if(snapBtn){ openSnapshots(snapBtn.dataset.snap); return; }
+  const relBtn = e.target.closest('[data-rel]');
+  if(relBtn){
+    const ser = relBtn.dataset.ser;
+    if(!confirm(`Eliberezi complet placa ${ser}? Tokenul, membrii si snapshot-urile vor fi sterse din hub.`)) return;
+    const r = await api(`/api/admin/devices/${encodeURIComponent(relBtn.dataset.rel)}/release`, { method: 'POST' });
+    if(r.ok){ toast(`Placa ${ser} a fost eliberata.`); loadOverview(true); }
+    else toast('Eroare release: ' + (r.data.error || r.status), 'err');
+  }
+});
+
+$('userBody').addEventListener('click', async e => {
+  const revBtn = e.target.closest('[data-rev]');
+  if(revBtn){
+    if(!confirm(`Revoci toate sesiunile pentru ${revBtn.dataset.email}?`)) return;
+    const r = await api(`/api/admin/users/${encodeURIComponent(revBtn.dataset.rev)}/revoke-sessions`, { method: 'POST' });
+    if(r.ok){ toast(`Sesiuni revocate: ${r.data.revoked}`); loadOverview(true); }
+    else toast('Eroare: ' + (r.data.error || r.status), 'err');
+    return;
+  }
+  const verBtn = e.target.closest('[data-ver]');
+  if(verBtn){
+    const r = await api(`/api/admin/users/${encodeURIComponent(verBtn.dataset.ver)}/resend-verification`, { method: 'POST' });
+    if(r.ok){
+      toast(r.data.sent ? `Email trimis catre ${verBtn.dataset.email}` : 'Nu s-a trimis (SMTP oprit sau deja verificat)', r.data.sent ? 'ok' : 'err');
+    } else toast('Eroare: ' + (r.data.error || r.status), 'err');
+  }
+});
+
+$('otaForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const file = $('otaFileInput').files[0];
+  const target = $('otaFileType').value;
+  if(!file) return;
+  const msg = $('otaMsg');
+  msg.className = 'msg';
+  $('otaUploadBtn').disabled = true;
+  try {
+    const r = await api(`/api/admin/ota/upload?file=${encodeURIComponent(target)}`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/octet-stream'},
+      body: file
+    });
+    if(r.ok){
+      msg.textContent = `Publicat ${r.data.file} (${r.data.size} B, sha256: ${String(r.data.sha256||'').slice(0,12)}...)`;
+      msg.className = 'msg show ok';
+      loadOverview(true);
+    } else {
+      msg.textContent = 'Eroare upload: ' + (r.data.error || r.status);
+      msg.className = 'msg show err';
+    }
+  } finally {
+    $('otaUploadBtn').disabled = false;
+  }
+});
+
+$('snapCloseBtn').addEventListener('click', () => $('snapModal').classList.remove('open'));
+$('snapModal').addEventListener('click', e => { if(e.target === $('snapModal')) $('snapModal').classList.remove('open'); });
+$('snapCopyBtn').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(state.lastSnapJson); toast('JSON copiat.'); }
+  catch(_) { toast('Nu s-a putut copia.', 'err'); }
+});
+
+loadOverview(true);
+</script>
+</body>
+</html>
