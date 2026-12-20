@@ -320,6 +320,10 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
     if (errBuf) strlcpy(errBuf, "Manifest OTA invalid sau neverificat (apasa Verifica acum)", errCap);
     return false;
   }
+  if (!_updateAvailable || !shIsNewerVersion(_latestVersion, APP_VERSION)) {
+    if (errBuf) strlcpy(errBuf, "Niciun update mai nou disponibil (downgrade blocat)", errCap);
+    return false;
+  }
   _busy = true;
   _state = OtaPullState::Downloading;
   _progressPct = 0;
@@ -413,7 +417,7 @@ void OtaPullClient::runCheckTask() {
   _uiSize = uiSz;
   strlcpy(_releaseNotes, notes, sizeof(_releaseNotes));
 
-  _updateAvailable = (strcmp(_latestVersion, APP_VERSION) != 0);
+  _updateAvailable = shIsNewerVersion(_latestVersion, APP_VERSION);
   _lastCheckMs = millis();
   _hasChecked = true;
   _lastError[0] = '\0';

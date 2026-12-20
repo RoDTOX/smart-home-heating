@@ -4,6 +4,44 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Parses up to 4 dot-separated numeric version parts (optional leading 'v'/'V').
+// Returns false on null, empty, overflow, or invalid characters.
+inline bool shParseVersionQuad(const char* s, uint32_t out[4]) {
+  if (!s || !out) return false;
+  if (*s == 'v' || *s == 'V') s++;
+  if (!*s) return false;
+  for (uint8_t i = 0; i < 4; i++) out[i] = 0;
+  uint8_t part = 0;
+  while (*s) {
+    if (part >= 4) return false;
+    if (*s < '0' || *s > '9') return false;
+    uint32_t val = 0;
+    while (*s >= '0' && *s <= '9') {
+      if (val > 99999UL) return false;
+      val = val * 10UL + static_cast<uint32_t>(*s - '0');
+      s++;
+    }
+    out[part++] = val;
+    if (*s == '.') {
+      s++;
+      if (!*s) return false; // trailing dot
+    } else if (*s != '\0') {
+      return false;
+    }
+  }
+  return part > 0;
+}
+
+// Returns true iff candidate dotted numeric version (e.g. "1.12.19.02") is strictly newer than current.
+inline bool shIsNewerVersion(const char* candidate, const char* current) {
+  uint32_t a[4], b[4];
+  if (!shParseVersionQuad(candidate, a) || !shParseVersionQuad(current, b)) return false;
+  for (uint8_t i = 0; i < 4; i++) {
+    if (a[i] != b[i]) return a[i] > b[i];
+  }
+  return false;
+}
+
 // Et. 3A: Outbound Pull-OTA client (daily check + SHA-256 verified pull gated by Maintenance::canStartOta)
 enum class OtaPullState : uint8_t {
   Idle = 0,
