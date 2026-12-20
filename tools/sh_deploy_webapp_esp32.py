@@ -157,17 +157,18 @@ def main() -> int:
     if args.pack_only:
         return 0
 
-    candidates = [
-        ("admin", "smarthome"),
-        ("bogdan", "bogdan123"),
-        ("bogdan", "21051990"),
-        ("admin", "21051990"),
-        ("admin", "admin123"),
-    ]
+    candidates = []
+    env_u, env_p = os.environ.get("SH_OTA_USER"), os.environ.get("SH_OTA_PASS")
+    if env_u and env_p:
+        candidates.append((env_u, env_p))
     if os.path.exists(SECRETS_PATH):
         with open(SECRETS_PATH, encoding="utf-8") as f:
             sec = dict(re.findall(r'#define\s+(\w+)\s+"([^"]*)"', f.read()))
-        candidates.insert(0, (sec.get("OTA_USER", "admin"), sec.get("OTA_PASS", "admin123")))
+        if sec.get("OTA_USER") and sec.get("OTA_PASS"):
+            candidates.append((sec["OTA_USER"], sec["OTA_PASS"]))
+    if not candidates:
+        print("Error: set SH_OTA_USER/SH_OTA_PASS or define OTA_USER/OTA_PASS in include/secrets.h")
+        return 1
 
     ui_ver = compute_ui_version()
     params = {"uiVersion": ui_ver} if ui_ver and ui_ver != "unknown" else None

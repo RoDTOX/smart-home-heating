@@ -5,6 +5,14 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [20.12.2026] - 2FA TOTP (Google Authenticator), Edge SSO Login & Secrets Cleanup
+
+- **Edge SSO + 2FA (`edge_auth` on Lenovo `192.168.1.11`):** replaced Nginx `auth_basic` popups on `hub.mysmarthome.cc` and `app.mysmarthome.cc` with a custom dark SSO login page (`autocomplete="username"`, `autocomplete="current-password"`, Remember me 30d, rate limit, HMAC-SHA256 cookie on `.mysmarthome.cc`) + mandatory RFC 6238 TOTP 2FA (Google Authenticator offline QR SVG via `libqrencode-tools` + 8 single-use SHA-256 recovery codes in `/data/totp.json`). `heating.mysmarthome.cc` (SaaS), `ha.mysmarthome.cc`, and `mysmarthome.cc` remain completely separate and untouched.
+- **Hub 2FA (`hub/totp.py`, `hub/db.py`, `hub/server.py`, `hub/admin.html`):** generic `totp_secrets` table supporting both `/admin` (`subject='admin'`) and optional per-user SaaS 2FA (`/api/auth/totp/{status,setup,enable,disable}`). Login returns `totp_required` / `invalid_totp` when enabled; rate-limited; offline SVG QR via `qrencode`; 8 single-use recovery codes. Deployed to Lenovo `sh-hub`.
+- **Repo cleanup:** removed all hardcoded candidate passwords from `tools/sh_deploy_webapp_esp32.py`, `tools/sh_ota_upload.py`, and `tools/sh_esp_cli.py` (now read strictly from env vars or `include/secrets.h`).
+- **Bookkeeping:** closed `PB-135` (`6a3a26c` + `d32b145`, live `1.12.19.02` + `UI: 2.12.19.03` confirmed in `/admin`), backfilled `6a3a26c` in `PB-136`/`PB-137`, updated `FIRMWARE_MAX_BYTES` in `tools/sh_process_check.py` to match `partitions_sh.csv` (`0x1C0000 - 0x1000` = `1.75 MB`).
+- **Tests:** `tests/test_hub.py` including `test_totp_2fa_admin_and_user` passed; 11/11 live endpoint checks passed; offline QR SVG verified in both `edge_auth` and `sh-hub`.
+
 ## [20.12.2026] - Firmware Release on Unpair (PB-135) & `uiVersion` in OTA Status
 
 - **Firmware (`CloudClient::unpair()`):** preserves `_deviceId`/`_deviceToken` before clearing local pairing state and sends an asynchronous encrypted `POST /api/device/release` (`X-SH-Enc: aes256gcm-v1`, `X-SH-Device`, `X-SH-Seq`, `shDeriveHeartbeatKey`, AAD `hb:<deviceId>:<seq>`, body `{}`) on Core 0 (`cld_rel`, 5120 B), zeroing key/token immediately after encryption. If Wi-Fi/headroom is busy during `unpair()`, `CloudClient::update()` dispatches the pending release before the idle early-return. BOOT 10s remains credential-reset + portal only (does not silently unlink cloud).

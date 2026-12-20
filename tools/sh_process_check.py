@@ -76,7 +76,7 @@ LEVELS = ("SW", "HW", "install")
 METHODS = ("test", "board", "inspection", "analysis")
 TESTED_METHODS = ("test", "board")
 CODE_PATHS = ("src/", "include/", "web/", "tools/", "platformio.ini")
-FIRMWARE_MAX_BYTES = 0x140000 - 0x1000  # board OTA slot minus the 4 KiB the update keeps (NFR-2.8, C-34)
+FIRMWARE_MAX_BYTES = 0x1C0000 - 0x1000  # partitions_sh.csv OTA slot (1,792 KB) minus 4 KiB margin (NFR-2.8)
 
 REQ_ID = r"N?FR-\d+(?:\.\d+)?"
 COMMIT_TYPES = "feat|fix|refactor|perf|test|docs|chore|ci|build|style|revert"

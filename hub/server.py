@@ -24,6 +24,14 @@ from crypto_v1 import (
 from db import HubDB, SNAPSHOT_KEYS
 from mailer import is_smtp_configured, send_activation_email, send_reset_email, send_verification_email
 from ratelimit import RateLimiter
+from totp import (
+    consume_recovery_code,
+    generate_recovery_codes,
+    generate_secret,
+    otpauth_uri,
+    qr_svg,
+    verify_totp,
+)
 
 PORT = int(os.environ.get("PORT", "8080"))
 DATA_DIR = Path(os.environ.get("SH_HUB_DATA_DIR", "/data"))
@@ -464,11 +472,26 @@ class HubHandler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
             return
 
+        if path == "/api/admin/totp/status":
+            if not self.require_admin():
+                return
+            t = self.db.get_totp("admin")
+            self.send_json(200, {"status": "ok", "enabled": t["enabled"], "recoveryRemaining": len(t["recoveryHashes"])})
+            return
+
         if path == "/api/auth/me":
             user = self.require_user()
             if not user:
                 return
             self.send_json(200, {"status": "ok", "user": user})
+            return
+
+        if path == "/api/auth/totp/status":
+            user = self.require_user()
+            if not user:
+                return
+            t = self.db.get_totp(user["id"])
+            self.send_json(200, {"status": "ok", "enabled": t["enabled"], "recoveryRemaining": len(t["recoveryHashes"])})
             return
 
         if path == "/api/auth/verify":
@@ -557,6 +580,22 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.limiter.hit("admin_login_ip", ip, 900)
                 self.send_json(401, {"status": "error", "error": "invalid_admin_token"})
                 return
+            adm_totp = self.db.get_totp("admin")
+            if adm_totp["enabled"]:
+                code = str(body.get("totpCode") or "").strip()
+                if not code:
+                    self.send_json(401, {"status": "error", "error": "totp_required"})
+                    return
+                ok_totp = verify_totp(adm_totp["secret"], code)
+                if not ok_totp:
+                    ok_rec, rem = consume_recovery_code(code, adm_totp["recoveryHashes"])
+                    if ok_rec:
+                        self.db.update_totp_recovery("admin", rem)
+                        ok_totp = True
+                if not ok_totp:
+                    self.limiter.hit("admin_login_ip", ip, 900)
+                    self.send_json(401, {"status": "error", "error": "invalid_totp"})
+                    return
             self.limiter.clear("admin_login_ip", ip)
             now = int(time.time())
             # Prune expired sessions
@@ -576,6 +615,56 @@ class HubHandler(BaseHTTPRequestHandler):
             if sid and sid in self.admin_sessions:
                 del self.admin_sessions[sid]
             self.send_json(200, {"status": "ok"}, extra_headers=[self.admin_cookie_header("", clear=True)])
+            return
+
+        if path == "/api/admin/totp/setup":
+            if not self.require_admin():
+                return
+            secret = generate_secret()
+            self.db.set_totp_pending("admin", secret)
+            uri = otpauth_uri(secret, "admin", "SmartHeating Admin")
+            self.send_json(200, {"status": "ok", "secret": secret, "uri": uri, "qrSvg": qr_svg(uri)})
+            return
+
+        if path == "/api/admin/totp/enable":
+            if not self.require_admin():
+                return
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            t = self.db.get_totp("admin")
+            pending = t["pendingSecret"]
+            if not pending:
+                self.send_json(400, {"status": "error", "error": "no_pending_setup"})
+                return
+            if not verify_totp(pending, str(body.get("code") or "")):
+                self.send_json(400, {"status": "error", "error": "invalid_totp"})
+                return
+            plain_codes, hashed_codes = generate_recovery_codes(8)
+            self.db.enable_totp("admin", pending, hashed_codes)
+            self.send_json(200, {"status": "ok", "enabled": True, "recoveryCodes": plain_codes})
+            return
+
+        if path == "/api/admin/totp/disable":
+            if not self.require_admin():
+                return
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            t = self.db.get_totp("admin")
+            if t["enabled"]:
+                code = str(body.get("code") or "").strip()
+                ok_totp = verify_totp(t["secret"], code)
+                if not ok_totp:
+                    ok_rec, _ = consume_recovery_code(code, t["recoveryHashes"])
+                    ok_totp = ok_rec
+                if not ok_totp:
+                    self.send_json(401, {"status": "error", "error": "invalid_totp"})
+                    return
+            self.db.disable_totp("admin")
+            self.send_json(200, {"status": "ok", "enabled": False})
             return
 
         m_adm_rel = re.match(r"^/api/admin/devices/([^/]+)/release$", path)
@@ -685,9 +774,79 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.limiter.hit("login_ip", ip, 900)
                 self.send_json(401, {"status": "error", "error": "invalid_credentials"})
                 return
+            u_totp = self.db.get_totp(user["id"])
+            if u_totp["enabled"]:
+                code = str(body.get("totpCode") or "").strip()
+                if not code:
+                    self.send_json(401, {"status": "error", "error": "totp_required"})
+                    return
+                ok_totp = verify_totp(u_totp["secret"], code)
+                if not ok_totp:
+                    ok_rec, rem = consume_recovery_code(code, u_totp["recoveryHashes"])
+                    if ok_rec:
+                        self.db.update_totp_recovery(user["id"], rem)
+                        ok_totp = True
+                if not ok_totp:
+                    self.limiter.hit("login", lkey, 900)
+                    self.limiter.hit("login_ip", ip, 900)
+                    self.send_json(401, {"status": "error", "error": "invalid_totp"})
+                    return
             self.limiter.clear("login", lkey)
             sess = self.db.create_session(user["id"], SESSION_TTL_SEC)
             self.send_json(200, {"status": "ok", "user": user}, [self.session_cookie_header(sess)])
+            return
+
+        if path == "/api/auth/totp/setup":
+            user = self.require_user()
+            if not user:
+                return
+            secret = generate_secret()
+            self.db.set_totp_pending(user["id"], secret)
+            uri = otpauth_uri(secret, user["email"], "SmartHeating")
+            self.send_json(200, {"status": "ok", "secret": secret, "uri": uri, "qrSvg": qr_svg(uri)})
+            return
+
+        if path == "/api/auth/totp/enable":
+            user = self.require_user()
+            if not user:
+                return
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            t = self.db.get_totp(user["id"])
+            pending = t["pendingSecret"]
+            if not pending:
+                self.send_json(400, {"status": "error", "error": "no_pending_setup"})
+                return
+            if not verify_totp(pending, str(body.get("code") or "")):
+                self.send_json(400, {"status": "error", "error": "invalid_totp"})
+                return
+            plain_codes, hashed_codes = generate_recovery_codes(8)
+            self.db.enable_totp(user["id"], pending, hashed_codes)
+            self.send_json(200, {"status": "ok", "enabled": True, "recoveryCodes": plain_codes})
+            return
+
+        if path == "/api/auth/totp/disable":
+            user = self.require_user()
+            if not user:
+                return
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            t = self.db.get_totp(user["id"])
+            if t["enabled"]:
+                code = str(body.get("code") or "").strip()
+                ok_totp = verify_totp(t["secret"], code)
+                if not ok_totp:
+                    ok_rec, _ = consume_recovery_code(code, t["recoveryHashes"])
+                    ok_totp = ok_rec
+                if not ok_totp:
+                    self.send_json(401, {"status": "error", "error": "invalid_totp"})
+                    return
+            self.db.disable_totp(user["id"])
+            self.send_json(200, {"status": "ok", "enabled": False})
             return
 
         if path == "/api/auth/logout":

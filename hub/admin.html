@@ -90,6 +90,10 @@
     <form id="loginForm">
       <label for="tokInput">Admin Token</label>
       <input id="tokInput" type="password" autocomplete="current-password" placeholder="SH_HUB_ADMIN_TOKEN" required>
+      <div id="totpWrap" class="hidden">
+        <label for="totpInput">Cod 2FA (Google Authenticator / recovery)</label>
+        <input id="totpInput" type="text" autocomplete="one-time-code" inputmode="text" placeholder="123456">
+      </div>
       <div style="margin-top:14px">
         <button type="submit" class="pri" style="width:100%" id="loginBtn">Autentificare</button>
       </div>
@@ -120,6 +124,7 @@
     <button class="tab active" data-tab="devices">Placi &amp; Debug</button>
     <button class="tab" data-tab="users">Clienti</button>
     <button class="tab" data-tab="ota">OTA Release</button>
+    <button class="tab" data-tab="security">Securitate 2FA</button>
   </div>
 
   <section id="tab-devices">
@@ -192,6 +197,32 @@
           <div id="otaMsg" class="msg"></div>
         </form>
       </div>
+    </div>
+  </section>
+
+  <section id="tab-security" class="hidden">
+    <div class="card" style="max-width:540px">
+      <h2>Autentificare in 2 pasi (TOTP / Google Authenticator)</h2>
+      <p class="muted">Protejeaza panoul <code>/admin</code> cu un cod rotativ de 6 cifre. Chiar daca se pierde <code>SH_HUB_ADMIN_TOKEN</code>, fara telefon nu intra nimeni.</p>
+      <div id="secStatus" class="msg show">Se verifica starea 2FA...</div>
+      <div id="secSetupBox" class="hidden" style="margin-top:14px">
+        <div id="secQr" style="background:#fff;padding:12px;border-radius:12px;display:inline-block"></div>
+        <div class="muted" style="margin-top:8px">Cheie manuala: <code id="secSecret" class="mono"></code></div>
+        <form id="secEnableForm" style="margin-top:12px">
+          <label for="secCodeInput">Introdu codul de 6 cifre din aplicatie</label>
+          <input id="secCodeInput" type="text" autocomplete="one-time-code" inputmode="numeric" placeholder="123456" required>
+          <div style="margin-top:10px"><button type="submit" class="pri">Activeaza 2FA</button></div>
+        </form>
+      </div>
+      <div id="secRecoveryBox" class="hidden" style="margin-top:14px">
+        <div class="muted" style="margin-bottom:6px"><strong>Salveaza aceste 8 coduri de urgenta (se afiseaza o singura data):</strong></div>
+        <pre id="secRecoveryList"></pre>
+      </div>
+      <div class="actions" style="margin-top:14px">
+        <button id="secStartBtn" class="pri hidden">Configureaza Google Authenticator</button>
+        <button id="secDisableBtn" class="danger hidden">Dezactiveaza 2FA</button>
+      </div>
+      <div id="secMsg" class="msg"></div>
     </div>
   </section>
 </div>
@@ -416,15 +447,85 @@ async function openSnapshots(devId){
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
   $('loginBtn').disabled = true;
+  const payload = { token: $('tokInput').value };
+  const tc = $('totpInput').value.trim();
+  if(tc) payload.totpCode = tc;
   const r = await api('/api/admin/login', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ token: $('tokInput').value })
+    body: JSON.stringify(payload)
   });
   $('loginBtn').disabled = false;
-  if(!r.ok){ showLogin(r.data.error || 'Token invalid'); return; }
+  if(!r.ok){
+    if(r.data.error === 'totp_required'){
+      $('totpWrap').classList.remove('hidden');
+      $('totpInput').focus();
+      showLogin('Introdu codul 2FA din Google Authenticator.');
+      return;
+    }
+    showLogin(r.data.error === 'invalid_totp' ? 'Cod 2FA invalid.' : (r.data.error || 'Token invalid'));
+    return;
+  }
   $('tokInput').value = '';
+  $('totpInput').value = '';
+  $('totpWrap').classList.add('hidden');
   loadOverview();
+});
+
+async function loadTotpStatus(){
+  const r = await api('/api/admin/totp/status');
+  if(!r.ok) return;
+  const st = $('secStatus');
+  if(r.data.enabled){
+    st.className = 'msg show ok';
+    st.textContent = `2FA ACTIV (${r.data.recoveryRemaining} coduri de urgenta ramase).`;
+    $('secStartBtn').classList.add('hidden');
+    $('secDisableBtn').classList.remove('hidden');
+    $('secSetupBox').classList.add('hidden');
+  } else {
+    st.className = 'msg show err';
+    st.textContent = '2FA nu este activat inca.';
+    $('secStartBtn').classList.remove('hidden');
+    $('secDisableBtn').classList.add('hidden');
+  }
+}
+
+$('secStartBtn').addEventListener('click', async () => {
+  const r = await api('/api/admin/totp/setup', { method: 'POST' });
+  if(!r.ok){ toast('Eroare setup 2FA', 'err'); return; }
+  $('secSecret').textContent = r.data.secret;
+  $('secQr').innerHTML = r.data.qrSvg || '<span class="muted" style="color:#111">QR indisponibil — foloseste cheia manuala</span>';
+  $('secSetupBox').classList.remove('hidden');
+  $('secRecoveryBox').classList.add('hidden');
+  $('secCodeInput').focus();
+});
+
+$('secEnableForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const r = await api('/api/admin/totp/enable', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ code: $('secCodeInput').value.trim() })
+  });
+  const msg = $('secMsg');
+  if(!r.ok){ msg.className = 'msg show err'; msg.textContent = 'Cod invalid. Reincearca.'; return; }
+  msg.className = 'msg show ok'; msg.textContent = '2FA activat cu succes!';
+  $('secCodeInput').value = '';
+  $('secRecoveryList').textContent = (r.data.recoveryCodes || []).join('\n');
+  $('secRecoveryBox').classList.remove('hidden');
+  loadTotpStatus();
+});
+
+$('secDisableBtn').addEventListener('click', async () => {
+  const code = prompt('Introdu codul 2FA (6 cifre) sau un cod de urgenta pentru dezactivare:');
+  if(!code) return;
+  const r = await api('/api/admin/totp/disable', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ code: code.trim() })
+  });
+  if(r.ok){ toast('2FA dezactivat.'); $('secRecoveryBox').classList.add('hidden'); loadTotpStatus(); }
+  else toast('Cod invalid.', 'err');
 });
 
 $('logoutBtn').addEventListener('click', async () => {
@@ -442,7 +543,8 @@ document.querySelectorAll('.tab').forEach(btn => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     const t = btn.dataset.tab;
-    ['devices','users','ota'].forEach(id => $('tab-' + id).classList.toggle('hidden', id !== t));
+    ['devices','users','ota','security'].forEach(id => $('tab-' + id).classList.toggle('hidden', id !== t));
+    if(t === 'security') loadTotpStatus();
   });
 });
 

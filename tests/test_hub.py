@@ -810,6 +810,79 @@ class TestHubSaaS(unittest.TestCase):
         st, _ = admin.request("GET", "/api/admin/overview")
         self.assertEqual(st, 401)
 
+    def test_totp_2fa_admin_and_user(self):
+        from totp import totp_code
+
+        # Admin 2FA
+        admin = HttpClient(self.base_url)
+        st, _ = admin.request("POST", "/api/admin/login", {"token": "test-admin-tok"})
+        self.assertEqual(st, 200)
+        st, res = admin.request("GET", "/api/admin/totp/status")
+        self.assertEqual(st, 200)
+        self.assertFalse(res["enabled"])
+
+        st, setup = admin.request("POST", "/api/admin/totp/setup")
+        self.assertEqual(st, 200)
+        adm_secret = setup["secret"]
+        self.assertIn("otpauth://totp/", setup["uri"])
+
+        st, _ = admin.request("POST", "/api/admin/totp/enable", {"code": "000000"})
+        self.assertEqual(st, 400)
+
+        st, enabled = admin.request("POST", "/api/admin/totp/enable", {"code": totp_code(adm_secret)})
+        self.assertEqual(st, 200)
+        self.assertTrue(enabled["enabled"])
+        self.assertEqual(len(enabled["recoveryCodes"]), 8)
+
+        admin2 = HttpClient(self.base_url)
+        st, err = admin2.request("POST", "/api/admin/login", {"token": "test-admin-tok"})
+        self.assertEqual(st, 401)
+        self.assertEqual(err["error"], "totp_required")
+
+        st, err = admin2.request("POST", "/api/admin/login", {"token": "test-admin-tok", "totpCode": "000000"})
+        self.assertEqual(st, 401)
+        self.assertEqual(err["error"], "invalid_totp")
+
+        st, _ = admin2.request("POST", "/api/admin/login", {"token": "test-admin-tok", "totpCode": totp_code(adm_secret)})
+        self.assertEqual(st, 200)
+
+        # Single-use recovery code works once, then fails
+        rec_code = enabled["recoveryCodes"][0]
+        admin3 = HttpClient(self.base_url)
+        st, _ = admin3.request("POST", "/api/admin/login", {"token": "test-admin-tok", "totpCode": rec_code})
+        self.assertEqual(st, 200)
+        admin4 = HttpClient(self.base_url)
+        st, err = admin4.request("POST", "/api/admin/login", {"token": "test-admin-tok", "totpCode": rec_code})
+        self.assertEqual(st, 401)
+        self.assertEqual(err["error"], "invalid_totp")
+
+        st, _ = admin2.request("POST", "/api/admin/totp/disable", {"code": totp_code(adm_secret)})
+        self.assertEqual(st, 200)
+
+        # SaaS user 2FA
+        u = HttpClient(self.base_url)
+        st, _ = u.request("POST", "/api/auth/register", {"email": "totp@example.com", "password": "Password123!", "name": "T"})
+        self.assertEqual(st, 201)
+        st, usetup = u.request("POST", "/api/auth/totp/setup")
+        self.assertEqual(st, 200)
+        usec = usetup["secret"]
+        st, uen = u.request("POST", "/api/auth/totp/enable", {"code": totp_code(usec)})
+        self.assertEqual(st, 200)
+        self.assertEqual(len(uen["recoveryCodes"]), 8)
+
+        u2 = HttpClient(self.base_url)
+        st, err = u2.request("POST", "/api/auth/login", {"email": "totp@example.com", "password": "Password123!"})
+        self.assertEqual(st, 401)
+        self.assertEqual(err["error"], "totp_required")
+        st, _ = u2.request(
+            "POST",
+            "/api/auth/login",
+            {"email": "totp@example.com", "password": "Password123!", "totpCode": totp_code(usec)},
+        )
+        self.assertEqual(st, 200)
+        st, _ = u2.request("POST", "/api/auth/totp/disable", {"code": totp_code(usec)})
+        self.assertEqual(st, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

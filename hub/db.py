@@ -141,6 +141,14 @@ class HubDB:
                 used INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS totp_secrets (
+                subject TEXT PRIMARY KEY,
+                secret TEXT NOT NULL DEFAULT '',
+                pending_secret TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 0,
+                recovery_hashes TEXT NOT NULL DEFAULT '[]',
+                updated_at TEXT NOT NULL
+            );
             """
         )
         self._ensure_columns(
@@ -969,3 +977,69 @@ class HubDB:
                 "devices": devices,
                 "users": users,
             }
+
+    # --- TOTP 2FA (generic: subject='admin' or user_id) ---
+    def get_totp(self, subject: str) -> dict:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT secret, pending_secret, enabled, recovery_hashes FROM totp_secrets WHERE subject = ?",
+                (subject,),
+            ).fetchone()
+            if not row:
+                return {"enabled": False, "secret": "", "pendingSecret": "", "recoveryHashes": []}
+            try:
+                rec = json.loads(row["recovery_hashes"] or "[]")
+                if not isinstance(rec, list):
+                    rec = []
+            except Exception:
+                rec = []
+            return {
+                "enabled": bool(row["enabled"]) and bool(row["secret"]),
+                "secret": row["secret"] or "",
+                "pendingSecret": row["pending_secret"] or "",
+                "recoveryHashes": [str(x) for x in rec],
+            }
+
+    def set_totp_pending(self, subject: str, pending_secret: str) -> None:
+        now = utc_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO totp_secrets (subject, secret, pending_secret, enabled, recovery_hashes, updated_at)
+                VALUES (?, '', ?, 0, '[]', ?)
+                ON CONFLICT(subject) DO UPDATE SET pending_secret = excluded.pending_secret, updated_at = excluded.updated_at
+                """,
+                (subject, pending_secret, now),
+            )
+            self._conn.commit()
+
+    def enable_totp(self, subject: str, secret: str, recovery_hashes: list[str]) -> None:
+        now = utc_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO totp_secrets (subject, secret, pending_secret, enabled, recovery_hashes, updated_at)
+                VALUES (?, ?, '', 1, ?, ?)
+                ON CONFLICT(subject) DO UPDATE SET
+                    secret = excluded.secret,
+                    pending_secret = '',
+                    enabled = 1,
+                    recovery_hashes = excluded.recovery_hashes,
+                    updated_at = excluded.updated_at
+                """,
+                (subject, secret, json.dumps(recovery_hashes), now),
+            )
+            self._conn.commit()
+
+    def update_totp_recovery(self, subject: str, recovery_hashes: list[str]) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE totp_secrets SET recovery_hashes = ?, updated_at = ? WHERE subject = ?",
+                (json.dumps(recovery_hashes), utc_iso(), subject),
+            )
+            self._conn.commit()
+
+    def disable_totp(self, subject: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM totp_secrets WHERE subject = ?", (subject,))
+            self._conn.commit()
