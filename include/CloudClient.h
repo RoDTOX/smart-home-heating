@@ -33,6 +33,8 @@ public:
   bool isBusy() const { return _busy; }
   bool isPairingActive() const { return _pairingActive; }
   void getSerial(char* out, size_t cap) const;
+  void setDeviceName(const char* name);
+  void getDeviceName(char* out, size_t cap) const;
 
   bool startPairing(char* errBuf = nullptr, size_t errCap = 0, bool allowWhileAp = false, bool persist = true);
   bool unpair(char* errBuf = nullptr, size_t errCap = 0);
@@ -48,6 +50,7 @@ private:
   bool _cloudEnabled = false;
   bool _paired = false;
   char _deviceId[24] = "";
+  char _deviceName[36] = "";
   char _deviceToken[65] = "";
   bool _releasePending = false;
   char _releaseDeviceId[24] = "";

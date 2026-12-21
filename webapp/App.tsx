@@ -510,6 +510,15 @@ export const App: React.FC = () => {
     }
     if (isCloudMode && cloudSelectedId) {
       setCloudDeviceId(cloudSelectedId);
+      invalidateWeatherCache();
+      setSystem((prev) => ({
+        ...prev,
+        zones: [],
+        bleSensors: [],
+        dtcs: [],
+        events: [],
+        algoHistory: {},
+      }));
       try {
         localStorage.setItem('shh-cloud-device-v1', cloudSelectedId);
       } catch {

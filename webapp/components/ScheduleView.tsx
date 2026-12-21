@@ -664,7 +664,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     style={{ color: schedule.windowGuard ? 'var(--heat)' : 'var(--muted)' }}
                     aria-hidden="true"
                   />
-                  <span className="truncate">Fereastră (-{params.windowThreshold.toFixed(1)}°)</span>
+                  <span className="text-left leading-tight">Fereastră (-{params.windowThreshold.toFixed(1)}°)</span>
                 </span>
                 <span
                   className="font-mono-tabular shrink-0 text-[10px] font-bold"

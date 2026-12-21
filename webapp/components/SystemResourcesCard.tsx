@@ -90,12 +90,19 @@ function fmtStack(bytes: number): string {
   return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 }
 
-export const SystemResourcesCard: React.FC<{ liveMode?: boolean }> = ({ liveMode }) => {
+export const SystemResourcesCard: React.FC<{ liveMode?: boolean; isCloudMode?: boolean }> = ({
+  liveMode,
+  isCloudMode = false,
+}) => {
   const [mem, setMem] = useState<MemDiagResponse | null>(liveMode ? null : SIM_MEM_DATA);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadMem = useCallback(async () => {
+    if (isCloudMode) {
+      setError(null);
+      return;
+    }
     if (!liveMode) {
       setMem(SIM_MEM_DATA);
       setError(null);
@@ -111,16 +118,17 @@ export const SystemResourcesCard: React.FC<{ liveMode?: boolean }> = ({ liveMode
     } finally {
       setLoading(false);
     }
-  }, [liveMode]);
+  }, [liveMode, isCloudMode]);
 
   useEffect(() => {
+    if (isCloudMode) return;
     void loadMem();
     if (!liveMode) return;
     const id = window.setInterval(() => {
       void loadMem();
     }, 15000);
     return () => window.clearInterval(id);
-  }, [liveMode, loadMem]);
+  }, [liveMode, isCloudMode, loadMem]);
 
   const totalHeap = mem?.heapSize || 1;
   const freeHeap = mem?.free ?? 0;
@@ -218,6 +226,20 @@ export const SystemResourcesCard: React.FC<{ liveMode?: boolean }> = ({ liveMode
   const maxY = Math.max(120, Math.ceil((totalHeap / 1024) / 20) * 20);
   const toY = (kb: number) => padT + plotH - (Math.min(maxY, Math.max(0, kb)) / maxY) * plotH;
   const history = mem?.heapHistory ?? [];
+
+  if (isCloudMode) {
+    return (
+      <section className="sh-card p-4 sm:p-5" aria-label="Resurse sistem ESP32">
+        <h2 className="flex items-center gap-2 text-sm font-bold">
+          <Cpu className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+          <span>Resurse Sistem (RAM, Stack &amp; Partiții Flash)</span>
+        </h2>
+        <p className="mt-1.5 text-xs" style={{ color: 'var(--muted)' }}>
+          Telemetria detaliată RAM, Stack și Partiții Flash este disponibilă doar la acces local (LAN, pe IP-ul plăcii) — în Cloud 3B-1 este activ doar snapshot-ul live.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section className="sh-card p-4 sm:p-5" aria-label="Resurse sistem ESP32">

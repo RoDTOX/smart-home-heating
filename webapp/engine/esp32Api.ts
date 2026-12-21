@@ -435,7 +435,8 @@ export async function fetchLiveSystemState(
   }
 
   const rawSensors = Array.isArray(bleJson.sensors) ? (bleJson.sensors as Record<string, unknown>[]) : [];
-  const rawZones = Array.isArray(zJson.zones) ? (zJson.zones as Record<string, unknown>[]) : [];
+  const hasZonesArray = Array.isArray(zJson.zones);
+  const rawZones = hasZonesArray ? (zJson.zones as Record<string, unknown>[]) : [];
 
   const bleSensors: BleSensorInfo[] = rawSensors.map((s) => {
     const mac = String(s.mac ?? '');
@@ -891,7 +892,7 @@ export async function fetchLiveSystemState(
     };
   }
 
-  if (!cachedLocationCoords || opts.fetchHeavy) {
+  if (!activeCloudDeviceId && (!cachedLocationCoords || opts.fetchHeavy)) {
     try {
       const locJson = await apiGet<Record<string, unknown>>('api/setup/location');
       if (typeof locJson.coords === 'string' && locJson.coords.trim().length > 0) {
@@ -913,7 +914,7 @@ export async function fetchLiveSystemState(
   const nextState: HeatingSystemState = {
     ...prev,
     firmwareVersion: String(bJson.firmwareVersion ?? prev.firmwareVersion),
-    zones: zones.length > 0 ? zones : prev.zones,
+    zones: hasZonesArray ? zones : prev.zones,
     bleSensors,
     weather: {
       ...prev.weather,

@@ -622,7 +622,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 }
               >
                 <span className="shrink-0">{t.icon}</span>
-                <span className="truncate">{t.label}</span>
+                <span className="text-center leading-tight lg:text-left">{t.label}</span>
               </button>
             );
           })}
@@ -2085,7 +2085,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* TAB 4: System Resources & Virtual Firmware Console CLI */}
       {tab === 'console' && (
         <div className="space-y-4">
-          <SystemResourcesCard liveMode={liveMode} />
+          <SystemResourcesCard liveMode={liveMode} isCloudMode={isCloudMode} />
           <section className="sh-card p-4 sm:p-5" aria-label="Terminal virtual consolă firmware">
           <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
             <h2 className="flex items-center gap-2 text-sm font-bold">

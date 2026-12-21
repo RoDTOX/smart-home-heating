@@ -27,6 +27,11 @@ namespace {
 constexpr uint8_t CLOUD_CFG_MAGIC_V3 = 0xC3;
 constexpr uint8_t CLOUD_CFG_MAGIC_V4 = 0xC4;
 constexpr uint8_t CLOUD_CFG_MAGIC_V5 = 0xC5;
+constexpr uint8_t CLOUD_NAME_MAGIC = 0x4E;
+struct __attribute__((packed)) CloudNameRecord {
+  uint8_t magic;
+  char name[36];
+};
 constexpr uint32_t CLOUD_HEARTBEAT_MS = 20000UL;
 constexpr uint32_t CLOUD_BOOT_DELAY_MS = 10000UL;
 constexpr uint32_t CLOUD_PAIR_POLL_MS = 5000UL;
@@ -189,7 +194,46 @@ void CloudClient::getSerial(char* out, size_t cap) const {
   snprintf(out, cap, "SH-%02X%02X%02X", mac[3], mac[4], mac[5]);
 }
 
+void CloudClient::setDeviceName(const char* name) {
+  char clean[36];
+  size_t n = 0;
+  if (name) {
+    while (*name == ' ' || *name == '\t' || *name == '\r' || *name == '\n') ++name;
+    for (const char* p = name; *p != '\0' && n < 32; ++p) {
+      unsigned char c = (unsigned char)*p;
+      if (c < 0x20 || c == 0x7F) continue;
+      clean[n++] = (char)c;
+    }
+    while (n > 0 && clean[n - 1] == ' ') --n;
+  }
+  clean[n] = '\0';
+  strlcpy(_deviceName, clean, sizeof(_deviceName));
+  CloudNameRecord nr;
+  memset(&nr, 0, sizeof(nr));
+  nr.magic = CLOUD_NAME_MAGIC;
+  strlcpy(nr.name, _deviceName, sizeof(nr.name));
+  paramStore.saveBlob("cldname", &nr, sizeof(nr));
+}
+
+void CloudClient::getDeviceName(char* out, size_t cap) const {
+  if (!out || cap == 0) return;
+  if (_deviceName[0] != '\0') {
+    strlcpy(out, _deviceName, cap);
+    return;
+  }
+  char ser[12] = "";
+  getSerial(ser, sizeof(ser));
+  const char* suffix = (strncmp(ser, "SH-", 3) == 0) ? ser + 3 : ser;
+  snprintf(out, cap, "SmartHeating-%s", suffix);
+}
+
 void CloudClient::loadConfig() {
+  CloudNameRecord nr;
+  memset(&nr, 0, sizeof(nr));
+  if (paramStore.loadBlob("cldname", &nr, sizeof(nr)) && nr.magic == CLOUD_NAME_MAGIC) {
+    nr.name[sizeof(nr.name) - 1] = '\0';
+    strlcpy(_deviceName, nr.name, sizeof(_deviceName));
+  }
   CloudNvsRecordV5 rec5;
   memset(&rec5, 0, sizeof(rec5));
   if (paramStore.loadBlob("cloudcfg", &rec5, sizeof(rec5)) && rec5.magic == CLOUD_CFG_MAGIC_V5) {
@@ -316,7 +360,9 @@ bool CloudClient::startPairing(char* errBuf, size_t errCap, bool allowWhileAp, b
 
   JsonDocument doc;
   doc["mac"] = WiFi.macAddress();
-  doc["name"] = "SmartHeating";
+  char devName[36] = "";
+  getDeviceName(devName, sizeof(devName));
+  doc["name"] = devName;
   doc["fwVersion"] = APP_VERSION;
   doc["lanIp"] = WiFi.localIP().toString();
   _pendingPayload = "";

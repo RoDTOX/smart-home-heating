@@ -162,8 +162,18 @@ bool wifiSaveCredentials(const char* ssid, const char* pass) {
   return true;
 }
 
+static bool hasConfiguredWifiSsid() {
+  return g_wifiSsid[0] != '\0' && strcmp(g_wifiSsid, "Your_WiFi_SSID") != 0;
+}
+
 void wifiReconnectSaved() {
-  WiFi.begin(g_wifiSsid, g_wifiPass);
+  if (hasConfiguredWifiSsid() && !softApActive) {
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(g_wifiSsid, g_wifiPass);
+  } else {
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false, false);
+  }
 }
 
 void wifiScheduleReboot(uint32_t delayMs) {
@@ -173,13 +183,21 @@ void wifiScheduleReboot(uint32_t delayMs) {
 void wifiStartSetupPortal(bool pinned) {
   wifiSetupPinned = wifiSetupPinned || pinned;
   if (!softApActive) {
+    // Stop STA auto-reconnect scans so ESP32's single 2.4 GHz radio stays on AP channel 1
+    WiFi.setAutoReconnect(false);
+    if (WiFi.status() != WL_CONNECTED) {
+      WiFi.disconnect(false, false);
+      delay(50);
+    }
     WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(AP_SSID, (AP_PASS[0] != '\0') ? AP_PASS : nullptr);
+    WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
+    bool apOk = WiFi.softAP(AP_SSID, (AP_PASS[0] != '\0') ? AP_PASS : nullptr, 1, 0, 4);
     dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
     dnsServer.start(53, "*", WiFi.softAPIP());
     softApActive = true;
-    Serial.printf("[WiFi] Setup AP active: '%s', IP: %s (pinned=%s)\n",
-                  AP_SSID, WiFi.softAPIP().toString().c_str(), pinned ? "yes" : "no");
+    bleScanner.setSoftApCoex(true, thermalZones.getZoneCount() > 0);
+    Serial.printf("[WiFi] Setup AP active: '%s', IP: %s (apOk=%d, pinned=%s)\n",
+                  AP_SSID, WiFi.softAPIP().toString().c_str(), apOk ? 1 : 0, pinned ? "yes" : "no");
     netConsole.printf("[WiFi] Setup portal active on '%s' (%s)\n",
                       AP_SSID, WiFi.softAPIP().toString().c_str());
   }
@@ -203,6 +221,13 @@ static void ensureMdnsStarted(bool forceRestart = false) {
 void setupWifi() {
   loadWifiCreds();
   WiFi.setHostname("smartheating");
+  if (!hasConfiguredWifiSsid()) {
+    Serial.println(F("[WiFi] No Wi-Fi credentials configured. Starting Setup AP immediately..."));
+    wifiStartSetupPortal(true);
+    _wifiWasConnected = false;
+    _wifiDisconnectMs = millis();
+    return;
+  }
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
 
@@ -246,7 +271,10 @@ void updateWifiWatchdog() {
       dnsServer.stop();
       WiFi.softAPdisconnect(true);
       WiFi.mode(WIFI_STA);
+      WiFi.setAutoReconnect(true);
       softApActive = false;
+      ledWrite(LOW, RS_WIFI);
+      bleScanner.setSoftApCoex(false, true);
       netConsole.println(F("[WiFi] Fallback AP stopped after STA connected"));
     }
     if (!_wifiWasConnected) {
@@ -279,7 +307,7 @@ void updateWifiWatchdog() {
     // While SoftAP is active, never interrupt the radio with STA channel scans if a phone is connected
     // or if setup mode was explicitly pinned. Only retry saved STA once every 3 min when idle.
     if (softApActive) {
-      if (!wifiSetupPinned && WiFi.softAPgetStationNum() == 0 && disconnectedDurationSec >= 180) {
+      if (hasConfiguredWifiSsid() && !wifiSetupPinned && WiFi.softAPgetStationNum() == 0 && disconnectedDurationSec >= 180) {
         netConsole.println(F("[WiFi][RETRY] Fallback AP idle 3m — retrying saved Wi-Fi..."));
         WiFi.begin(g_wifiSsid, g_wifiPass);
         _wifiDisconnectMs = now;
@@ -472,6 +500,10 @@ void loop() {
   App::feedLoopWatchdog();
   if (softApActive) {
     dnsServer.processNextRequest();
+    // Visual Setup AP heartbeat (250 ms ON / 1000 ms OFF) unless BOOT button is held
+    if (digitalRead(PIN_BOOT_BTN) == HIGH) {
+      ledWrite((millis() % 1250UL) < 250UL ? HIGH : LOW, RS_WIFI, false);
+    }
   }
   if (pendingRebootMs != 0 && (int32_t)(millis() - pendingRebootMs) >= 0) {
     ESP.restart();

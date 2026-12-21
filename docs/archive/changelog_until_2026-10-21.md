@@ -1282,7 +1282,7 @@ entry "2026-11-01 — Superseded decisions"). History only - not a source of req
   - `platformio.ini`: Mediu implicit unic `default_envs = esp32dev` (`platform = espressif32`, `board = esp32dev`, `upload_speed = 460800`).
 
 ### Validare Operațională Live & Web OTA
-- Placa a pornit autonom, s-a conectat la Wi-Fi `SBC_WiFi` și a primit adresa IP **`192.168.1.20`**.
+- Placa a pornit autonom, s-a conectat la Wi-Fi `<local Wi-Fi>` și a primit adresa IP **`192.168.1.20`**.
 - Sistemul a stabilit instantaneu conexiunea cu brokerul Mosquitto de pe Galaxy A6 (`192.168.1.28:1883`) și ingerează în timp real telemetria de la senzorii Xiaomi BLE (Living Room 23.0°C, Kids Room 23.3°C, Bathroom 22.1°C).
 - Heap liber: **235 KB** (un salt masiv față de cei 28 KB disponibili pe ESP8266).
 - **Web OTA Funcțional:** Actualizarea noului binar complet tradus în limba engleză a fost trimisă wireless prin HTTP POST multipart la `http://192.168.1.20/update` și scrisă pe cip în doar **6.55 secunde**, urmată de reboot automat și reluarea funcționării fără cabluri.

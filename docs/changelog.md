@@ -5,6 +5,13 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [21.12.2026] - Fix SoftAP Visibility, Provisioning Portal UX, Cloud 3B-1 Ghost Zones & 404s (PB-139, PB-140)
+
+- **Firmware (`src/main.cpp`, `src/WebApi.cpp`, `include/BleSensorScanner.h`, `src/BleSensorScanner.cpp` — PB-139):** `wifiStartSetupPortal()` disables STA auto-reconnect (`WiFi.setAutoReconnect(false)` + `WiFi.disconnect(false, false)`) before `WiFi.softAPConfig(192.168.4.1)` and `WiFi.softAP(..., channel=1, hidden=0, max=4)`, enters pinned AP immediately on empty/placeholder SSID, pauses BLE scan with `0` zones (`30/200 ms` duty cycle with zones), and pulses the Status LED (`250 ms ON / 1000 ms OFF`, `log=false`). Verified live on `20:50:0D:1A:AA:6C`.
+- **Firmware (`include/CloudClient.h`, `src/CloudClient.cpp`, `src/WebApi.cpp` — PB-140):** added separate `"cldname"` NVS record (`CloudClient::setDeviceName`/`getDeviceName`, fallback `SmartHeating-<SERIAL>`), optional board name field in `/wifi`, full-width SSID `<select>`, copyable LAN IP card, `POST /api/wifi/finish` explicit Finish/Reboot button, and `180 s` safety reboot fallback (replacing `4 s`).
+- **Webapp (`esp32Api.ts`, `App.tsx`, `SystemResourcesCard.tsx`, `AdminView.tsx`, `ScheduleView.tsx`, `CloudShell.tsx` — PB-140):** preserved empty `zones: []` from fresh boards and cleared stale device state on Cloud switch, skipped local-only `api/setup/location` and `api/diag/mem` calls in Cloud 3B-1 (zero 404s), removed mobile text truncation on `Fereastră` and `Algoritmi & Calibrare`, and renamed button to `Setări placă / Partajare`.
+- **Security hygiene:** redacted remaining `<OTA_PASS>` / `<legacy-pass>` and `<local Wi-Fi>` references in `docs/changelog.md` and `docs/archive/changelog_until_2026-10-21.md`.
+
 ## [20.12.2026] - 2FA TOTP (Google Authenticator), Edge SSO Login & Secrets Cleanup
 
 - **Edge SSO + 2FA (`edge_auth` on Lenovo `192.168.1.11`):** replaced Nginx `auth_basic` popups on `hub.mysmarthome.cc` and `app.mysmarthome.cc` with a custom dark SSO login page (`autocomplete="username"`, `autocomplete="current-password"`, Remember me 30d, rate limit, HMAC-SHA256 cookie on `.mysmarthome.cc`) + mandatory RFC 6238 TOTP 2FA (Google Authenticator offline QR SVG via `libqrencode-tools` + 8 single-use SHA-256 recovery codes in `/data/totp.json`). `heating.mysmarthome.cc` (SaaS), `ha.mysmarthome.cc`, and `mysmarthome.cc` remain completely separate and untouched.
@@ -707,7 +714,7 @@ Entries before 29.10.2026 (the system before the lean clean-up):
 - **Done:**
   - `web/index.html`:
     - Fixed TPI duty formatting: properly extracted percentage from `z.dutyPct` or `z.duty * 100` and calculated active minutes directly from `z.onTimeSec`, displaying true active duty (e.g. `Încălzire TPI · 13 min/h (21%)`) instead of `0 min/h (0.22%)`.
-    - Added current password field to section 4.4 and authenticated `POST /api/config/credentials` with candidate passwords (`[curP, "21051990", "admin.shh2026", "admin123"]`), completely eliminating the 401 error and allowing seamless DTC-403 resolution.
+    - Added current password field to section 4.4 and authenticated `POST /api/config/credentials` with candidate passwords (`[curP, "<OTA_PASS>", "<legacy-pass>", "admin123"]`), completely eliminating the 401 error and allowing seamless DTC-403 resolution.
     - Updated `RESET_REASONS[3]` title to `Repornire Software / OTA (Restaurare Sistem)` to match user requirements in LittleFS persistent DTC history.
 - **Verification:** built web assets (`tools/sh_build_web.py`, 41,240 B gzip), uploaded to LittleFS on board (`192.168.1.20`, HTTP 200 OK), tested credentials API with Basic Auth, verified live duty formatting, `sh_process_check.py` 0 errors.
 

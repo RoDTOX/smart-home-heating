@@ -69,6 +69,8 @@ public:
     bool isAssignedSensor(const BleSensorData* s) const { return isAssigned(s->mac, s->name); }
 
     bool isScanning() const { return _isScanning; }
+    bool isPaused() const { return _paused; }
+    void setSoftApCoex(bool active, bool allowScan);
     void restartScan();
 
     const char* getSourceStr(SensorSource src) const;
@@ -82,6 +84,9 @@ private:
     const BleSensorData* slotPtr(size_t i) const;
     size_t slotCapacity() const { return _searchSensors ? MAX_BLE_SENSORS : BLE_STATIC_SLOTS; }
     bool _isScanning;
+    bool _paused = false;
+    bool _softApCoex = false;
+    bool _softApAllowScan = true;
     uint32_t _lastScanCheckMs;
     SensorAssignedFn _assigned = nullptr;
     bool _searching = false;

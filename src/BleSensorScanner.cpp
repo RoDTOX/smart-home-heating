@@ -38,11 +38,40 @@ void BleSensorScanner::begin() {
 
     _pBLEScan->setScanCallbacks(this, true); // true = wantDuplicates for continuous updates
     _pBLEScan->setActiveScan(false);         // Passive scan: zero RF emissions, zero battery impact on sensors
-    _pBLEScan->setInterval(BLE_SCAN_INTERVAL_MS);
-    _pBLEScan->setWindow(BLE_SCAN_WINDOW_MS);
+    _pBLEScan->setInterval((_softApCoex && _softApAllowScan) ? 200 : BLE_SCAN_INTERVAL_MS);
+    _pBLEScan->setWindow((_softApCoex && _softApAllowScan) ? 30 : BLE_SCAN_WINDOW_MS);
     _pBLEScan->setMaxResults(0);             // 0 == none (callbacks only): Prevents accumulation of advertised devices in RAM!
 
-    restartScan();
+    if (_paused) {
+        _isScanning = false;
+        Serial.println(F("[BLE] Passive scan paused while Wi-Fi setup AP is active (0 zones)."));
+    } else {
+        restartScan();
+    }
+}
+
+void BleSensorScanner::setSoftApCoex(bool active, bool allowScan) {
+    bool wantPaused = active && !allowScan;
+    if (_softApCoex == active && _softApAllowScan == allowScan && _paused == wantPaused) {
+        return;
+    }
+    _softApCoex = active;
+    _softApAllowScan = allowScan;
+    _paused = wantPaused;
+    if (!_pBLEScan) return;
+
+    if (_paused) {
+        _pBLEScan->stop();
+        _pBLEScan->clearResults();
+        _isScanning = false;
+        Serial.println(F("[BLE] Passive scan paused while Wi-Fi setup AP is active (0 zones)."));
+    } else {
+        _pBLEScan->stop();
+        delay(20);
+        _pBLEScan->setInterval(active ? 200 : BLE_SCAN_INTERVAL_MS);
+        _pBLEScan->setWindow(active ? 30 : BLE_SCAN_WINDOW_MS);
+        restartScan();
+    }
 }
 
 void BleSensorScanner::restartScan() {
@@ -172,8 +201,8 @@ void BleSensorScanner::update() {
     }
     if (now - _lastScanCheckMs >= 30000UL) {
         _lastScanCheckMs = now;
-        // Watchdog check: ensure scan is alive
-        if (!_isScanning || !_pBLEScan->isScanning()) {
+        // Watchdog check: ensure scan is alive (skip while paused for SoftAP setup)
+        if (!_paused && (!_isScanning || !_pBLEScan->isScanning())) {
             netConsole.println(F("[BLE] Watchdog detected inactive scanner. Restarting scan..."));
             restartScan();
         }

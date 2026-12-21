@@ -456,7 +456,7 @@ export const CloudTopBar: React.FC<{
                 className="min-h-[28px] rounded-lg border px-2 py-0.5 font-semibold"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
-                Partajează / Redenumește
+                Setări placă / Partajare
               </button>
             )}
             <span
