@@ -28,14 +28,42 @@ const NumParam NUM_PARAMS[] = {
     {"sensorTimeoutSec", Param::SensorTimeout},
     {"hysteresis", Param::Hysteresis},
     {"windowThreshold", Param::WindowThreshold},
+    {"boilerSetTemp", Param::BoilerSetTemp},
+    {"boilerFlowObserved", Param::BoilerFlowObserved},
+    {"gasFlameRate", Param::GasFlameRate},
+    {"boilerPowerKw", Param::BoilerPowerKw},
+    {"gasPrice", Param::GasPrice},
+    {"validMin", Param::ValidMin},
+    {"validMax", Param::ValidMax},
+    {"maxJump", Param::MaxJump},
+    {"manualTimeoutSec", Param::ManualTimeout},
+    {"boostDurationSec", Param::BoostDuration},
+    {"heatLimit", Param::HeatLimit},
+    {"seasonOnDays", Param::SeasonOnDays},
+    {"seasonOffDays", Param::SeasonOffDays},
+    {"seasonMode", Param::SeasonMode},
+    {"heatingType", Param::HeatingType},
+    {"boilerLinkType", Param::BoilerLinkType},
+    {"faultDuty", Param::FaultDuty},
+    {"faultFrostOutdoor", Param::FaultFrostOutdoor},
+    {"exerciseIdleDays", Param::ExerciseIdleDays},
+    {"selfTestBurn", Param::SelfTestBurn},
+    {"overheatMargin", Param::OverheatMargin},
+    {"overheatTime", Param::OverheatTime},
+    {"noEffectDuty", Param::NoEffectDuty},
+    {"noEffectTime", Param::NoEffectTime},
+    {"noEffectRise", Param::NoEffectRise},
+    {"solarLimit", Param::SolarLimit},
+    {"solarReduction", Param::SolarReduction},
+    {"minLoops", Param::MinLoops},
 };
 const char* const FLAG_PARAMS[] = {"rfSafetyHeartbeatEnabled", "openLoopBypass", "actuatorNormallyClosed",
                                    "pumpControlEnabled"};
 const char* const ZONE_FIELDS[] = {"id", "name", "mac", "sensorName", "relayPin", "enabled", "offset", "solarGain", "circuits", "humidityComp", "heatingType"};
-const char* const SCHEDULE_KEYS[] = {"enabled", "preheat", "window", "weekday", "weekend", "levels"};
+const char* const SCHEDULE_KEYS[] = {"enabled", "preheat", "window", "mode", "weekday", "weekend", "momentNames", "levels", "days"};
 const char* const TOP_KEYS[] = {"format", "firmwareVersion", "params", "zones", "schedule", "location",
                                 "learnedDuty"};
-const char* const LEVELS[] = {"day", "night", "away"};
+const char* const LEVELS[] = {"day", "night", "away", "constant"};
 
 template <size_t N>
 bool oneOf(const char* const (&list)[N], const char* key) {
@@ -134,7 +162,25 @@ bool applyNum(Param p, int32_t raw) {
         case Param::SensorTimeout: return thermalZones.setSensorTimeoutSec((uint32_t)raw);
         case Param::Hysteresis: return thermalZones.setHysteresis(f);
         case Param::WindowThreshold: return thermalZones.setWindowThreshold(f);
-        default: return false;
+        case Param::HeatingType:
+            thermalZones.setHeatingType((uint8_t)raw);
+            return true;
+        case Param::SeasonMode:
+            thermalZones.setSeasonMode((uint8_t)raw);
+            return true;
+        case Param::BoilerLinkType: {
+            BoilerLinkType nextType = (BoilerLinkType)raw;
+            if (nextType == BoilerLinkType::Wired) {
+                if (thermalZones.zoneUsingRelay(PIN_RELAY_BOILER_WIRED, SIZE_MAX) >= 0 ||
+                    thermalZones.isPumpControlEnabled()) {
+                    return false;
+                }
+            }
+            boilerRadio.setLinkType(nextType);
+            return true;
+        }
+        default:
+            return paramStore.set(p, raw);
     }
 }
 
@@ -150,9 +196,45 @@ void importParams(JsonVariantConst pv, Report& rep) {
             if (!known) rep.skip(String("params.") + k, "unknown");
         }
     }
+
+    // Check validMin < freezeProtectionTemp together before applying either (FR-53).
+    bool hasVmin = isObj && po.containsKey("validMin");
+    bool hasFrost = isObj && po.containsKey("freezeProtectionTemp");
+    bool vminValid = false, frostValid = false;
+    double vminVal = paramStore.getf(Param::ValidMin);
+    double frostVal = thermalZones.getFreezeProtectionTemp();
+    if (hasVmin) {
+        JsonVariantConst v = po["validMin"];
+        double sc = isNumber(v) ? v.as<double>() * ParamStore::def(Param::ValidMin).scale : 0;
+        int32_t raw = (int32_t)lround(sc);
+        vminValid = isNumber(v) && fabs(v.as<double>()) <= 1e6 && fabs(sc - raw) <= 1e-6 &&
+                    paramStore.inRange(Param::ValidMin, raw);
+        if (vminValid) vminVal = v.as<double>();
+    }
+    if (hasFrost) {
+        JsonVariantConst v = po["freezeProtectionTemp"];
+        double sc = isNumber(v) ? v.as<double>() * ParamStore::def(Param::FrostTemp).scale : 0;
+        int32_t raw = (int32_t)lround(sc);
+        frostValid = isNumber(v) && fabs(v.as<double>()) <= 1e6 && fabs(sc - raw) <= 1e-6 &&
+                     paramStore.inRange(Param::FrostTemp, raw);
+        if (frostValid) frostVal = v.as<double>();
+    }
+    bool crossVminFrostBad = (hasVmin && vminValid && vminVal > frostVal - 0.05) ||
+                             (hasFrost && frostValid && vminVal > frostVal - 0.05);
+    // Apply validMin before freezeProtectionTemp when lowering it, else freezeProtectionTemp first.
+    if (hasVmin && vminValid && !crossVminFrostBad && vminVal < paramStore.getf(Param::ValidMin)) {
+        paramStore.setf(Param::ValidMin, (float)vminVal);
+    }
+
     for (const NumParam& n : NUM_PARAMS) {
         String name = String("params.") + n.name;
         if (!isObj || !po.containsKey(n.name)) { rep.keep(name); continue; }
+        if (crossVminFrostBad &&
+            ((n.param == Param::ValidMin && vminValid) ||
+             (n.param == Param::FrostTemp && frostValid))) {
+            rep.skip(name, "invalid");
+            continue;
+        }
         JsonVariantConst v = po[n.name];
         double val = isNumber(v) ? v.as<double>() : 0;
         double scaled = val * ParamStore::def(n.param).scale;
@@ -174,7 +256,10 @@ void importParams(JsonVariantConst pv, Report& rep) {
         if (strcmp(f, "rfSafetyHeartbeatEnabled") == 0) boilerRadio.setSafetyHeartbeatEnabled(on);
         else if (strcmp(f, "openLoopBypass") == 0) thermalZones.setOpenLoopBypass(on);
         else if (strcmp(f, "actuatorNormallyClosed") == 0) thermalZones.setActuatorNormallyClosed(on);
-        else ok = thermalZones.setPumpControlEnabled(on);  // false: a zone uses the pump relay (FR-11.3)
+        else {
+            if (on && boilerRadio.getLinkType() == BoilerLinkType::Wired) ok = false;
+            else ok = thermalZones.setPumpControlEnabled(on);  // false: a zone uses the pump relay (FR-11.3)
+        }
         if (ok) rep.ok(name, on ? "true" : "false");
         else rep.skip(name, "invalid");
     }
@@ -385,12 +470,17 @@ void importSchedule(JsonVariantConst sv, Report& rep) {
             if (!oneOf(SCHEDULE_KEYS, kv.key().c_str())) rep.skip(String("schedule.") + kv.key().c_str(), "unknown");
     }
     for (const char* k : SCHEDULE_KEYS) {
-        if (strcmp(k, "levels") == 0) continue;
+        if (strcmp(k, "levels") == 0 || strcmp(k, "momentNames") == 0 || strcmp(k, "days") == 0) continue;
         String name = String("schedule.") + k;
         if (!isObj || !so.containsKey(k)) { rep.keep(name); continue; }
         JsonVariantConst v = so[k];
-        bool isSwitch = strcmp(k, "weekday") != 0 && strcmp(k, "weekend") != 0;
-        if (isSwitch) {
+        if (strcmp(k, "mode") == 0) {
+            if (!v.is<const char*>() || !thermalZones.setScheduleModeByName(v.as<const char*>())) {
+                rep.skip(name, "invalid");
+                continue;
+            }
+            rep.ok(name, v.as<const char*>());
+        } else if (strcmp(k, "weekday") != 0 && strcmp(k, "weekend") != 0) {
             if (!v.is<bool>()) { rep.skip(name, "invalid"); continue; }
             bool on = v.as<bool>();
             if (strcmp(k, "enabled") == 0) thermalZones.setScheduleEnabled(on);
@@ -407,7 +497,35 @@ void importSchedule(JsonVariantConst sv, Report& rep) {
             rep.ok(name, v.as<const char*>());
         }
     }
-    // levels per zone (FR-29)
+    // momentNames (FR-29): 1..4 UTF-8 labels (max 15 bytes each)
+    if (!isObj || !so.containsKey("momentNames")) {
+        rep.keep("schedule.momentNames");
+    } else {
+        JsonVariantConst mn = so["momentNames"];
+        if (!mn.is<JsonArrayConst>() || mn.as<JsonArrayConst>().size() == 0 ||
+            mn.as<JsonArrayConst>().size() > MAX_SCHEDULE_MOMENTS) {
+            rep.skip("schedule.momentNames", "invalid");
+        } else {
+            bool allOk = true;
+            JsonArrayConst arr = mn.as<JsonArrayConst>();
+            for (JsonVariantConst item : arr) {
+                if (!item.is<const char*>() || !validLabel(item.as<const char*>(), 16, false)) {
+                    allOk = false;
+                    break;
+                }
+            }
+            if (!allOk) {
+                rep.skip("schedule.momentNames", "invalid");
+            } else {
+                size_t idx = 0;
+                for (JsonVariantConst item : arr) {
+                    thermalZones.setMomentName((uint8_t)idx++, item.as<const char*>());
+                }
+                rep.ok("schedule.momentNames", String((unsigned)idx));
+            }
+        }
+    }
+    // levels per zone (FR-29) including dedicated constant setpoint
     uint8_t count[MAX_THERMAL_ZONES] = {0};
     JsonObjectConst entry[MAX_THERMAL_ZONES];
     JsonVariantConst lv = isObj ? so["levels"] : JsonVariantConst();
@@ -430,15 +548,85 @@ void importSchedule(JsonVariantConst sv, Report& rep) {
             for (JsonPairConst kv : entry[i])
                 if (strcmp(kv.key().c_str(), "id") != 0 && !oneOf(LEVELS, kv.key().c_str())) rep.skip(levelName(id, kv.key().c_str()), "unknown");
         }
-        for (uint8_t l = 0; l < LEVEL_COUNT; l++) {
+        for (uint8_t l = 0; l < 4; l++) {
             String name = levelName(id, LEVELS[l]);
             if (count[i] == 0 || (count[i] == 1 && !entry[i].containsKey(LEVELS[l]))) { rep.keep(name); continue; }
             if (count[i] > 1) { rep.skip(name, "duplicate"); continue; }
             JsonVariantConst v = entry[i][LEVELS[l]];
             if (!inRange(v, 5.0, TARGET_MAX_C)) { rep.skip(name, "invalid"); continue; }
             float t = (float)round1(v.as<double>());
-            if (!thermalZones.setLevelTemp(i, (ComfortLevel)l, t)) { rep.skip(name, "invalid"); continue; }
+            bool ok = (l < LEVEL_COUNT) ? thermalZones.setLevelTemp(i, (ComfortLevel)l, t)
+                                        : thermalZones.setConstantTemp(i, t);
+            if (!ok) { rep.skip(name, "invalid"); continue; }
             rep.ok(name, String(t, 1));
+        }
+    }
+    // days[0..6][0..3] full Honeywell moment matrix (FR-31)
+    if (!isObj || !so.containsKey("days")) {
+        rep.keep("schedule.days");
+    } else {
+        JsonVariantConst dv = so["days"];
+        if (!dv.is<JsonArrayConst>() || dv.as<JsonArrayConst>().size() != MAX_SCHEDULE_DAYS) {
+            rep.skip("schedule.days", "invalid");
+        } else {
+            bool daysOk = true;
+            uint8_t dIdx = 0;
+            for (JsonVariantConst dayVar : dv.as<JsonArrayConst>()) {
+                if (!dayVar.is<JsonArrayConst>() || dayVar.as<JsonArrayConst>().size() != MAX_SCHEDULE_MOMENTS) {
+                    daysOk = false;
+                    break;
+                }
+                for (JsonVariantConst mVar : dayVar.as<JsonArrayConst>()) {
+                    if (!mVar.is<JsonObjectConst>()) { daysOk = false; break; }
+                    JsonObjectConst mObj = mVar.as<JsonObjectConst>();
+                    if (!mObj["time"].is<const char*>() || !mObj["temps"].is<JsonObjectConst>()) {
+                        daysOk = false;
+                        break;
+                    }
+                    int hh = -1, mm = -1;
+                    char tail = 0;
+                    if (sscanf(mObj["time"].as<const char*>(), "%d:%d%c", &hh, &mm, &tail) != 2 ||
+                        hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+                        daysOk = false;
+                        break;
+                    }
+                    for (JsonPairConst kv : mObj["temps"].as<JsonObjectConst>()) {
+                        int zId = atoi(kv.key().c_str());
+                        if (zId < 1 || zId > (int)thermalZones.getZoneCount() || !inRange(kv.value(), 5.0, TARGET_MAX_C)) {
+                            daysOk = false;
+                            break;
+                        }
+                    }
+                    if (!daysOk) break;
+                }
+                if (!daysOk) break;
+                dIdx++;
+            }
+            if (!daysOk) {
+                rep.skip("schedule.days", "invalid");
+            } else {
+                dIdx = 0;
+                for (JsonVariantConst dayVar : dv.as<JsonArrayConst>()) {
+                    uint8_t mIdx = 0;
+                    for (JsonVariantConst mVar : dayVar.as<JsonArrayConst>()) {
+                        JsonObjectConst mObj = mVar.as<JsonObjectConst>();
+                        int hh = 0, mm = 0;
+                        sscanf(mObj["time"].as<const char*>(), "%d:%d", &hh, &mm);
+                        float tArr[MAX_THERMAL_ZONES];
+                        for (size_t z = 0; z < MAX_THERMAL_ZONES; z++) tArr[z] = -1.0f;
+                        for (JsonPairConst kv : mObj["temps"].as<JsonObjectConst>()) {
+                            int zId = atoi(kv.key().c_str());
+                            if (zId >= 1 && zId <= (int)thermalZones.getZoneCount()) {
+                                tArr[zId - 1] = (float)round1(kv.value().as<double>());
+                            }
+                        }
+                        thermalZones.setMoment(dIdx, mIdx, (uint8_t)hh, (uint8_t)mm, tArr);
+                        mIdx++;
+                    }
+                    dIdx++;
+                }
+                rep.ok("schedule.days", "7x4");
+            }
         }
     }
     thermalZones.endScheduleBatch();
@@ -522,17 +710,46 @@ String configExportJson() {
     s["enabled"] = thermalZones.isScheduleEnabled();
     s["preheat"] = thermalZones.isPreHeatEnabled();
     s["window"] = thermalZones.isWindowDetectionEnabled();
+    s["mode"] = thermalZones.getScheduleModeName();
     char wkBuf[160];
     thermalZones.getSlotsString(false, wkBuf, sizeof(wkBuf));
     s["weekday"] = wkBuf;
     thermalZones.getSlotsString(true, wkBuf, sizeof(wkBuf));
     s["weekend"] = wkBuf;
+    JsonArray momentNames = s["momentNames"].to<JsonArray>();
+    for (uint8_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+        momentNames.add(thermalZones.getMomentName(m));
+    }
     JsonArray levels = s["levels"].to<JsonArray>();
     const ScheduleConfig& sc = thermalZones.getScheduleConfig();
-    for (size_t i = 0; i < thermalZones.getZoneCount(); i++) {
+    size_t zCount = thermalZones.getZoneCount();
+    for (size_t i = 0; i < zCount; i++) {
         JsonObject l = levels.add<JsonObject>();
         l["id"] = thermalZones.getConfig(i).id;
-        for (uint8_t k = 0; k < LEVEL_COUNT; k++) l[LEVELS[k]] = round1(sc.levelTemps[k][i]);
+        for (uint8_t k = 0; k < LEVEL_COUNT; k++) {
+            float lvVal = (k == LEVEL_AWAY) ? thermalZones.getAwayTemp(i) : sc.levelTemps[k][i];
+            l[LEVELS[k]] = round1(lvVal);
+        }
+        l["constant"] = round1(thermalZones.getConstantTemp(i));
+    }
+    JsonArray daysArr = s["days"].to<JsonArray>();
+    for (size_t day = 0; day < MAX_SCHEDULE_DAYS; day++) {
+        JsonArray dArr = daysArr.add<JsonArray>();
+        for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+            JsonObject mObj = dArr.add<JsonObject>();
+            char tStr[8];
+            snprintf(tStr, sizeof(tStr), "%02u:%02u", sc.days[day][m].hour, sc.days[day][m].minute);
+            mObj["time"] = tStr;
+            JsonObject tempsObj = mObj["temps"].to<JsonObject>();
+            for (size_t z = 0; z < zCount; z++) {
+                float tVal = sc.days[day][m].temps[z] > 0
+                    ? decodeTempByte(sc.days[day][m].temps[z])
+                    : sc.levelTemps[m == 3 ? LEVEL_NIGHT : LEVEL_DAY][z];
+                char zKey[8];
+                snprintf(zKey, sizeof(zKey), "%u", (unsigned)thermalZones.getConfig(z).id);
+                tempsObj[zKey] = round1(tVal);
+            }
+        }
     }
 
     if (timeAndWeather.getLocation()[0] != '\0') d["location"] = timeAndWeather.getLocation();
@@ -568,6 +785,7 @@ int configImport(const String& body, String& answer) {
     importSchedule(root["schedule"], rep);
     importLocation(root["location"], rep);
     importLearned(root["learnedDuty"], rep);
+    paramStore.flushAdminBackup();
     serializeJson(out, answer);
     return 200;
 }

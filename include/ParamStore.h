@@ -199,7 +199,7 @@ public:
 
     // Zone records
     ZoneRecord zone(size_t i) const;  // read from NVS (boot and migration only): 32 cached records would cost 2.9 KB of heap
-    void saveZone(size_t i, const ZoneRecord& z);
+    bool saveZone(size_t i, const ZoneRecord& z);
 
     // Learned TPI base duty per zone, per mille (NFR-5.3 bounds)
     int16_t learned(size_t i) const { return i < PARAM_ZONES ? _learned[i] : 0; }
@@ -229,6 +229,11 @@ public:
     void eraseBlob(const char* key);
 
     uint8_t schemaVersion() const { return _schema; }
+    bool lastWriteOk() const { return _lastWriteOk; }
+    uint32_t writeFailCount() const { return _writeFailCount; }
+    bool adminBackupOk() const { return _adminBackupOk; }
+    bool flushAdminBackup(bool force = false);
+    void markAdminBackupDirty() { _adminBackupDirty = true; }
 
 private:
     int32_t _values[(uint8_t)Param::Count];
@@ -237,7 +242,14 @@ private:
     char _location[32];
     uint8_t _schema = 0;
     uint8_t _learnedResets = 0;
+    bool _lastWriteOk = true;
+    uint32_t _writeFailCount = 0;
+    bool _adminBackupDirty = false;
+    bool _adminBackupOk = false;
 
+    void recordWriteResult(const char* what, bool ok);
+    bool hasLegacyKeys() const;
+    bool restoreFromAdminBackup();
     void loadAll();
     void migrateLegacy();
     void cleanupLegacyNamespaces();

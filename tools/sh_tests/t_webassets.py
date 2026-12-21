@@ -130,7 +130,7 @@ class WebAssetTests:
             return TestResult(test_id, name, req, "FAIL", (time.time() - start) * 1000, str(e))
 
     def test_tc38_7_ui_version_in_ota_status(self):
-        """SWE.5-TC38.7: /api/ota/status exposes uiVersion; uploading with ?uiVersion= updates it"""
+        """SWE.5-TC38.7: /api/ota/status exposes uiVersion; uploading with ?uiVersion= updates it (FR-8.6)"""
         test_id, name, req = "SWE.5-TC38.7", "UI Version Exposed In OTA Status", "FR-8.6"
         start = time.time()
         _, saved = self._raw_page()

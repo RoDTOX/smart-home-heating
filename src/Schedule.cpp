@@ -85,6 +85,7 @@ ScheduleConfig Schedule::getFactoryDefaultSchedule() {
         cfg.levelTemps[LEVEL_NIGHT][i] = 21.0f;
         cfg.levelTemps[LEVEL_AWAY][i] = 18.0f;
         cfg.awayTemps[i] = encodeTempByte(18.0f);
+        cfg.constantTemps[i] = encodeTempByte(23.0f);
     }
     copyStr(cfg.momentNames[0], "Trezire", sizeof(cfg.momentNames[0]));
     copyStr(cfg.momentNames[1], "Plecat", sizeof(cfg.momentNames[1]));
@@ -283,6 +284,18 @@ float Schedule::getAwayTemp(size_t index) const {
     return _cfg.levelTemps[LEVEL_AWAY][index];
 }
 
+bool Schedule::setConstantTemp(size_t index, size_t zoneCount, float temp) {
+    if (index >= zoneCount || index >= MAX_THERMAL_ZONES || temp < 5.0f || temp > TARGET_MAX_C) return false;
+    _cfg.constantTemps[index] = encodeTempByte(temp);
+    return true;
+}
+
+float Schedule::getConstantTemp(size_t index) const {
+    if (index >= MAX_THERMAL_ZONES) return 23.0f;
+    if (_cfg.constantTemps[index] > 0) return decodeTempByte(_cfg.constantTemps[index]);
+    return _cfg.levelTemps[LEVEL_DAY][index];
+}
+
 void Schedule::resetToDefault() {
     bool en = _cfg.enabled;
     _cfg = getFactoryDefaultSchedule();
@@ -369,10 +382,7 @@ float Schedule::targetRaw(size_t index, bool timeSynced, int dayOfWeek, float st
 
     int evalDay = effectiveDay(_cfg.scheduleMode, dayOfWeek);
     if (_cfg.scheduleMode == SCHED_MODE_CONSTANT) {
-        if (_cfg.days[evalDay][0].temps[index] > 0) {
-            return decodeTempByte(_cfg.days[evalDay][0].temps[index]);
-        }
-        return _cfg.levelTemps[LEVEL_DAY][index];
+        return getConstantTemp(index);
     }
 
     size_t targetM = _preHeatActive ? _nextMomentIdx : _activeMomentIdx;
@@ -392,6 +402,13 @@ void Schedule::resetZoneLevels(size_t index) {
     for (uint8_t l = 0; l < LEVEL_COUNT; l++) {
         _cfg.levelTemps[l][index] = f.levelTemps[l][index];
     }
+    _cfg.awayTemps[index] = f.awayTemps[index];
+    _cfg.constantTemps[index] = f.constantTemps[index];
+    for (size_t d = 0; d < MAX_SCHEDULE_DAYS; d++) {
+        for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+            _cfg.days[d][m].temps[index] = f.days[d][m].temps[index];
+        }
+    }
 }
 
 void Schedule::onZoneRemoved(size_t index, size_t zoneCount) {
@@ -399,6 +416,13 @@ void Schedule::onZoneRemoved(size_t index, size_t zoneCount) {
     for (size_t j = index; j + 1 < zoneCount; j++) {
         for (uint8_t l = 0; l < LEVEL_COUNT; l++) {
             _cfg.levelTemps[l][j] = _cfg.levelTemps[l][j + 1];
+        }
+        _cfg.awayTemps[j] = _cfg.awayTemps[j + 1];
+        _cfg.constantTemps[j] = _cfg.constantTemps[j + 1];
+        for (size_t d = 0; d < MAX_SCHEDULE_DAYS; d++) {
+            for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
+                _cfg.days[d][m].temps[j] = _cfg.days[d][m].temps[j + 1];
+            }
         }
     }
     resetZoneLevels(zoneCount - 1);
@@ -417,6 +441,12 @@ uint16_t crc16Ccitt(const uint8_t* data, size_t len) {
     return crc;
 }
 } // namespace
+
+size_t Schedule::compactSizeV4(uint8_t numZones) {
+    if (numZones == 0) numZones = 1;
+    if (numZones > MAX_THERMAL_ZONES) numZones = MAX_THERMAL_ZONES;
+    return COMPACT_HEADER_BYTES + (size_t)numZones * COMPACT_ZONE_BYTES_V4 + COMPACT_TRAILER_BYTES;
+}
 
 size_t Schedule::compactSize(uint8_t numZones) {
     if (numZones == 0) numZones = 1;
@@ -477,6 +507,7 @@ size_t Schedule::packCompact(const ScheduleConfig& cfg, uint8_t numZones, uint8_
             out[pos++] = encodeTempByte(cfg.levelTemps[l][z]);
         }
         out[pos++] = cfg.awayTemps[z];
+        out[pos++] = cfg.constantTemps[z] > 0 ? cfg.constantTemps[z] : encodeTempByte(cfg.levelTemps[LEVEL_DAY][z]);
         for (size_t d = 0; d < MAX_SCHEDULE_DAYS; d++) {
             for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
                 out[pos++] = cfg.days[d][m].temps[z];
@@ -491,13 +522,16 @@ size_t Schedule::packCompact(const ScheduleConfig& cfg, uint8_t numZones, uint8_
 }
 
 bool Schedule::unpackCompact(const uint8_t* in, size_t len, ScheduleConfig& out) {
-    if (!in || len < COMPACT_HEADER_BYTES + COMPACT_ZONE_BYTES + COMPACT_TRAILER_BYTES) return false;
+    if (!in || len < COMPACT_HEADER_BYTES + COMPACT_ZONE_BYTES_V4 + COMPACT_TRAILER_BYTES) return false;
     uint16_t magic = (uint16_t)in[0] | ((uint16_t)in[1] << 8);
-    if (magic != COMPACT_MAGIC) return false;
+    const bool isV5 = (magic == COMPACT_MAGIC);
+    const bool isV4 = (magic == COMPACT_MAGIC_V4);
+    if (!isV5 && !isV4) return false;
 
     uint8_t numZones = in[4];
     if (numZones == 0 || numZones > MAX_THERMAL_ZONES) return false;
-    if (len != compactSize(numZones)) return false;
+    size_t expectedLen = isV5 ? compactSize(numZones) : compactSizeV4(numZones);
+    if (len != expectedLen) return false;
 
     size_t payloadLen = len - COMPACT_TRAILER_BYTES;
     uint16_t gotCrc = (uint16_t)in[payloadLen] | ((uint16_t)in[payloadLen + 1] << 8);
@@ -557,10 +591,18 @@ bool Schedule::unpackCompact(const uint8_t* in, size_t len, ScheduleConfig& out)
             out.levelTemps[l][z] = decodeTempByte(in[pos++]);
         }
         out.awayTemps[z] = in[pos++];
+        if (isV5) {
+            out.constantTemps[z] = in[pos++];
+        }
         for (size_t d = 0; d < MAX_SCHEDULE_DAYS; d++) {
             for (size_t m = 0; m < MAX_SCHEDULE_MOMENTS; m++) {
                 out.days[d][m].temps[z] = in[pos++];
             }
+        }
+        if (isV4) {
+            out.constantTemps[z] = out.days[1][0].temps[z] > 0
+                ? out.days[1][0].temps[z]
+                : encodeTempByte(out.levelTemps[LEVEL_DAY][z]);
         }
     }
     return true;

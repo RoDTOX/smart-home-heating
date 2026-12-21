@@ -254,6 +254,8 @@ public:
     bool setMomentForGroup(const char* group, uint8_t momentIndex, uint8_t hour, uint8_t minute, const float* temps);
     bool setAwayTemp(size_t index, float temp);
     float getAwayTemp(size_t index) const { return _schedule.getAwayTemp(index); }
+    bool setConstantTemp(size_t index, float temp);
+    float getConstantTemp(size_t index) const { return _schedule.getConstantTemp(index); }
     const char* getMomentName(uint8_t index) const { return _schedule.getMomentName(index); }
     bool setMomentName(uint8_t index, const char* name);
 

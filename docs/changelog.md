@@ -1813,3 +1813,18 @@ efresh() guarded, ocusout debounced).
   - `pio run -e esp32dev`: static DRAM `87,472 -> 77,032 B` (23.5%, `-10,440 B`), Flash `1,529,401 -> 1,426,801 B` (77.8%, `-102,600 B`).
   - Post-flash live `POST /api/ota/check` (ECDSA verified over plain HTTP, `lastError = ""`): `free = 81,628 B` (was `71,444 B`), `minFreeEver = 51,688 B` (was `736 B`), `internalMin = 61,900 B` (was `10,944 B`), `largestBlock = 69,620 B` (was `55,284 B`), `appUsed = 1,433,120 / 1,835,008 B`, `nvsUsed = 286/630`, `tls` stack `1,584 B` free (`5120 B` task), `0` active DTCs.
   - `GET /api/snapshot`: HTTP 200 with all 5 keys. `sh_process_check.py board`: 0 errors. Saved `5+2` schedule preserved untouched.
+
+
+## [21.12.2026] - PB-138 Persistence & reliability hardening (offline, pending flash)
+
+- **What:**
+  - **Schedule v5 (`cfg5`, `276 B` for 3 zones):** Added dedicated `constantTemps[MAX_THERMAL_ZONES]` in `Schedule.h`/`.cpp` decoupled from `days[*][0]`, lossless `cfg4` (`0x5334`) → `cfg5` (`0x5335`) migration (keeping `cfg4` until `cfg5` write succeeds), `POST /api/schedule/constant`, `constantTemps` in `StatusModel::buildScheduleJson()`, and updated `webapp` (`esp32Api.ts`, `App.tsx`) to stop overwriting `P1 = 00:00`.
+  - **Admin Config LittleFS mirror & checked NVS:** Added pure C++17 `include/AdminBackupCodec.h` (key-named params, versioned zone record length, CRC-16/CCITT-FALSE, `2048 B` cap for 12 zones), factored atomic backup helpers in `TelemetryHistoryManager` (`/schedule.bin`, `/admin_cfg.bin`), mounted LittleFS before `paramStore.begin()`, added `restoreFromAdminBackup()` when NVS has no schema and no legacy keys, changed `ParamStore::saveZone()` to return `bool`, tracked `writeFailCount`/`adminBackupOk` in `/api/diag/mem`, fixed skipped `gasFlameRate`/`boilerPowerKw` apply in `handleApiConfigSystemPost()`, and returned HTTP `500` on NVS write failure.
+  - **Full `/api/config/export` & `/api/config/import` + TC29 sync:** Expanded `ConfigTransfer.cpp` to 41 client-configurable params (`boilerLinkType`, `gasPrice`, `gasFlameRate`, `boilerPowerKw`, `solar*`, `season*`, `overheat*`, `noEffect*`, `minLoops`, etc.) plus `schedule.mode`, `momentNames`, `levels[].constant`, and `days[7][4]` (still excluding credentials/runtime state per FR-65.2); updated `tools/sh_tests/t_export_import.py` and froze `boilerLinkType` during live tests.
+  - **Diagnostics & locking fixes:** Fixed `DiagnosticEngine::clearEvents()` to retain the single true boot-epoch `EVT_RESTART` record (`epoch - uptime`) instead of stamping `time(nullptr)` as a fake `SYS-REBOOT`; added `App::ControlLock` to `ThermalZoneManager::setScheduleModeByName()` and returned HTTP `400` on missing `mode` in `handleApiScheduleMode()`.
+  - **OTA anti-regression tests:** Updated `test/test_schedule/test_schedule.cpp` with v5 roundtrip, frozen golden v4 (`273 B`) migration, and `onZoneRemoved()` shift tests; added `test/test_persistence/test_persistence.cpp` (3-zone/12-zone roundtrip, forward evolution, corruption guards, frozen golden v1 fixture).
+- **Verified (offline, not flashed yet):**
+  - `pio test -e native`: `56/56` passed (`test_schedule`, `test_persistence`, all 13 suites).
+  - `pio run -e esp32dev`: `SUCCESS` (`RAM 77,176 B / 23.6%`, `Flash 1,442,165 B / 78.6%`, `firmware.bin 1.38 MB / 1.75 MB limit`).
+  - `webapp`: `lint=0`, `test=0` (`21/21`), `build=0`.
+

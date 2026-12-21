@@ -68,6 +68,7 @@ struct ScheduleConfig {
     ScheduleSlot weekend[MAX_SCHEDULE_SLOTS];
     MomentConfig days[MAX_SCHEDULE_DAYS][MAX_SCHEDULE_MOMENTS]; // 0=Sun, 1=Mon ... 6=Sat
     uint8_t awayTemps[MAX_THERMAL_ZONES];
+    uint8_t constantTemps[MAX_THERMAL_ZONES]; // Dedicated Constant 24/7 targets (decoupled from P1)
     char momentNames[MAX_SCHEDULE_MOMENTS][16];
 };
 
@@ -124,6 +125,8 @@ public:
     bool setAway(bool away);
     bool setAwayTemp(size_t index, size_t zoneCount, float temp);
     float getAwayTemp(size_t index) const;
+    bool setConstantTemp(size_t index, size_t zoneCount, float temp);
+    float getConstantTemp(size_t index) const;
     void resetToDefault();
     bool setEnabled(bool enabled);
     bool setPreHeatEnabled(bool enabled);
@@ -149,15 +152,19 @@ public:
     void resetZoneLevels(size_t index);
     void onZoneRemoved(size_t index, size_t zoneCount);
 
-    // Compact binary serialization (v4, magic 0x5334 + CRC-16/CCITT-FALSE) for NVS & LittleFS backup.
-    // 3 zones = 273 B (vs 1,492 B raw ScheduleConfig + 436 B legacy ScheduleConfigV1).
-    static constexpr uint16_t COMPACT_MAGIC = 0x5334;
+    // Compact binary serialization (v5, magic 0x5335 + CRC-16/CCITT-FALSE) for NVS & LittleFS backup.
+    // Unpacker also accepts legacy v4 (magic 0x5334, 32 B/zone) for lossless OTA migration.
+    // 3 zones = 276 B (vs 273 B v4, 1,492 B raw pre-v4 ScheduleConfig).
+    static constexpr uint16_t COMPACT_MAGIC_V4 = 0x5334;
+    static constexpr size_t COMPACT_ZONE_BYTES_V4 = 32;
+    static constexpr uint16_t COMPACT_MAGIC = 0x5335;
     static constexpr size_t COMPACT_HEADER_BYTES = 175;
-    static constexpr size_t COMPACT_ZONE_BYTES = 32;
+    static constexpr size_t COMPACT_ZONE_BYTES = 33;
     static constexpr size_t COMPACT_TRAILER_BYTES = 2;
     static constexpr size_t MAX_COMPACT_BYTES =
         COMPACT_HEADER_BYTES + MAX_THERMAL_ZONES * COMPACT_ZONE_BYTES + COMPACT_TRAILER_BYTES;
 
+    static size_t compactSizeV4(uint8_t numZones);
     static size_t compactSize(uint8_t numZones);
     static size_t packCompact(const ScheduleConfig& cfg, uint8_t numZones, uint8_t* out, size_t maxLen);
     static bool unpackCompact(const uint8_t* in, size_t len, ScheduleConfig& out);

@@ -188,7 +188,22 @@ void DiagnosticEngine::clearEvents() {
   if (_fsMounted && LittleFS.exists(EVENT_FILE)) {
     LittleFS.remove(EVENT_FILE);
   }
-  recordRestart((uint32_t)esp_reset_reason());
+  // Retain the single true current-boot restart record using actual boot epoch (never "now")
+  time_t epoch = time(nullptr);
+  uint32_t uptimeSec = millis() / 1000UL;
+  bool epochValid = (epoch > 1700000000L) && ((uint32_t)epoch > 1700000000UL + uptimeSec);
+  uint32_t bootTime = epochValid ? ((uint32_t)epoch - uptimeSec) : 0UL;
+  EventRecord &r = _events[0];
+  memset(&r, 0, sizeof(r));
+  r.time = bootTime;
+  r.value = (uint32_t)esp_reset_reason();
+  r.type = EVT_RESTART;
+  r.code = EVENT_NO_CODE;
+  r.zone = 0;
+  r.flags = epochValid ? 1 : 0;
+  _evHead = 1;
+  _evCount = 1;
+  _evDirty = 1;
   netConsole.println(F("[DIAG] Event history cleared."));
 }
 

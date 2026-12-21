@@ -1006,16 +1006,29 @@ export const App: React.FC = () => {
         if (keysA.length !== keysB.length) return true;
         return keysA.some((k) => a.temps[Number(k)] !== b.temps[Number(k)]);
       };
+      const tempsDiffer = (a?: Record<number, number>, b?: Record<number, number>): boolean => {
+        if (!a || !b) return true;
+        const keysA = Object.keys(a);
+        const keysB = Object.keys(b);
+        if (keysA.length !== keysB.length) return true;
+        return keysA.some((k) => a[Number(k)] !== b[Number(k)]);
+      };
       void (async () => {
         try {
-          await apiPost('api/schedule/mode', { mode: toApiMode(nextSchedule.mode) });
+          if (nextSchedule.mode !== prevSchedule.mode) {
+            await apiPost('api/schedule/mode', { mode: toApiMode(nextSchedule.mode) });
+          }
           if (nextSchedule.enabled !== prevSchedule.enabled) {
             await apiPost('api/schedule/enable', { enabled: nextSchedule.enabled ? 1 : 0 });
           }
-          if (nextSchedule.mode === 'constant') {
+          if (
+            nextSchedule.mode === 'constant' &&
+            (nextSchedule.mode !== prevSchedule.mode ||
+              tempsDiffer(nextSchedule.constantTemps, prevSchedule.constantTemps))
+          ) {
             await apiPost(
-              'api/schedule/moment',
-              { day: 'all', moment: 1, time: '00:00', temps: nextSchedule.constantTemps },
+              'api/schedule/constant',
+              { temps: nextSchedule.constantTemps },
               true,
             );
           }

@@ -1,6 +1,8 @@
 #include "ParamStore.h"
+#include "AdminBackupCodec.h"
 #include "Config.h"
 #include "NetworkConsole.h"
+#include "TelemetryHistoryManager.h"
 #include <Preferences.h>
 #include <nvs.h>
 
@@ -121,11 +123,28 @@ int32_t ParamStore::toRaw(Param p, float value) {
     return (int32_t)lroundf(value * def(p).scale);
 }
 
+void ParamStore::recordWriteResult(const char* what, bool ok) {
+    _lastWriteOk = ok;
+    if (!ok) {
+        _writeFailCount++;
+        nvs_stats_t st = {0};
+        nvs_get_stats(NULL, &st);
+        Serial.printf("[Params][ERR] NVS write failed: %s (nvs %u/%u, fails=%lu)\n",
+                      what ? what : "?", (unsigned)st.used_entries, (unsigned)st.total_entries,
+                      (unsigned long)_writeFailCount);
+        netConsole.printf("[Params][ERR] NVS write failed: %s (nvs %u/%u, fails=%lu)\n",
+                          what ? what : "?", (unsigned)st.used_entries, (unsigned)st.total_entries,
+                          (unsigned long)_writeFailCount);
+    }
+}
+
 bool ParamStore::set(Param p, int32_t raw) {
     if (!inRange(p, raw)) return false;
     if (_values[(uint8_t)p] != raw) {
         _values[(uint8_t)p] = raw;
-        writeParam(p);
+        bool ok = writeParam(p);
+        if (ok) _adminBackupDirty = true;
+        return ok;
     }
     return true;
 }
@@ -179,7 +198,11 @@ void ParamStore::begin() {
         prefs.end();
     }
     if (_schema == 0) {
-        migrateLegacy();  // no schema key: first boot of this layout
+        if (!hasLegacyKeys() && restoreFromAdminBackup()) {
+            return;
+        }
+        migrateLegacy();  // no schema key: first boot of this layout (or pre-1.2.0 migration)
+        if (_schema >= 1) flushAdminBackup(true);
     } else {
         if (_schema != SCHEMA_VERSION) {
             // Written by another firmware version: never overwrite it with defaults, load with range checks
@@ -188,7 +211,175 @@ void ParamStore::begin() {
         }
         loadAll();
         cleanupLegacyNamespaces();
+        flushAdminBackup(true);
     }
+}
+
+bool ParamStore::hasLegacyKeys() const {
+    Preferences prefs;
+    if (prefs.begin("zones", true)) {
+        bool hit = prefs.isKey("z_init");
+        prefs.end();
+        if (hit) return true;
+    }
+    if (prefs.begin("boiler", true)) {
+        bool hit = prefs.isKey("min_run") || prefs.isKey("last_cmd") || prefs.isKey("rt_tot");
+        prefs.end();
+        if (hit) return true;
+    }
+    const char* locNs[] = {"location", "passport"};
+    for (const char* ns : locNs) {
+        if (prefs.begin(ns, true)) {
+            char loc[32] = "";
+            prefs.getString("coords", loc, sizeof(loc));
+            prefs.end();
+            if (validLocation(loc)) return true;
+        }
+    }
+    return false;
+}
+
+bool ParamStore::restoreFromAdminBackup() {
+    uint8_t* buf = (uint8_t*)malloc(admin_backup::MAX_BYTES);
+    AdminBackupZone* zBuf = (AdminBackupZone*)malloc(sizeof(AdminBackupZone) * PARAM_ZONES);
+    if (!buf || !zBuf) {
+        if (buf) free(buf);
+        if (zBuf) free(zBuf);
+        return false;
+    }
+
+    size_t n = telemetryHistory.loadAdminBackup(buf, admin_backup::MAX_BYTES);
+    if (n == 0) {
+        free(zBuf);
+        free(buf);
+        return false;
+    }
+
+    struct RestoreCtx {
+        ParamStore* self;
+        size_t appliedParams;
+    } ctx{this, 0};
+
+    auto onParam = [](const char* key, int32_t value, void* rawCtx) {
+        RestoreCtx* c = (RestoreCtx*)rawCtx;
+        for (uint8_t i = 0; i < (uint8_t)Param::Count; i++) {
+            if (strcmp(PARAMS[i].key, key) == 0) {
+                if (c->self->inRange((Param)i, value)) {
+                    c->self->_values[i] = value;
+                    c->appliedParams++;
+                }
+                break;
+            }
+        }
+    };
+
+    uint8_t zCount = 0;
+    char loc[32] = "";
+    bool autoMode = true;
+    bool okDecode = admin_backup::unpack(buf, n, onParam, &ctx, zBuf, PARAM_ZONES, zCount, loc, sizeof(loc), autoMode);
+    free(buf);
+    if (!okDecode) {
+        free(zBuf);
+        Serial.println(F("[Params][WARN] /admin_cfg.bin invalid or CRC mismatch, ignoring backup"));
+        netConsole.println(F("[Params][WARN] /admin_cfg.bin invalid or CRC mismatch, ignoring backup"));
+        return false;
+    }
+
+    if (validLocation(loc)) strlcpy(_location, loc, sizeof(_location));
+    _state[(uint8_t)StateKey::AutoMode] = autoMode ? 1 : 0;
+    _state[(uint8_t)StateKey::ZoneCount] = zCount;
+
+    bool ok = true;
+    for (uint8_t i = 0; i < zCount; i++) {
+        ZoneRecord zr;
+        memset(&zr, 0, sizeof(zr));
+        strlcpy(zr.name, zBuf[i].name, sizeof(zr.name));
+        strlcpy(zr.sensorMac, zBuf[i].sensorMac, sizeof(zr.sensorMac));
+        strlcpy(zr.sensorName, zBuf[i].sensorName, sizeof(zr.sensorName));
+        zr.relayPin = zBuf[i].relayPin;
+        zr.enabled = zBuf[i].enabled;
+        zr.solarGain = zBuf[i].solarGain;
+        zr.circuits = zBuf[i].circuits;
+        zr.humidityComp = zBuf[i].humidityComp;
+        zr.heatingType = zBuf[i].heatingType;
+        zr.offsetC10 = zBuf[i].offsetC10;
+        zr.targetC10 = zBuf[i].targetC10;
+        if (!validZone(zr)) defaultZone(i, zr);
+        ok &= writeZone(i, zr);
+    }
+    free(zBuf);
+
+    for (uint8_t p = 0; p < (uint8_t)Param::Count; p++) ok &= writeParam((Param)p);
+    for (uint8_t k = 0; k < (uint8_t)StateKey::Count; k++) ok &= writeState((StateKey)k);
+    ok &= writeLocation();
+
+    if (ok) {
+        Preferences prefs;
+        if (prefs.begin(NS_CFG, false)) {
+            ok = prefs.putUChar("schema", SCHEMA_VERSION) == 1;
+            prefs.end();
+        } else {
+            ok = false;
+        }
+        recordWriteResult("cfg/schema", ok);
+    }
+    if (ok) _schema = SCHEMA_VERSION;
+    _adminBackupOk = ok;
+    _adminBackupDirty = false;
+    Serial.printf("[Params] Restored admin config from LittleFS backup (%u params, %u zones, ok=%d)\n",
+                  (unsigned)ctx.appliedParams, (unsigned)zCount, ok ? 1 : 0);
+    netConsole.printf("[Params] Restored admin config from LittleFS backup (%u params, %u zones, ok=%d)\n",
+                      (unsigned)ctx.appliedParams, (unsigned)zCount, ok ? 1 : 0);
+    return true;
+}
+
+bool ParamStore::flushAdminBackup(bool force) {
+    if (!force && !_adminBackupDirty) return _adminBackupOk;
+
+    AdminBackupZone* zBuf = (AdminBackupZone*)malloc(sizeof(AdminBackupZone) * PARAM_ZONES);
+    uint8_t* outBuf = (uint8_t*)malloc(admin_backup::MAX_BYTES);
+    if (!zBuf || !outBuf) {
+        if (zBuf) free(zBuf);
+        if (outBuf) free(outBuf);
+        return false;
+    }
+
+    AdminBackupParam params[(uint8_t)Param::Count];
+    for (uint8_t i = 0; i < (uint8_t)Param::Count; i++) {
+        params[i].key = PARAMS[i].key;
+        params[i].value = _values[i];
+    }
+
+    uint32_t rawZc = _state[(uint8_t)StateKey::ZoneCount];
+    uint8_t zCount = (uint8_t)(rawZc > PARAM_ZONES ? 0 : rawZc);
+    for (uint8_t i = 0; i < zCount; i++) {
+        ZoneRecord zr = zone(i);
+        memset(&zBuf[i], 0, sizeof(AdminBackupZone));
+        strlcpy(zBuf[i].name, zr.name, sizeof(zBuf[i].name));
+        strlcpy(zBuf[i].sensorMac, zr.sensorMac, sizeof(zBuf[i].sensorMac));
+        strlcpy(zBuf[i].sensorName, zr.sensorName, sizeof(zBuf[i].sensorName));
+        zBuf[i].relayPin = zr.relayPin;
+        zBuf[i].enabled = zr.enabled;
+        zBuf[i].solarGain = zr.solarGain;
+        zBuf[i].circuits = zr.circuits;
+        zBuf[i].humidityComp = zr.humidityComp;
+        zBuf[i].heatingType = zr.heatingType;
+        zBuf[i].offsetC10 = zr.offsetC10;
+        zBuf[i].targetC10 = zr.targetC10;
+    }
+
+    size_t packed = admin_backup::pack(params, (uint8_t)Param::Count, zBuf, zCount,
+                                       _location, _state[(uint8_t)StateKey::AutoMode] != 0,
+                                       outBuf, admin_backup::MAX_BYTES);
+    free(zBuf);
+    bool ok = false;
+    if (packed > 0) {
+        ok = telemetryHistory.saveAdminBackup(outBuf, packed);
+    }
+    free(outBuf);
+    _adminBackupOk = ok;
+    if (ok) _adminBackupDirty = false;
+    return ok;
 }
 
 // One-time cleanup of pre-1.2.0 legacy namespaces already migrated when schema >= 1.
@@ -412,9 +603,13 @@ void ParamStore::migrateLegacy() {
 
 bool ParamStore::writeParam(Param p) {
     Preferences prefs;
-    if (!prefs.begin(NS_CFG, false)) return false;
+    if (!prefs.begin(NS_CFG, false)) {
+        recordWriteResult(def(p).key, false);
+        return false;
+    }
     bool ok = prefs.putInt(def(p).key, _values[(uint8_t)p]) == sizeof(int32_t);
     prefs.end();
+    recordWriteResult(def(p).key, ok);
     return ok;
 }
 
@@ -528,23 +723,29 @@ ZoneRecord ParamStore::zone(size_t i) const {
     return z;
 }
 
-void ParamStore::saveZone(size_t i, const ZoneRecord& z) {
-    if (i >= PARAM_ZONES || !validZone(z)) return;
+bool ParamStore::saveZone(size_t i, const ZoneRecord& z) {
+    if (i >= PARAM_ZONES || !validZone(z)) return false;
     ZoneRecord stored;
     Preferences prefs;
     if (prefs.begin(NS_ZONE, true)) {
         bool same = prefs.getBytes(zoneKey(i), &stored, sizeof(stored)) == sizeof(stored) && memcmp(&stored, &z, sizeof(z)) == 0;
         prefs.end();
-        if (same) return;  // NFR-2.9: write on change only
+        if (same) return true;  // NFR-2.9: write on change only
     }
-    writeZone(i, z);
+    bool ok = writeZone(i, z);
+    if (ok) _adminBackupDirty = true;
+    return ok;
 }
 
 bool ParamStore::writeZone(size_t i, const ZoneRecord& z) {
     Preferences prefs;
-    if (!prefs.begin(NS_ZONE, false)) return false;
+    if (!prefs.begin(NS_ZONE, false)) {
+        recordWriteResult(zoneKey(i), false);
+        return false;
+    }
     bool ok = prefs.putBytes(zoneKey(i), &z, sizeof(ZoneRecord)) == sizeof(ZoneRecord);
     prefs.end();
+    recordWriteResult(zoneKey(i), ok);
     return ok;
 }
 
@@ -629,14 +830,20 @@ void ParamStore::saveHeatUp(size_t i, const HeatUpRecord& rec) {
 void ParamStore::saveState(StateKey k, uint32_t v) {
     if (_state[(uint8_t)k] == v) return;
     _state[(uint8_t)k] = v;
-    writeState(k);
+    if (writeState(k) && (k == StateKey::ZoneCount || k == StateKey::AutoMode)) {
+        _adminBackupDirty = true;
+    }
 }
 
 bool ParamStore::writeState(StateKey k) {
     Preferences prefs;
-    if (!prefs.begin(NS_STATE, false)) return false;
+    if (!prefs.begin(NS_STATE, false)) {
+        recordWriteResult(STATE_KEYS[(uint8_t)k], false);
+        return false;
+    }
     bool ok = prefs.putUInt(STATE_KEYS[(uint8_t)k], _state[(uint8_t)k]) == sizeof(uint32_t);
     prefs.end();
+    recordWriteResult(STATE_KEYS[(uint8_t)k], ok);
     return ok;
 }
 
@@ -644,16 +851,22 @@ bool ParamStore::setLocation(const char* coords) {
     if (!validLocation(coords)) return false;
     if (strcmp(coords, _location) != 0) {
         strlcpy(_location, coords, sizeof(_location));
-        writeLocation();
+        bool ok = writeLocation();
+        if (ok) _adminBackupDirty = true;
+        return ok;
     }
     return true;
 }
 
 bool ParamStore::writeLocation() {
     Preferences prefs;
-    if (!prefs.begin(NS_CFG, false)) return false;
+    if (!prefs.begin(NS_CFG, false)) {
+        recordWriteResult("cfg/loc", false);
+        return false;
+    }
     bool ok = prefs.putString("loc", _location) == strlen(_location);
     prefs.end();
+    recordWriteResult("cfg/loc", ok);
     return ok;
 }
 
@@ -682,6 +895,7 @@ size_t ParamStore::loadBlobVar(const char* key, void* buf, size_t maxLen) {
 bool ParamStore::saveBlob(const char* key, const void* buf, size_t len) {
     Preferences prefs;
     if (!prefs.begin(NS_BLOB, false)) {
+        recordWriteResult(key ? key : "blob", false);
         Serial.printf("[Params][ERR] saveBlob(%s, %u B) begin failed\n", key ? key : "?", (unsigned)len);
         netConsole.printf("[Params][ERR] saveBlob(%s, %u B) begin failed\n", key ? key : "?", (unsigned)len);
         return false;
@@ -711,6 +925,7 @@ bool ParamStore::saveBlob(const char* key, const void* buf, size_t len) {
     size_t written = prefs.putBytes(key, buf, len);
     prefs.end();
     if (written != len) {
+        recordWriteResult(key ? key : "blob", false);
         nvs_stats_t st = {0};
         nvs_get_stats(NULL, &st);
         Serial.printf("[Params][ERR] saveBlob(%s, %u B) FAILED (wrote %u, nvs %u/%u)\n",
@@ -721,6 +936,7 @@ bool ParamStore::saveBlob(const char* key, const void* buf, size_t len) {
                           (unsigned)st.used_entries, (unsigned)st.total_entries);
         return false;
     }
+    _lastWriteOk = true;
     return true;
 }
 

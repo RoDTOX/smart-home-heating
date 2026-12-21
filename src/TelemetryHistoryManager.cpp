@@ -294,14 +294,12 @@ bool TelemetryHistoryManager::mountFs() {
     return true;
 }
 
-bool TelemetryHistoryManager::saveScheduleBackup(const void* data, size_t len) {
-    if (!_fsMounted || !data || len == 0) return false;
-    static const char* const SCHED_PATH = "/schedule.bin";
-    static const char* const SCHED_TMP  = "/schedule.bin.tmp";
+bool TelemetryHistoryManager::saveAtomicBackup(const char* path, const char* tmpPath, const void* data, size_t len) {
+    if (!_fsMounted || !path || !tmpPath || !data || len == 0) return false;
 
     // Write-on-change check to minimize flash wear (NFR-2.9)
-    if (LittleFS.exists(SCHED_PATH)) {
-        File rf = LittleFS.open(SCHED_PATH, "r");
+    if (LittleFS.exists(path)) {
+        File rf = LittleFS.open(path, "r");
         if (rf) {
             if (rf.size() == len) {
                 uint8_t* existing = (uint8_t*)malloc(len);
@@ -320,26 +318,26 @@ bool TelemetryHistoryManager::saveScheduleBackup(const void* data, size_t len) {
         }
     }
 
-    LittleFS.remove(SCHED_TMP);
-    File wf = LittleFS.open(SCHED_TMP, "w");
+    LittleFS.remove(tmpPath);
+    File wf = LittleFS.open(tmpPath, "w");
     if (!wf) return false;
     size_t written = wf.write((const uint8_t*)data, len);
     wf.close();
     if (written != len) {
-        LittleFS.remove(SCHED_TMP);
+        LittleFS.remove(tmpPath);
         return false;
     }
-    LittleFS.remove(SCHED_PATH);
-    if (!LittleFS.rename(SCHED_TMP, SCHED_PATH)) {
-        LittleFS.remove(SCHED_TMP);
+    LittleFS.remove(path);
+    if (!LittleFS.rename(tmpPath, path)) {
+        LittleFS.remove(tmpPath);
         return false;
     }
     return true;
 }
 
-size_t TelemetryHistoryManager::loadScheduleBackup(void* buf, size_t maxLen) const {
-    if (!_fsMounted || !buf || maxLen == 0 || !LittleFS.exists("/schedule.bin")) return 0;
-    File rf = LittleFS.open("/schedule.bin", "r");
+size_t TelemetryHistoryManager::loadAtomicBackup(const char* path, void* buf, size_t maxLen) const {
+    if (!_fsMounted || !path || !buf || maxLen == 0 || !LittleFS.exists(path)) return 0;
+    File rf = LittleFS.open(path, "r");
     if (!rf) return 0;
     size_t sz = rf.size();
     if (sz == 0 || sz > maxLen) {
@@ -349,6 +347,22 @@ size_t TelemetryHistoryManager::loadScheduleBackup(void* buf, size_t maxLen) con
     size_t got = rf.read((uint8_t*)buf, sz);
     rf.close();
     return (got == sz) ? got : 0;
+}
+
+bool TelemetryHistoryManager::saveScheduleBackup(const void* data, size_t len) {
+    return saveAtomicBackup("/schedule.bin", "/schedule.bin.tmp", data, len);
+}
+
+size_t TelemetryHistoryManager::loadScheduleBackup(void* buf, size_t maxLen) const {
+    return loadAtomicBackup("/schedule.bin", buf, maxLen);
+}
+
+bool TelemetryHistoryManager::saveAdminBackup(const void* data, size_t len) {
+    return saveAtomicBackup("/admin_cfg.bin", "/admin_cfg.bin.tmp", data, len);
+}
+
+size_t TelemetryHistoryManager::loadAdminBackup(void* buf, size_t maxLen) const {
+    return loadAtomicBackup("/admin_cfg.bin", buf, maxLen);
 }
 
 void TelemetryHistoryManager::begin() {

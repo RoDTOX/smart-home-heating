@@ -27,14 +27,20 @@ class ExportImportTests:
 
     FR65_PARAMS = ("actuatorDelaySec", "pumpOverrunSec", "burnerMinRunSec", "burnerMinPauseSec", "rfSafetyHeartbeatSec",
                    "rfSafetyHeartbeatEnabled", "freezeProtectionTemp", "sensorTimeoutSec", "hysteresis",
-                   "windowThreshold", "openLoopBypass", "actuatorNormallyClosed", "pumpControlEnabled")
+                   "windowThreshold", "openLoopBypass", "actuatorNormallyClosed", "pumpControlEnabled",
+                   "boilerSetTemp", "boilerFlowObserved", "gasFlameRate", "boilerPowerKw", "gasPrice",
+                   "validMin", "validMax", "maxJump", "manualTimeoutSec", "boostDurationSec",
+                   "heatLimit", "seasonOnDays", "seasonOffDays", "seasonMode", "heatingType", "boilerLinkType",
+                   "faultDuty", "faultFrostOutdoor", "exerciseIdleDays", "selfTestBurn",
+                   "overheatMargin", "overheatTime", "noEffectDuty", "noEffectTime", "noEffectRise",
+                   "solarLimit", "solarReduction", "minLoops")
     FR65_TOP_KEYS = ("format", "firmwareVersion", "params", "zones", "schedule", "location", "learnedDuty")
     FR65_ZONE_KEYS = ("id", "name", "mac", "sensorName", "relayPin", "enabled", "offset",
                       "solarGain", "circuits", "humidityComp", "heatingType")
-    FR65_SCHEDULE_KEYS = ("enabled", "preheat", "window", "weekday", "weekend", "levels")
+    FR65_SCHEDULE_KEYS = ("enabled", "preheat", "window", "mode", "weekday", "weekend", "momentNames", "levels", "days")
     FR65_SWITCHES = ("enabled", "preheat", "window")
-    FR65_LEVELS = ("day", "night", "away")
-    FR65_FROZEN = ("actuatorNormallyClosed", "openLoopBypass", "rfSafetyHeartbeatEnabled")
+    FR65_LEVELS = ("day", "night", "away", "constant")
+    FR65_FROZEN = ("actuatorNormallyClosed", "openLoopBypass", "rfSafetyHeartbeatEnabled", "boilerLinkType")
     FR65_MAX_BODY = 16384    # FR-65.7: largest import body in bytes; a larger one gets HTTP 413
     FR65_MAX_ZONES = 12      # FR-69: 1-12 zones
     FR65_NAME_MAX = 31       # FR-11.3 / map-zone: a zone name has at most 31 bytes
@@ -144,7 +150,7 @@ class ExportImportTests:
         """Every setting name of the import report (FR-65.6) for the zones, levels and duties of `doc`."""
         names = [f"params.{k}" for k in self.FR65_PARAMS]
         names += [f"zones[{z.get('id')}]" for z in doc.get("zones") or []]
-        names += [f"schedule.{k}" for k in ("enabled", "preheat", "window", "weekday", "weekend")]
+        names += [f"schedule.{k}" for k in ("enabled", "preheat", "window", "mode", "weekday", "weekend", "momentNames", "days")]
         names += [f"schedule.levels[{l.get('id')}].{lv}" for l in (doc.get("schedule") or {}).get("levels") or []
                   for lv in self.FR65_LEVELS]
         if doc.get("location"):   # a setting only while the controller has a location (api_reference.md)
@@ -261,15 +267,23 @@ class ExportImportTests:
         sw = {k: ("1" if ts[k] else "0") for k in self.FR65_SWITCHES if k in ts and self._fr65_diff(ts[k], cs.get(k))}
         if sw:
             requests.post(f"{b}/api/schedule/enable", data=sw, timeout=to)
+        if "mode" in ts and ts["mode"] != cs.get("mode"):
+            requests.post(f"{b}/api/schedule/mode", data={"mode": ts["mode"]}, timeout=to)
         for weekend, k in (("0", "weekday"), ("1", "weekend")):
             if k in ts and ts[k] != cs.get(k):
                 requests.post(f"{b}/api/schedule/slots", data={"weekend": weekend, "slots": ts[k]}, timeout=to)
+        if "momentNames" in ts and ts["momentNames"] != cs.get("momentNames"):
+            requests.post(f"{b}/api/schedule/names", json={"names": ts["momentNames"]}, timeout=to)
         for lv in ts.get("levels") or []:
             had = self._fr65_find(cs.get("levels"), lv.get("id")) or {}
             for k in self.FR65_LEVELS:
                 if k in lv and self._fr65_diff(lv[k], had.get(k)):
-                    requests.post(f"{b}/api/schedule/level", data={"zone": lv["id"], "level": k, "temp": form(lv[k])},
-                                  timeout=to)
+                    if k == "constant":
+                        requests.post(f"{b}/api/schedule/constant", data={"zone": lv["id"], "temp": form(lv[k])},
+                                      timeout=to)
+                    else:
+                        requests.post(f"{b}/api/schedule/level", data={"zone": lv["id"], "level": k, "temp": form(lv[k])},
+                                      timeout=to)
         if t.get("location") and t["location"] != cur.get("location"):
             requests.post(f"{b}/api/setup/location", data={"coords": t["location"]}, timeout=to)
         # learned duty has no single-setting endpoint: a difference left here is reported by _fr65_restore
@@ -359,9 +373,12 @@ class ExportImportTests:
             assert set(levels) == set(ez), f"schedule.levels for zones {sorted(levels, key=str)}, zones {sorted(ez, key=str)}"
             for i, sl in enumerate(sch.get("zones") or []):
                 zid = sl.get("id", i + 1)
-                for lv in self.FR65_LEVELS:
+                for lv in ("day", "night", "away"):
                     assert not self._fr65_diff((levels.get(zid) or {}).get(lv), sl.get(lv)), \
                         f"schedule.levels[{zid}].{lv} = {(levels.get(zid) or {}).get(lv)!r}, /api/schedule {sl.get(lv)!r}"
+                ct = (sch.get("constantTemps") or {}).get(str(zid))
+                assert not self._fr65_diff((levels.get(zid) or {}).get("constant"), ct), \
+                    f"schedule.levels[{zid}].constant = {(levels.get(zid) or {}).get('constant')!r}, /api/schedule {ct!r}"
             # Location (FR-9.2): exported when set, absent while not set
             coords = requests.get(f"{b}/api/setup/location", timeout=to).json().get("coords")
             if coords:
@@ -565,10 +582,19 @@ class ExportImportTests:
                 f"schedule keys differ: {sorted(set(sch) ^ set(self.FR65_SCHEDULE_KEYS))}"
             for l in sch.get("levels") or []:
                 assert set(l) == {"id", *self.FR65_LEVELS}, f"schedule.levels[{l.get('id')}] keys {sorted(l)}"
+            assert isinstance(sch.get("momentNames"), list) and len(sch["momentNames"]) == 4 \
+                and all(isinstance(x, str) for x in sch["momentNames"]), f"schedule.momentNames invalid: {sch.get('momentNames')!r}"
+            assert isinstance(sch.get("days"), list) and len(sch["days"]) == 7, "schedule.days must hold 7 days"
+            for day_i, day_m in enumerate(sch["days"]):
+                assert isinstance(day_m, list) and len(day_m) == 4, f"schedule.days[{day_i}] must hold 4 moments"
+                for m_i, m_obj in enumerate(day_m):
+                    assert set(m_obj) == {"time", "temps"}, f"schedule.days[{day_i}][{m_i}] keys {sorted(m_obj)}"
+                    assert isinstance(m_obj["time"], str) and isinstance(m_obj["temps"], dict), \
+                        f"schedule.days[{day_i}][{m_i}] invalid types"
             for d in exp.get("learnedDuty") or []:
                 assert set(d) == {"id", "duty"}, f"learnedDuty[{d.get('id')}] keys {sorted(d)}"
             # Every setting is one number, text or true / false: no nested record that could hold more
-            records = [params, {k: v for k, v in sch.items() if k != "levels"}]
+            records = [params, {k: v for k, v in sch.items() if k not in ("levels", "momentNames", "days")}]
             records += list(exp.get("zones") or []) + list(sch.get("levels") or []) + list(exp.get("learnedDuty") or [])
             nested = [k for rec in records for k, v in rec.items() if isinstance(v, (dict, list))]
             assert not nested, f"nested values in the export: {nested}"

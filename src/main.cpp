@@ -378,8 +378,8 @@ void setup() {
 
   Serial.printf("[Hardware] Initializing RF transmitter on GPIO%d...\n",
                 PIN_RF_DATA);
-  paramStore.begin();  // first: every module reads its settings from it
-  telemetryHistory.mountFs();  // mount LittleFS early so schedule backup fallback is available
+  telemetryHistory.mountFs();  // mount LittleFS first so admin & schedule backups can restore NVS if wiped
+  paramStore.begin();          // every module reads its settings from it
   heatUpModel.begin(millis());
   commands.begin();
   boilerRadio.begin(PIN_RF_DATA);
@@ -498,6 +498,7 @@ void loop() {
   smartWindow.update(advNow);
   thermalZones.flushPendingNvs();
   zoneController.flushPendingPersistence();
+  paramStore.flushAdminBackup();
   updateWifiWatchdog();
   checkPhysicalResetButton();
 

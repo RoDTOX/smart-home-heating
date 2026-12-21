@@ -38,9 +38,11 @@ public:
     bool mountFs();
     // Initialize LittleFS and load existing history from flash
     void begin();
-    // Atomic write-on-change mirror for compact schedule blob (R-A4: LittleFS stays in History)
+    // Atomic write-on-change mirrors for schedule & admin config blobs (R-A4: LittleFS stays in History)
     bool saveScheduleBackup(const void* data, size_t len);
     size_t loadScheduleBackup(void* buf, size_t maxLen) const;
+    bool saveAdminBackup(const void* data, size_t len);
+    size_t loadAdminBackup(void* buf, size_t maxLen) const;
 
     // Periodic processing loop called from main loop()
     void update();
@@ -115,6 +117,8 @@ public:
     void streamBleBatteryHistoryJson(class WebServer& server);
 
 private:
+    bool saveAtomicBackup(const char* path, const char* tmpPath, const void* data, size_t len);
+    size_t loadAtomicBackup(const char* path, void* buf, size_t maxLen) const;
     bool _fsMounted;
     TelemetryPoint _ring1h[TELEMETRY_1H_POINTS];
     TelemetryPoint _livePoint24h;

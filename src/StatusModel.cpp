@@ -119,6 +119,11 @@ const char* StatusModel::buildScheduleJson() {
         append("%s\"%u\":%.1f", z > 0 ? "," : "",
                (unsigned)thermalZones.getConfig(z).id, thermalZones.getAwayTemp(z));
     }
+    appendStr("},\"constantTemps\":{");
+    for (size_t z = 0; z < zCount; z++) {
+        append("%s\"%u\":%.1f", z > 0 ? "," : "",
+               (unsigned)thermalZones.getConfig(z).id, thermalZones.getConstantTemp(z));
+    }
     appendStr("},\"days\":[");
     for (size_t d = 0; d < 7; d++) {
         if (d > 0) appendStr(",");

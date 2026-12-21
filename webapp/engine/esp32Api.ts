@@ -818,9 +818,11 @@ export async function fetchLiveSystemState(
     }
   }
   const constantTempsMapped =
-    weekdayMomentsMapped.length > 0 && Object.keys(weekdayMomentsMapped[0].temps).length > 0
-      ? weekdayMomentsMapped[0].temps
-      : prev.schedule.constantTemps;
+    sJson.constantTemps && typeof sJson.constantTemps === 'object'
+      ? (sJson.constantTemps as Record<number, number>)
+      : weekdayMomentsMapped.length > 0 && Object.keys(weekdayMomentsMapped[0].temps).length > 0
+        ? weekdayMomentsMapped[0].temps
+        : prev.schedule.constantTemps;
   const awayTempsMapped =
     sJson.awayTemps && typeof sJson.awayTemps === 'object'
       ? (sJson.awayTemps as Record<number, number>)

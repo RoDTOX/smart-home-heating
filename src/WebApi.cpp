@@ -970,6 +970,7 @@ void handleApiSetupLocation() {
       return;
     }
     timeAndWeather.forceWeatherUpdate();
+    paramStore.flushAdminBackup();
   }
   server.send(200, "application/json",
               String("{\"coords\":\"") + timeAndWeather.getLocation() + "\"}");
@@ -1054,6 +1055,7 @@ void handleApiSetupZoneAdd() {
     server.send(409, "application/json", F("{\"status\":\"error\",\"message\":\"No relay output is free; nothing changed\"}"));
     return;
   }
+  paramStore.flushAdminBackup();
   server.send(200, "application/json",
               "{\"status\":\"ok\",\"zone\":" + String((unsigned)(index + 1)) + ",\"relayPin\":" +
                   String(thermalZones.getConfig(index).relayPin) + "}");
@@ -1072,6 +1074,7 @@ void handleApiSetupZoneDelete() {
                 F("{\"status\":\"error\",\"message\":\"Valve is open; delete the zone once the valve is closed; nothing changed\"}"));
     return;
   }
+  paramStore.flushAdminBackup();
   server.send(200, "application/json", F("{\"status\":\"ok\"}"));
 }
 
@@ -1206,6 +1209,7 @@ void handleApiSetupMapZone() {
     int ht = server.arg("heatingType").toInt();
     if (ht >= 0 && ht <= 1) thermalZones.setHeatingType(z, (uint8_t)ht);
   }
+  paramStore.flushAdminBackup();
   sendCorsHeaders();
   server.send(200, "application/json",
               F("{\"status\":\"ok\",\"message\":\"Zone configuration updated "
@@ -1215,6 +1219,7 @@ void handleApiSetupMapZone() {
 void handleApiSetupTime() {
   if (server.hasArg("refreshWeather")) {
     timeAndWeather.forceWeatherUpdate();
+    paramStore.flushAdminBackup();
   }
   sendCorsHeaders();
   server.send(200, "application/json", timeAndWeather.toJson());
@@ -1392,7 +1397,7 @@ void handleApiDiagMem() {
   int n = snprintf(b, sizeof(b),
     "{\"free\":%u,\"minFreeEver\":%u,\"largestBlock\":%u,\"allocated\":%u,\"allocBlocks\":%u,\"freeBlocks\":%u,"
     "\"internalFree\":%u,\"internalMin\":%u,\"internalLargest\":%u,\"heapSize\":%u,\"freeIram32\":%u,\"uptime\":%lu,"
-    "\"fsTotal\":%u,\"fsUsed\":%u,\"appUsed\":%u,\"appTotal\":%u,\"nextTotal\":%u,\"nvsUsed\":%u,\"nvsTotal\":%u,"
+    "\"fsTotal\":%u,\"fsUsed\":%u,\"appUsed\":%u,\"appTotal\":%u,\"nextTotal\":%u,\"nvsUsed\":%u,\"nvsTotal\":%u,\"nvsWriteFails\":%lu,\"adminBackupOk\":%s,"
     "\"appVer\":\"%s\",\"nextVer\":\"%s\",\"controlStackFree\":%u,\"loopStackFree\":%u,"
     "\"cpuFreqMHz\":%u,\"chipTemp\":%.1f,\"chipCores\":%u,\"chipRev\":%u,"
     "\"flashSize\":%u,\"flashSpeed\":%u,\"partRunning\":\"%s\",\"partNext\":\"%s\",\"tasks\":[",
@@ -1404,7 +1409,9 @@ void handleApiDiagMem() {
     (unsigned)heap_caps_get_free_size(MALLOC_CAP_IRAM_8BIT), (unsigned long)(millis() / 1000),
     (unsigned)LittleFS.totalBytes(), (unsigned)LittleFS.usedBytes(),
     (unsigned)ESP.getSketchSize(), (unsigned)(running ? running->size : 0), (unsigned)(next ? next->size : 0),
-    (unsigned)nvsSt.used_entries, (unsigned)nvsSt.total_entries, APP_VERSION, nextVer,
+    (unsigned)nvsSt.used_entries, (unsigned)nvsSt.total_entries,
+    (unsigned long)paramStore.writeFailCount(), paramStore.adminBackupOk() ? "true" : "false",
+    APP_VERSION, nextVer,
     (unsigned)App::getControlStackFree(), (unsigned)App::getLoopStackFree(),
     (unsigned)ESP.getCpuFreqMHz(), chipTemp, (unsigned)chip.cores, (unsigned)chip.revision,
     (unsigned)ESP.getFlashChipSize(), (unsigned)ESP.getFlashChipSpeed(),
@@ -1699,11 +1706,52 @@ void handleApiScheduleMode() {
       m = doc["mode"].as<String>();
     }
   }
-  if (m.length() > 0) {
-    if (!thermalZones.setScheduleModeByName(m.c_str())) {
-      server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use mode=5+2|constant|unified|7day\"}"));
-      return;
+  if (m.length() == 0 || !thermalZones.setScheduleModeByName(m.c_str())) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use mode=5+2|constant|unified|7day\"}"));
+    return;
+  }
+  sendScheduleJson();
+}
+
+void handleApiScheduleConstant() {
+  sendCorsHeaders();
+  bool anyApplied = false;
+  thermalZones.beginScheduleBatch();
+  if (server.hasArg("plain")) {
+    JsonDocument doc;
+    if (!deserializeJson(doc, server.arg("plain")) && doc["temps"].is<JsonObject>()) {
+      JsonObject tempsObj = doc["temps"].as<JsonObject>();
+      for (JsonPair p : tempsObj) {
+        int zId = atoi(p.key().c_str());
+        float t = p.value().as<float>();
+        if (zId >= 1 && zId <= (int)thermalZones.getZoneCount() && t >= 5.0f && t <= TARGET_MAX_C) {
+          if (thermalZones.setConstantTemp((size_t)(zId - 1), t)) anyApplied = true;
+        }
+      }
     }
+  }
+  if (!anyApplied && server.hasArg("zone") && server.hasArg("temp")) {
+    int zId = server.arg("zone").toInt();
+    float t = server.arg("temp").toFloat();
+    if (zId >= 1 && zId <= (int)thermalZones.getZoneCount() &&
+        thermalZones.setConstantTemp((size_t)(zId - 1), t)) {
+      anyApplied = true;
+    }
+  }
+  if (!anyApplied) {
+    size_t zCount = thermalZones.getZoneCount();
+    for (size_t i = 0; i < zCount; i++) {
+      String key = "temp_" + String(i + 1);
+      if (server.hasArg(key)) {
+        float t = server.arg(key).toFloat();
+        if (thermalZones.setConstantTemp(i, t)) anyApplied = true;
+      }
+    }
+  }
+  thermalZones.endScheduleBatch();
+  if (!anyApplied) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use temps JSON or zone=1..N&temp=5..28\"}"));
+    return;
   }
   sendScheduleJson();
 }
@@ -1876,6 +1924,7 @@ static const ConfigArg CONFIG_ARGS[] = {
     {"boilerFlowObserved", Param::BoilerFlowObserved},
     {"gasPrice", Param::GasPrice},
     {"gasFlameRate", Param::GasFlameRate},
+    {"boilerPowerKw", Param::BoilerPowerKw},
     {"validMin", Param::ValidMin},
     {"validMax", Param::ValidMax},
     {"maxJump", Param::MaxJump},
@@ -1969,6 +2018,7 @@ void handleApiConfigSystemPost() {
     return;
   }
 
+  uint32_t failsBefore = paramStore.writeFailCount();
   if (server.hasArg("actuatorDelaySec")) thermalZones.setInterlockDelaySec(server.arg("actuatorDelaySec").toInt());
   if (server.hasArg("pumpOverrunSec")) thermalZones.setOverrunSec(server.arg("pumpOverrunSec").toInt());
   if (server.hasArg("burnerMinRunSec")) boilerRadio.setMinRunSec(server.arg("burnerMinRunSec").toInt());
@@ -1982,6 +2032,8 @@ void handleApiConfigSystemPost() {
   if (server.hasArg("windowThreshold")) thermalZones.setWindowThreshold(server.arg("windowThreshold").toFloat());
   if (server.hasArg("boilerSetTemp")) paramStore.set(Param::BoilerSetTemp, server.arg("boilerSetTemp").toInt());
   if (server.hasArg("boilerFlowObserved")) paramStore.set(Param::BoilerFlowObserved, server.arg("boilerFlowObserved").toInt());
+  if (server.hasArg("gasFlameRate")) paramStore.setf(Param::GasFlameRate, server.arg("gasFlameRate").toFloat());
+  if (server.hasArg("boilerPowerKw")) paramStore.set(Param::BoilerPowerKw, server.arg("boilerPowerKw").toInt());
   if (server.hasArg("gasPrice")) paramStore.setf(Param::GasPrice, server.arg("gasPrice").toFloat());
   for (size_t k = 0; k < sizeof(CONFIG_ARGS) / sizeof(CONFIG_ARGS[0]); k++)  // plain parameters (steps 6, 8): the store checks the range
     if (CONFIG_ARGS[k].param >= Param::ValidMin &&
@@ -2018,6 +2070,11 @@ void handleApiConfigSystemPost() {
   }
   if (server.hasArg("actuatorNormallyClosed")) thermalZones.setActuatorNormallyClosed(flagOn(server.arg("actuatorNormallyClosed")));
   if (server.hasArg("heatingType")) thermalZones.setHeatingType(server.arg("heatingType").toInt());
+  paramStore.flushAdminBackup();
+  if (paramStore.writeFailCount() > failsBefore) {
+    server.send(500, "application/json", F("{\"status\":\"error\",\"error\":\"NVS write failed\"}"));
+    return;
+  }
   handleApiConfigSystemGet();
 }
 
@@ -2793,6 +2850,7 @@ void registerWebRoutes() {
   server.on("/api/schedule/slots", HTTP_POST, handleApiScheduleSlots);
   server.on("/api/schedule/reset", HTTP_POST, handleApiScheduleReset);
   server.on("/api/schedule/mode", HTTP_POST, handleApiScheduleMode);
+  server.on("/api/schedule/constant", HTTP_POST, handleApiScheduleConstant);
   server.on("/api/schedule/moment", HTTP_POST, handleApiScheduleMoment);
   server.on("/api/schedule/names", HTTP_POST, handleApiScheduleNames);
   server.on("/api/history", HTTP_GET, handleApiHistory);
