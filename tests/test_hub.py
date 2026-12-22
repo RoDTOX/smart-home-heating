@@ -883,6 +883,174 @@ class TestHubSaaS(unittest.TestCase):
         st, _ = u2.request("POST", "/api/auth/totp/disable", {"code": totp_code(usec)})
         self.assertEqual(st, 200)
 
+    def test_admin_ota_overview_files_and_ui_shell(self):
+        with urllib.request.urlopen(f"{self.base_url}/admin", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            html_body = resp.read().decode("utf-8")
+        self.assertIn("Update Site &amp; Placi", html_body)
+        self.assertIn('id="otaUiForm"', html_body)
+        self.assertIn('id="otaFilesBox"', html_body)
+        self.assertIn("Actualizeaza Site-ul Web", html_body)
+
+        admin = HttpClient(self.base_url)
+        st, _ = admin.request("POST", "/api/admin/login", {"token": "test-admin-tok"})
+        self.assertEqual(st, 200)
+
+        st, ov = admin.request("GET", "/api/admin/overview")
+        self.assertEqual(st, 200)
+        ota_files = ov["otaFiles"]
+        self.assertEqual(set(ota_files.keys()), {"index.html.gz", "firmware.bin", "latest.json"})
+        self.assertTrue(ota_files["index.html.gz"]["exists"])
+        self.assertGreater(ota_files["index.html.gz"]["size"], 0)
+        self.assertEqual(len(ota_files["index.html.gz"]["sha256"]), 64)
+        int(ota_files["index.html.gz"]["sha256"], 16)
+        self.assertFalse(ota_files["firmware.bin"]["exists"])
+        self.assertFalse(ota_files["latest.json"]["exists"])
+
+        new_ui_gz = gzip.compress(b"<!doctype html><html><body>Updated UI</body></html>")
+        req = urllib.request.Request(
+            f"{self.base_url}/api/admin/ota/upload?file=index.html.gz",
+            data=new_ui_gz,
+            method="POST",
+            headers={
+                "Authorization": "Bearer test-admin-tok",
+                "Content-Type": "application/octet-stream",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            uploaded = json.loads(resp.read().decode("utf-8"))
+
+        st, ov2 = admin.request("GET", "/api/admin/overview")
+        self.assertEqual(st, 200)
+        ui_info = ov2["otaFiles"]["index.html.gz"]
+        self.assertTrue(ui_info["exists"])
+        self.assertEqual(ui_info["size"], len(new_ui_gz))
+        self.assertEqual(ui_info["sha256"], uploaded["sha256"])
+
+    def test_admin_login_with_superadmin_email_password_and_2fa(self):
+        from totp import totp_code
+
+        with urllib.request.urlopen(f"{self.base_url}/admin", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            html_body = resp.read().decode("utf-8")
+        self.assertIn('id="emailInput"', html_body)
+        self.assertIn('id="passInput"', html_body)
+        self.assertIn("Cont Superadmin", html_body)
+
+        boss = HttpClient(self.base_url)
+        st, reg_boss = boss.request(
+            "POST",
+            "/api/auth/register",
+            {"email": "boss@example.com", "password": "BossPassword123!", "name": "Boss"},
+        )
+        self.assertEqual(st, 201)
+        self.assertEqual(reg_boss["user"]["role"], "superadmin")
+
+        normal = HttpClient(self.base_url)
+        st, reg_norm = normal.request(
+            "POST",
+            "/api/auth/register",
+            {"email": "normal@example.com", "password": "UserPassword123!", "name": "User"},
+        )
+        self.assertEqual(st, 201)
+        self.assertEqual(reg_norm["user"]["role"], "user")
+
+        adm_norm = HttpClient(self.base_url)
+        st, err = adm_norm.request(
+            "POST",
+            "/api/admin/login",
+            {"email": "normal@example.com", "password": "UserPassword123!"},
+        )
+        self.assertEqual(st, 403)
+        self.assertEqual(err["error"], "superadmin_required")
+
+        adm_bad = HttpClient(self.base_url)
+        st, err = adm_bad.request(
+            "POST",
+            "/api/admin/login",
+            {"email": "boss@example.com", "password": "WrongPassword!"},
+        )
+        self.assertEqual(st, 401)
+        self.assertEqual(err["error"], "invalid_credentials")
+
+        adm_ok = HttpClient(self.base_url)
+        st, ok_body = adm_ok.request(
+            "POST",
+            "/api/admin/login",
+            {"email": "boss@example.com", "password": "BossPassword123!"},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(ok_body["authMode"], "superadmin")
+        self.assertEqual(ok_body["email"], "boss@example.com")
+        st, _ = adm_ok.request("GET", "/api/admin/overview")
+        self.assertEqual(st, 200)
+
+        # Enable user 2FA on superadmin account and confirm /api/admin/login enforces it
+        st, usetup = boss.request("POST", "/api/auth/totp/setup")
+        self.assertEqual(st, 200)
+        usec = usetup["secret"]
+        st, _ = boss.request("POST", "/api/auth/totp/enable", {"code": totp_code(usec)})
+        self.assertEqual(st, 200)
+
+        adm_u2fa = HttpClient(self.base_url)
+        st, err = adm_u2fa.request(
+            "POST",
+            "/api/admin/login",
+            {"email": "boss@example.com", "password": "BossPassword123!"},
+        )
+        self.assertEqual(st, 401)
+        self.assertEqual(err["error"], "totp_required")
+
+        st, err = adm_u2fa.request(
+            "POST",
+            "/api/admin/login",
+            {"email": "boss@example.com", "password": "BossPassword123!", "totpCode": "000000"},
+        )
+        self.assertEqual(st, 401)
+        self.assertEqual(err["error"], "invalid_totp")
+
+        st, ok_u2fa = adm_u2fa.request(
+            "POST",
+            "/api/admin/login",
+            {"email": "boss@example.com", "password": "BossPassword123!", "totpCode": totp_code(usec)},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(ok_u2fa["authMode"], "superadmin")
+        st, _ = adm_u2fa.request("GET", "/api/admin/overview")
+        self.assertEqual(st, 200)
+
+        # Disable user 2FA, enable admin 2FA, and verify superadmin login also enforces admin 2FA
+        st, _ = boss.request("POST", "/api/auth/totp/disable", {"code": totp_code(usec)})
+        self.assertEqual(st, 200)
+        st, asetup = adm_ok.request("POST", "/api/admin/totp/setup")
+        self.assertEqual(st, 200)
+        asec = asetup["secret"]
+        st, _ = adm_ok.request("POST", "/api/admin/totp/enable", {"code": totp_code(asec)})
+        self.assertEqual(st, 200)
+
+        adm_a2fa = HttpClient(self.base_url)
+        st, err = adm_a2fa.request(
+            "POST",
+            "/api/admin/login",
+            {"email": "boss@example.com", "password": "BossPassword123!"},
+        )
+        self.assertEqual(st, 401)
+        self.assertEqual(err["error"], "totp_required")
+
+        st, ok_a2fa = adm_a2fa.request(
+            "POST",
+            "/api/admin/login",
+            {"email": "boss@example.com", "password": "BossPassword123!", "totpCode": totp_code(asec)},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(ok_a2fa["authMode"], "superadmin")
+        st, _ = adm_a2fa.request("GET", "/api/admin/overview")
+        self.assertEqual(st, 200)
+
+        st, _ = adm_a2fa.request("POST", "/api/admin/totp/disable", {"code": totp_code(asec)})
+        self.assertEqual(st, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

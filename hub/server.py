@@ -71,6 +71,33 @@ def load_latest_manifest(ota_dir: Path):
         return None
 
 
+def describe_ota_files(ota_dir: Path) -> dict:
+    info = {}
+    for fname in ("index.html.gz", "firmware.bin", "latest.json"):
+        p = ota_dir / fname
+        try:
+            if not p.is_file():
+                info[fname] = {"exists": False, "size": 0, "updatedAt": None, "sha256": ""}
+                continue
+            st = p.stat()
+            h = hashlib.sha256()
+            with p.open("rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+            info[fname] = {
+                "exists": True,
+                "size": st.st_size,
+                "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime)),
+                "sha256": h.hexdigest(),
+            }
+        except OSError:
+            info[fname] = {"exists": False, "size": 0, "updatedAt": None, "sha256": ""}
+    return info
+
+
 class HubHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -177,13 +204,12 @@ class HubHandler(BaseHTTPRequestHandler):
         )
 
     def is_admin_authenticated(self) -> bool:
-        if not self.admin_token:
-            return False
-        auth = self.headers.get("Authorization", "")
-        if auth.startswith("Bearer "):
-            expected = f"Bearer {self.admin_token}"
-            if hmac.compare_digest(auth.encode("utf-8"), expected.encode("utf-8")):
-                return True
+        if self.admin_token:
+            auth = self.headers.get("Authorization", "")
+            if auth.startswith("Bearer "):
+                expected = f"Bearer {self.admin_token}"
+                if hmac.compare_digest(auth.encode("utf-8"), expected.encode("utf-8")):
+                    return True
         sid = self.get_admin_cookie()
         if sid:
             now = int(time.time())
@@ -195,9 +221,6 @@ class HubHandler(BaseHTTPRequestHandler):
         return False
 
     def require_admin(self) -> bool:
-        if not self.admin_token:
-            self.send_json(503, {"status": "error", "error": "admin_token_not_configured"})
-            return False
         if not self.is_admin_authenticated():
             self.send_json(401, {"status": "error", "error": "unauthorized"})
             return False
@@ -400,6 +423,7 @@ class HubHandler(BaseHTTPRequestHandler):
             ov = self.db.admin_overview()
             ov["status"] = "ok"
             ov["otaLatest"] = load_latest_manifest(self.ota_dir)
+            ov["otaFiles"] = describe_ota_files(self.ota_dir)
             ov["smtpConfigured"] = is_smtp_configured()
             self.send_json(200, ov)
             return
@@ -564,9 +588,6 @@ class HubHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/admin/login":
-            if not self.admin_token:
-                self.send_json(503, {"status": "error", "error": "admin_token_not_configured"})
-                return
             ip = self._client_wan_ip()
             if self.limiter.blocked("admin_login_ip", ip, 8, 900):
                 self._too_many(900)
@@ -575,14 +596,76 @@ class HubHandler(BaseHTTPRequestHandler):
             if err:
                 self.send_json(400, {"status": "error", "error": err})
                 return
-            tok = str(body.get("token", ""))
+            email = str(body.get("email") or "").strip().lower()
+            password = str(body.get("password") or "")
+            tok = str(body.get("token") or "")
+            code = str(body.get("totpCode") or "").strip()
+
+            if email or password:
+                ekey = f"{email}|{ip}"
+                if self.limiter.blocked("admin_login_email", ekey, 8, 900):
+                    self._too_many(900)
+                    return
+                user = self.db.authenticate_user(email, password)
+                if not user:
+                    self.limiter.hit("admin_login_ip", ip, 900)
+                    self.limiter.hit("admin_login_email", ekey, 900)
+                    self.send_json(401, {"status": "error", "error": "invalid_credentials"})
+                    return
+                if user.get("role") != "superadmin":
+                    self.limiter.hit("admin_login_ip", ip, 900)
+                    self.limiter.hit("admin_login_email", ekey, 900)
+                    self.send_json(403, {"status": "error", "error": "superadmin_required"})
+                    return
+                u_totp = self.db.get_totp(user["id"])
+                adm_totp = self.db.get_totp("admin")
+                if u_totp["enabled"] or adm_totp["enabled"]:
+                    if not code:
+                        self.send_json(401, {"status": "error", "error": "totp_required"})
+                        return
+                    ok_totp = False
+                    if u_totp["enabled"]:
+                        ok_totp = verify_totp(u_totp["secret"], code)
+                        if not ok_totp:
+                            ok_rec, rem = consume_recovery_code(code, u_totp["recoveryHashes"])
+                            if ok_rec:
+                                self.db.update_totp_recovery(user["id"], rem)
+                                ok_totp = True
+                    if not ok_totp and adm_totp["enabled"]:
+                        ok_totp = verify_totp(adm_totp["secret"], code)
+                        if not ok_totp:
+                            ok_rec, rem = consume_recovery_code(code, adm_totp["recoveryHashes"])
+                            if ok_rec:
+                                self.db.update_totp_recovery("admin", rem)
+                                ok_totp = True
+                    if not ok_totp:
+                        self.limiter.hit("admin_login_ip", ip, 900)
+                        self.limiter.hit("admin_login_email", ekey, 900)
+                        self.send_json(401, {"status": "error", "error": "invalid_totp"})
+                        return
+                self.limiter.clear("admin_login_ip", ip)
+                self.limiter.clear("admin_login_email", ekey)
+                now = int(time.time())
+                for k in [k for k, v in self.admin_sessions.items() if v < now]:
+                    del self.admin_sessions[k]
+                sid = secrets.token_urlsafe(32)
+                self.admin_sessions[sid] = now + ADMIN_SESSION_TTL_SEC
+                self.send_json(
+                    200,
+                    {"status": "ok", "authMode": "superadmin", "email": user["email"]},
+                    extra_headers=[self.admin_cookie_header(sid)],
+                )
+                return
+
+            if not self.admin_token:
+                self.send_json(503, {"status": "error", "error": "admin_token_not_configured"})
+                return
             if not tok or not hmac.compare_digest(tok.encode("utf-8"), self.admin_token.encode("utf-8")):
                 self.limiter.hit("admin_login_ip", ip, 900)
                 self.send_json(401, {"status": "error", "error": "invalid_admin_token"})
                 return
             adm_totp = self.db.get_totp("admin")
             if adm_totp["enabled"]:
-                code = str(body.get("totpCode") or "").strip()
                 if not code:
                     self.send_json(401, {"status": "error", "error": "totp_required"})
                     return
@@ -605,7 +688,7 @@ class HubHandler(BaseHTTPRequestHandler):
             self.admin_sessions[sid] = now + ADMIN_SESSION_TTL_SEC
             self.send_json(
                 200,
-                {"status": "ok"},
+                {"status": "ok", "authMode": "token"},
                 extra_headers=[self.admin_cookie_header(sid)],
             )
             return

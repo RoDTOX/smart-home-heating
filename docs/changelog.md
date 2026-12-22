@@ -1835,3 +1835,14 @@ efresh() guarded, ocusout debounced).
   - `pio run -e esp32dev`: `SUCCESS` (`RAM 77,176 B / 23.6%`, `Flash 1,442,165 B / 78.6%`, `firmware.bin 1.38 MB / 1.75 MB limit`).
   - `webapp`: `lint=0`, `test=0` (`21/21`), `build=0`.
 
+## [22.12.2026] - Server Admin `Update Site & Placi` tab clarity & superadmin login
+
+- **What:**
+  - `hub/server.py`: added `describe_ota_files()` and included `otaFiles` (`exists`, `size`, `updatedAt`, `sha256` for `index.html.gz`, `firmware.bin`, `latest.json`) in `GET /api/admin/overview`. Updated `is_admin_authenticated()` / `require_admin()` so valid `sh_admin_session` cookies work independently of `SH_HUB_ADMIN_TOKEN`, and extended `POST /api/admin/login` to accept `superadmin` email + password + unified 2FA (checks enabled user TOTP and/or admin TOTP, with per-IP + per-email rate limits) while keeping `SH_HUB_ADMIN_TOKEN` (Bearer + fallback form) intact.
+  - `hub/admin.html`: renamed `OTA Release` tab to `Update Site & Placi`, added a plain-language guide separating instant Cloud website updates (`index.html.gz`) from manual ESP32 Pull-OTA packages (`firmware.bin` + `latest.json`), split uploads into two cards with extension checks and dynamic hints, added a live server file list with `Actualizat independent de latest.json` indicator, and moved raw `latest.json` into a collapsible `<details>` block. Updated `#loginView` with a `Cont Superadmin` / `Admin Token` switcher defaulting to email + password + 2FA.
+  - `tests/test_hub.py`: added `test_admin_ota_overview_files_and_ui_shell` and `test_admin_login_with_superadmin_email_password_and_2fa`.
+- **Verified (local):**
+  - `python tests/test_hub.py -v`: `17/17` `OK`.
+  - `node --check` on extracted `<script>` block from `hub/admin.html`: exit code `0`.
+  - Pending deploy/rebuild of `sh-hub` container on Lenovo `192.168.1.11` so `heating.mysmarthome.cc/admin` serves the updated page.
+
