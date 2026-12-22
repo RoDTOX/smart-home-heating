@@ -214,7 +214,7 @@ void TimeAndWeatherService::fetchWeather() {
     }
 
     WiFiClient client;
-    client.setTimeout(4000);
+    client.setTimeout(5);  // WiFiClient::setTimeout takes seconds, not ms
     if (!client.connect("api.open-meteo.com", 80)) {
         _lastPollOk = false;
         return;

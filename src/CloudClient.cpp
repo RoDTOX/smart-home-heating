@@ -183,7 +183,7 @@ static void execLoopbackPost(const char* localSecret,
 
   WiFiClient localClient;
   HTTPClient localHttp;
-  localClient.setTimeout(5000);
+  localClient.setTimeout(5);  // seconds
   localHttp.setTimeout(5000);
   localHttp.setReuse(false);
   localHttp.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
@@ -219,7 +219,7 @@ static bool fetchLoopbackSnapshot(const char* localSecret, String& snapOut) {
 
   WiFiClient localClient;
   HTTPClient localHttp;
-  localClient.setTimeout(4000);
+  localClient.setTimeout(4);  // seconds
   localHttp.setTimeout(4000);
   localHttp.setReuse(false);
   localHttp.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
@@ -282,7 +282,7 @@ struct CloudHttpSession {
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     plain.reset(new (std::nothrow) WiFiClient());
     if (!plain) return false;
-    plain->setTimeout(12000);
+    plain->setTimeout(12);  // WiFiClient::setTimeout takes seconds, not ms
     if (!http.begin(*plain, target)) return false;
     http.addHeader("Cache-Control", "no-store");
     return true;

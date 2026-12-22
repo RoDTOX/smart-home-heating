@@ -149,7 +149,7 @@ struct HttpSession {
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     plain.reset(new (std::nothrow) WiFiClient());
     if (!plain) return false;
-    plain->setTimeout(15000);
+    plain->setTimeout(15);  // WiFiClient::setTimeout takes seconds, not ms
     if (!http.begin(*plain, target)) return false;
     http.addHeader("Cache-Control", "no-store");
     return true;
