@@ -461,10 +461,18 @@ export const CloudTopBar: React.FC<{
             )}
             <span
               className="rounded-full border px-2 py-0.5 text-[10px] font-semibold"
-              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
-              title="Etapa 3B-1: date live prin hub; controlul remote din browser vine în Etapa 3B-2"
+              style={
+                current?.supportsCommands
+                  ? { borderColor: 'var(--ok)', color: 'var(--ok)' }
+                  : { borderColor: 'var(--border)', color: 'var(--muted)' }
+              }
+              title={
+                current?.supportsCommands
+                  ? 'Etapa 3B-2: control remote criptat activ prin hub'
+                  : 'Placa rulează firmware 3B-1 (doar citire). Fă update firmware pentru control remote 3B-2.'
+              }
             >
-              3B-1 Vizualizare Live
+              {current?.supportsCommands ? '3B-2 Control Live' : '3B-1 Doar Citire'}
             </span>
           </div>
 

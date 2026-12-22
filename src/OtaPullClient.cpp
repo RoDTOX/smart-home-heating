@@ -257,12 +257,12 @@ bool OtaPullClient::resolveUrl(const char* urlOrPath, char* out, size_t cap) con
   return true;
 }
 
-bool OtaPullClient::triggerCheck(char* errBuf, size_t errCap) {
+bool OtaPullClient::preflightCheck(char* errBuf, size_t errCap, bool ignoreCloudBusy) const {
   if (_busy) {
     if (errBuf) strlcpy(errBuf, "OTA deja in desfasurare", errCap);
     return false;
   }
-  if (cloudClient.isBusy()) {
+  if (!ignoreCloudBusy && cloudClient.isBusy()) {
     if (errBuf) strlcpy(errBuf, "Sincronizare cloud in desfasurare", errCap);
     return false;
   }
@@ -278,24 +278,15 @@ bool OtaPullClient::triggerCheck(char* errBuf, size_t errCap) {
     if (errBuf) strlcpy(errBuf, "Memorie RAM insuficienta pentru OTA", errCap);
     return false;
   }
-  _busy = true;
-  _state = OtaPullState::Checking;
-  _lastError[0] = '\0';
-  if (xTaskCreatePinnedToCore(checkTaskEntry, "ota_chk", 5120, this, 1, nullptr, 0) != pdPASS) {
-    _busy = false;
-    setError("Eroare pornire task verificare");
-    if (errBuf) strlcpy(errBuf, _lastError, errCap);
-    return false;
-  }
   return true;
 }
 
-bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
+bool OtaPullClient::preflightPull(char* errBuf, size_t errCap, bool ignoreCloudBusy) const {
   if (_busy) {
     if (errBuf) strlcpy(errBuf, "OTA deja in desfasurare", errCap);
     return false;
   }
-  if (cloudClient.isBusy()) {
+  if (!ignoreCloudBusy && cloudClient.isBusy()) {
     if (errBuf) strlcpy(errBuf, "Sincronizare cloud in desfasurare", errCap);
     return false;
   }
@@ -324,6 +315,25 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
     if (errBuf) strlcpy(errBuf, "Niciun update mai nou disponibil (downgrade blocat)", errCap);
     return false;
   }
+  return true;
+}
+
+bool OtaPullClient::triggerCheck(char* errBuf, size_t errCap) {
+  if (!preflightCheck(errBuf, errCap, false)) return false;
+  _busy = true;
+  _state = OtaPullState::Checking;
+  _lastError[0] = '\0';
+  if (xTaskCreatePinnedToCore(checkTaskEntry, "ota_chk", 5120, this, 1, nullptr, 0) != pdPASS) {
+    _busy = false;
+    setError("Eroare pornire task verificare");
+    if (errBuf) strlcpy(errBuf, _lastError, errCap);
+    return false;
+  }
+  return true;
+}
+
+bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
+  if (!preflightPull(errBuf, errCap, false)) return false;
   _busy = true;
   _state = OtaPullState::Downloading;
   _progressPct = 0;

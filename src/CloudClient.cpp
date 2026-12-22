@@ -1,4 +1,5 @@
 #include "CloudClient.h"
+#include "CloudCommandPolicy.h"
 #include "App.h"
 #include "OtaPullClient.h"
 #include "ParamStore.h"
@@ -11,6 +12,7 @@
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <memory>
@@ -95,6 +97,144 @@ static bool readBinaryResponse(HTTPClient& http, uint8_t* dst, size_t cap, size_
   }
   if (totalLen > 0 && outLen != (size_t)totalLen) return false;
   return outLen > 0;
+}
+
+struct KeyGuard {
+  uint8_t* ptr;
+  size_t len;
+  ~KeyGuard() {
+    if (ptr) memset(ptr, 0, len);
+  }
+};
+
+struct CloudCmd {
+  char id[40];
+  char path[164];
+  char ct[48];
+  String body;
+};
+
+static uint64_t nextCloudSeq(uint64_t& lastSent, uint32_t& ctr) {
+  uint64_t nowEpoch = static_cast<uint64_t>(time(nullptr));
+  uint32_t c = ++ctr;
+  uint64_t seq = (nowEpoch > 1700000000ULL) ? (nowEpoch * 1000ULL + (c % 1000ULL)) : c;
+  if (seq <= lastSent) seq = lastSent + 1;
+  lastSent = seq;
+  return seq;
+}
+
+static bool readTextResponseCapped(HTTPClient& http, size_t cap, String& out, uint32_t timeoutMs = 5000UL) {
+  out = String();
+  int totalLen = http.getSize();
+  if (totalLen == 0) return true;
+  if (totalLen > 0 && (size_t)totalLen > cap) return false;
+  WiFiClient* stream = http.getStreamPtr();
+  if (!stream) return false;
+  size_t reserveLen = (totalLen > 0) ? (size_t)totalLen : 512;
+  if (reserveLen > cap) reserveLen = cap;
+  out.reserve(reserveLen);
+
+  uint8_t buf[256];
+  size_t got = 0;
+  uint32_t lastRxMs = millis();
+  while (got < cap) {
+    size_t avail = stream->available();
+    if (avail > 0) {
+      size_t want = sizeof(buf);
+      if (avail < want) want = avail;
+      if (cap - got < want) want = cap - got;
+      if (totalLen > 0 && (size_t)totalLen - got < want) want = (size_t)totalLen - got;
+      int n = stream->readBytes(buf, want);
+      if (n > 0) {
+        out.concat(reinterpret_cast<const char*>(buf), (size_t)n);
+        got += (size_t)n;
+        lastRxMs = millis();
+        if (totalLen > 0 && got >= (size_t)totalLen) break;
+      }
+    } else if (!http.connected() || (millis() - lastRxMs > timeoutMs)) {
+      break;
+    } else {
+      vTaskDelay(1);
+    }
+  }
+  if (totalLen > 0 && got != (size_t)totalLen) return false;
+  return true;
+}
+
+static void execLoopbackPost(const char* localSecret,
+                             const char* path,
+                             const char* ct,
+                             const char* body,
+                             int& httpStatusOut,
+                             String& respCtOut,
+                             String& respBodyOut) {
+  httpStatusOut = 502;
+  respCtOut = "application/json";
+  respBodyOut = "{\"status\":\"error\",\"error\":\"loopback_failed\"}";
+  if (!localSecret || !path) return;
+
+  char localUrl[192];
+  int urlLen = snprintf(localUrl, sizeof(localUrl), "http://127.0.0.1%s", path);
+  if (urlLen <= 0 || (size_t)urlLen >= sizeof(localUrl)) {
+    httpStatusOut = 400;
+    respBodyOut = "{\"status\":\"error\",\"error\":\"invalid_command_path\"}";
+    return;
+  }
+
+  WiFiClient localClient;
+  HTTPClient localHttp;
+  localClient.setTimeout(5000);
+  localHttp.setTimeout(5000);
+  localHttp.setReuse(false);
+  localHttp.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  static const char* kHdrs[] = {"Content-Type"};
+  localHttp.collectHeaders(kHdrs, 1);
+
+  if (!localHttp.begin(localClient, localUrl)) {
+    respBodyOut = "{\"status\":\"error\",\"error\":\"loopback_init_failed\"}";
+    return;
+  }
+  localHttp.addHeader("X-SH-Cloud-Local", localSecret);
+  localHttp.addHeader("Content-Type", (ct && ct[0]) ? ct : "application/x-www-form-urlencoded");
+  const char* payload = body ? body : "";
+  int code = localHttp.POST(reinterpret_cast<uint8_t*>(const_cast<char*>(payload)), strlen(payload));
+  if (code > 0) {
+    httpStatusOut = code;
+    String rct = localHttp.header("Content-Type");
+    rct.trim();
+    respCtOut = rct.length() > 0 ? rct : String("application/json");
+    String rbody;
+    if (readTextResponseCapped(localHttp, 2048, rbody, 5000UL)) {
+      respBodyOut = std::move(rbody);
+    } else {
+      respBodyOut = "{\"status\":\"error\",\"error\":\"response_too_large\"}";
+    }
+  }
+  localHttp.end();
+}
+
+static bool fetchLoopbackSnapshot(const char* localSecret, String& snapOut) {
+  snapOut = String();
+  if (!localSecret || !localSecret[0]) return false;
+
+  WiFiClient localClient;
+  HTTPClient localHttp;
+  localClient.setTimeout(4000);
+  localHttp.setTimeout(4000);
+  localHttp.setReuse(false);
+  localHttp.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+
+  if (!localHttp.begin(localClient, "http://127.0.0.1/api/snapshot")) return false;
+  localHttp.addHeader("X-SH-Cloud-Local", localSecret);
+  int code = localHttp.GET();
+  bool ok = false;
+  if (code == HTTP_CODE_OK && readTextResponseCapped(localHttp, 12288, snapOut, 4000UL)) {
+    snapOut.trim();
+    ok = snapOut.length() >= 2 && snapOut[0] == '{' && snapOut[snapOut.length() - 1] == '}';
+  }
+  localHttp.end();
+  if (!ok) snapOut = String();
+  return ok;
 }
 
 struct __attribute__((packed)) CloudNvsRecordV3 {
@@ -184,7 +324,27 @@ static void releaseEntry(void* arg) {
 
 void CloudClient::begin() {
   _bootMs = millis();
+  uint8_t rnd[16];
+  esp_fill_random(rnd, sizeof(rnd));
+  static const char kHex[] = "0123456789abcdef";
+  for (size_t i = 0; i < sizeof(rnd); i++) {
+    _localSecret[i * 2] = kHex[(rnd[i] >> 4) & 0x0F];
+    _localSecret[i * 2 + 1] = kHex[rnd[i] & 0x0F];
+  }
+  _localSecret[32] = '\0';
   loadConfig();
+}
+
+bool CloudClient::verifyLocalSecret(const char* candidate) const {
+  return _localSecret[0] != '\0' && shCloudConstantTimeEq(_localSecret, candidate, 32);
+}
+
+void CloudClient::deferOtaCheck() {
+  _deferredOta = DeferredOta::Check;
+}
+
+void CloudClient::deferOtaPull() {
+  _deferredOta = DeferredOta::Pull;
 }
 
 void CloudClient::getSerial(char* out, size_t cap) const {
@@ -423,6 +583,14 @@ bool CloudClient::unpair(char* errBuf, size_t errCap) {
 void CloudClient::update() {
   flushPendingSave();
 
+  if (!_busy && _deferredOta != DeferredOta::None) {
+    DeferredOta act = _deferredOta;
+    _deferredOta = DeferredOta::None;
+    if (act == DeferredOta::Check) otaPull.triggerCheck();
+    else if (act == DeferredOta::Pull) otaPull.triggerPull();
+    return;
+  }
+
   if (_releasePending && !_busy && !otaPull.isBusy() && !timeAndWeather.isFetching() &&
       WiFi.status() == WL_CONNECTED && hasCloudHeadroom(true)) {
     _busy = true;
@@ -472,7 +640,12 @@ void CloudClient::update() {
     return;
   }
   if (now - _bootMs < CLOUD_BOOT_DELAY_MS) return;
-  if (_lastSyncAttemptMs != 0 && (now - _lastSyncAttemptMs < CLOUD_HEARTBEAT_MS)) return;
+  if (_fastFollowupPending) {
+    if (now - _lastSyncDoneMs < 500UL) return;
+    _fastFollowupPending = false;
+  } else if (_lastSyncAttemptMs != 0 && (now - _lastSyncAttemptMs < _pollIntervalMs)) {
+    return;
+  }
 
   // Assemble JSON snapshots one section at a time on Core 1 to avoid holding 6 Strings simultaneously
   _pendingPayload = String();
@@ -497,7 +670,7 @@ void CloudClient::update() {
 
   _lastSyncAttemptMs = now;
   _busy = true;
-  if (xTaskCreatePinnedToCore(heartbeatEntry, "cld_hb", 5120, this, 1, nullptr, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCore(heartbeatEntry, "cld_hb", 6144, this, 1, nullptr, 0) != pdPASS) {
     _busy = false;
     _pendingPayload = "";
     setError("Eroare pornire task heartbeat");
@@ -728,11 +901,7 @@ void CloudClient::runHeartbeatTask() {
   String reqBody = std::move(_pendingPayload);
   _pendingPayload = String();
 
-  uint64_t nowEpoch = static_cast<uint64_t>(time(nullptr));
-  uint32_t ctr = ++_hbSeqCounter;
-  uint64_t seq = (nowEpoch > 1700000000ULL) ? (nowEpoch * 1000ULL + (ctr % 1000ULL)) : ctr;
-  if (seq <= _lastSentSeq) seq = _lastSentSeq + 1;
-  _lastSentSeq = seq;
+  uint64_t seq = nextCloudSeq(_lastSentSeq, _hbSeqCounter);
 
   char seqStr[24];
   snprintf(seqStr, sizeof(seqStr), "%llu", (unsigned long long)seq);
@@ -745,6 +914,7 @@ void CloudClient::runHeartbeatTask() {
   }
 
   uint8_t hbKey[SH_AES_KEY_LEN];
+  KeyGuard keyGuard{hbKey, sizeof(hbKey)};
   shDeriveHeartbeatKey(_deviceToken, hbKey);
 
   size_t plainLen = reqBody.length();
@@ -756,7 +926,6 @@ void CloudClient::runHeartbeatTask() {
                                   reinterpret_cast<const uint8_t*>(reqBody.c_str()), plainLen,
                                   wire.get());
   reqBody = String();
-  memset(hbKey, 0, sizeof(hbKey));
   if (!encOk) {
     setError("Eroare criptare heartbeat");
     _busy = false;
@@ -764,6 +933,10 @@ void CloudClient::runHeartbeatTask() {
   }
 
   int code = -1;
+  bool encResp = false;
+  size_t respWireLen = 0;
+  static constexpr size_t kMaxRespWire = 6144;
+  std::unique_ptr<uint8_t[]> respWire;
   {
     CloudHttpSession sess;
     if (!sess.begin(url)) {
@@ -771,12 +944,23 @@ void CloudClient::runHeartbeatTask() {
       _busy = false;
       return;
     }
+    static const char* kRespHdrs[] = {"X-SH-Enc", "Content-Type"};
+    sess.http.collectHeaders(kRespHdrs, 2);
     sess.http.addHeader("Content-Type", "application/octet-stream");
     sess.http.addHeader("X-SH-Enc", "aes256gcm-v1");
+    sess.http.addHeader("X-SH-Caps", "cmd-v1");
     sess.http.addHeader("X-SH-Device", _deviceId);
     sess.http.addHeader("X-SH-Seq", seqStr);
     code = sess.http.POST(wire.get(), wireLen);
     wire.reset();
+    if (code == HTTP_CODE_OK && sess.http.header("X-SH-Enc") == "aes256gcm-v1") {
+      respWire.reset(new (std::nothrow) uint8_t[kMaxRespWire]);
+      if (respWire && readBinaryResponse(sess.http, respWire.get(), kMaxRespWire, respWireLen)) {
+        encResp = true;
+      } else {
+        respWire.reset();
+      }
+    }
     sess.close();
   }
 
@@ -784,6 +968,112 @@ void CloudClient::runHeartbeatTask() {
     _syncedOnce = true;
     _lastSyncOkMs = millis();
     _lastError[0] = '\0';
+
+    CloudCmd cmds[4];
+    size_t cmdCount = 0;
+
+    if (encResp && respWire && respWireLen >= SH_GCM_OVERHEAD) {
+      char respAad[64];
+      int respAadLen = snprintf(respAad, sizeof(respAad), "hb-resp:%s:%s", _deviceId, seqStr);
+      size_t plainCap = respWireLen - SH_GCM_OVERHEAD;
+      std::unique_ptr<uint8_t[]> respPlain(new (std::nothrow) uint8_t[plainCap + 1]);
+      size_t respPlainLen = 0;
+      bool decOk = respAadLen > 0 && (size_t)respAadLen < sizeof(respAad) && respPlain != nullptr &&
+                   shAes256GcmDecrypt(hbKey,
+                                      reinterpret_cast<const uint8_t*>(respAad), (size_t)respAadLen,
+                                      respWire.get(), respWireLen,
+                                      respPlain.get(), &respPlainLen);
+      respWire.reset();
+      if (decOk) {
+        respPlain[respPlainLen] = '\0';
+        JsonDocument respDoc;
+        if (!deserializeJson(respDoc, respPlain.get(), respPlainLen)) {
+          if (respDoc["pollSec"].is<int>()) {
+            _pollIntervalMs = shClampCloudPollSec(respDoc["pollSec"].as<int>()) * 1000UL;
+          }
+          JsonArray arr = respDoc["commands"].as<JsonArray>();
+          if (!arr.isNull()) {
+            for (JsonObject co : arr) {
+              if (cmdCount >= 4) break;
+              const char* cid = co["id"] | "";
+              const char* cpath = co["path"] | "";
+              const char* cct = co["ct"] | "application/x-www-form-urlencoded";
+              const char* cbody = co["body"] | "";
+              if (!cid[0] || !cpath[0]) continue;
+              strlcpy(cmds[cmdCount].id, cid, sizeof(cmds[cmdCount].id));
+              strlcpy(cmds[cmdCount].path, cpath, sizeof(cmds[cmdCount].path));
+              strlcpy(cmds[cmdCount].ct, cct, sizeof(cmds[cmdCount].ct));
+              cmds[cmdCount].body = cbody;
+              cmdCount++;
+            }
+          }
+        }
+      }
+      respPlain.reset();
+    } else {
+      respWire.reset();
+    }
+
+    if (cmdCount > 0) {
+      String ackJson;
+      ackJson.reserve(1024);
+      ackJson = "{\"results\":[";
+      for (size_t i = 0; i < cmdCount; i++) {
+        if (i > 0) ackJson += ',';
+        int st = 403;
+        String rct = "application/json";
+        String rbody = "{\"status\":\"error\",\"error\":\"command_not_allowed_in_cloud\"}";
+        if (shIsCloudCommandPathAllowed(cmds[i].path)) {
+          execLoopbackPost(_localSecret, cmds[i].path, cmds[i].ct, cmds[i].body.c_str(), st, rct, rbody);
+        }
+        cmds[i].body = String();
+        JsonDocument itemDoc;
+        itemDoc["id"] = cmds[i].id;
+        itemDoc["status"] = st;
+        itemDoc["contentType"] = rct;
+        itemDoc["body"] = rbody;
+        serializeJson(itemDoc, ackJson);
+      }
+      ackJson += ']';
+      String snapStr;
+      if (fetchLoopbackSnapshot(_localSecret, snapStr)) {
+        ackJson += ",\"snapshot\":";
+        ackJson += snapStr;
+        snapStr = String();
+      }
+      ackJson += '}';
+
+      uint64_t ackSeq = nextCloudSeq(_lastSentSeq, _hbSeqCounter);
+      char ackSeqStr[24];
+      snprintf(ackSeqStr, sizeof(ackSeqStr), "%llu", (unsigned long long)ackSeq);
+      char ackAad[64];
+      int ackAadLen = snprintf(ackAad, sizeof(ackAad), "ack:%s:%s", _deviceId, ackSeqStr);
+      size_t ackPlainLen = ackJson.length();
+      size_t ackWireLen = SH_GCM_OVERHEAD + ackPlainLen;
+      std::unique_ptr<uint8_t[]> ackWire(new (std::nothrow) uint8_t[ackWireLen]);
+      bool ackEncOk = ackAadLen > 0 && (size_t)ackAadLen < sizeof(ackAad) && ackWire != nullptr &&
+                      shAes256GcmEncrypt(hbKey,
+                                         reinterpret_cast<const uint8_t*>(ackAad), (size_t)ackAadLen,
+                                         reinterpret_cast<const uint8_t*>(ackJson.c_str()), ackPlainLen,
+                                         ackWire.get());
+      ackJson = String();
+      if (ackEncOk) {
+        char ackUrl[160];
+        snprintf(ackUrl, sizeof(ackUrl), "%s/api/device/cmd-ack", _serverUrl);
+        CloudHttpSession ackSess;
+        if (ackSess.begin(ackUrl)) {
+          ackSess.http.addHeader("Content-Type", "application/octet-stream");
+          ackSess.http.addHeader("X-SH-Enc", "aes256gcm-v1");
+          ackSess.http.addHeader("X-SH-Device", _deviceId);
+          ackSess.http.addHeader("X-SH-Seq", ackSeqStr);
+          ackSess.http.POST(ackWire.get(), ackWireLen);
+          ackSess.close();
+        }
+      }
+      ackWire.reset();
+      _fastFollowupPending = true;
+      _lastSyncDoneMs = millis();
+    }
   } else if (code == 401) {
     // Token revoked on hub: stop retrying until re-paired
     _paired = false;

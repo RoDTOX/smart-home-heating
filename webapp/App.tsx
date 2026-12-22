@@ -1032,6 +1032,7 @@ export const App: React.FC = () => {
           }
           if (
             nextSchedule.mode === 'constant' &&
+            Object.keys(nextSchedule.constantTemps ?? {}).length > 0 &&
             (nextSchedule.mode !== prevSchedule.mode ||
               tempsDiffer(nextSchedule.constantTemps, prevSchedule.constantTemps))
           ) {
@@ -1956,7 +1957,13 @@ export const App: React.FC = () => {
               </span>
               <span className="whitespace-nowrap">UI v{APP_UI_LABEL}</span>
               <span className="whitespace-nowrap">
-                {isCloudMode ? 'Cloud 3B-1 (Live)' : liveMode ? 'Live ESP32' : `Simulator ×${system.simSpeed}`}
+                {isCloudMode
+                  ? cloudDevices.find((d) => d.id === cloudSelectedId)?.supportsCommands
+                    ? 'Cloud 3B-2 (Control Live)'
+                    : 'Cloud 3B-1 (Live)'
+                  : liveMode
+                    ? 'Live ESP32'
+                    : `Simulator ×${system.simSpeed}`}
               </span>
             </div>
             <div className="opacity-80">

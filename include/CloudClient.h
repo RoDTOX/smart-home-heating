@@ -39,6 +39,9 @@ public:
   bool startPairing(char* errBuf = nullptr, size_t errCap = 0, bool allowWhileAp = false, bool persist = true);
   bool unpair(char* errBuf = nullptr, size_t errCap = 0);
   void getStatus(CloudStatus& out) const;
+  bool verifyLocalSecret(const char* candidate) const;
+  void deferOtaCheck();
+  void deferOtaPull();
 
   // Exposed for background FreeRTOS tasks on Core 0 only
   void runPairStartTask();
@@ -47,11 +50,14 @@ public:
   void runReleaseTask();
 
 private:
+  enum class DeferredOta : uint8_t { None = 0, Check = 1, Pull = 2 };
+
   bool _cloudEnabled = false;
   bool _paired = false;
   char _deviceId[24] = "";
   char _deviceName[36] = "";
   char _deviceToken[65] = "";
+  char _localSecret[33] = "";
   bool _releasePending = false;
   char _releaseDeviceId[24] = "";
   char _releaseToken[65] = "";
@@ -67,10 +73,14 @@ private:
 
   volatile bool _busy = false;
   volatile bool _pendingSave = false;
+  volatile bool _fastFollowupPending = false;
+  volatile DeferredOta _deferredOta = DeferredOta::None;
   bool _syncedOnce = false;
   uint32_t _bootMs = 0;
+  uint32_t _pollIntervalMs = 20000UL;
   uint32_t _lastSyncAttemptMs = 0;
   uint32_t _lastSyncOkMs = 0;
+  uint32_t _lastSyncDoneMs = 0;
   uint64_t _lastSentSeq = 0;
   uint32_t _hbSeqCounter = 0;
   char _lastError[128] = "";

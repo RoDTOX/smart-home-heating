@@ -127,6 +127,23 @@ class HubDB:
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (device_id, key)
             );
+            CREATE TABLE IF NOT EXISTS device_commands (
+                id TEXT PRIMARY KEY,
+                device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                content_type TEXT NOT NULL DEFAULT 'application/x-www-form-urlencoded',
+                body TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                http_status INTEGER NOT NULL DEFAULT 0,
+                resp_content_type TEXT NOT NULL DEFAULT 'application/json',
+                resp_body TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                completed_at INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_device_commands_dev_status
+                ON device_commands(device_id, status, created_at);
             CREATE TABLE IF NOT EXISTS reset_tokens (
                 token_hash TEXT PRIMARY KEY,
                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -166,6 +183,7 @@ class HubDB:
                 "activated_at": "TEXT NOT NULL DEFAULT ''",
                 "hb_key": "TEXT NOT NULL DEFAULT ''",
                 "last_seq": "INTEGER NOT NULL DEFAULT 0",
+                "cmd_caps": "TEXT NOT NULL DEFAULT ''",
             },
         )
         self._ensure_columns(
@@ -588,7 +606,15 @@ class HubDB:
             ).fetchone()
         return dict(row) if row else None
 
-    def save_heartbeat(self, device_id: str, fw_version: str, snapshots: dict, lan_ip: str = "", seq: int | None = None) -> bool:
+    def save_heartbeat(
+        self,
+        device_id: str,
+        fw_version: str,
+        snapshots: dict,
+        lan_ip: str = "",
+        seq: int | None = None,
+        cmd_caps: str | None = None,
+    ) -> bool:
         now = int(time.time())
         clean_ip = (lan_ip or "").strip()[:45]
         with self._lock:
@@ -608,6 +634,9 @@ class HubDB:
             if seq is not None:
                 sets.append("last_seq = ?")
                 params.append(int(seq))
+            if cmd_caps is not None:
+                sets.append("cmd_caps = ?")
+                params.append(str(cmd_caps)[:64])
             params.append(device_id)
             self._conn.execute(f"UPDATE devices SET {', '.join(sets)} WHERE id = ?", params)
 
@@ -639,6 +668,7 @@ class HubDB:
             """,
             (row["id"],),
         ).fetchall()
+        caps = [c.strip() for c in str(row["cmd_caps"] or "").split(",") if c.strip()]
         return {
             "id": row["id"],
             "mac": row["mac"],
@@ -650,6 +680,7 @@ class HubDB:
             "role": role,
             "online": online,
             "lastSeenSecAgo": age,
+            "supportsCommands": ("cmd-v1" in caps),
             "members": [
                 {"userId": m["user_id"], "email": m["email"], "name": m["name"], "role": m["role"]}
                 for m in members_rows
@@ -877,7 +908,7 @@ class HubDB:
                 )
 
             dev_rows = self._conn.execute(
-                "SELECT id, serial, mac, name, fw_version, lan_ip, last_seen_at, activated_at, created_at, last_seq FROM devices ORDER BY last_seen_at DESC, created_at DESC"
+                "SELECT id, serial, mac, name, fw_version, lan_ip, last_seen_at, activated_at, created_at, last_seq, cmd_caps FROM devices ORDER BY last_seen_at DESC, created_at DESC"
             ).fetchall()
 
             member_rows = self._conn.execute(
@@ -955,6 +986,7 @@ class HubDB:
                         "activatedAt": d["activated_at"] or "",
                         "createdAt": d["created_at"],
                         "lastSeq": int(d["last_seq"] or 0),
+                        "supportsCommands": ("cmd-v1" in [c.strip() for c in str(d["cmd_caps"] or "").split(",") if c.strip()]),
                         "activeDtcs": active_dtcs,
                         "dtcCount": len(active_dtcs),
                         "members": members_by_dev.get(did, []),
@@ -977,6 +1009,138 @@ class HubDB:
                 "devices": devices,
                 "users": users,
             }
+
+    # ---------------- Remote Commands (Etapa 3B-2) ----------------
+    def enqueue_command(
+        self,
+        device_id: str,
+        user_id: str,
+        path: str,
+        content_type: str,
+        body: str,
+        cmd_id: str | None = None,
+        ttl_sec: int = 60,
+        max_pending: int = 8,
+    ) -> tuple[str | None, str | None]:
+        now = int(time.time())
+        with self._lock:
+            self._conn.execute(
+                "UPDATE device_commands SET status = 'expired' WHERE device_id = ? AND status IN ('pending', 'sent') AND expires_at < ?",
+                (device_id, now),
+            )
+            cnt = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM device_commands WHERE device_id = ? AND status IN ('pending', 'sent')",
+                (device_id,),
+            ).fetchone()["c"]
+            if int(cnt) >= max_pending:
+                self._conn.commit()
+                return None, "command_queue_full"
+            cid = cmd_id or ("cmd_" + secrets.token_hex(12))
+            self._conn.execute(
+                """
+                INSERT INTO device_commands(id, device_id, user_id, path, content_type, body, status, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """,
+                (cid, device_id, user_id, path, content_type, body, now, now + ttl_sec),
+            )
+            self._conn.execute(
+                "DELETE FROM device_commands WHERE device_id = ? AND status IN ('done', 'expired', 'timeout') AND created_at < ?",
+                (device_id, now - 3600),
+            )
+            self._conn.commit()
+            return cid, None
+
+    def claim_pending_commands(self, device_id: str, limit: int = 4) -> list[dict]:
+        now = int(time.time())
+        with self._lock:
+            self._conn.execute(
+                "UPDATE device_commands SET status = 'expired' WHERE device_id = ? AND status IN ('pending', 'sent') AND expires_at < ?",
+                (device_id, now),
+            )
+            rows = self._conn.execute(
+                """
+                SELECT id, path, content_type, body
+                FROM device_commands
+                WHERE device_id = ? AND status = 'pending' AND expires_at >= ?
+                ORDER BY created_at ASC, rowid ASC
+                LIMIT ?
+                """,
+                (device_id, now, limit),
+            ).fetchall()
+            out = []
+            for r in rows:
+                self._conn.execute("UPDATE device_commands SET status = 'sent' WHERE id = ?", (r["id"],))
+                out.append({"id": r["id"], "path": r["path"], "ct": r["content_type"], "body": r["body"]})
+            self._conn.commit()
+            return out
+
+    def record_cmd_ack(
+        self,
+        device_id: str,
+        seq: int,
+        results: list,
+        snapshots: dict | None = None,
+    ) -> tuple[bool, list[str]]:
+        now = int(time.time())
+        with self._lock:
+            cur = self._conn.execute("SELECT last_seq FROM devices WHERE id = ?", (device_id,)).fetchone()
+            if not cur or int(seq) <= int(cur["last_seq"] or 0):
+                return False, []
+            self._conn.execute(
+                "UPDATE devices SET last_seen_at = ?, last_seq = ? WHERE id = ?",
+                (now, int(seq), device_id),
+            )
+            if isinstance(snapshots, dict):
+                for key in SNAPSHOT_KEYS:
+                    if key in snapshots and snapshots[key] is not None:
+                        payload = json.dumps(snapshots[key], separators=(",", ":"))
+                        self._conn.execute(
+                            """
+                            INSERT INTO device_snapshots(device_id, key, payload, updated_at)
+                            VALUES (?, ?, ?, ?)
+                            ON CONFLICT(device_id, key) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
+                            """,
+                            (device_id, key, payload, now),
+                        )
+            done_ids: list[str] = []
+            for item in results[:8]:
+                if not isinstance(item, dict):
+                    continue
+                cid = str(item.get("id") or "")
+                if not cid:
+                    continue
+                try:
+                    st = int(item.get("status") or 502)
+                except (TypeError, ValueError):
+                    st = 502
+                st = max(200, min(599, st))
+                rct = str(item.get("contentType") or "application/json")[:64]
+                rbody = str(item.get("body") or "")[:8192]
+                upd = self._conn.execute(
+                    """
+                    UPDATE device_commands
+                    SET status = 'done', http_status = ?, resp_content_type = ?, resp_body = ?, completed_at = ?
+                    WHERE id = ? AND device_id = ? AND status IN ('pending', 'sent')
+                    """,
+                    (st, rct, rbody, now, cid, device_id),
+                )
+                if upd.rowcount > 0:
+                    done_ids.append(cid)
+            self._conn.commit()
+            return True, done_ids
+
+    def get_command(self, cmd_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM device_commands WHERE id = ?", (cmd_id,)).fetchone()
+            return dict(row) if row else None
+
+    def mark_command_timeout(self, cmd_id: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE device_commands SET status = 'timeout' WHERE id = ? AND status IN ('pending', 'sent')",
+                (cmd_id,),
+            )
+            self._conn.commit()
 
     # --- TOTP 2FA (generic: subject='admin' or user_id) ---
     def get_totp(self, subject: str) -> dict:

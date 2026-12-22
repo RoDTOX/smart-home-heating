@@ -235,7 +235,7 @@ export const SystemResourcesCard: React.FC<{ liveMode?: boolean; isCloudMode?: b
           <span>Resurse Sistem (RAM, Stack &amp; Partiții Flash)</span>
         </h2>
         <p className="mt-1.5 text-xs" style={{ color: 'var(--muted)' }}>
-          Telemetria detaliată RAM, Stack și Partiții Flash este disponibilă doar la acces local (LAN, pe IP-ul plăcii) — în Cloud 3B-1 este activ doar snapshot-ul live.
+          Telemetria detaliată RAM, Stack și Partiții Flash este disponibilă doar la acces local (LAN, pe IP-ul plăcii) — în modul Cloud este activ doar snapshot-ul live.
         </p>
       </section>
     );

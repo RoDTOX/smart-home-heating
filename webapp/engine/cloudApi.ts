@@ -32,6 +32,7 @@ export interface CloudDevice {
   role: 'owner' | 'installer' | 'member';
   online: boolean;
   lastSeenSecAgo: number | null;
+  supportsCommands?: boolean;
   members: CloudDeviceMember[];
 }
 

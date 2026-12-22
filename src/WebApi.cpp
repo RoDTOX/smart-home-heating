@@ -159,7 +159,14 @@ static void sendCorsHeaders() {
   }
 }
 
+static bool isCloudLocalRequest() {
+  return server.client().remoteIP() == IPAddress(127, 0, 0, 1) &&
+         server.hasHeader("X-SH-Cloud-Local") &&
+         cloudClient.verifyLocalSecret(server.header("X-SH-Cloud-Local").c_str());
+}
+
 static bool webAuthOk() {
+  if (isCloudLocalRequest()) return true;
   if (!commands.isLanAuthEnabled()) return true;
   if (server.hasHeader("X-SH-Pass") && server.header("X-SH-Pass") == commands.getPass()) {
     return true;
@@ -1716,10 +1723,12 @@ void handleApiScheduleMode() {
 void handleApiScheduleConstant() {
   sendCorsHeaders();
   bool anyApplied = false;
+  bool validEmptyZeroZones = false;
   thermalZones.beginScheduleBatch();
   if (server.hasArg("plain")) {
     JsonDocument doc;
     if (!deserializeJson(doc, server.arg("plain")) && doc["temps"].is<JsonObject>()) {
+      if (thermalZones.getZoneCount() == 0) validEmptyZeroZones = true;
       JsonObject tempsObj = doc["temps"].as<JsonObject>();
       for (JsonPair p : tempsObj) {
         int zId = atoi(p.key().c_str());
@@ -1749,7 +1758,7 @@ void handleApiScheduleConstant() {
     }
   }
   thermalZones.endScheduleBatch();
-  if (!anyApplied) {
+  if (!anyApplied && !validEmptyZeroZones) {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use temps JSON or zone=1..N&temp=5..28\"}"));
     return;
   }
@@ -2711,6 +2720,19 @@ void handleApiOtaCheck() {
   if (!requireAuth()) return;
   sendCorsHeaders();
   char err[128] = "";
+  if (isCloudLocalRequest()) {
+    if (!otaPull.preflightCheck(err, sizeof(err), true)) {
+      char esc[192];
+      jsonEscapeInto(err, esc, sizeof(esc));
+      char resp[256];
+      snprintf(resp, sizeof(resp), "{\"status\":\"error\",\"error\":\"%s\"}", esc);
+      server.send(409, "application/json", resp);
+      return;
+    }
+    cloudClient.deferOtaCheck();
+    server.send(200, "application/json", F("{\"status\":\"ok\",\"state\":\"checking\"}"));
+    return;
+  }
   if (!otaPull.triggerCheck(err, sizeof(err))) {
     char esc[192];
     jsonEscapeInto(err, esc, sizeof(esc));
@@ -2739,6 +2761,19 @@ void handleApiOtaPull() {
     return;
   }
   char err[128] = "";
+  if (isCloudLocalRequest()) {
+    if (!otaPull.preflightPull(err, sizeof(err), true)) {
+      char esc[192];
+      jsonEscapeInto(err, esc, sizeof(esc));
+      char resp[256];
+      snprintf(resp, sizeof(resp), "{\"status\":\"error\",\"error\":\"%s\"}", esc);
+      server.send(400, "application/json", resp);
+      return;
+    }
+    cloudClient.deferOtaPull();
+    server.send(200, "application/json", F("{\"status\":\"ok\",\"state\":\"downloading\"}"));
+    return;
+  }
   if (!otaPull.triggerPull(err, sizeof(err))) {
     char esc[192];
     jsonEscapeInto(err, esc, sizeof(esc));
@@ -2817,7 +2852,7 @@ void handleApiCloudUnpair() {
 }
 
 void registerWebRoutes() {
-  static const char* headerKeys[] = {"Content-Type", "Authorization", "Origin", "X-SH-Pass", "X-Requested-With"};  // FR-58, FR-65.7, FR-75.1
+  static const char* headerKeys[] = {"Content-Type", "Authorization", "Origin", "X-SH-Pass", "X-Requested-With", "X-SH-Cloud-Local"};  // FR-58, FR-65.7, FR-75.1, Et. 3B-2
   server.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
   // Web Server routes
 #ifdef SH_DEV_OPEN

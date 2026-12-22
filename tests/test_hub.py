@@ -1051,6 +1051,380 @@ class TestHubSaaS(unittest.TestCase):
         st, _ = adm_a2fa.request("POST", "/api/admin/totp/disable", {"code": totp_code(asec)})
         self.assertEqual(st, 200)
 
+    def test_3b2_encrypted_command_roundtrip_and_snapshot_refresh(self):
+        import os
+        import time
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from crypto_v1 import decrypt_heartbeat_response, encrypt_cmd_ack
+
+        def pair_board(owner_client: HttpClient, mac: str, name: str):
+            esp = HttpClient(self.base_url)
+            st, start = esp.request(
+                "POST",
+                "/api/device/pair/start",
+                {"mac": mac, "name": name, "fwVersion": "1.12.22.01", "lanIp": "192.168.1.50"},
+            )
+            self.assertEqual(st, 200)
+            st, claim = owner_client.request("POST", "/api/devices/claim", {"code": start["code"], "name": name})
+            self.assertEqual(st, 200)
+            st, poll = esp.request(
+                "POST",
+                "/api/device/pair/poll",
+                {"code": start["code"], "claimSecret": start["claimSecret"]},
+            )
+            self.assertEqual(st, 200)
+            return claim["device"]["id"], poll["deviceToken"]
+
+        def send_hb(dev_id: str, dev_token: str, seq: int, payload: dict, caps: str = "cmd-v1"):
+            hb_key_hex = crypto_v1.derive_hb_key_hex(dev_token)
+            hb_key = bytes.fromhex(hb_key_hex)
+            nonce = os.urandom(12)
+            aad = f"hb:{dev_id}:{seq}".encode("utf-8")
+            ct = AESGCM(hb_key).encrypt(nonce, json.dumps(payload).encode("utf-8"), aad)
+            hdrs = {
+                "Content-Type": "application/octet-stream",
+                "X-SH-Enc": "aes256gcm-v1",
+                "X-SH-Device": dev_id,
+                "X-SH-Seq": str(seq),
+            }
+            if caps:
+                hdrs["X-SH-Caps"] = caps
+            req = urllib.request.Request(
+                self.base_url + "/api/device/heartbeat",
+                data=nonce + ct,
+                method="POST",
+                headers=hdrs,
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                raw = resp.read()
+                enc_hdr = resp.headers.get("X-SH-Enc", "")
+                if enc_hdr == "aes256gcm-v1":
+                    return resp.status, enc_hdr, decrypt_heartbeat_response(hb_key_hex, dev_id, seq, raw)
+                return resp.status, enc_hdr, json.loads(raw.decode("utf-8"))
+
+        def send_ack(dev_id: str, dev_token: str, seq: int, payload: dict):
+            hb_key_hex = crypto_v1.derive_hb_key_hex(dev_token)
+            wire = encrypt_cmd_ack(hb_key_hex, dev_id, seq, payload)
+            req = urllib.request.Request(
+                self.base_url + "/api/device/cmd-ack",
+                data=wire,
+                method="POST",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "X-SH-Enc": "aes256gcm-v1",
+                    "X-SH-Device": dev_id,
+                    "X-SH-Seq": str(seq),
+                },
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+
+        def raw_browser_post(client: HttpClient, path: str, body_bytes: bytes, content_type: str | None = None):
+            hdrs = {}
+            if content_type is not None:
+                hdrs["Content-Type"] = content_type
+            req = urllib.request.Request(self.base_url + path, data=body_bytes, method="POST", headers=hdrs)
+            try:
+                with client.opener.open(req, timeout=8) as resp:
+                    return resp.status, resp.read().decode("utf-8")
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode("utf-8")
+
+        owner = HttpClient(self.base_url)
+        st, _ = owner.request(
+            "POST",
+            "/api/auth/register",
+            {"email": "ctrl@example.com", "password": "password123", "name": "Owner"},
+        )
+        self.assertEqual(st, 201)
+        dev_id, dev_token = pair_board(owner, "AA:BB:CC:33:00:01", "Casa 3B2")
+
+        # Initial heartbeat with cmd-v1 capability (no viewer yet -> pollSec 20)
+        st, enc_hdr, hb1 = send_hb(
+            dev_id,
+            dev_token,
+            100,
+            {"fwVersion": "1.12.22.01", "zones": {"zones": []}, "schedule": {"mode": "5+2"}},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(enc_hdr, "aes256gcm-v1")
+        self.assertEqual(hb1["status"], "ok")
+        self.assertEqual(hb1["pollSec"], 20)
+        self.assertEqual(hb1["commands"], [])
+
+        st, devs = owner.request("GET", "/api/devices")
+        self.assertEqual(st, 200)
+        self.assertTrue(devs["devices"][0]["supportsCommands"])
+
+        # Viewer reads snapshot -> adaptive pollSec drops to 4s
+        st, snap0 = owner.request("GET", f"/api/devices/{dev_id}/api/snapshot")
+        self.assertEqual(st, 200)
+        self.assertEqual(snap0["schedule"]["mode"], "5+2")
+
+        st, enc_hdr, hb2 = send_hb(dev_id, dev_token, 101, {"fwVersion": "1.12.22.01"})
+        self.assertEqual(st, 200)
+        self.assertEqual(enc_hdr, "aes256gcm-v1")
+        self.assertEqual(hb2["pollSec"], 4)
+
+        # Round-trip form-urlencoded command + snapshot refresh in ack
+        holder = {}
+
+        def do_post_mode():
+            holder["res"] = raw_browser_post(
+                owner,
+                f"/api/devices/{dev_id}/api/schedule/mode",
+                b"mode=constant",
+                "application/x-www-form-urlencoded",
+            )
+
+        t = threading.Thread(target=do_post_mode)
+        t.start()
+        time.sleep(0.15)
+
+        st, _, hb3 = send_hb(dev_id, dev_token, 102, {"fwVersion": "1.12.22.01"})
+        self.assertEqual(st, 200)
+        self.assertEqual(len(hb3["commands"]), 1)
+        cmd = hb3["commands"][0]
+        self.assertEqual(cmd["path"], "/api/schedule/mode")
+        self.assertEqual(cmd["body"], "mode=constant")
+        self.assertEqual(cmd["ct"], "application/x-www-form-urlencoded")
+
+        st, ack_res = send_ack(
+            dev_id,
+            dev_token,
+            103,
+            {
+                "results": [
+                    {
+                        "id": cmd["id"],
+                        "status": 200,
+                        "contentType": "application/json",
+                        "body": '{"mode":"constant"}',
+                    }
+                ],
+                "snapshot": {"schedule": {"mode": "constant"}},
+            },
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(ack_res["status"], "ok")
+
+        t.join(timeout=5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(holder["res"][0], 200)
+        self.assertEqual(json.loads(holder["res"][1]), {"mode": "constant"})
+
+        st, snap1 = owner.request("GET", f"/api/devices/{dev_id}/api/snapshot")
+        self.assertEqual(st, 200)
+        self.assertEqual(snap1["schedule"]["mode"], "constant")
+
+        # Body-less POST (Content-Length: 0)
+        holder2 = {}
+
+        def do_post_empty():
+            holder2["res"] = raw_browser_post(owner, f"/api/devices/{dev_id}/api/boiler/on", b"", None)
+
+        t2 = threading.Thread(target=do_post_empty)
+        t2.start()
+        time.sleep(0.15)
+        st, _, hb4 = send_hb(dev_id, dev_token, 104, {"fwVersion": "1.12.22.01"})
+        self.assertEqual(st, 200)
+        self.assertEqual(len(hb4["commands"]), 1)
+        cmd2 = hb4["commands"][0]
+        self.assertEqual(cmd2["path"], "/api/boiler/on")
+        self.assertEqual(cmd2["body"], "")
+        send_ack(
+            dev_id,
+            dev_token,
+            105,
+            {"results": [{"id": cmd2["id"], "status": 200, "contentType": "application/json", "body": '{"ok":true}'}]},
+        )
+        t2.join(timeout=5)
+        self.assertEqual(holder2["res"][0], 200)
+
+        # Query-preserving POST
+        holder3 = {}
+
+        def do_post_query():
+            holder3["res"] = raw_browser_post(
+                owner,
+                f"/api/devices/{dev_id}/api/zones/window/clear?id=2",
+                b"",
+                None,
+            )
+
+        t3 = threading.Thread(target=do_post_query)
+        t3.start()
+        time.sleep(0.15)
+        st, _, hb5 = send_hb(dev_id, dev_token, 106, {"fwVersion": "1.12.22.01"})
+        self.assertEqual(st, 200)
+        self.assertEqual(len(hb5["commands"]), 1)
+        cmd3 = hb5["commands"][0]
+        self.assertEqual(cmd3["path"], "/api/zones/window/clear?id=2")
+        send_ack(
+            dev_id,
+            dev_token,
+            107,
+            {"results": [{"id": cmd3["id"], "status": 200, "contentType": "application/json", "body": '{"ok":true}'}]},
+        )
+        t3.join(timeout=5)
+        self.assertEqual(holder3["res"][0], 200)
+
+    def test_3b2_security_roles_allowlist_replay_offline_timeout(self):
+        import os
+        import time
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from crypto_v1 import encrypt_cmd_ack
+
+        def pair_board(owner_client: HttpClient, mac: str, name: str):
+            esp = HttpClient(self.base_url)
+            st, start = esp.request(
+                "POST",
+                "/api/device/pair/start",
+                {"mac": mac, "name": name, "fwVersion": "1.12.22.01", "lanIp": "192.168.1.51"},
+            )
+            self.assertEqual(st, 200)
+            st, claim = owner_client.request("POST", "/api/devices/claim", {"code": start["code"], "name": name})
+            self.assertEqual(st, 200)
+            st, poll = esp.request(
+                "POST",
+                "/api/device/pair/poll",
+                {"code": start["code"], "claimSecret": start["claimSecret"]},
+            )
+            self.assertEqual(st, 200)
+            return claim["device"]["id"], poll["deviceToken"]
+
+        def send_hb(dev_id: str, dev_token: str, seq: int, payload: dict, caps: str = ""):
+            hb_key = bytes.fromhex(crypto_v1.derive_hb_key_hex(dev_token))
+            nonce = os.urandom(12)
+            aad = f"hb:{dev_id}:{seq}".encode("utf-8")
+            ct = AESGCM(hb_key).encrypt(nonce, json.dumps(payload).encode("utf-8"), aad)
+            hdrs = {
+                "Content-Type": "application/octet-stream",
+                "X-SH-Enc": "aes256gcm-v1",
+                "X-SH-Device": dev_id,
+                "X-SH-Seq": str(seq),
+            }
+            if caps:
+                hdrs["X-SH-Caps"] = caps
+            req = urllib.request.Request(
+                self.base_url + "/api/device/heartbeat",
+                data=nonce + ct,
+                method="POST",
+                headers=hdrs,
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status
+
+        def send_raw_ack(dev_id: str, wire: bytes, seq: int):
+            req = urllib.request.Request(
+                self.base_url + "/api/device/cmd-ack",
+                data=wire,
+                method="POST",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "X-SH-Enc": "aes256gcm-v1",
+                    "X-SH-Device": dev_id,
+                    "X-SH-Seq": str(seq),
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8"))
+
+        owner = HttpClient(self.base_url)
+        member = HttpClient(self.base_url)
+        st, mode = owner.request("GET", "/api/hub/mode")
+        self.assertEqual(st, 200)
+        self.assertEqual(mode["stage"], "3B-2")
+
+        owner.request("POST", "/api/auth/register", {"email": "own2@example.com", "password": "password123", "name": "Own"})
+        member.request("POST", "/api/auth/register", {"email": "mem2@example.com", "password": "password123", "name": "Mem"})
+
+        dev_id, dev_token = pair_board(owner, "AA:BB:CC:33:00:02", "Casa Sec")
+        self.assertEqual(send_hb(dev_id, dev_token, 10, {"fwVersion": "1.12.22.01"}, caps="cmd-v1"), 200)
+
+        st, _ = owner.request("POST", f"/api/devices/{dev_id}/members", {"email": "mem2@example.com", "role": "member"})
+        self.assertEqual(st, 200)
+
+        # Member role restrictions
+        for blocked_sub in ("boiler/on", "setup/zone-add", "ota/pull", "config/system"):
+            st, body = member.request("POST", f"/api/devices/{dev_id}/api/{blocked_sub}", {})
+            self.assertEqual(st, 403, blocked_sub)
+            self.assertEqual(body["error"], "insufficient_role", blocked_sub)
+
+        # Owner allowlist restrictions
+        for blocked_path in (
+            "/api/wifi/setup",
+            "/api/cloud/unpair",
+            "/api/config/credentials",
+            "/api/auth/lan-lock",
+            "/api/web/update",
+            "/api/dev/sensor",
+            "/api/diag/inject",
+            "/api/console/send",
+            "/api/relay/test",
+        ):
+            st, body = owner.request("POST", f"/api/devices/{dev_id}{blocked_path}", {})
+            self.assertEqual(st, 403, blocked_path)
+            self.assertEqual(body["error"], "command_not_allowed_in_cloud", blocked_path)
+
+        # Raw traversal & invalid query rejection
+        cookie_hdr = "; ".join(f"{c.name}={c.value}" for c in owner.cj)
+        for bad_path in (
+            f"/api/devices/{dev_id}/api/zones/../wifi/setup",
+            f"/api/devices/{dev_id}/api/zones/setpoint?a=1%20b=2",
+            f"/api/devices/{dev_id}/api/zones/setpoint?a=1&b=..%2F",
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", bad_path, body=b"{}", headers={"Cookie": cookie_hdr, "Content-Type": "application/json"})
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            self.assertIn(resp.status, (400, 403), bad_path)
+
+        # cmd-ack replay & tampered cipher rejection
+        hb_key_hex = crypto_v1.derive_hb_key_hex(dev_token)
+        replay_wire = encrypt_cmd_ack(hb_key_hex, dev_id, 10, {"results": []})
+        st, body = send_raw_ack(dev_id, replay_wire, 10)
+        self.assertEqual(st, 409)
+        self.assertEqual(body["error"], "replay_rejected")
+
+        tampered = bytearray(encrypt_cmd_ack(hb_key_hex, dev_id, 11, {"results": []}))
+        tampered[-1] ^= 0xFF
+        st, body = send_raw_ack(dev_id, bytes(tampered), 11)
+        self.assertEqual(st, 401)
+        self.assertEqual(body["error"], "invalid_cipher")
+
+        # Timeout returns 504
+        old_timeout = hub_server.CMD_WAIT_TIMEOUT_SEC
+        hub_server.CMD_WAIT_TIMEOUT_SEC = 0.35
+        try:
+            st, _ = owner.request("POST", f"/api/devices/{dev_id}/api/zones/setpoint", {"id": 1, "target": 22})
+            self.assertEqual(st, 504)
+        finally:
+            hub_server.CMD_WAIT_TIMEOUT_SEC = old_timeout
+
+        # Offline board returns 503
+        with self.srv.hub_db._lock:
+            self.srv.hub_db._conn.execute(
+                "UPDATE devices SET last_seen_at = ? WHERE id = ?",
+                (int(time.time()) - 120, dev_id),
+            )
+            self.srv.hub_db._conn.commit()
+        st, _ = owner.request("POST", f"/api/devices/{dev_id}/api/zones/setpoint", {"id": 1, "target": 22})
+        self.assertEqual(st, 503)
+
+        # Legacy 3B-1 board (no X-SH-Caps: cmd-v1) reports supportsCommands=False and returns 501
+        leg_id, leg_tok = pair_board(owner, "AA:BB:CC:33:00:03", "Casa Legacy")
+        self.assertEqual(send_hb(leg_id, leg_tok, 1, {"fwVersion": "1.12.21.01"}, caps=""), 200)
+        st, devs = owner.request("GET", "/api/devices")
+        leg_dev = next(d for d in devs["devices"] if d["id"] == leg_id)
+        self.assertFalse(leg_dev["supportsCommands"])
+        st, _ = owner.request("POST", f"/api/devices/{leg_id}/api/zones/setpoint", {"id": 1, "target": 22})
+        self.assertEqual(st, 501)
+
 
 if __name__ == "__main__":
     unittest.main()

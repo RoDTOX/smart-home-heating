@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SmartHeating Cloud Hub (Etapa 3A + 3B-1: Pull-OTA + Multi-Tenant SaaS)."""
+"""SmartHeating Cloud Hub (Etapa 3A + 3B-1 + 3B-2: Pull-OTA + Multi-Tenant SaaS + Remote Control)."""
 
 import gzip
 import hashlib
@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,8 +17,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from crypto_v1 import (
+    decrypt_cmd_ack,
     decrypt_heartbeat,
     decrypt_pair_request,
+    encrypt_heartbeat_response,
     encrypt_pair_response,
     load_or_create_hub_key,
 )
@@ -59,6 +62,96 @@ SNAPSHOT_ROUTE_MAP = {
     "schedule": "schedule",
     "ota/status": "ota",
 }
+
+ACTIVE_POLL_SEC = 4
+IDLE_POLL_SEC = 20
+ACTIVE_VIEWER_WINDOW_SEC = 60
+CMD_WAIT_TIMEOUT_SEC = 25
+CMD_TTL_SEC = 60
+CMD_MAX_PENDING_PER_DEVICE = 8
+CMD_MAX_BODY_BYTES = 4096
+CMD_MAX_RESP_BYTES = 8192
+
+CLOUD_CMD_MEMBER_SUBPATHS = frozenset({
+    "zones/setpoint",
+    "zones/toggle",
+    "zones/hold/clear",
+    "zones/window/clear",
+    "zones/window/threshold",
+    "schedule/enable",
+    "schedule/level",
+    "schedule/slots",
+    "schedule/reset",
+    "schedule/mode",
+    "schedule/constant",
+    "schedule/moment",
+    "schedule/names",
+    "season",
+})
+
+CLOUD_CMD_OWNER_SUBPATHS = frozenset({
+    "mode",
+    "boiler/on",
+    "boiler/off",
+    "boiler/cancel",
+    "boiler/runtime/reset",
+    "boiler/gas-meter",
+    "boiler/gas-meter/delete",
+    "boiler/gas-meter/update",
+    "zones/sensor",
+    "setup/location",
+    "setup/map-zone",
+    "setup/zone-add",
+    "setup/zone-delete",
+    "setup/sensor-search",
+    "setup/actuator-type",
+    "setup/pump",
+    "setup/sensor-timeout",
+    "config/system",
+    "config/import",
+    "diag/clear",
+    "diag/events/clear",
+    "diag/exercise",
+    "maint/selftest",
+    "maint/exercise",
+    "history/clear",
+    "ota/config",
+    "ota/check",
+    "ota/pull",
+    "assistant/key",
+    "assistant/chat",
+})
+
+
+def _has_bad_path_chars(s: str) -> bool:
+    if ".." in s or "//" in s or "#" in s or "\\" in s:
+        return True
+    for ch in s:
+        oc = ord(ch)
+        if oc < 0x20 or oc >= 0x7F or ch.isspace():
+            return True
+    return False
+
+
+def validate_cloud_command(subpath: str, query: str, role: str) -> tuple[str | None, int, str | None]:
+    sub_dec = unquote(subpath)
+    q_dec = unquote(query) if query else ""
+    if not subpath or _has_bad_path_chars(subpath) or _has_bad_path_chars(sub_dec):
+        return None, 400, "invalid_command_path"
+    if query and (_has_bad_path_chars(query) or _has_bad_path_chars(q_dec)):
+        return None, 400, "invalid_command_path"
+    full_path = f"/api/{subpath}" + (f"?{query}" if query else "")
+    if len(full_path) > 160:
+        return None, 400, "invalid_command_path"
+    if subpath in CLOUD_CMD_MEMBER_SUBPATHS:
+        if role not in ("owner", "installer", "member"):
+            return None, 403, "insufficient_role"
+        return full_path, 0, None
+    if subpath in CLOUD_CMD_OWNER_SUBPATHS:
+        if role in ("owner", "installer"):
+            return full_path, 0, None
+        return None, 403, "insufficient_role"
+    return None, 403, "command_not_allowed_in_cloud"
 
 
 def load_latest_manifest(ota_dir: Path):
@@ -271,11 +364,18 @@ class HubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def read_raw_body(self, max_bytes: int = MAX_JSON_BYTES):
+    def read_raw_body(self, max_bytes: int = MAX_JSON_BYTES, allow_empty: bool = False):
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None and allow_empty:
+            self._body_read = True
+            return b"", None
         try:
-            length = int(self.headers.get("Content-Length", "0"))
+            length = int(raw_len or "0")
         except ValueError:
             return None, "invalid_content_length"
+        if length == 0 and allow_empty:
+            self._body_read = True
+            return b"", None
         if length <= 0 or length > max_bytes:
             return None, "size_out_of_range"
         raw = self.rfile.read(length)
@@ -285,6 +385,16 @@ class HubHandler(BaseHTTPRequestHandler):
             return None, "unexpected_eof"
         self._body_read = True
         return raw, None
+
+    def _touch_active_viewer(self, dev_id: str) -> None:
+        with self.server.cmd_lock:  # type: ignore[attr-defined]
+            self.server.active_viewers[dev_id] = time.time()  # type: ignore[attr-defined]
+
+    def _poll_sec_for(self, dev_id: str) -> int:
+        now = time.time()
+        with self.server.cmd_lock:  # type: ignore[attr-defined]
+            last = self.server.active_viewers.get(dev_id, 0.0)  # type: ignore[attr-defined]
+        return ACTIVE_POLL_SEC if (now - last) <= ACTIVE_VIEWER_WINDOW_SEC else IDLE_POLL_SEC
 
     def read_json_body(self, max_bytes: int = MAX_JSON_BYTES):
         raw, err = self.read_raw_body(max_bytes)
@@ -385,7 +495,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 {
                     "mode": "cloud",
                     "service": "sh-hub",
-                    "stage": "3B-1",
+                    "stage": "3B-2",
                     "smtpConfigured": is_smtp_configured(),
                 },
             )
@@ -550,6 +660,7 @@ class HubHandler(BaseHTTPRequestHandler):
             if not self.db.get_user_device_role(user["id"], dev_id):
                 self.send_json(403, {"status": "error", "error": "forbidden"})
                 return
+            self._touch_active_viewer(dev_id)
             if subpath == "snapshot":
                 snaps = self.db.get_device_snapshots(dev_id, ("zones", "boilerStatus", "diag", "ble", "schedule"))
                 if "zones" not in snaps:
@@ -1108,10 +1219,29 @@ class HubHandler(BaseHTTPRequestHandler):
                 if not lan_ip and isinstance(body.get("boilerStatus"), dict):
                     lan_ip = str(body["boilerStatus"].get("ip", "")).strip()
                 snapshots = {k: body[k] for k in SNAPSHOT_KEYS if k in body}
-                if not self.db.save_heartbeat(dev["id"], fw, snapshots, lan_ip=lan_ip, seq=seq):
+                caps_hdr = self.headers.get("X-SH-Caps", "").strip()
+                caps_list = [c.strip() for c in caps_hdr.split(",") if c.strip()]
+                supports_cmd = "cmd-v1" in caps_list
+                if not self.db.save_heartbeat(
+                    dev["id"],
+                    fw,
+                    snapshots,
+                    lan_ip=lan_ip,
+                    seq=seq,
+                    cmd_caps=("cmd-v1" if supports_cmd else ""),
+                ):
                     self.send_json(409, {"status": "error", "error": "replay_rejected"})
                     return
-                self.send_json(200, {"status": "ok", "pollSec": 20})
+                if supports_cmd:
+                    poll_sec = self._poll_sec_for(dev["id"])
+                    cmds = self.db.claim_pending_commands(dev["id"], limit=4)
+                    if cmds:
+                        poll_sec = ACTIVE_POLL_SEC
+                    resp_obj = {"status": "ok", "pollSec": poll_sec, "commands": cmds}
+                    wire = encrypt_heartbeat_response(dev["hb_key"], dev_id, seq, resp_obj)
+                    self.send_binary(200, wire, [("X-SH-Enc", "aes256gcm-v1")])
+                    return
+                self.send_json(200, {"status": "ok", "pollSec": IDLE_POLL_SEC})
                 return
 
             tok = self._bearer_token()
@@ -1129,7 +1259,52 @@ class HubHandler(BaseHTTPRequestHandler):
                 lan_ip = str(body["boilerStatus"].get("ip", "")).strip()
             snapshots = {k: body[k] for k in SNAPSHOT_KEYS if k in body}
             self.db.save_heartbeat(dev["id"], fw, snapshots, lan_ip=lan_ip)
-            self.send_json(200, {"status": "ok", "pollSec": 20})
+            self.send_json(200, {"status": "ok", "pollSec": IDLE_POLL_SEC})
+            return
+
+        if path == "/api/device/cmd-ack":
+            enc = self.headers.get("X-SH-Enc", "").strip()
+            if enc != "aes256gcm-v1":
+                self.send_json(400, {"status": "error", "error": "encryption_required"})
+                return
+            dev_id = self.headers.get("X-SH-Device", "").strip()
+            seq_raw = self.headers.get("X-SH-Seq", "").strip()
+            try:
+                seq = int(seq_raw)
+            except ValueError:
+                self.send_json(400, {"status": "error", "error": "invalid_seq"})
+                return
+            if seq <= 0 or not dev_id:
+                self.send_json(400, {"status": "error", "error": "invalid_seq"})
+                return
+            dev = self.db.get_device_crypto(dev_id)
+            if not dev or not dev.get("hb_key"):
+                self.send_json(401, {"status": "error", "error": "invalid_device_token"})
+                return
+            raw, err = self.read_raw_body(MAX_JSON_BYTES)
+            if err or raw is None:
+                self.send_json(400, {"status": "error", "error": err or "empty_body"})
+                return
+            try:
+                body = decrypt_cmd_ack(dev["hb_key"], dev_id, seq, raw)
+            except Exception:
+                self.send_json(401, {"status": "error", "error": "invalid_cipher"})
+                return
+            results = body.get("results")
+            if not isinstance(results, list):
+                self.send_json(400, {"status": "error", "error": "invalid_results"})
+                return
+            snap_obj = body.get("snapshot") if isinstance(body.get("snapshot"), dict) else None
+            ok, done_ids = self.db.record_cmd_ack(dev["id"], seq, results, snapshots=snap_obj)
+            if not ok:
+                self.send_json(409, {"status": "error", "error": "replay_rejected"})
+                return
+            with self.server.cmd_lock:  # type: ignore[attr-defined]
+                for cid in done_ids:
+                    ev = self.server.cmd_waiters.get(cid)  # type: ignore[attr-defined]
+                    if ev is not None:
+                        ev.set()
+            self.send_json(200, {"status": "ok"})
             return
 
         if path == "/api/devices/claim":
@@ -1209,12 +1384,88 @@ class HubHandler(BaseHTTPRequestHandler):
             if not user:
                 return
             dev_id = unquote(m_cmd.group(1))
-            if not self.db.get_user_device_role(user["id"], dev_id):
+            role = self.db.get_user_device_role(user["id"], dev_id)
+            if not role:
                 self.send_json(403, {"status": "error", "error": "forbidden"})
                 return
+            subpath = m_cmd.group(2).strip("/")
+            full_path, err_status, err_code = validate_cloud_command(subpath, parsed.query, role)
+            if err_code or not full_path:
+                self.send_json(err_status, {"status": "error", "error": err_code or "invalid_command_path"})
+                return
+            self._touch_active_viewer(dev_id)
+            dev = self.db.get_device_for_user(dev_id, user["id"])
+            if not dev:
+                self.send_json(404, {"status": "error", "error": "device_not_found"})
+                return
+            if not dev.get("supportsCommands"):
+                self.send_json(
+                    501,
+                    {
+                        "status": "error",
+                        "error": "Placa ruleaza firmware 3B-1 (doar vizualizare). Fa update firmware (Pull-OTA sau local) pentru control remote 3B-2.",
+                    },
+                )
+                return
+            if not dev.get("online"):
+                self.send_json(
+                    503,
+                    {"status": "error", "error": "Placa este offline (fara heartbeat recent)."},
+                )
+                return
+            if self._throttle("cmd_user", f"{user['id']}:{dev_id}", 60, 60):
+                return
+            raw, err = self.read_raw_body(CMD_MAX_BODY_BYTES, allow_empty=True)
+            if err or raw is None:
+                self.send_json(400, {"status": "error", "error": err or "invalid_body"})
+                return
+            try:
+                body_str = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                self.send_json(400, {"status": "error", "error": "invalid_utf8"})
+                return
+            ct_in = self.headers.get("Content-Type", "").lower()
+            ct = "application/json" if ct_in.startswith("application/json") else "application/x-www-form-urlencoded"
+            cmd_id = "cmd_" + secrets.token_hex(12)
+            ev = threading.Event()
+            with self.server.cmd_lock:  # type: ignore[attr-defined]
+                self.server.cmd_waiters[cmd_id] = ev  # type: ignore[attr-defined]
+            cid, qerr = self.db.enqueue_command(
+                dev_id,
+                user["id"],
+                full_path,
+                ct,
+                body_str,
+                cmd_id=cmd_id,
+                ttl_sec=CMD_TTL_SEC,
+                max_pending=CMD_MAX_PENDING_PER_DEVICE,
+            )
+            if qerr or not cid:
+                with self.server.cmd_lock:  # type: ignore[attr-defined]
+                    self.server.cmd_waiters.pop(cmd_id, None)  # type: ignore[attr-defined]
+                self.send_json(429, {"status": "error", "error": qerr or "command_queue_full"})
+                return
+            try:
+                ev.wait(timeout=CMD_WAIT_TIMEOUT_SEC)
+            finally:
+                with self.server.cmd_lock:  # type: ignore[attr-defined]
+                    self.server.cmd_waiters.pop(cmd_id, None)  # type: ignore[attr-defined]
+            cmd = self.db.get_command(cmd_id)
+            if cmd and cmd["status"] == "done":
+                st = max(200, min(599, int(cmd["http_status"] or 200)))
+                rct = cmd["resp_content_type"] or "application/json; charset=utf-8"
+                payload = (cmd["resp_body"] or "").encode("utf-8")[:CMD_MAX_RESP_BYTES]
+                self.send_response(st)
+                self.send_header("Content-Type", rct)
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            self.db.mark_command_timeout(cmd_id)
             self.send_json(
-                501,
-                {"status": "error", "error": "Controlul remote prin cloud vine in Etapa 3B-2 (mod vizualizare live)."},
+                504,
+                {"status": "error", "error": "Placa nu a raspuns la timp (timeout comanda remote)."},
             )
             return
 
@@ -1322,6 +1573,9 @@ def make_server(host: str = "0.0.0.0", port: int = PORT, data_dir: Path = DATA_D
     srv.admin_token = admin_token  # type: ignore[attr-defined]
     srv.admin_sessions = {}  # type: ignore[attr-defined]
     srv.hub_priv_key, srv.hub_pub_bytes = load_or_create_hub_key(Path(data_dir))  # type: ignore[attr-defined]
+    srv.cmd_lock = threading.Lock()  # type: ignore[attr-defined]
+    srv.cmd_waiters = {}  # type: ignore[attr-defined]
+    srv.active_viewers = {}  # type: ignore[attr-defined]
     return srv
 
 

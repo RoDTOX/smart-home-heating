@@ -83,6 +83,50 @@ def decrypt_heartbeat(hb_key_hex: str, device_id: str, seq: int, raw: bytes) -> 
     return obj
 
 
+def encrypt_heartbeat_response(hb_key_hex: str, device_id: str, seq: int, obj: dict) -> bytes:
+    key = bytes.fromhex(hb_key_hex)
+    nonce = os.urandom(GCM_NONCE_LEN)
+    plain = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    aad = f"hb-resp:{device_id}:{seq}".encode("utf-8")
+    return nonce + AESGCM(key).encrypt(nonce, plain, aad)
+
+
+def decrypt_heartbeat_response(hb_key_hex: str, device_id: str, seq: int, raw: bytes) -> dict:
+    if len(raw) < GCM_OVERHEAD:
+        raise ValueError("cipher_too_short")
+    key = bytes.fromhex(hb_key_hex)
+    nonce = raw[:GCM_NONCE_LEN]
+    ct_tag = raw[GCM_NONCE_LEN:]
+    aad = f"hb-resp:{device_id}:{seq}".encode("utf-8")
+    plain = AESGCM(key).decrypt(nonce, ct_tag, aad)
+    obj = json.loads(plain.decode("utf-8"))
+    if not isinstance(obj, dict):
+        raise ValueError("json_must_be_object")
+    return obj
+
+
+def encrypt_cmd_ack(hb_key_hex: str, device_id: str, seq: int, obj: dict) -> bytes:
+    key = bytes.fromhex(hb_key_hex)
+    nonce = os.urandom(GCM_NONCE_LEN)
+    plain = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    aad = f"ack:{device_id}:{seq}".encode("utf-8")
+    return nonce + AESGCM(key).encrypt(nonce, plain, aad)
+
+
+def decrypt_cmd_ack(hb_key_hex: str, device_id: str, seq: int, raw: bytes) -> dict:
+    if len(raw) < GCM_OVERHEAD:
+        raise ValueError("cipher_too_short")
+    key = bytes.fromhex(hb_key_hex)
+    nonce = raw[:GCM_NONCE_LEN]
+    ct_tag = raw[GCM_NONCE_LEN:]
+    aad = f"ack:{device_id}:{seq}".encode("utf-8")
+    plain = AESGCM(key).decrypt(nonce, ct_tag, aad)
+    obj = json.loads(plain.decode("utf-8"))
+    if not isinstance(obj, dict):
+        raise ValueError("json_must_be_object")
+    return obj
+
+
 def canonical_ota_message(manifest: dict) -> bytes:
     return (
         f"sh-ota-v1\n"
