@@ -3075,10 +3075,7 @@ void handleApiOtaPull() {
     server.send(409, "application/json", resp);
     return;
   }
-  if (ESP.getFreeHeap() <= 75000UL) {
-    server.send(503, "application/json", F("{\"status\":\"error\",\"error\":\"Memorie RAM insuficienta pentru TLS\"}"));
-    return;
-  }
+  // Pull-OTA no longer uses TLS; real heap/fragmentation gate lives in OtaPullClient::preflightPull().
   char err[128] = "";
   if (isCloudLocalRequest()) {
     if (!otaPull.preflightPull(err, sizeof(err), true)) {
