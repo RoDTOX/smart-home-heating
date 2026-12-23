@@ -1891,5 +1891,13 @@ efresh() guarded, ocusout debounced).
 - **Root cause:** When `BLE_SEARCH_MAX_MS` (`10 min`) auto-expired in `BleSensorScanner::update()`, `stopSearch()` immediately called `prune()` and deleted `_searchSensors`, wiping slow-beaconing unassigned sensors (like Mi3 Mini, 2–5 min interval) before the user finished mapping.
 - **What:**
   - `include/BleSensorScanner.h`, `src/BleSensorScanner.cpp`: added `BLE_DISCOVERED_GRACE_MS` (`30 min`) and `stopSearch(bool pruneNow = true)`. Manual `action=stop` (`src/WebApi.cpp:1277`) keeps `pruneNow=true` (preserving `FR-11.6` / `SWE.5-TC30.10` strictly). Auto-expiry calls `stopSearch(false)`: compacts assigned sensors first, then bindkey-paired unassigned, then remaining unassigned into static `BLE_STATIC_SLOTS` (`12`, stack-only `keep[]`), frees `_searchSensors` heap immediately, and preserves the list for `30 min` (also across scan restarts inside the grace window).
-- **Verified:** `pio test -e native` (`60/60` passed), `pio run -e esp32dev` (pending task completion).
+- **Verified:** `pio test -e native` (`60/60` passed), `pio run -e esp32dev` (`SUCCESS`, `RAM 23.8%`, `Flash 80.3%`), live on `.20` (`Dec 24 2026 01:08:35`, `heap=92,280 B`, `4/4` Mi3 Mini zones intact). Committed `de9a31b`.
+
+## [24.12.2026] - Fix provisioning pairCode visibility & Cloud account-switch `403`
+
+- **Root cause:** `WIFI_PORTAL_HTML` `showOkDone()` ignored `d.pairCode` even though `handleApiWifiSave()` returned it; revisiting `/wifi` did not show `pairCode`; `handleCloudLogout()` and device-list refresh in `webapp/App.tsx` did not clear stale `shh-cloud-device-v1` from `localStorage` (causing `HTTP 403` on the prior account's device after switching accounts); `EmptyDeviceOnboarding` gave no hint when `/api/devices/nearby` missed boards due to mobile data/VPN/IPv6.
+- **What:**
+  - `src/WebApi.cpp`: display copyable `pairCode` and `serial` in `showOkDone()` (and link `?claim=<pairCode>`), plus return & render `pairCode` in `/api/wifi/scan` while unpaired.
+  - `webapp/App.tsx`: remove `shh-cloud-device-v1` on logout and reset `cloudSelectedId` when removed from `cloudDevices`.
+  - `webapp/components/CloudShell.tsx`: clarify `pairCode`/`SH-XXXXXX` wording and add mobile-data/VPN/IPv6 hint when nearby discovery returns empty.
 

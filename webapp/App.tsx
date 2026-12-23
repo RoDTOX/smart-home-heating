@@ -509,7 +509,21 @@ export const App: React.FC = () => {
     if (!isCloudMode || !cloudUser) return;
     const id = setInterval(() => {
       void cloudListDevices()
-        .then((devs) => setCloudDevices(devs))
+        .then((devs) => {
+          setCloudDevices(devs);
+          setCloudSelectedId((prev) => {
+            if (prev && devs.some((d) => d.id === prev)) return prev;
+            const next = devs[0]?.id ?? null;
+            setCloudDeviceId(next);
+            try {
+              if (next) localStorage.setItem('shh-cloud-device-v1', next);
+              else localStorage.removeItem('shh-cloud-device-v1');
+            } catch {
+              // ignore
+            }
+            return next;
+          });
+        })
         .catch(() => {});
     }, 20000);
     return () => clearInterval(id);
@@ -736,6 +750,11 @@ export const App: React.FC = () => {
       setCloudDevices([]);
       setCloudSelectedId(null);
       setCloudDeviceId(null);
+      try {
+        localStorage.removeItem('shh-cloud-device-v1');
+      } catch {
+        // ignore
+      }
       setLiveMode(false);
       setCloudWaitingHeartbeat(false);
       setAssistantOpen(false);

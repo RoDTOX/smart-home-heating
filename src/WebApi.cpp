@@ -2406,11 +2406,24 @@ function showOkDone(d){
   const cpBtn=document.createElement('button');cpBtn.type='button';cpBtn.className='sec';cpBtn.textContent='Copiaza IP';cpBtn.onclick=()=>copyTxt(ipUrl,cpBtn);
   ipRow.appendChild(ipEl);ipRow.appendChild(cpBtn);m.appendChild(ipRow);
   add('mDNS: '+(d.mdns||'http://smartheating.local'));
-  if(d.cloudEnabled&&d.serial){
-    add('Cod placa (unic):');
-    add(d.serial,'code');
+  if(d.cloudEnabled&&(d.pairCode||d.serial)){
+    if(d.pairCode){
+      add('Cod asociere Cloud (6 caractere):');
+      const pcRow=document.createElement('div');pcRow.className='ipbox';
+      const pcEl=document.createElement('div');pcEl.className='code';pcEl.textContent=d.pairCode;
+      const cpPc=document.createElement('button');cpPc.type='button';cpPc.className='sec';cpPc.textContent='Copiaza cod';cpPc.onclick=()=>copyTxt(d.pairCode,cpPc);
+      pcRow.appendChild(pcEl);pcRow.appendChild(cpPc);m.appendChild(pcRow);
+    }
+    if(d.serial){
+      add('Serial placa (alternativ):');
+      const srRow=document.createElement('div');srRow.className='ipbox';
+      const srEl=document.createElement('div');srEl.className='code';srEl.textContent=d.serial;
+      const cpSr=document.createElement('button');cpSr.type='button';cpSr.className='sec';cpSr.textContent='Copiaza';cpSr.onclick=()=>copyTxt(d.serial,cpSr);
+      srRow.appendChild(srEl);srRow.appendChild(cpSr);m.appendChild(srRow);
+    }
+    const claimCode=d.pairCode||d.serial;
     const a=document.createElement('a');
-    a.href=d.claimUrl||('https://heating.mysmarthome.cc/?claim='+encodeURIComponent(d.serial));
+    a.href=d.claimUrl||('https://heating.mysmarthome.cc/?claim='+encodeURIComponent(claimCode));
     a.target='_blank';a.rel='noopener';
     a.textContent='Asociaza in Cloud (heating.mysmarthome.cc) ->';
     a.style.cssText='display:block;margin:8px 0;padding:10px;border-radius:10px;background:#f59e0b;color:#111827;font-weight:700;text-align:center;text-decoration:none';
@@ -2436,7 +2449,8 @@ async function scan(){
     if(r.status===401||r.status===403){$('authBox').style.display='block';show('err','Introdu parola Admin LAN si apasa Scaneaza retele.');return;}
     const d=await r.json();
     const ser=d.serial?(' · Serial: '+d.serial):'';
-    $('cur').textContent=(d.connected?('Conectat la: '+d.currentSsid+' ('+d.ip+')'):('Neconectat · SSID curent: '+(d.currentSsid||'—')))+ser;
+    const pc=(!d.cloudPaired&&d.pairCode)?(' · Cod asociere: '+d.pairCode):'';
+    $('cur').textContent=(d.connected?('Conectat la: '+d.currentSsid+' ('+d.ip+')'):('Neconectat · SSID curent: '+(d.currentSsid||'—')))+ser+pc;
     if(d.cloudPaired)$('cldRow').style.display='none';
     const sel=$('net');sel.innerHTML='';
     (d.networks||[]).forEach(n=>{const o=document.createElement('option');o.value=n.ssid;o.textContent=n.ssid+' ('+n.rssi+' dBm'+(n.secure?' · WPA':'')+')';if(n.ssid===d.currentSsid)o.selected=true;sel.appendChild(o);});
@@ -2543,16 +2557,22 @@ void handleApiWifiScan() {
     }
   }
 
-  char curSsid[33], escSsid[72], ser[12], escSer[24];
+  char curSsid[33], escSsid[72], ser[12], escSer[24], pairCode[8] = "", escCode[16];
   wifiGetActiveSsid(curSsid, sizeof(curSsid));
   jsonEscapeInto(curSsid, escSsid, sizeof(escSsid));
   cloudClient.getSerial(ser, sizeof(ser));
   jsonEscapeInto(ser, escSer, sizeof(escSer));
+  if (!cloudClient.isPaired()) {
+    CloudStatus cst;
+    cloudClient.getStatus(cst);
+    strlcpy(pairCode, cst.pairCode, sizeof(pairCode));
+  }
+  jsonEscapeInto(pairCode, escCode, sizeof(escCode));
   JsonOut o;
-  o.put("{\"status\":\"ok\",\"currentSsid\":\"%s\",\"connected\":%s,\"ip\":\"%s\",\"serial\":\"%s\",\"cloudPaired\":%s,\"networks\":[",
+  o.put("{\"status\":\"ok\",\"currentSsid\":\"%s\",\"connected\":%s,\"ip\":\"%s\",\"serial\":\"%s\",\"cloudPaired\":%s,\"pairCode\":\"%s\",\"networks\":[",
         escSsid, tf(WiFi.status() == WL_CONNECTED),
         WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "",
-        escSer, tf(cloudClient.isPaired()));
+        escSer, tf(cloudClient.isPaired()), escCode);
   for (int i = 0; i < count; i++) {
     char esc[72];
     jsonEscapeInto(best[i].ssid.c_str(), esc, sizeof(esc));
@@ -2641,7 +2661,8 @@ void handleApiWifiSetup() {
     char resp[576];
     snprintf(resp, sizeof(resp),
              "{\"status\":\"ok\",\"ssid\":\"%s\",\"ip\":\"%s\",\"mdns\":\"http://%s.local\",\"serial\":\"%s\",\"cloudEnabled\":%s,\"claimUrl\":\"https://heating.mysmarthome.cc/?claim=%s\",\"pairCode\":\"%s\",\"cloudError\":\"%s\"}",
-             esc, WiFi.localIP().toString().c_str(), escMdns, escSer, tf(wantCloud), escSer, escCode, escCloudErr);
+             esc, WiFi.localIP().toString().c_str(), escMdns, escSer, tf(wantCloud),
+             pairCode[0] ? escCode : escSer, escCode, escCloudErr);
     server.send(200, "application/json", resp);
     wifiScheduleReboot(180000);
     return;

@@ -910,8 +910,13 @@ export const CloudEmptyDevices: React.FC<{ onClaimed: (dev: CloudDevice) => void
       ) : (
         <>
           <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-            Introdu codul unic al plăcii (tipărit pe cutie / afișat în setup-ul Wi-Fi sau în <code>http://smartheating.local</code> → Admin):
+            Introdu codul de asociere (6 caractere) sau serialul plăcii (<code>SH-XXXXXX</code>) afișat în setup-ul Wi-Fi (<code>/wifi</code>) sau în <code>http://smartheating.local</code> → Admin:
           </p>
+          {!scanBusy && (
+            <p className="mt-1 text-[11px] leading-relaxed opacity-80" style={{ color: 'var(--muted)' }}>
+              Nu apare automat? Dezactivează datele mobile / VPN (sau IPv6) și asigură-te că telefonul este pe același Wi-Fi cu placa.
+            </p>
+          )}
           <input
             type="text"
             required
