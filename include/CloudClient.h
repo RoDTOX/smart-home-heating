@@ -43,6 +43,8 @@ public:
   bool verifyLocalSecret(const char* candidate) const;
   void deferOtaCheck();
   void deferOtaPull();
+  bool consumeWifiRecoveryRequest();
+  uint32_t getLastSyncOkMs() const { return _lastSyncOkMs; }
 
   // Exposed for background FreeRTOS tasks on Core 0 only
   void runPairStartTask();
@@ -75,8 +77,10 @@ private:
   volatile bool _busy = false;
   volatile bool _pendingSave = false;
   volatile bool _fastFollowupPending = false;
+  volatile bool _wifiRecoveryRequested = false;
   volatile DeferredOta _deferredOta = DeferredOta::None;
   bool _syncedOnce = false;
+  uint8_t _consecNetFails = 0;
   uint32_t _bootMs = 0;
   uint32_t _pollIntervalMs = 20000UL;
   uint32_t _lastSyncAttemptMs = 0;

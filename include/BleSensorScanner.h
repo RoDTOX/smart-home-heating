@@ -10,7 +10,8 @@
 #define BLE_SEARCH_MAX_UNASSIGNED 32
 #define MAX_BLE_SENSORS (BLE_STATIC_SLOTS + BLE_SEARCH_MAX_UNASSIGNED)
 #define BLE_MAX_BINDKEYS 12
-#define BLE_SEARCH_MAX_MS (10UL * 60UL * 1000UL)  // a search ends after 10 min (FR-11.5)
+#define BLE_SEARCH_MAX_MS (10UL * 60UL * 1000UL)       // a search ends after 10 min (FR-11.5)
+#define BLE_DISCOVERED_GRACE_MS (30UL * 60UL * 1000UL) // keep discovered sensors 30 min after auto-expiry
 
 // true when a zone uses this sensor (by MAC or by alias)
 typedef bool (*SensorAssignedFn)(const char* mac, const char* name);
@@ -87,10 +88,10 @@ public:
     // Sensor search (FR-11.5): outside a search only the sensors assigned to zones are kept (FR-11.6)
     void setAssignedFn(SensorAssignedFn fn) { _assigned = fn; }
     void startSearch();
-    void stopSearch();
+    void stopSearch(bool pruneNow = true);
     bool isSearching() const { return _searching; }
     uint32_t searchRemainingSec() const;
-    void prune();  // outside a search: drops the sensors no zone uses (FR-11.6)
+    void prune();  // outside a search (and after grace window): drops sensors no zone uses (FR-11.6)
     bool isAssignedSensor(const BleSensorData* s) const { return isAssigned(s->mac, s->name); }
 
     bool isScanning() const { return _isScanning; }
@@ -132,7 +133,9 @@ private:
     uint32_t _lastScanCheckMs;
     SensorAssignedFn _assigned = nullptr;
     bool _searching = false;
+    bool _inGrace = false;
     uint32_t _searchStartMs = 0;
+    uint32_t _graceStartMs = 0;
     uint32_t _lastPruneMs = 0;
     uint32_t _lastSuspectCheckMs = 0;
     bool noteDiscard(BleSensorData* s);

@@ -127,6 +127,7 @@ interface AdminViewProps {
   onOtaPull?: () => void;
   onOtaToggleEnabled?: (enabled: boolean) => void;
   isCloudMode?: boolean;
+  cloudOffline?: boolean;
   localCloudStatus?: LocalCloudStatus | null;
   onCloudPair?: () => void;
   onCloudUnpair?: () => void;
@@ -166,6 +167,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onOtaPull,
   onOtaToggleEnabled,
   isCloudMode = false,
+  cloudOffline = false,
   localCloudStatus,
   onCloudPair,
   onCloudUnpair,
@@ -361,7 +363,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const isBleScanning = Boolean(state.bleSearching) || scanningBle;
+  const isBleScanning = !cloudOffline && (Boolean(state.bleSearching) || scanningBle);
 
   const triggerBleScan = () => {
     setScanningBle(true);

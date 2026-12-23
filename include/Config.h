@@ -71,8 +71,8 @@
 // ==========================================
 // 5. Xiaomi BLE Thermometer Mappings (LYWSD03MMC)
 // ==========================================
-#define BLE_SCAN_INTERVAL_MS  100   // BLE scan interval
-#define BLE_SCAN_WINDOW_MS    90    // BLE scan window (90% duty cycle for high-sensitivity capture through multiple walls)
+#define BLE_SCAN_INTERVAL_MS  160   // BLE scan interval (~28% duty for reliable 2.4 GHz Wi-Fi/BLE coexistence)
+#define BLE_SCAN_WINDOW_MS    45    // BLE scan window (catches PVVX/BTHome/MiBeacon without starving Wi-Fi STA)
 // Sensor MACs and names are set at commissioning and stored in NVS (FR-11.1), never compiled in.
 
 // ==========================================

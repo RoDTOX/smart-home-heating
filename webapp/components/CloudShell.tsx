@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { HelpCircle, Layers, LogOut, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { HelpCircle, Layers, LogOut, Plus, RefreshCw, Settings, Trash2, WifiOff } from 'lucide-react';
 import {
   cloudAddMember,
   cloudClaimDevice,
@@ -506,6 +506,36 @@ export const CloudTopBar: React.FC<{
           </div>
         </div>
       </div>
+
+      {current && !current.online && (
+        <div
+          className="border-b px-3 py-2 text-xs"
+          style={{
+            background: 'color-mix(in srgb, var(--err) 14%, var(--surface))',
+            borderColor: 'color-mix(in srgb, var(--err) 45%, var(--border))',
+            color: 'var(--fg)',
+          }}
+          role="alert"
+          data-testid="cloud-offline-banner"
+        >
+          <div className="mx-auto flex max-w-[1440px] items-center gap-2">
+            <WifiOff className="h-4 w-4 shrink-0" style={{ color: 'var(--err)' }} aria-hidden="true" />
+            <span className="leading-snug">
+              <strong>Placa „{current.name}” este OFFLINE</strong>
+              {' '}
+              ({current.lastSeenSecAgo === null
+                ? 'niciun heartbeat primit'
+                : current.lastSeenSecAgo >= 3600
+                  ? `ultimul contact acum ${Math.floor(current.lastSeenSecAgo / 3600)}h ${Math.floor((current.lastSeenSecAgo % 3600) / 60)}m`
+                  : current.lastSeenSecAgo >= 60
+                    ? `ultimul contact acum ${Math.floor(current.lastSeenSecAgo / 60)} min`
+                    : `ultimul contact acum ${current.lastSeenSecAgo}s`}).
+              {' '}
+              Datele afișate sunt din ultima sincronizare; comenzile remote sunt indisponibile până revine online.
+            </span>
+          </div>
+        </div>
+      )}
 
       {claimOpen && (
         <div

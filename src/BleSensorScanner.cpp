@@ -116,7 +116,7 @@ const BleSensorData* BleSensorScanner::slotPtr(size_t i) const {
 
 void BleSensorScanner::startSearch() {
     if (_searching) return;  // a second start does not restart the 10 min (FR-11.5)
-    prune();                 // the list of an earlier search is gone
+    if (!_inGrace) prune();  // preserve sensors discovered within grace window
     BleSensorData* buf = nullptr;
     if (!_searchSensors) {
         buf = new (std::nothrow) BleSensorData[BLE_SEARCH_MAX_UNASSIGNED];
@@ -126,22 +126,66 @@ void BleSensorScanner::startSearch() {
     if (buf && !_searchSensors) { _searchSensors = buf; buf = nullptr; }
     _searchStartMs = millis();
     _searching = true;
+    _inGrace = false;
     portEXIT_CRITICAL(&tableMux);
     delete[] buf;
     netConsole.println(F("[BLE] Sensor search started"));
 }
 
-void BleSensorScanner::stopSearch() {
+void BleSensorScanner::stopSearch(bool pruneNow) {
     if (!_searching) return;
     _searching = false;
-    prune();
+    if (pruneNow) {
+        _inGrace = false;
+        prune();
+        portENTER_CRITICAL(&tableMux);
+        BleSensorData* old = _searchSensors;
+        _searchSensors = nullptr;
+        if (_sensorCount > BLE_STATIC_SLOTS) _sensorCount = BLE_STATIC_SLOTS;
+        portEXIT_CRITICAL(&tableMux);
+        delete[] old;
+        netConsole.println(F("[BLE] Sensor search ended"));
+        return;
+    }
+
+    // Auto-expiry: free search heap buffer, keep assigned + up to BLE_STATIC_SLOTS
+    // discovered sensors (bindkey-paired first) for BLE_DISCOVERED_GRACE_MS.
     portENTER_CRITICAL(&tableMux);
+    uint8_t keep[MAX_BLE_SENSORS];
+    memset(keep, 0, sizeof(keep));
+    size_t keepCount = 0;
+    for (size_t i = 0; i < _sensorCount && keepCount < BLE_STATIC_SLOTS; i++) {
+        const BleSensorData* s = slotPtr(i);
+        if (s && isAssigned(s->mac, s->name)) { keep[i] = 1; keepCount++; }
+    }
+    for (size_t i = 0; i < _sensorCount && keepCount < BLE_STATIC_SLOTS; i++) {
+        if (keep[i]) continue;
+        const BleSensorData* s = slotPtr(i);
+        if (s && hasBindKey(s->mac)) { keep[i] = 1; keepCount++; }
+    }
+    for (size_t i = 0; i < _sensorCount && keepCount < BLE_STATIC_SLOTS; i++) {
+        if (keep[i]) continue;
+        const BleSensorData* s = slotPtr(i);
+        if (s) { keep[i] = 1; keepCount++; }
+    }
+    size_t dst = 0;
+    for (size_t i = 0; i < _sensorCount; i++) {
+        if (!keep[i]) continue;
+        if (dst != i) {
+            BleSensorData* d = slotPtr(dst);
+            BleSensorData* src = slotPtr(i);
+            if (d && src) *d = *src;
+        }
+        dst++;
+    }
+    _sensorCount = dst;
     BleSensorData* old = _searchSensors;
     _searchSensors = nullptr;
-    if (_sensorCount > BLE_STATIC_SLOTS) _sensorCount = BLE_STATIC_SLOTS;
+    _inGrace = true;
+    _graceStartMs = millis();
     portEXIT_CRITICAL(&tableMux);
     delete[] old;
-    netConsole.println(F("[BLE] Sensor search ended"));
+    netConsole.println(F("[BLE] Sensor search ended (keeping discovered list 30m)"));
 }
 
 uint32_t BleSensorScanner::searchRemainingSec() const {
@@ -150,8 +194,12 @@ uint32_t BleSensorScanner::searchRemainingSec() const {
     return elapsed >= BLE_SEARCH_MAX_MS ? 0 : (BLE_SEARCH_MAX_MS - elapsed + 999) / 1000;
 }
 
-// FR-11.6: outside a search only the sensors assigned to zones stay in the table
+// FR-11.6: outside a search (and after the auto-expiry grace window) only sensors assigned to zones stay
 void BleSensorScanner::prune() {
+    if (_inGrace) {
+        if ((uint32_t)(millis() - _graceStartMs) < BLE_DISCOVERED_GRACE_MS) return;
+        _inGrace = false;
+    }
     portENTER_CRITICAL(&tableMux);
     size_t kept = 0;
     for (size_t i = 0; i < _sensorCount; i++) {
@@ -201,7 +249,7 @@ void BleSensorScanner::update() {
         if (_dtc103Active && !anyOob) { diagEngine.clearDtc(Dtc::ERR_TEMP_OUT_OF_BOUNDS); _dtc103Active = false; }
         if (_dtc104Active && !anySus) { diagEngine.clearDtc(Dtc::WARN_SENSOR_SUSPECT); _dtc104Active = false; }
     }
-    if (_searching && now - _searchStartMs >= BLE_SEARCH_MAX_MS) stopSearch();
+    if (_searching && now - _searchStartMs >= BLE_SEARCH_MAX_MS) stopSearch(false);
     if (!_searching && now - _lastPruneMs >= 1000UL) {  // a zone may have been deleted or given another sensor
         _lastPruneMs = now;
         prune();

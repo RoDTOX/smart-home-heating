@@ -1861,3 +1861,35 @@ efresh() guarded, ocusout debounced).
   - `node --check` on extracted `<script>` block from `hub/admin.html`: exit code `0`.
   - Pending deploy/rebuild of `sh-hub` container on Lenovo `192.168.1.11` so `heating.mysmarthome.cc/admin` serves the updated page.
 
+## [23.12.2026] - Fix Cloud `cmd-ack` JSON corruption (ArduinoJson v7 `String` wipe)
+
+- **Root cause:** In `src/CloudClient.cpp`, `serializeJson(itemDoc, ackJson)` cleared `ackJson` via ArduinoJson v7's `Writer<::String>`, wiping the `"{\"results\":["` prefix and sending malformed JSON to `POST /api/device/cmd-ack` (`HTTP 401`, causing `HTTP 504` timeouts on all real Cloud `cmd-v1` commands). Also removed unused `fetchLoopbackSnapshot()` (chunked `/api/snapshot` could not be parsed via raw `getStreamPtr()`).
+- **What:**
+  - `src/CloudClient.cpp`: serialize each result into a temporary `String itemJson` and append with `ackJson += itemJson;`, closing with `ackJson += "]}";`; removed dead `fetchLoopbackSnapshot()`.
+- **Verified:**
+  - `pio test -e native`: `60/60` passed.
+  - `pio run -e esp32dev`: `SUCCESS` (`RAM: 77,888 B / 23.8%`, `Flash: 1,473,133 B / 80.3%`, `firmware.bin: 1,479,456 B`).
+  - Flashed Board 2 (`192.168.1.27`, `SH-1AAA6C`) via LAN OTA (`v1.12.23.01`, `Dec 23 2026 13:25:25`, `heap=91728 B`, `9/12` bindkeys intact).
+  - Live Cloud `cmd-v1` end-to-end on `dev_048de81b4b`: `/api/console/tail` -> `POST /api/device/cmd-ack HTTP/1.1" 200` (`0.31s` round-trip, `status=done`, `http=200`, `1395 B` live logs).
+  - Pending: flash the same build onto Board 1 (`192.168.1.20`) once it returns online.
+
+## [24.12.2026] - Fix 2.4 GHz BLE/Wi-Fi coexistence starvation, zombie-Wi-Fi recovery & Cloud offline banner
+
+- **Root cause:** `BLE_SCAN_WINDOW_MS = 90` / `BLE_SCAN_INTERVAL_MS = 100` (90% BLE duty cycle) starved ESP32's single 2.4 GHz radio during active BLE search + 4s Cloud heartbeats, causing Wi-Fi STA to wedge in zombie `WL_CONNECTED` state (or trap in channel-1 SoftAP when router was on channel 11 because the 3-min retry called `WiFi.begin()` without tearing down SoftAP). Cloud UI also hid the offline state behind stale snapshots and a frozen `Scanare pasivă BLE activă` banner.
+- **What:**
+  - `include/Config.h`: lowered BLE passive scan duty cycle from `90/100 ms` (90%) to `45/160 ms` (~28%).
+  - `include/CloudClient.h`, `src/CloudClient.cpp`: track consecutive Cloud heartbeat transport failures (`code < 0` / init fail) while `WiFi.status() == WL_CONNECTED`; request STA recovery after 6 consecutive failures.
+  - `src/main.cpp`: in `updateWifiWatchdog()`, handle `cloudClient.consumeWifiRecoveryRequest()` with clean `WIFI_STA` reconnect (60s cooldown, FR-3 safe reboot after 4 persistent strikes only when boiler is OFF and not `PENDING_OFF`); tear down SoftAP cleanly before 3-min STA retry.
+  - `webapp/components/CloudShell.tsx`, `webapp/App.tsx`, `webapp/components/AdminView.tsx`: add `data-testid="cloud-offline-banner"` showing exact offline duration when selected Cloud board is offline, and hide stale `ble-scan-banner` while offline.
+- **Verified:**
+  - `pio test -e native`: `60/60` passed; `pio run -e esp32dev`: `SUCCESS` (`RAM 23.8%`, `Flash 80.3%`).
+  - `webapp`: `lint=0`, `test=21/21`, `build=0`, `index.html.gz = 221,580 B`; deployed live to `sh-hub` (`https://heating.mysmarthome.cc/`).
+  - Live 4-min soak test (`task-1412`) on Board 1 (`192.168.1.20`, `Dec 24 2026 00:16:01`) with active BLE scan: `0/12` failures, `maxHbAge=10.7s`, `minHeap=39,588 B` (steady `83-91 KB`), `START_CMD`/`END_CMD` `HTTP 200`, `4/4` Mi3 Mini sensors received and mapped (`Living=D804`, `Kids=EF67`, `Adults=D126`, `Baie=CE31`).
+
+## [24.12.2026] - Preserve discovered BLE sensors 30 min after search auto-expiry (`FR-11.6` UX)
+
+- **Root cause:** When `BLE_SEARCH_MAX_MS` (`10 min`) auto-expired in `BleSensorScanner::update()`, `stopSearch()` immediately called `prune()` and deleted `_searchSensors`, wiping slow-beaconing unassigned sensors (like Mi3 Mini, 2–5 min interval) before the user finished mapping.
+- **What:**
+  - `include/BleSensorScanner.h`, `src/BleSensorScanner.cpp`: added `BLE_DISCOVERED_GRACE_MS` (`30 min`) and `stopSearch(bool pruneNow = true)`. Manual `action=stop` (`src/WebApi.cpp:1277`) keeps `pruneNow=true` (preserving `FR-11.6` / `SWE.5-TC30.10` strictly). Auto-expiry calls `stopSearch(false)`: compacts assigned sensors first, then bindkey-paired unassigned, then remaining unassigned into static `BLE_STATIC_SLOTS` (`12`, stack-only `keep[]`), frees `_searchSensors` heap immediately, and preserves the list for `30 min` (also across scan restarts inside the grace window).
+- **Verified:** `pio test -e native` (`60/60` passed), `pio run -e esp32dev` (pending task completion).
+

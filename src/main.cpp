@@ -379,11 +379,20 @@ void setupWifi() {
 
 // Wi-Fi Connection Supervisor & Auto-Recovery Watchdog
 static uint32_t _lastWifiCheckMs = 0;
+static uint32_t _lastCloudRecoveryMs = 0;
+static uint32_t _lastSeenCloudOkMs = 0;
+static uint8_t _wifiRecoveryStrikes = 0;
 
 void updateWifiWatchdog() {
   uint32_t now = millis();
   if (now - _lastWifiCheckMs < 10000UL) return; // Non-blocking check every 10s
   _lastWifiCheckMs = now;
+
+  uint32_t cloudOkMs = cloudClient.getLastSyncOkMs();
+  if (cloudOkMs != _lastSeenCloudOkMs) {
+    _lastSeenCloudOkMs = cloudOkMs;
+    _wifiRecoveryStrikes = 0;
+  }
 
   if (WiFi.status() == WL_CONNECTED) {
     if (softApActive && !wifiSetupPinned) {
@@ -404,6 +413,27 @@ void updateWifiWatchdog() {
                         WiFi.localIP().toString().c_str(), WiFi.RSSI());
       diagEngine.clearDtc(Dtc::WARN_WIFI_SIGNAL_DEGRADED);
       ensureMdnsStarted(true);
+    }
+    if (cloudClient.consumeWifiRecoveryRequest() &&
+        hasConfiguredWifiSsid() &&
+        !softApActive &&
+        (_lastCloudRecoveryMs == 0 || (now - _lastCloudRecoveryMs) >= 60000UL)) {
+      _lastCloudRecoveryMs = now;
+      _wifiRecoveryStrikes++;
+      netConsole.printf("[WiFi][WARN] Cloud unreachable while STA connected (strike %u) — forcing clean STA reconnect...\n",
+                        (unsigned)_wifiRecoveryStrikes);
+      bool boilerBusy = (boilerRadio.hasTransmittedOnce() && boilerRadio.isLastCommandOn()) ||
+                        boilerRadio.getPendingAction() == PENDING_OFF;
+      if (_wifiRecoveryStrikes >= 4 && !boilerBusy) {
+        netConsole.println(F("[WiFi][RECOVERY] Persistent zombie Wi-Fi link — performing FR-3 safe reboot"));
+        wifiScheduleReboot(1000);
+      } else {
+        WiFi.disconnect(false, false);
+        delay(50);
+        WiFi.mode(WIFI_STA);
+        WiFi.setAutoReconnect(true);
+        WiFi.begin(g_wifiSsid, g_wifiPass);
+      }
     }
   } else {
     if (_wifiWasConnected) {
@@ -427,7 +457,13 @@ void updateWifiWatchdog() {
     // or if setup mode was explicitly pinned. Only retry saved STA once every 3 min when idle.
     if (softApActive) {
       if (hasConfiguredWifiSsid() && !wifiSetupPinned && WiFi.softAPgetStationNum() == 0 && disconnectedDurationSec >= 180) {
-        netConsole.println(F("[WiFi][RETRY] Fallback AP idle 3m — retrying saved Wi-Fi..."));
+        netConsole.println(F("[WiFi][RETRY] Fallback AP idle 3m — tearing down AP and retrying saved Wi-Fi..."));
+        dnsServer.stop();
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        softApActive = false;
+        bleScanner.setSoftApCoex(false, true);
+        WiFi.setAutoReconnect(true);
         WiFi.begin(g_wifiSsid, g_wifiPass);
         _wifiDisconnectMs = now;
       }

@@ -213,30 +213,6 @@ static void execLoopbackPost(const char* localSecret,
   localHttp.end();
 }
 
-static bool fetchLoopbackSnapshot(const char* localSecret, String& snapOut) {
-  snapOut = String();
-  if (!localSecret || !localSecret[0]) return false;
-
-  WiFiClient localClient;
-  HTTPClient localHttp;
-  localClient.setTimeout(4);  // seconds
-  localHttp.setTimeout(4000);
-  localHttp.setReuse(false);
-  localHttp.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-
-  if (!localHttp.begin(localClient, "http://127.0.0.1/api/snapshot")) return false;
-  localHttp.addHeader("X-SH-Cloud-Local", localSecret);
-  int code = localHttp.GET();
-  bool ok = false;
-  if (code == HTTP_CODE_OK && readTextResponseCapped(localHttp, 12288, snapOut, 4000UL)) {
-    snapOut.trim();
-    ok = snapOut.length() >= 2 && snapOut[0] == '{' && snapOut[snapOut.length() - 1] == '}';
-  }
-  localHttp.end();
-  if (!ok) snapOut = String();
-  return ok;
-}
-
 struct __attribute__((packed)) CloudNvsRecordV3 {
   uint8_t magic;
   uint8_t paired;
@@ -345,6 +321,12 @@ void CloudClient::deferOtaCheck() {
 
 void CloudClient::deferOtaPull() {
   _deferredOta = DeferredOta::Pull;
+}
+
+bool CloudClient::consumeWifiRecoveryRequest() {
+  if (!_wifiRecoveryRequested) return false;
+  _wifiRecoveryRequested = false;
+  return true;
 }
 
 void CloudClient::getSerial(char* out, size_t cap) const {
@@ -968,6 +950,10 @@ void CloudClient::runHeartbeatTask() {
     CloudHttpSession sess;
     if (!sess.begin(url)) {
       setError("Eroare init HTTP heartbeat");
+      if (_paired && WiFi.status() == WL_CONNECTED && ++_consecNetFails >= 6) {
+        _consecNetFails = 0;
+        _wifiRecoveryRequested = true;
+      }
       _busy = false;
       return;
     }
@@ -994,6 +980,8 @@ void CloudClient::runHeartbeatTask() {
   if (code == HTTP_CODE_OK) {
     _syncedOnce = true;
     _lastSyncOkMs = millis();
+    _consecNetFails = 0;
+    _wifiRecoveryRequested = false;
     _lastError[0] = '\0';
 
     CloudCmd cmds[4];
@@ -1059,16 +1047,11 @@ void CloudClient::runHeartbeatTask() {
         itemDoc["status"] = st;
         itemDoc["contentType"] = rct;
         itemDoc["body"] = rbody;
-        serializeJson(itemDoc, ackJson);
+        String itemJson;
+        serializeJson(itemDoc, itemJson);
+        ackJson += itemJson;
       }
-      ackJson += ']';
-      String snapStr;
-      if (fetchLoopbackSnapshot(_localSecret, snapStr)) {
-        ackJson += ",\"snapshot\":";
-        ackJson += snapStr;
-        snapStr = String();
-      }
-      ackJson += '}';
+      ackJson += "]}";
 
       uint64_t ackSeq = nextCloudSeq(_lastSentSeq, _hbSeqCounter);
       char ackSeqStr[24];
@@ -1110,6 +1093,10 @@ void CloudClient::runHeartbeatTask() {
     char msg[64];
     snprintf(msg, sizeof(msg), "Cloud sync HTTP %d", code);
     setError(msg);
+    if (code < 0 && _paired && WiFi.status() == WL_CONNECTED && ++_consecNetFails >= 6) {
+      _consecNetFails = 0;
+      _wifiRecoveryRequested = true;
+    }
   }
   _busy = false;
 }

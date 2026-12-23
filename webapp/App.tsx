@@ -2130,6 +2130,7 @@ export const App: React.FC = () => {
                   onOtaPull={handleOtaPull}
                   onOtaToggleEnabled={handleOtaToggleEnabled}
                   isCloudMode={isCloudMode}
+                  cloudOffline={Boolean(isCloudMode && cloudDevices.find((d) => d.id === cloudSelectedId)?.online === false)}
                   localCloudStatus={localCloudStatus}
                   onCloudPair={handleLocalCloudPair}
                   onCloudUnpair={handleLocalCloudUnpair}
