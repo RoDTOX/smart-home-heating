@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Layers, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { HelpCircle, Layers, LogOut, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import {
   cloudAddMember,
   cloudClaimDevice,
@@ -410,13 +410,14 @@ export const CloudTopBar: React.FC<{
   return (
     <>
       <div
-        className="border-b px-3 py-1.5 text-[11px]"
+        className="border-b px-2.5 py-1.5 text-xs"
         style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+        data-testid="cloud-header-bar"
       >
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 font-bold" style={{ color: 'var(--tint)' }}>
-              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+        <div className="mx-auto flex max-w-[1440px] flex-nowrap items-center justify-between gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="hidden items-center gap-1 font-bold sm:inline-flex" style={{ color: 'var(--tint)' }}>
+              <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Cloud
             </span>
             {devices.length > 0 && (
@@ -424,7 +425,7 @@ export const CloudTopBar: React.FC<{
                 aria-label="Selectează locuința"
                 value={current?.id ?? ''}
                 onChange={(e) => onSelectDevice(e.target.value)}
-                className="min-h-[30px] rounded-lg border px-2 py-0.5 text-xs font-semibold outline-none"
+                className="min-h-[32px] min-w-0 flex-1 truncate rounded-lg border px-2 py-0.5 text-xs font-semibold outline-none sm:max-w-[260px] sm:flex-initial"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
               >
                 {devices.map((d) => (
@@ -436,66 +437,71 @@ export const CloudTopBar: React.FC<{
                 ))}
               </select>
             )}
+            {current && !current.supportsCommands && (
+              <span
+                className="shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold"
+                style={{ borderColor: 'var(--warn)', color: 'var(--warn)' }}
+                title="Placa rulează firmware 3B-1 (doar citire). Fă update firmware pentru control remote."
+              >
+                3B-1
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <button
               type="button"
+              aria-label="Adaugă placă"
+              title="Adaugă placă"
               onClick={() => { setModalErr(null); setClaimOpen(true); }}
-              className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold"
+              className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
             >
-              <Plus className="h-3 w-3" aria-hidden="true" />
-              <span>Adaugă placă</span>
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Adaugă placă</span>
             </button>
             {current && current.role === 'owner' && (
               <button
                 type="button"
+                aria-label="Setări placă / Partajare"
+                title="Setări placă / Partajare"
                 onClick={() => {
                   setModalErr(null);
                   setRenameDraft(current.name);
                   setShareOpen(true);
                 }}
-                className="min-h-[28px] rounded-lg border px-2 py-0.5 font-semibold"
+                className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
-                Setări placă / Partajare
+                <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Setări</span>
               </button>
             )}
-            <span
-              className="rounded-full border px-2 py-0.5 text-[10px] font-semibold"
-              style={
-                current?.supportsCommands
-                  ? { borderColor: 'var(--ok)', color: 'var(--ok)' }
-                  : { borderColor: 'var(--border)', color: 'var(--muted)' }
-              }
-              title={
-                current?.supportsCommands
-                  ? 'Etapa 3B-2: control remote criptat activ prin hub'
-                  : 'Placa rulează firmware 3B-1 (doar citire). Fă update firmware pentru control remote 3B-2.'
-              }
-            >
-              {current?.supportsCommands ? '3B-2 Control Live' : '3B-1 Doar Citire'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
             <a
               href="/guide"
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-lg border px-2 py-0.5 font-semibold"
+              aria-label="Ghid"
+              title="Ghid"
+              className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
             >
-              Ghid
+              <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Ghid</span>
             </a>
-            <span className="hidden sm:inline" style={{ color: 'var(--muted)' }}>
+            <span className="hidden lg:inline" style={{ color: 'var(--muted)' }}>
               {user.email}
             </span>
             <button
               type="button"
+              aria-label="Deconectare"
+              title="Deconectare"
               onClick={onLogout}
-              className="min-h-[28px] rounded-lg border px-2 py-0.5 font-semibold"
+              className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
             >
-              Deconectare
+              <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Deconectare</span>
             </button>
           </div>
         </div>

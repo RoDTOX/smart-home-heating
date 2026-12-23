@@ -47,6 +47,7 @@ import {
   setOtaConfig,
   triggerOtaCheck,
   triggerOtaPull,
+  triggerSystemReboot,
   type OtaPullStatus,
 } from './engine/esp32Api';
 import {
@@ -183,6 +184,9 @@ export const App: React.FC = () => {
   const [gasModalOpen, setGasModalOpen] = useState(false);
   const [awayModalOpen, setAwayModalOpen] = useState(false);
   const [awayTempDraft, setAwayTempDraft] = useState(16.0);
+  const [awayPerRoomDraft, setAwayPerRoomDraft] = useState(false);
+  const [awayPerZoneDraft, setAwayPerZoneDraft] = useState<Record<number, number>>({});
+  const [deletingZoneId, setDeletingZoneId] = useState<number | null>(null);
   const [awayNoReturnDate, setAwayNoReturnDate] = useState(false);
   const [awayReturnLocal, setAwayReturnLocal] = useState(() => {
     const d = new Date(Date.now() + 2 * 24 * 3600 * 1000);
@@ -378,6 +382,7 @@ export const App: React.FC = () => {
   expandedZoneRef.current = expandedZoneId;
   const writeEpochRef = React.useRef(0);
   const pendingTargetsRef = React.useRef<Record<number, { target: number; holdUntil: number }>>({});
+  const pendingScheduleModeRef = React.useRef<{ mode: ScheduleMode; holdUntil: number } | null>(null);
   const setpointTimerRef = React.useRef<Record<number, number>>({});
 
   const applyPendingLocks = (nextState: HeatingSystemState): HeatingSystemState => {
@@ -398,7 +403,16 @@ export const App: React.FC = () => {
         isBoost: Math.abs(lock.target - z.scheduleTarget) > 0.05,
       };
     });
-    return changed ? { ...nextState, zones } : nextState;
+    let out = changed ? { ...nextState, zones } : nextState;
+    const mLock = pendingScheduleModeRef.current;
+    if (mLock) {
+      if (nowMs >= mLock.holdUntil || out.schedule.mode === mLock.mode) {
+        pendingScheduleModeRef.current = null;
+      } else {
+        out = { ...out, schedule: { ...out.schedule, mode: mLock.mode } };
+      }
+    }
+    return out;
   };
 
   // Detect Cloud Hub vs local ESP32 once on startup
@@ -511,13 +525,17 @@ export const App: React.FC = () => {
     if (isCloudMode && cloudSelectedId) {
       setCloudDeviceId(cloudSelectedId);
       invalidateWeatherCache();
+      pendingTargetsRef.current = {};
+      pendingScheduleModeRef.current = null;
       setSystem((prev) => ({
         ...prev,
         zones: [],
         bleSensors: [],
         dtcs: [],
         events: [],
+        history5d: [],
         algoHistory: {},
+        gas: { ...prev.gas, readings: [] },
       }));
       try {
         localStorage.setItem('shh-cloud-device-v1', cloudSelectedId);
@@ -537,7 +555,7 @@ export const App: React.FC = () => {
       const startEpoch = writeEpochRef.current;
       try {
         const isFirst = pollCount === 0;
-        const fetchHeavy = !isCloudMode && (isFirst || forceHeavy || pollCount % 12 === 0);
+        const fetchHeavy = isFirst || forceHeavy || pollCount % 12 === 0;
         pollCount++;
         const res = await fetchLiveSystemState(systemRef.current, {
           selectedZoneId: expandedZoneRef.current ?? 1,
@@ -859,6 +877,14 @@ export const App: React.FC = () => {
     }
     const firstAway = Object.values(system.schedule.awayTemps)[0];
     setAwayTempDraft(typeof firstAway === 'number' ? firstAway : 16.0);
+    const zAwayMap: Record<number, number> = {};
+    for (const z of system.zones) {
+      zAwayMap[z.id] = round1(system.schedule.awayTemps[z.id] ?? (typeof firstAway === 'number' ? firstAway : 16.0));
+    }
+    setAwayPerZoneDraft(zAwayMap);
+    const divergent =
+      system.zones.length > 1 && new Set(Object.values(zAwayMap)).size > 1;
+    setAwayPerRoomDraft(divergent);
     setAwayModalOpen(true);
   };
 
@@ -870,6 +896,65 @@ export const App: React.FC = () => {
       if (Number.isFinite(ms) && ms > Date.now()) {
         untilEpoch = Math.floor(ms / 1000);
       }
+    }
+    if (awayPerRoomDraft && system.zones.length > 0) {
+      const nextAwayTemps: Record<number, number> = {};
+      for (const z of system.zones) {
+        nextAwayTemps[z.id] = round1(Math.min(25, Math.max(5, awayPerZoneDraft[z.id] ?? clampedTemp)));
+      }
+      if (!liveMode) {
+        setSystem((prev) => {
+          const withTemps: HeatingSystemState = {
+            ...prev,
+            schedule: {
+              ...prev.schedule,
+              awayTemps: { ...prev.schedule.awayTemps, ...nextAwayTemps },
+              awayUntilEpoch: untilEpoch,
+              levels: prev.schedule.levels.map((l) => ({
+                ...l,
+                away: nextAwayTemps[l.zoneId] ?? l.away,
+              })),
+            },
+          };
+          return toggleAwayMode(withTemps, true);
+        });
+      } else {
+        writeEpochRef.current++;
+        setSystem((prev) => ({
+          ...prev,
+          schedule: {
+            ...prev.schedule,
+            away: true,
+            awayUntilEpoch: untilEpoch,
+            awayTemps: { ...prev.schedule.awayTemps, ...nextAwayTemps },
+          },
+        }));
+        void (async () => {
+          try {
+            for (const z of system.zones) {
+              const t = nextAwayTemps[z.id];
+              if (round1(system.schedule.awayTemps[z.id] ?? -1) !== t) {
+                await apiPost('api/schedule/level', {
+                  zone: z.id,
+                  level: 'away',
+                  temp: t.toFixed(1),
+                });
+              }
+            }
+            await apiPost('api/schedule/enable', { away: 1, until: untilEpoch });
+            triggerLiveRefresh();
+          } catch (e) {
+            showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        })();
+      }
+      setAwayModalOpen(false);
+      showToast(
+        untilEpoch > 0
+          ? 'Mod Plecat activat (temperaturi per cameră) până la întoarcere.'
+          : 'Mod Plecat activat (temperaturi per cameră).',
+      );
+      return;
     }
     if (!liveMode) {
       setSystem((prev) => {
@@ -1025,6 +1110,7 @@ export const App: React.FC = () => {
       void (async () => {
         try {
           if (nextSchedule.mode !== prevSchedule.mode) {
+            pendingScheduleModeRef.current = { mode: nextSchedule.mode, holdUntil: Date.now() + 12000 };
             await apiPost('api/schedule/mode', { mode: toApiMode(nextSchedule.mode) });
           }
           if (nextSchedule.enabled !== prevSchedule.enabled) {
@@ -1072,10 +1158,29 @@ export const App: React.FC = () => {
               }
             }
           }
-          for (const lvl of nextSchedule.levels) {
+          const changedAwayLevels = nextSchedule.levels.filter((lvl) => {
             const prevLvl = prevSchedule.levels.find((p) => p.zoneId === lvl.zoneId);
-            if (!prevLvl || prevLvl.away !== lvl.away) {
-              await apiPost('api/schedule/level', { zone: lvl.zoneId, level: 'away', temp: lvl.away });
+            return !prevLvl || prevLvl.away !== lvl.away;
+          });
+          if (changedAwayLevels.length > 0) {
+            const uniqueNextAway = new Set(
+              nextSchedule.levels.map((l) => round1(l.away)),
+            );
+            if (uniqueNextAway.size === 1 && changedAwayLevels.length > 1) {
+              const globalVal = Array.from(uniqueNextAway)[0];
+              await apiPost('api/schedule/level', {
+                zone: 'all',
+                level: 'away',
+                temp: globalVal.toFixed(1),
+              });
+            } else {
+              for (const lvl of changedAwayLevels) {
+                await apiPost('api/schedule/level', {
+                  zone: lvl.zoneId,
+                  level: 'away',
+                  temp: lvl.away.toFixed(1),
+                });
+              }
             }
           }
           triggerLiveRefresh();
@@ -1129,6 +1234,7 @@ export const App: React.FC = () => {
   };
 
   const handleRemoveZone = (zoneId: number) => {
+    if (deletingZoneId !== null) return;
     const targetName = system.zones.find((z) => z.id === zoneId)?.name ?? `Z${zoneId}`;
     const zoneNum = Math.max(1, system.zones.findIndex((z) => z.id === zoneId) + 1);
     const res = removeZone(system, zoneId);
@@ -1136,22 +1242,33 @@ export const App: React.FC = () => {
       showToast(res.error ?? 'Nu se poate șterge zona.');
       return;
     }
-    setSystem(res.state);
-    if (expandedZoneId === zoneId) {
-      setExpandedZoneId(res.state.zones[0]?.id ?? null);
-    }
     if (liveMode) {
       writeEpochRef.current++;
+      setDeletingZoneId(zoneId);
       void apiPost('api/setup/zone-delete', { zone: zoneNum })
         .then(() => {
+          if (expandedZoneId === zoneId) {
+            setExpandedZoneId(res.state.zones[0]?.id ?? null);
+          }
           triggerLiveRefresh(true);
           showToast(`Zona „${targetName}” a fost ștearsă.`);
         })
         .catch((e) => {
+          const msg = e instanceof Error ? e.message : String(e);
+          const friendly = /409|valve is open/i.test(msg)
+            ? 'Vana zonei este deschisă — închide zona și așteaptă închiderea vanei înainte de ștergere.'
+            : /504|timeout|timed out/i.test(msg)
+              ? 'Comanda a expirat spre placă — reîncearcă.'
+              : msg;
           triggerLiveRefresh(true);
-          showToast(`Eroare ștergere zonă: ${e instanceof Error ? e.message : String(e)}`);
-        });
+          showToast(`Eroare ștergere zonă: ${friendly}`);
+        })
+        .finally(() => setDeletingZoneId(null));
       return;
+    }
+    setSystem(res.state);
+    if (expandedZoneId === zoneId) {
+      setExpandedZoneId(res.state.zones[0]?.id ?? null);
     }
     showToast(`Zona „${targetName}” a fost ștearsă.`);
   };
@@ -1440,8 +1557,39 @@ export const App: React.FC = () => {
   };
 
   const handleManualRelayToggle = (zoneId: number) => {
+    const z = system.zones.find((item) => item.id === zoneId);
+    if (!z) return;
     if (liveMode) {
-      showToast('Testul manual individual al releelor este disponibil doar prin consola CLI (comanda TEST) sau în modul simulator.');
+      if (system.boiler.autoMode) {
+        showToast('Trece controllerul în modul MANUAL pentru a testa releele.');
+        return;
+      }
+      const nextOn = !z.valveOpen;
+      writeEpochRef.current++;
+      setSystem((prev) => ({
+        ...prev,
+        zones: prev.zones.map((item) =>
+          item.id === zoneId ? { ...item, valveOpen: nextOn } : item,
+        ),
+      }));
+      void apiPost<{ status?: string; relayEngaged?: boolean; heldOpen?: boolean; autoOffSec?: number }>(
+        'api/zones/relay-test',
+        { id: zoneId, state: nextOn ? 'on' : 'off' },
+      )
+        .then((res) => {
+          triggerLiveRefresh();
+          if (res?.heldOpen) {
+            showToast('Vana rămâne deschisă: centrala este pornită sau în overrun (FR-3).');
+          } else if (res?.relayEngaged) {
+            showToast(`Releu Zona ${zoneId} PORNIT (oprire automată după 10 min).`);
+          } else {
+            showToast(`Releu Zona ${zoneId} OPRIT.`);
+          }
+        })
+        .catch((e) => {
+          triggerLiveRefresh();
+          showToast(`Eroare test releu: ${e instanceof Error ? e.message : String(e)}`);
+        });
       return;
     }
     setSystem((prev) =>
@@ -1465,12 +1613,20 @@ export const App: React.FC = () => {
 
   const handleScanBle = () => {
     if (liveMode) {
+      setSystem((prev) => ({
+        ...prev,
+        bleSearching: true,
+        bleSearchRemainingSec: prev.bleSearchRemainingSec && prev.bleSearchRemainingSec > 0 ? prev.bleSearchRemainingSec : 600,
+      }));
       void apiPost('api/setup/sensor-search', { action: 'start' })
         .then(() => {
           triggerLiveRefresh(true);
-          showToast('Scanare pasivă NimBLE pornită pe ESP32.');
+          showToast('Scanare pasivă BLE pornită (10 min): PVVX/BTHome 15–60s, Mi3 Mini 2–5 min.');
         })
-        .catch((e) => showToast(`Eroare scanare BLE: ${e instanceof Error ? e.message : String(e)}`));
+        .catch((e) => {
+          setSystem((prev) => ({ ...prev, bleSearching: false }));
+          showToast(`Eroare scanare BLE: ${e instanceof Error ? e.message : String(e)}`);
+        });
       return;
     }
     setSystem((prev) => ({
@@ -1483,6 +1639,42 @@ export const App: React.FC = () => {
     }));
     showToast('Scanare pasivă NimBLE finalizată.');
   };
+
+  const handleStopBleScan = () => {
+    if (liveMode) {
+      setSystem((prev) => ({ ...prev, bleSearching: false, bleSearchRemainingSec: 0 }));
+      void apiPost('api/setup/sensor-search', { action: 'stop' })
+        .then(() => {
+          triggerLiveRefresh(true);
+          showToast('Scanare BLE oprită.');
+        })
+        .catch((e) => showToast(`Eroare oprire scanare BLE: ${e instanceof Error ? e.message : String(e)}`));
+      return;
+    }
+    setSystem((prev) => ({ ...prev, bleSearching: false, bleSearchRemainingSec: 0 }));
+  };
+
+  const handleRebootBoard = async () => {
+    if (!liveMode) {
+      showToast('Restart simulat (mod demo).');
+      return;
+    }
+    try {
+      await triggerSystemReboot();
+      showToast('Placa se restartează (~10s)...');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      showToast(msg);
+    }
+  };
+
+  useEffect(() => {
+    if (!liveMode || !system.bleSearching) return;
+    const id = setInterval(() => {
+      triggerLiveRefresh();
+    }, 5000);
+    return () => clearInterval(id);
+  }, [liveMode, system.bleSearching]);
 
   const handleSetAwayDirect = (enabled: boolean, tempC?: number, hoursUntilReturn?: number) => {
     if (!enabled) {
@@ -1920,6 +2112,9 @@ export const App: React.FC = () => {
                   onManualBoilerToggle={handleManualBoilerToggle}
                   onManualRelayToggle={handleManualRelayToggle}
                   onScanBle={handleScanBle}
+                  onStopBleScan={handleStopBleScan}
+                  onRebootBoard={handleRebootBoard}
+                  deletingZoneId={deletingZoneId}
                   onSetBoardRelayCount={handleSetBoardRelayCount}
                   onAddZone={handleAddZone}
                   onRemoveZone={handleRemoveZone}
@@ -2018,35 +2213,111 @@ export const App: React.FC = () => {
 
               <div className="mt-4 space-y-4">
                 <div>
-                  <div className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-                    Temperatură pe durata plecării (toate zonele)
-                  </div>
-                  <div
-                    className="mt-2 flex items-center justify-between gap-3 rounded-[16px] p-2"
-                    style={{ background: 'var(--elev)' }}
-                  >
-                    <button
-                      type="button"
-                      aria-label="Scade temperatura de plecare"
-                      onClick={() => setAwayTempDraft((t) => round1(Math.max(5, t - 0.5)))}
-                      className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border text-base font-bold"
-                      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                    >
-                      −
-                    </button>
-                    <div className="sh-display-num text-center text-2xl font-bold" style={{ color: 'var(--frost)' }}>
-                      {awayTempDraft.toFixed(1)}°C
+                  {!awayPerRoomDraft ? (
+                    <>
+                      <div className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+                        Temperatură pe durata plecării (toate zonele)
+                      </div>
+                      <div
+                        className="mt-2 flex items-center justify-between gap-3 rounded-[16px] p-2"
+                        style={{ background: 'var(--elev)' }}
+                      >
+                        <button
+                          type="button"
+                          aria-label="Scade temperatura de plecare"
+                          onClick={() => setAwayTempDraft((t) => round1(Math.max(5, t - 0.5)))}
+                          className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border text-base font-bold"
+                          style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                        >
+                          −
+                        </button>
+                        <div className="sh-display-num text-center text-2xl font-bold" style={{ color: 'var(--frost)' }}>
+                          {awayTempDraft.toFixed(1)}°C
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Crește temperatura de plecare"
+                          onClick={() => setAwayTempDraft((t) => round1(Math.min(25, t + 0.5)))}
+                          className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border text-base font-bold"
+                          style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+                        Temperatură Plecat per cameră
+                      </div>
+                      <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+                        {system.zones.map((z) => {
+                          const zTemp = awayPerZoneDraft[z.id] ?? awayTempDraft;
+                          return (
+                            <div
+                              key={z.id}
+                              className="flex items-center justify-between gap-2 rounded-[12px] px-3 py-2"
+                              style={{ background: 'var(--elev)' }}
+                            >
+                              <span className="truncate text-xs font-semibold">{z.name}</span>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  aria-label={`Scade temperatura de plecare pentru ${z.name}`}
+                                  onClick={() =>
+                                    setAwayPerZoneDraft((prev) => ({
+                                      ...prev,
+                                      [z.id]: round1(Math.max(5, zTemp - 0.5)),
+                                    }))
+                                  }
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg border text-sm font-bold"
+                                  style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                                >
+                                  −
+                                </button>
+                                <span className="font-mono-tabular w-12 text-center text-xs font-bold" style={{ color: 'var(--frost)' }}>
+                                  {zTemp.toFixed(1)}°C
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`Crește temperatura de plecare pentru ${z.name}`}
+                                  onClick={() =>
+                                    setAwayPerZoneDraft((prev) => ({
+                                      ...prev,
+                                      [z.id]: round1(Math.min(25, zTemp + 0.5)),
+                                    }))
+                                  }
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg border text-sm font-bold"
+                                  style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      aria-label="Crește temperatura de plecare"
-                      onClick={() => setAwayTempDraft((t) => round1(Math.min(25, t + 0.5)))}
-                      className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border text-base font-bold"
-                      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                    >
-                      +
-                    </button>
-                  </div>
+                  )}
+                  <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
+                    <input
+                      type="checkbox"
+                      checked={awayPerRoomDraft}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAwayPerRoomDraft(checked);
+                        if (checked) {
+                          const synced: Record<number, number> = {};
+                          for (const z of system.zones) {
+                            synced[z.id] = awayPerZoneDraft[z.id] ?? awayTempDraft;
+                          }
+                          setAwayPerZoneDraft(synced);
+                        }
+                      }}
+                      className="h-4 w-4 rounded"
+                    />
+                    <span>Personalizează pe fiecare cameră</span>
+                  </label>
                 </div>
 
                 <div>

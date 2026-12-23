@@ -390,7 +390,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               <span className="truncate">Compensări</span>
             </div>
             <div className="font-mono-tabular mt-1 flex items-center gap-1.5 text-xs font-bold">
-              <span>RH {Math.round(zone.humidity)}%:</span>
+              <span>RH {zone.humidity > 0 ? `${Math.round(zone.humidity)}%` : '—'}:</span>
               <span style={{ color: rhReduction > 0 ? 'var(--frost)' : 'var(--muted)' }}>
                 {rhReduction > 0 ? `−${rhReduction.toFixed(2)}°` : '0.00°'}
               </span>

@@ -64,6 +64,8 @@ export interface ZoneState {
   history24h: ZoneHistoryPoint[];
 }
 
+export type BleSensorProtocol = 'pvvx' | 'bthome2' | 'mibeacon' | 'unknown';
+
 export interface BleSensorInfo {
   mac: string;
   name: string;
@@ -75,6 +77,13 @@ export interface BleSensorInfo {
   rssi: number;
   ageSec: number;
   zoneId: number; // 0 if unassigned
+  valid?: boolean;
+  protocol?: BleSensorProtocol;
+  productId?: number;
+  model?: string;
+  encrypted?: boolean;
+  hasKey?: boolean;
+  decryptFail?: boolean;
 }
 
 export interface ForecastDay {
@@ -299,6 +308,8 @@ export interface HeatingSystemState {
   params: SystemParams;
   zones: ZoneState[];
   bleSensors: BleSensorInfo[];
+  bleSearching?: boolean;
+  bleSearchRemainingSec?: number;
   boiler: BoilerState;
   weather: WeatherState;
   gas: GasMeterState;

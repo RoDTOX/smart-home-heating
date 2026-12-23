@@ -217,6 +217,8 @@ public:
 
     // Manual Control
     void setRelayManual(size_t index, bool on);
+    bool setRelayTest(size_t index, bool on, uint32_t autoOffMs = 600000UL, bool* keptOpenBySafety = nullptr);
+    uint32_t getRelayTestRemainingSec(size_t index) const;
     void setPumpManual(bool on);
     void setBoilerManual(BoilerRadioTrigger& boiler, bool on);
 
@@ -302,6 +304,7 @@ private:
     uint32_t _zoneRuntimeTodaySec[MAX_THERMAL_ZONES];
     uint32_t _zoneRuntimeYesterdaySec[MAX_THERMAL_ZONES];
     uint32_t _zoneRuntimeMsAcc[MAX_THERMAL_ZONES];
+    uint32_t _relayTestExpireMs[MAX_THERMAL_ZONES];
     uint32_t _lastZoneRuntimeMs = 0;
     uint8_t _lastDay = 0;
     bool _runtimeDirty = false;

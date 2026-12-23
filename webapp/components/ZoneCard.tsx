@@ -314,7 +314,9 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   · Boost
                 </span>
               )}
-              <span className="whitespace-nowrap">· {Math.round(zone.humidity)}% RH</span>
+              {zone.humidity > 0 && (
+                <span className="whitespace-nowrap">· {Math.round(zone.humidity)}% RH</span>
+              )}
               {!zone.valveOpen && startHm && (
                 <span className="whitespace-nowrap">· pornește {startHm}</span>
               )}

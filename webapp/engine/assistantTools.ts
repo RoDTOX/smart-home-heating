@@ -475,7 +475,7 @@ export function buildSystemSnapshot(
       currentTempC: round2(z.currentTemp),
       targetTempC: round1(z.targetTemp),
       scheduleTargetC: round1(z.scheduleTarget),
-      humidityPct: Math.round(z.humidity),
+      humidityPct: z.humidity > 0 ? Math.round(z.humidity) : null,
       isBoost: z.isBoost,
       valveOpen: z.valveOpen,
       dutyPct: round1(z.duty * 100),

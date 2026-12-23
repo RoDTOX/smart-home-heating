@@ -28,6 +28,10 @@ String buildDiagStatusJson();
 String buildBleSensorsJson();
 String buildScheduleJson();
 String buildOtaStatusJson();
+String buildGasReadingsJson();
+String buildEventsJson();
+String buildConfigSystemJson();
+String buildBleBindkeysJson();
 
 // Wi-Fi NVS & Captive Setup Portal helpers (defined in main.cpp)
 bool wifiIsSoftApActive();
@@ -36,6 +40,8 @@ void wifiGetActiveSsid(char* out, size_t cap);
 bool wifiSaveCredentials(const char* ssid, const char* pass);
 void wifiReconnectSaved();
 void wifiScheduleReboot(uint32_t delayMs = 2500);
+const char* wifiGetMdnsHost();
+void wifiRestartMdns();
 
 // Module 1: App (AR-21 ControlTask, FR-23 timing metrics, NFR-1.5 task watchdog)
 class App {

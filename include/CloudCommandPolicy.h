@@ -51,6 +51,8 @@ inline bool shIsCloudCommandPathAllowed(const char* pathWithQuery) {
       "/api/boiler/gas-meter/delete",
       "/api/boiler/gas-meter/update",
       "/api/zones/sensor",
+      "/api/zones/relay-test",
+      "/api/ble/bindkey",
       "/api/setup/location",
       "/api/setup/map-zone",
       "/api/setup/zone-add",
@@ -70,6 +72,8 @@ inline bool shIsCloudCommandPathAllowed(const char* pathWithQuery) {
       "/api/ota/config",
       "/api/ota/check",
       "/api/ota/pull",
+      "/api/console/tail",
+      "/api/system/reboot",
       "/api/assistant/key",
       "/api/assistant/chat",
   };

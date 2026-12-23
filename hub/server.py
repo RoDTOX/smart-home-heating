@@ -61,12 +61,16 @@ SNAPSHOT_ROUTE_MAP = {
     "ble/sensors": "ble",
     "schedule": "schedule",
     "ota/status": "ota",
+    "boiler/gas-readings": "gasReadings",
+    "diag/events": "events",
+    "config/system": "configSystem",
+    "ble/bindkeys": "bindkeys",
 }
 
 ACTIVE_POLL_SEC = 4
-IDLE_POLL_SEC = 20
+IDLE_POLL_SEC = 10
 ACTIVE_VIEWER_WINDOW_SEC = 60
-CMD_WAIT_TIMEOUT_SEC = 25
+CMD_WAIT_TIMEOUT_SEC = 32
 CMD_TTL_SEC = 60
 CMD_MAX_PENDING_PER_DEVICE = 8
 CMD_MAX_BODY_BYTES = 4096
@@ -99,6 +103,8 @@ CLOUD_CMD_OWNER_SUBPATHS = frozenset({
     "boiler/gas-meter/delete",
     "boiler/gas-meter/update",
     "zones/sensor",
+    "zones/relay-test",
+    "ble/bindkey",
     "setup/location",
     "setup/map-zone",
     "setup/zone-add",
@@ -118,6 +124,8 @@ CLOUD_CMD_OWNER_SUBPATHS = frozenset({
     "ota/config",
     "ota/check",
     "ota/pull",
+    "console/tail",
+    "system/reboot",
     "assistant/key",
     "assistant/chat",
 })

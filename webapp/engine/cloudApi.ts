@@ -48,6 +48,7 @@ export interface NearbyDevice {
 export interface LocalCloudStatus {
   paired: boolean;
   serial?: string;
+  mdnsHost?: string;
   deviceId: string;
   serverUrl: string;
   pairingActive: boolean;

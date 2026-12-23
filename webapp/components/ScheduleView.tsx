@@ -506,6 +506,34 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     });
   };
 
+  const hasDivergentAway =
+    zones.length > 1 &&
+    new Set(zones.map((z) => round1(schedule.awayTemps[z.id] ?? 16.0))).size > 1;
+  const [perRoomAway, setPerRoomAway] = useState<boolean>(hasDivergentAway);
+
+  useEffect(() => {
+    if (hasDivergentAway) {
+      setPerRoomAway(true);
+    }
+  }, [hasDivergentAway]);
+
+  const globalAwayVal = round1(
+    zones.length > 0 ? (schedule.awayTemps[zones[0].id] ?? 16.0) : 16.0,
+  );
+
+  const handleGlobalAwayTempChange = (nextVal: number) => {
+    const nextAwayTemps: Record<number, number> = { ...schedule.awayTemps };
+    for (const z of zones) {
+      nextAwayTemps[z.id] = nextVal;
+    }
+    const levels = schedule.levels.map((l) => ({ ...l, away: nextVal }));
+    onUpdateSchedule({
+      ...schedule,
+      levels,
+      awayTemps: nextAwayTemps,
+    });
+  };
+
   const handleAwayTempChange = (zoneId: number, nextVal: number) => {
     const levels = schedule.levels.map((l) =>
       l.zoneId === zoneId ? { ...l, away: nextVal } : l,
@@ -927,65 +955,127 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           1.2 Temperaturi mod Plecat (Away)
         </div>
         <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-          Temperaturi menținute când este activat modul „Plecat”.
+          O singură temperatură generală pentru toate zonele, sau personalizată per cameră.
         </p>
 
-        <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {zones.map((z, idx) => {
-            const awayVal = schedule.awayTemps[z.id] ?? 16.0;
-            return (
-              <div
-                key={z.id}
-                className="flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+        {!perRoomAway ? (
+          <div
+            className="mt-3.5 flex items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 sm:max-w-sm"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <span className="text-xs font-bold">Temperatură generală (toate zonele)</span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                aria-label="Scade temperatura generală Plecat"
+                onClick={() =>
+                  handleGlobalAwayTempChange(
+                    round1(clamp(globalAwayVal - 0.5, TARGET_MIN_C, TARGET_MAX_C)),
+                  )
+                }
+                className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
               >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
-                  />
-                  <span className="truncate text-xs font-bold">{z.name}</span>
+                −
+              </button>
+              <TempInput
+                value={globalAwayVal}
+                ariaLabel="Temperatură generală Mod Plecat"
+                onChange={(v) => handleGlobalAwayTempChange(v)}
+                className="w-[62px]"
+              />
+              <button
+                type="button"
+                aria-label="Crește temperatura generală Plecat"
+                onClick={() =>
+                  handleGlobalAwayTempChange(
+                    round1(clamp(globalAwayVal + 0.5, TARGET_MIN_C, TARGET_MAX_C)),
+                  )
+                }
+                className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+              >
+                +
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {zones.map((z, idx) => {
+              const awayVal = schedule.awayTemps[z.id] ?? 16.0;
+              return (
+                <div
+                  key={z.id}
+                  className="flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
+                    />
+                    <span className="truncate text-xs font-bold">{z.name}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={`Scade temperatura Plecat pentru ${z.name}`}
+                      onClick={() =>
+                        handleAwayTempChange(
+                          z.id,
+                          round1(clamp(awayVal - 0.5, TARGET_MIN_C, TARGET_MAX_C)),
+                        )
+                      }
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                    >
+                      −
+                    </button>
+                    <TempInput
+                      value={awayVal}
+                      ariaLabel={`Temperatură Mod Plecat pentru ${z.name}`}
+                      onChange={(v) => handleAwayTempChange(z.id, v)}
+                      className="w-[62px]"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Crește temperatura Plecat pentru ${z.name}`}
+                      onClick={() =>
+                        handleAwayTempChange(
+                          z.id,
+                          round1(clamp(awayVal + 0.5, TARGET_MIN_C, TARGET_MAX_C)),
+                        )
+                      }
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+                      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label={`Scade temperatura Plecat pentru ${z.name}`}
-                    onClick={() =>
-                      handleAwayTempChange(
-                        z.id,
-                        round1(clamp(awayVal - 0.5, TARGET_MIN_C, TARGET_MAX_C)),
-                      )
-                    }
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
-                    style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                  >
-                    −
-                  </button>
-                  <TempInput
-                    value={awayVal}
-                    ariaLabel={`Temperatură Mod Plecat pentru ${z.name}`}
-                    onChange={(v) => handleAwayTempChange(z.id, v)}
-                    className="w-[62px]"
-                  />
-                  <button
-                    type="button"
-                    aria-label={`Crește temperatura Plecat pentru ${z.name}`}
-                    onClick={() =>
-                      handleAwayTempChange(
-                        z.id,
-                        round1(clamp(awayVal + 0.5, TARGET_MIN_C, TARGET_MAX_C)),
-                      )
-                    }
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
-                    style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
+
+        <label
+          className="mt-3 flex w-fit cursor-pointer items-center gap-2 text-xs font-medium"
+          style={{ color: 'var(--muted)' }}
+        >
+          <input
+            type="checkbox"
+            checked={perRoomAway}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setPerRoomAway(checked);
+              if (!checked && hasDivergentAway) {
+                handleGlobalAwayTempChange(globalAwayVal);
+              }
+            }}
+            className="h-4 w-4 rounded"
+          />
+          <span>Personalizează pe fiecare cameră</span>
+        </label>
 
         <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <button

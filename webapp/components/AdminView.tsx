@@ -7,9 +7,11 @@ import {
   Download,
   FileJson,
   Flame,
+  KeyRound,
   Layers,
   LineChart,
   Plus,
+  Power,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -25,7 +27,11 @@ import { SystemResourcesCard } from './SystemResourcesCard';
 import {
   clearApiTrace,
   fetchBleBatteryHistory,
+  fetchBleBindkeys,
+  fetchConsoleTail,
   getApiTrace,
+  importBleBindkeysJson,
+  saveBleBindkey,
   subscribeApiTrace,
   type ApiTraceEntry,
   type OtaPullStatus,
@@ -39,7 +45,46 @@ import {
   ZONE_CHART_COLORS,
   type ZoneConfigPatch,
 } from '../engine/heatingEngine';
-import type { BleBatteryRecord, HeatingSystemState, SystemParams } from '../engine/types';
+import type { BleBatteryRecord, BleSensorInfo, HeatingSystemState, SystemParams } from '../engine/types';
+
+function isMi3Mini(s: BleSensorInfo): boolean {
+  return (
+    s.protocol === 'mibeacon' &&
+    (s.productId === 0x5bea || s.productId === 0x55b5 || (s.model ?? '').toUpperCase() === 'MJWSD06MMC')
+  );
+}
+
+function formatSensorTypeBadge(s: BleSensorInfo): string {
+  if (s.protocol === 'pvvx') return 'PVVX Custom';
+  if (s.protocol === 'bthome2') return 'BTHome v2';
+  if (s.protocol === 'mibeacon') {
+    if (isMi3Mini(s)) return 'MiBeacon · 3 Mini';
+    if (s.productId === 0x055b || (s.model ?? '').toUpperCase() === 'LYWSD03MMC') {
+      return 'MiBeacon · Mi2 Stock';
+    }
+    return 'MiBeacon v5';
+  }
+  return 'BLE';
+}
+
+function formatSensorShortTag(s: BleSensorInfo): string {
+  if (s.protocol === 'pvvx') return 'PVVX';
+  if (s.protocol === 'bthome2') return 'BTHome';
+  if (s.protocol === 'mibeacon') {
+    if (isMi3Mini(s)) return '3 Mini';
+    if (s.productId === 0x055b || (s.model ?? '').toUpperCase() === 'LYWSD03MMC') return 'Mi2 Stock';
+    return 'MiBeacon';
+  }
+  return 'BLE';
+}
+
+function formatSensorKeyStatus(s: BleSensorInfo, hasSavedKey?: boolean): { label: string; color: string } | null {
+  if (s.protocol !== 'mibeacon' && !s.encrypted) return null;
+  if (s.decryptFail) return { label: 'Cheie invalidă', color: 'var(--err)' };
+  if (s.encrypted && !s.hasKey && !hasSavedKey) return { label: 'Cheie lipsă', color: 'var(--warn)' };
+  if (s.valid === false) return { label: 'Așteaptă pachet', color: 'var(--muted)' };
+  return { label: 'Decriptat OK', color: 'var(--ok)' };
+}
 
 type AdminTab = 'zones' | 'algo' | 'ble' | 'console' | 'sim';
 
@@ -66,6 +111,9 @@ interface AdminViewProps {
   onManualBoilerToggle: (on: boolean) => void;
   onManualRelayToggle: (zoneId: number) => void;
   onScanBle: () => void;
+  onStopBleScan?: () => void;
+  onRebootBoard?: () => Promise<void> | void;
+  deletingZoneId?: number | null;
   onSetBoardRelayCount: (count: 2 | 4 | 6 | 8) => void;
   onAddZone: () => void;
   onRemoveZone: (zoneId: number) => void;
@@ -102,6 +150,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onManualBoilerToggle,
   onManualRelayToggle,
   onScanBle,
+  onStopBleScan,
+  onRebootBoard,
+  deletingZoneId = null,
   onSetBoardRelayCount,
   onAddZone,
   onRemoveZone,
@@ -145,6 +196,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState<number>(-1);
   const [scanningBle, setScanningBle] = useState(false);
+  const [bleTypeFilter, setBleTypeFilter] = useState<'all' | 'open' | 'mi3mini' | 'mi_other'>('all');
+  const [bindkeyMacs, setBindkeyMacs] = useState<string[]>([]);
+  const [bindkeyMax, setBindkeyMax] = useState<number>(12);
+  const [showBindkeyPanel, setShowBindkeyPanel] = useState(false);
+  const [bkMac, setBkMac] = useState('');
+  const [bkModelType, setBkModelType] = useState<'mini3' | 'mi2' | 'other'>('mini3');
+  const [bkKey, setBkKey] = useState('');
+  const [bkBatch, setBkBatch] = useState('');
+  const [bkBusy, setBkBusy] = useState(false);
+  const [bkMsg, setBkMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [consoleMode, setConsoleMode] = useState<'both' | 'cli' | 'api'>('both');
   const [oldPass, setOldPass] = useState('');
   const [newPass1, setNewPass1] = useState('');
@@ -158,6 +219,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [showJsonImport, setShowJsonImport] = useState(false);
   const [apiTrace, setApiTrace] = useState<ApiTraceEntry[]>(() => getApiTrace());
   const [liveEspLogs, setLiveEspLogs] = useState<string[]>([]);
+  const [logsBusy, setLogsBusy] = useState(false);
+  const [rebootConfirm, setRebootConfirm] = useState(false);
+  const [rebootBusy, setRebootBusy] = useState(false);
 
   useEffect(() => subscribeApiTrace(() => setApiTrace(getApiTrace())), []);
 
@@ -184,28 +248,41 @@ export const AdminView: React.FC<AdminViewProps> = ({
     };
   }, [liveMode, isCloudMode]);
 
+  const fetchRemoteConsoleLogs = async () => {
+    if (!liveMode) return;
+    setLogsBusy(true);
+    try {
+      if (isCloudMode) {
+        const res = await fetchConsoleTail();
+        const txt = res.logs ?? '';
+        setLiveEspLogs(txt.split(/\r?\n/).filter(Boolean).slice(-60));
+      } else {
+        const res = await fetch('api/console/logs?since=0');
+        if (!res.ok) return;
+        const txt = await res.text();
+        setLiveEspLogs(txt.split(/\r?\n/).filter(Boolean).slice(-60));
+      }
+    } catch {
+      // ignore transient console poll errors
+    } finally {
+      setLogsBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (tab !== 'console' || !liveMode) return;
     let cancelled = false;
     const pollLogs = async () => {
-      try {
-        const res = await fetch('api/console/logs?since=0');
-        if (!res.ok || cancelled) return;
-        const txt = await res.text();
-        if (!cancelled) {
-          setLiveEspLogs(txt.split(/\r?\n/).filter(Boolean).slice(-60));
-        }
-      } catch {
-        // ignore transient console poll errors
-      }
+      if (cancelled) return;
+      await fetchRemoteConsoleLogs();
     };
     void pollLogs();
-    const id = setInterval(() => void pollLogs(), 3000);
+    const id = setInterval(() => void pollLogs(), isCloudMode ? 12000 : 3000);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, [tab, liveMode]);
+  }, [tab, liveMode, isCloudMode]);
 
   const handleParamSave = (key: keyof SystemParams) => {
     const raw = paramDraft[key];
@@ -284,11 +361,181 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const isBleScanning = Boolean(state.bleSearching) || scanningBle;
+
   const triggerBleScan = () => {
     setScanningBle(true);
     onScanBle();
-    setTimeout(() => setScanningBle(false), 1200);
+    // Clear optimistic launch flag once state.bleSearching catches up (or safety cap 4s if offline)
+    setTimeout(() => setScanningBle(false), 4000);
   };
+
+  const handleAssignSensorToZone = (mac: string, targetZoneIdStr: string) => {
+    const upper = mac.toUpperCase();
+    const currentZone = state.zones.find((z) => z.sensorMac.toUpperCase() === upper);
+    if (!targetZoneIdStr) {
+      if (currentZone) {
+        onUpdateZoneConfig(currentZone.id, { sensorMac: '' });
+      }
+      return;
+    }
+    const targetZoneId = Number(targetZoneIdStr);
+    if (!Number.isFinite(targetZoneId) || targetZoneId <= 0) return;
+    if (currentZone && currentZone.id !== targetZoneId) {
+      onUpdateZoneConfig(currentZone.id, { sensorMac: '' });
+    }
+    onUpdateZoneConfig(targetZoneId, { sensorMac: mac });
+  };
+
+  const renderBleScanBanner = () => {
+    if (!isBleScanning) return null;
+    const rem = Math.max(0, Math.round(state.bleSearchRemainingSec ?? 0));
+    const mm = Math.floor(rem / 60);
+    const ss = String(rem % 60).padStart(2, '0');
+    return (
+      <div
+        role="status"
+        className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+        style={{ background: 'var(--elev)', borderColor: 'var(--frost)', color: 'var(--fg)' }}
+        data-testid="ble-scan-banner"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: 'var(--frost)' }} aria-hidden="true" />
+          <span className="leading-snug">
+            <strong>Scanare pasivă BLE activă</strong>
+            {rem > 0 ? ` (${mm}:${ss})` : ''} — PVVX/BTHome apar în 15–60s, Xiaomi Mi3 Mini la 2–5 min. Lista se actualizează automat.
+          </span>
+        </div>
+        {onStopBleScan && (
+          <button
+            type="button"
+            onClick={onStopBleScan}
+            className="shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            Oprește
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const refreshBindkeys = async () => {
+    if (!liveMode) return;
+    try {
+      const res = await fetchBleBindkeys();
+      setBindkeyMacs(res.keys);
+      setBindkeyMax(res.max);
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  const handleQuickKeyClick = (mac: string, s: BleSensorInfo) => {
+    setBkMac(mac.toUpperCase());
+    setBkKey('');
+    setBkModelType(isMi3Mini(s) ? 'mini3' : s.productId === 0x055b ? 'mi2' : 'other');
+    setBkMsg(null);
+    setShowBindkeyPanel(true);
+  };
+
+  const handleSaveSingleBindkey = async () => {
+    const mac = bkMac.trim().toUpperCase();
+    const key = bkKey.trim().toLowerCase();
+    if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) {
+      setBkMsg({ ok: false, text: 'MAC invalid (format AA:BB:CC:DD:EE:FF).' });
+      return;
+    }
+    if (!/^[0-9a-f]{32}$/.test(key)) {
+      setBkMsg({ ok: false, text: 'Bindkey trebuie să aibă exact 32 caractere hexadecimale.' });
+      return;
+    }
+    if (!liveMode) {
+      setBindkeyMacs((prev) => (prev.includes(mac) ? prev : [...prev, mac]));
+      setBkKey('');
+      setBkMsg({ ok: true, text: `Salvat demo pentru ${mac}.` });
+      return;
+    }
+    setBkBusy(true);
+    setBkMsg(null);
+    try {
+      await saveBleBindkey(mac, key);
+      setBkKey('');
+      setBkMsg({ ok: true, text: `Cheie salvată pentru ${mac}. Scanarea BLE este pornită.` });
+      await refreshBindkeys();
+      onScanBle();
+    } catch (err) {
+      setBkMsg({ ok: false, text: err instanceof Error ? err.message : 'Eroare la salvare cheie.' });
+    } finally {
+      setBkBusy(false);
+    }
+  };
+
+  const handleDeleteBindkey = async (mac: string) => {
+    if (!liveMode) {
+      setBindkeyMacs((prev) => prev.filter((m) => m !== mac));
+      setBkMsg({ ok: true, text: `Șters demo pentru ${mac}.` });
+      return;
+    }
+    setBkBusy(true);
+    setBkMsg(null);
+    try {
+      await saveBleBindkey(mac, '');
+      setBkMsg({ ok: true, text: `Cheie ștearsă pentru ${mac}.` });
+      await refreshBindkeys();
+    } catch (err) {
+      setBkMsg({ ok: false, text: err instanceof Error ? err.message : 'Eroare la ștergere cheie.' });
+    } finally {
+      setBkBusy(false);
+    }
+  };
+
+  const handleImportBindkeys = async () => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(bkBatch.trim());
+    } catch {
+      setBkMsg({ ok: false, text: 'JSON invalid. Format așteptat: {"AA:BB:...": "32hex"}.' });
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setBkMsg({ ok: false, text: 'JSON trebuie să fie un obiect MAC -> cheie hex.' });
+      return;
+    }
+    const cleanMap: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      cleanMap[k.trim().toUpperCase()] = String(v ?? '').trim().toLowerCase();
+    }
+    if (!liveMode) {
+      const macs = Object.keys(cleanMap).filter((m) => /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(m));
+      setBindkeyMacs((prev) => Array.from(new Set([...prev, ...macs])));
+      setBkMsg({ ok: true, text: `Import demo: ${macs.length} chei.` });
+      return;
+    }
+    setBkBusy(true);
+    setBkMsg(null);
+    try {
+      const res = await importBleBindkeysJson(cleanMap);
+      setBkMsg({
+        ok: true,
+        text: `Importate ${res.imported} chei (omise: ${res.skipped}, total: ${res.total}).`,
+      });
+      await refreshBindkeys();
+      onScanBle();
+    } catch (err) {
+      setBkMsg({ ok: false, text: err instanceof Error ? err.message : 'Eroare la import chei.' });
+    } finally {
+      setBkBusy(false);
+    }
+  };
+
+  const filteredBleSensors = state.bleSensors.filter((s) => {
+    if (bleTypeFilter === 'all') return true;
+    if (bleTypeFilter === 'open') return s.protocol === 'pvvx' || s.protocol === 'bthome2' || (!s.protocol && !s.encrypted);
+    if (bleTypeFilter === 'mi3mini') return isMi3Mini(s);
+    if (bleTypeFilter === 'mi_other') return s.protocol === 'mibeacon' && !isMi3Mini(s);
+    return true;
+  });
 
   useEffect(() => {
     if (tab !== 'ble') return;
@@ -314,6 +561,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
       })
       .catch(() => {
         // ignore transient offline
+      });
+    void fetchBleBindkeys()
+      .then((res) => {
+        if (!cancelled) {
+          setBindkeyMacs(res.keys);
+          setBindkeyMax(res.max);
+        }
+      })
+      .catch(() => {
+        // ignore if board runs older firmware
       });
     return () => {
       cancelled = true;
@@ -645,22 +902,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </p>
             </div>
 
-            <button
-              type="button"
-              disabled={!canAddZone}
-              onClick={onAddZone}
-              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-45 sm:w-auto"
-              style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-              title={
-                canAddZone
-                  ? 'Adaugă o zonă nouă de încălzire'
-                  : `Limita plăcii de ${state.boardRelayCount} relee a fost atinsă`
-              }
-            >
-              <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Adaugă zonă ({state.zones.length}/{state.boardRelayCount})</span>
-            </button>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+              <button
+                type="button"
+                onClick={triggerBleScan}
+                className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold sm:w-auto"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isBleScanning ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>{isBleScanning ? 'Scanez BLE…' : 'Scanează BLE'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={!canAddZone}
+                onClick={onAddZone}
+                className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-45 sm:w-auto"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                title={
+                  canAddZone
+                    ? 'Adaugă o zonă nouă de încălzire'
+                    : `Limita plăcii de ${state.boardRelayCount} relee a fost atinsă`
+                }
+              >
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Adaugă zonă ({state.zones.length}/{state.boardRelayCount})</span>
+              </button>
+            </div>
           </div>
+
+          {renderBleScanBanner()}
 
           {/* Relay board capacity selector */}
           <div
@@ -743,7 +1013,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={state.zones.length <= 1}
+                      disabled={state.zones.length <= 1 || deletingZoneId === z.id}
                       onClick={() => onRemoveZone(z.id)}
                       aria-label={`Șterge zona ${z.name}`}
                       className="flex h-8 w-8 items-center justify-center rounded-lg border disabled:opacity-35"
@@ -836,15 +1106,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <option value="" style={{ background: '#1f2025', color: '#ececf1' }}>
                         Neasociat (fără senzor)
                       </option>
-                      {state.bleSensors.map((s) => (
-                        <option
-                          key={s.mac}
-                          value={s.mac}
-                          style={{ background: '#1f2025', color: '#ececf1' }}
-                        >
-                          {s.name} ({s.temp.toFixed(1)}°C)
-                        </option>
-                      ))}
+                      {z.sensorMac &&
+                        !state.bleSensors.some((s) => s.mac.toUpperCase() === z.sensorMac.toUpperCase()) && (
+                          <option
+                            value={z.sensorMac}
+                            style={{ background: '#1f2025', color: '#ececf1' }}
+                          >
+                            {z.sensorMac} (offline)
+                          </option>
+                        )}
+                      {state.bleSensors.map((s) => {
+                        const tag = formatSensorShortTag(s);
+                        const reading =
+                          s.valid === false
+                            ? s.decryptFail
+                              ? 'cheie invalidă'
+                              : s.encrypted && !s.hasKey
+                                ? 'necesită cheie'
+                                : 'așteaptă pachet'
+                            : `${s.temp.toFixed(1)}°C`;
+                        return (
+                          <option
+                            key={s.mac}
+                            value={s.mac}
+                            style={{ background: '#1f2025', color: '#ececf1' }}
+                          >
+                            {s.name} [{tag}] — {reading}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
 
@@ -1618,7 +1908,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </strong>
                   {' '}· mDNS:{' '}
                   <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
-                    http://smartheating.local
+                    {`http://${localCloudStatus.mdnsHost || 'smartheating'}.local`}
                   </strong>
                 </span>
                 {localCloudStatus.paired && (
@@ -1751,58 +2041,135 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <Bluetooth className="h-4 w-4 shrink-0" style={{ color: 'var(--frost)' }} aria-hidden="true" />
                 <span>Senzori Xiaomi BLE</span>
               </h2>
-              <button
-                type="button"
-                onClick={triggerBleScan}
-                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1 text-xs font-semibold"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${scanningBle ? 'animate-spin' : ''}`} />
-                <span>{scanningBle ? 'Scanez...' : 'Scanează BLE'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Filtru tip senzor BLE"
+                  value={bleTypeFilter}
+                  onChange={(e) => setBleTypeFilter(e.target.value as 'all' | 'open' | 'mi3mini' | 'mi_other')}
+                  className="min-h-[34px] rounded-xl border px-2.5 py-1 text-xs font-semibold"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                >
+                  <option value="all" style={{ background: '#1f2025', color: '#ececf1' }}>
+                    Toate tipurile ({state.bleSensors.length})
+                  </option>
+                  <option value="open" style={{ background: '#1f2025', color: '#ececf1' }}>
+                    PVVX / BTHome v2
+                  </option>
+                  <option value="mi3mini" style={{ background: '#1f2025', color: '#ececf1' }}>
+                    MiBeacon · 3 Mini
+                  </option>
+                  <option value="mi_other" style={{ background: '#1f2025', color: '#ececf1' }}>
+                    MiBeacon · Mi2 / Altele
+                  </option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setShowBindkeyPanel((v) => !v)}
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1 text-xs font-semibold"
+                  style={{
+                    background: showBindkeyPanel ? 'var(--surface)' : 'var(--elev)',
+                    borderColor: 'var(--border)',
+                  }}
+                >
+                  <KeyRound className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--warn)' }} />
+                  <span>Chei MiBeacon ({bindkeyMacs.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerBleScan}
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1 text-xs font-semibold"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isBleScanning ? 'animate-spin' : ''}`} />
+                  <span>{isBleScanning ? 'Scanez BLE…' : 'Scanează BLE'}</span>
+                </button>
+              </div>
             </div>
+
+            {renderBleScanBanner()}
 
             {/* Mobile sensor cards (< sm): zero clipped columns */}
             <div className="mt-3 space-y-2 sm:hidden">
-              {state.bleSensors.map((s) => (
-                <div
-                  key={s.mac}
-                  className="rounded-xl border px-3 py-2.5 text-xs"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate font-bold">{s.name}</div>
-                      <div className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                        {s.mac}
+              {filteredBleSensors.map((s) => {
+                const hasSaved = bindkeyMacs.includes(s.mac.toUpperCase());
+                const keyStatus = formatSensorKeyStatus(s, hasSaved);
+                return (
+                  <div
+                    key={s.mac}
+                    className="rounded-xl border px-3 py-2.5 text-xs"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-bold">{s.name}</div>
+                        <div className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                          {s.mac}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                            style={{ background: 'var(--surface)', color: 'var(--fg)' }}
+                          >
+                            {formatSensorTypeBadge(s)}
+                          </span>
+                          {keyStatus && (
+                            <span
+                              className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                              style={{ background: 'var(--surface)', color: keyStatus.color }}
+                            >
+                              {keyStatus.label}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <select
+                          aria-label={`Asociază senzor ${s.name} la zonă`}
+                          value={s.zoneId > 0 ? String(s.zoneId) : ''}
+                          onChange={(e) => handleAssignSensorToZone(s.mac, e.target.value)}
+                          className="min-h-[28px] max-w-[130px] rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold"
+                          style={{
+                            background: 'var(--surface)',
+                            borderColor: s.zoneId > 0 ? 'var(--ok)' : 'var(--border)',
+                            color: s.zoneId > 0 ? 'var(--ok)' : 'var(--fg)',
+                          }}
+                        >
+                          <option value="" style={{ background: '#1f2025', color: '#ececf1' }}>
+                            Neasociat
+                          </option>
+                          {state.zones.map((z) => (
+                            <option key={z.id} value={String(z.id)} style={{ background: '#1f2025', color: '#ececf1' }}>
+                              Z{z.id} · {z.name}
+                            </option>
+                          ))}
+                        </select>
+                        {(s.protocol === 'mibeacon' || s.encrypted) && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuickKeyClick(s.mac, s)}
+                            className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold"
+                            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                          >
+                            <KeyRound className="h-2.5 w-2.5" />
+                            <span>Cheie</span>
+                          </button>
+                        )}
                       </div>
                     </div>
-                    {s.zoneId > 0 ? (
-                      <span
-                        className="font-mono-tabular shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold"
-                        style={{ background: 'var(--surface)', color: 'var(--ok)' }}
-                      >
-                        Z{s.zoneId}
+                    <div
+                      className="font-mono-tabular mt-1.5 flex items-center justify-between gap-2 border-t pt-1.5 text-[11px]"
+                      style={{ borderColor: 'var(--border)' }}
+                    >
+                      <span className="font-bold">{s.valid === false ? '—' : `${s.temp.toFixed(1)}°C`}</span>
+                      <span style={{ color: 'var(--muted)' }}>
+                        {s.hum > 0 ? `${Math.round(s.hum)}%` : '—'}
                       </span>
-                    ) : (
-                      <span
-                        className="shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-semibold"
-                        style={{ background: 'var(--surface)', color: 'var(--muted)' }}
-                      >
-                        Neasociat
-                      </span>
-                    )}
+                      <span style={{ color: 'var(--muted)' }}>Bat {s.bat}%</span>
+                      <span style={{ color: 'var(--muted)' }}>{s.rssi} dBm</span>
+                    </div>
                   </div>
-                  <div
-                    className="font-mono-tabular mt-1.5 flex items-center justify-between gap-2 border-t pt-1.5 text-[11px]"
-                    style={{ borderColor: 'var(--border)' }}
-                  >
-                    <span className="font-bold">{s.temp.toFixed(1)}°C</span>
-                    <span style={{ color: 'var(--muted)' }}>Bat {s.bat}%</span>
-                    <span style={{ color: 'var(--muted)' }}>{s.rssi} dBm</span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Tablet / Desktop table (>= sm) */}
@@ -1811,6 +2178,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <thead>
                   <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
                     <th className="py-2 pr-3">Senzor / MAC</th>
+                    <th className="px-2 py-2 whitespace-nowrap">Tip / Stare</th>
                     <th className="px-2 py-2 whitespace-nowrap">Temp</th>
                     <th className="px-2 py-2 whitespace-nowrap">Bat</th>
                     <th className="px-2 py-2 whitespace-nowrap">RSSI</th>
@@ -1818,38 +2186,203 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border)' }}>
-                  {state.bleSensors.map((s) => (
-                    <tr key={s.mac} style={{ borderColor: 'var(--border)' }}>
-                      <td className="py-2.5 pr-3">
-                        <div className="font-semibold">{s.name}</div>
-                        <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-                          {s.mac}
-                        </div>
-                      </td>
-                      <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5 font-bold">
-                        {s.temp.toFixed(1)}°C
-                      </td>
-                      <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5">{s.bat}%</td>
-                      <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5">{s.rssi} dBm</td>
-                      <td className="whitespace-nowrap px-2 py-2.5">
-                        {s.zoneId > 0 ? (
-                          <span
-                            className="font-mono-tabular rounded-md px-2 py-0.5 text-[11px] font-bold"
-                            style={{ background: 'var(--elev)', color: 'var(--ok)' }}
+                  {filteredBleSensors.map((s) => {
+                    const hasSaved = bindkeyMacs.includes(s.mac.toUpperCase());
+                    const keyStatus = formatSensorKeyStatus(s, hasSaved);
+                    return (
+                      <tr key={s.mac} style={{ borderColor: 'var(--border)' }}>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-semibold">{s.name}</div>
+                          <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+                            {s.mac}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-2.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className="rounded-md px-2 py-0.5 text-[10.5px] font-semibold"
+                              style={{ background: 'var(--elev)', color: 'var(--fg)' }}
+                            >
+                              {formatSensorTypeBadge(s)}
+                            </span>
+                            {keyStatus && (
+                              <span
+                                className="rounded-md px-2 py-0.5 text-[10.5px] font-semibold"
+                                style={{ background: 'var(--elev)', color: keyStatus.color }}
+                              >
+                                {keyStatus.label}
+                              </span>
+                            )}
+                            {(s.protocol === 'mibeacon' || s.encrypted) && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickKeyClick(s.mac, s)}
+                                className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold"
+                                style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                              >
+                                <KeyRound className="h-3 w-3" />
+                                <span>Cheie</span>
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5 font-bold">
+                          {s.valid === false ? '—' : `${s.temp.toFixed(1)}°C`}
+                        </td>
+                        <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5">{s.bat}%</td>
+                        <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5">{s.rssi} dBm</td>
+                        <td className="whitespace-nowrap px-2 py-2.5">
+                          <select
+                            aria-label={`Asociază senzor ${s.name} la zonă`}
+                            value={s.zoneId > 0 ? String(s.zoneId) : ''}
+                            onChange={(e) => handleAssignSensorToZone(s.mac, e.target.value)}
+                            className="min-h-[28px] max-w-[140px] rounded-md border px-1.5 py-0.5 text-[11px] font-semibold"
+                            style={{
+                              background: 'var(--elev)',
+                              borderColor: s.zoneId > 0 ? 'var(--ok)' : 'var(--border)',
+                              color: s.zoneId > 0 ? 'var(--ok)' : 'var(--fg)',
+                            }}
                           >
-                            Z{s.zoneId}
-                          </span>
-                        ) : (
-                          <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                            Neasociat
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                            <option value="" style={{ background: '#1f2025', color: '#ececf1' }}>
+                              Neasociat
+                            </option>
+                            {state.zones.map((z) => (
+                              <option key={z.id} value={String(z.id)} style={{ background: '#1f2025', color: '#ececf1' }}>
+                                Z{z.id} · {z.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+
+            {showBindkeyPanel && (
+              <div
+                className="mt-4 space-y-3 rounded-xl border p-3 text-xs"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold">
+                    <KeyRound className="h-3.5 w-3.5" style={{ color: 'var(--warn)' }} />
+                    <span>Chei MiBeacon v5 (AES-128-CCM)</span>
+                  </div>
+                  <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+                    {bindkeyMacs.length}/{bindkeyMax} salvate în NVS
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                  <input
+                    type="text"
+                    value={bkMac}
+                    onChange={(e) => setBkMac(e.target.value)}
+                    placeholder="MAC (AA:BB:CC:DD:EE:FF)"
+                    className="font-mono-tabular rounded-lg border px-2.5 py-1.5 text-xs sm:col-span-3"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  />
+                  <select
+                    aria-label="Tip senzor MiBeacon"
+                    value={bkModelType}
+                    onChange={(e) => setBkModelType(e.target.value as 'mini3' | 'mi2' | 'other')}
+                    className="rounded-lg border px-2 py-1.5 text-xs sm:col-span-3"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  >
+                    <option value="mini3" style={{ background: '#1f2025', color: '#ececf1' }}>
+                      Xiaomi 3 Mini (MJWSD06MMC)
+                    </option>
+                    <option value="mi2" style={{ background: '#1f2025', color: '#ececf1' }}>
+                      Xiaomi 2 Stock (LYWSD03MMC)
+                    </option>
+                    <option value="other" style={{ background: '#1f2025', color: '#ececf1' }}>
+                      Alt MiBeacon v5
+                    </option>
+                  </select>
+                  <input
+                    type="text"
+                    value={bkKey}
+                    onChange={(e) => setBkKey(e.target.value)}
+                    placeholder="Bindkey (32 caractere hex)"
+                    className="font-mono-tabular rounded-lg border px-2.5 py-1.5 text-xs sm:col-span-4"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  />
+                  <button
+                    type="button"
+                    disabled={bkBusy}
+                    onClick={() => void handleSaveSingleBindkey()}
+                    className="rounded-lg px-3 py-1.5 text-xs font-bold sm:col-span-2"
+                    style={{ background: 'var(--ok)', color: '#0f172a', opacity: bkBusy ? 0.6 : 1 }}
+                  >
+                    Salvează
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 border-t pt-2.5" style={{ borderColor: 'var(--border)' }}>
+                  <label className="block text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+                    Import rapid `bindkeys.json` (`{`{"AA:BB:...": "32hex"}`}`)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={bkBatch}
+                    onChange={(e) => setBkBatch(e.target.value)}
+                    placeholder='{"A4:C1:38:28:EF:67": "00112233445566778899aabbccddeeff"}'
+                    className="font-mono-tabular w-full rounded-lg border p-2 text-[11px]"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  />
+                  <button
+                    type="button"
+                    disabled={bkBusy || !bkBatch.trim()}
+                    onClick={() => void handleImportBindkeys()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', opacity: bkBusy ? 0.6 : 1 }}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Importă toate</span>
+                  </button>
+                </div>
+
+                {bkMsg && (
+                  <div
+                    className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
+                    style={{ background: 'var(--surface)', color: bkMsg.ok ? 'var(--ok)' : 'var(--err)' }}
+                  >
+                    {bkMsg.text}
+                  </div>
+                )}
+
+                {bindkeyMacs.length > 0 && (
+                  <div className="space-y-1 border-t pt-2" style={{ borderColor: 'var(--border)' }}>
+                    <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+                      Chei configurate (valorile brute nu sunt expuse din ESP32):
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {bindkeyMacs.map((mac) => (
+                        <span
+                          key={mac}
+                          className="font-mono-tabular inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]"
+                          style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                        >
+                          <span>{mac}</span>
+                          <button
+                            type="button"
+                            aria-label={`Șterge cheia pentru ${mac}`}
+                            disabled={bkBusy}
+                            onClick={() => void handleDeleteBindkey(mac)}
+                            className="opacity-70 hover:opacity-100"
+                            style={{ color: 'var(--err)' }}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           <section className="sh-card p-4 sm:p-5" aria-label="Matrice Relee și Test Manual">
@@ -2143,9 +2676,63 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </button>
               ))}
             </div>
-            <span className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
-              {liveMode ? 'Live ESP32 · sync 3s' : 'Mod simulator'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                {liveMode ? (isCloudMode ? 'Remote tail · sync 12s' : 'Live ESP32 · sync 3s') : 'Mod simulator'}
+              </span>
+              {liveMode && (
+                <button
+                  type="button"
+                  disabled={logsBusy}
+                  onClick={() => void fetchRemoteConsoleLogs()}
+                  className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold disabled:opacity-50"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <RefreshCw className={`h-3 w-3 ${logsBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>Actualizează loguri</span>
+                </button>
+              )}
+              {onRebootBoard && (
+                !rebootConfirm ? (
+                  <button
+                    type="button"
+                    disabled={rebootBusy}
+                    onClick={() => setRebootConfirm(true)}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--warn)', color: 'var(--warn)' }}
+                  >
+                    <Power className="h-3 w-3" aria-hidden="true" />
+                    <span>Restart placă</span>
+                  </button>
+                ) : (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={rebootBusy}
+                      onClick={() => {
+                        setRebootBusy(true);
+                        void Promise.resolve(onRebootBoard()).finally(() => {
+                          setRebootBusy(false);
+                          setRebootConfirm(false);
+                        });
+                      }}
+                      className="min-h-[28px] rounded-lg px-2 py-1 text-[11px] font-bold"
+                      style={{ background: 'var(--danger)', color: '#fff' }}
+                    >
+                      Sigur? Restart
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRebootConfirm(false)}
+                      className="min-h-[28px] rounded-lg border px-2 py-1 text-[11px] font-semibold"
+                      style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                    >
+                      Nu
+                    </button>
+                  </div>
+                )
+              )}
+            </div>
           </div>
 
           <div

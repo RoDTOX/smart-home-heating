@@ -28,6 +28,8 @@ void test_cloud_cmd_allowlist_accepts_valid_paths(void) {
         "/api/ota/check",
         "/api/ota/pull",
         "/api/ota/config",
+        "/api/console/tail",
+        "/api/system/reboot",
     };
     for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
         TEST_ASSERT_TRUE_MESSAGE(shIsCloudCommandPathAllowed(allowed[i]), allowed[i]);

@@ -1,5 +1,6 @@
 #include "OutputBank.h"
 #include "Config.h"
+#include "NetworkConsole.h"
 #include "ParamStore.h"
 
 OutputBank outputBank;
@@ -20,6 +21,9 @@ void OutputBank::applyDirect(uint8_t pin, bool on, uint8_t reason, uint8_t zone)
         if (_level[i] != level) {
             eventLog.add(EV_OUT, pin, reason, zone, _level[i], level);
             _level[i] = level;
+            netConsole.printf("[GPIO] pin=%u zone=%u level=%u on=%u reason=%u ms=%lu\n",
+                              (unsigned)pin, (unsigned)zone, (unsigned)level,
+                              on ? 1U : 0U, (unsigned)reason, (unsigned long)millis());
         }
         break;
     }

@@ -387,6 +387,25 @@ void CloudClient::getDeviceName(char* out, size_t cap) const {
   snprintf(out, cap, "SmartHeating-%s", suffix);
 }
 
+bool CloudClient::getCustomDeviceName(char* out, size_t cap) const {
+  if (!out || cap == 0) return false;
+  out[0] = '\0';
+  if (_deviceName[0] != '\0') {
+    strlcpy(out, _deviceName, cap);
+    return true;
+  }
+  CloudNameRecord nr;
+  memset(&nr, 0, sizeof(nr));
+  if (paramStore.loadBlob("cldname", &nr, sizeof(nr)) && nr.magic == CLOUD_NAME_MAGIC) {
+    nr.name[sizeof(nr.name) - 1] = '\0';
+    if (nr.name[0] != '\0') {
+      strlcpy(out, nr.name, cap);
+      return true;
+    }
+  }
+  return false;
+}
+
 void CloudClient::loadConfig() {
   CloudNameRecord nr;
   memset(&nr, 0, sizeof(nr));
@@ -666,6 +685,14 @@ void CloudClient::update() {
   { String s = buildScheduleJson(); _pendingPayload += s; }
   _pendingPayload += ",\"ota\":";
   { String s = buildOtaStatusJson(); _pendingPayload += s; }
+  _pendingPayload += ",\"gasReadings\":";
+  { String s = buildGasReadingsJson(); _pendingPayload += s; }
+  _pendingPayload += ",\"events\":";
+  { String s = buildEventsJson(); _pendingPayload += s; }
+  _pendingPayload += ",\"configSystem\":";
+  { String s = buildConfigSystemJson(); _pendingPayload += s; }
+  _pendingPayload += ",\"bindkeys\":";
+  { String s = buildBleBindkeysJson(); _pendingPayload += s; }
   _pendingPayload += "}";
 
   _lastSyncAttemptMs = now;

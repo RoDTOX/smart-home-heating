@@ -397,15 +397,17 @@ export async function fetchLiveSystemState(
   let sysCfgJson: Record<string, unknown> | null = null;
 
   if (opts.fetchHeavy) {
-    try {
-      hist24Json = await apiGet<Record<string, unknown>>('api/history?range=24h');
-    } catch {
-      // optional on transient error
-    }
-    try {
-      hist5dJson = await apiGet<Record<string, unknown>>('api/history?range=5d');
-    } catch {
-      // optional
+    if (!activeCloudDeviceId) {
+      try {
+        hist24Json = await apiGet<Record<string, unknown>>('api/history?range=24h');
+      } catch {
+        // optional on transient error
+      }
+      try {
+        hist5dJson = await apiGet<Record<string, unknown>>('api/history?range=5d');
+      } catch {
+        // optional
+      }
     }
     try {
       gasReadingsJson = await apiGet<Record<string, unknown>>('api/boiler/gas-readings');
@@ -425,7 +427,7 @@ export async function fetchLiveSystemState(
   }
 
   // Lazy load algo-history only when explicitly requested (e.g. user opens AlgoAnalyticsView)
-  if (opts.fetchAlgo && opts.selectedZoneId > 0) {
+  if (opts.fetchAlgo && opts.selectedZoneId > 0 && !activeCloudDeviceId) {
     try {
       const aj = await apiGet<Record<string, unknown>>(`api/algo-history?zone=${encodeURIComponent(opts.selectedZoneId)}`);
       algoJsonList.push(aj);
@@ -441,6 +443,9 @@ export async function fetchLiveSystemState(
   const bleSensors: BleSensorInfo[] = rawSensors.map((s) => {
     const mac = String(s.mac ?? '');
     const matchedZone = rawZones.find((z) => String(z.sensorMac ?? '').toUpperCase() === mac.toUpperCase());
+    const rawProto = String(s.protocol ?? 'unknown');
+    const protocol =
+      rawProto === 'pvvx' || rawProto === 'bthome2' || rawProto === 'mibeacon' ? rawProto : 'unknown';
     return {
       mac,
       name: String(s.name ?? mac),
@@ -450,6 +455,13 @@ export async function fetchLiveSystemState(
       rssi: Number(s.rssi ?? -90),
       ageSec: Number(s.ageSec ?? 0),
       zoneId: matchedZone ? Number(matchedZone.id ?? 0) : 0,
+      valid: s.valid !== undefined ? Boolean(s.valid) : true,
+      protocol,
+      productId: Number(s.productId ?? 0),
+      model: String(s.model ?? ''),
+      encrypted: Boolean(s.encrypted ?? false),
+      hasKey: Boolean(s.hasKey ?? false),
+      decryptFail: Boolean(s.decryptFail ?? false),
     };
   });
 
@@ -619,7 +631,7 @@ export async function fetchLiveSystemState(
       sensorMac: mac,
       enabled,
       currentTemp: Number(rz.currentTemp ?? prevZone?.currentTemp ?? 21.0),
-      humidity: ble ? ble.hum : prevZone?.humidity ?? 55,
+      humidity: ble ? ble.hum : (mac && prevZone?.sensorMac === mac ? prevZone.humidity : 0),
       targetTemp: Number(rz.effectiveTarget ?? rz.targetTemp ?? 22.0),
       scheduleTarget: Number(rz.scheduleTarget ?? rz.targetTemp ?? 22.0),
       isBoost: Boolean(rz.isBoost ?? false),
@@ -636,8 +648,8 @@ export async function fetchLiveSystemState(
       tpiCycleElapsedSec: Number(rz.cycleElapsedSec ?? 0),
       learnedDuty: Number(rz.learnedDuty ?? 0),
       heatRateDegPerHour: zoneAlgo
-        ? Number(zoneAlgo.heatRateDegPerHour ?? prevZone?.heatRateDegPerHour ?? 0.5)
-        : prevZone?.heatRateDegPerHour ?? 0.5,
+        ? Number(zoneAlgo.heatRateDegPerHour ?? prevZone?.heatRateDegPerHour ?? 0)
+        : prevZone?.heatRateDegPerHour ?? 0,
       heatRateLearned: zoneAlgo
         ? Boolean(zoneAlgo.heatRateLearned ?? prevZone?.heatRateLearned ?? false)
         : prevZone?.heatRateLearned ?? false,
@@ -668,7 +680,9 @@ export async function fetchLiveSystemState(
           index: Number(r.index ?? 0),
           runtimeSec: r.runtimeSec === null || r.runtimeSec === undefined ? null : Number(r.runtimeSec),
         }))
-      : prev.gas.readings;
+      : !opts.fetchHeavy
+        ? prev.gas.readings
+        : [];
 
   const dtcLabel = (code: string): string => {
     const map: Record<string, string> = {
@@ -758,7 +772,9 @@ export async function fetchLiveSystemState(
             message: msg,
           };
         })
-      : prev.events;
+      : !opts.fetchHeavy
+        ? prev.events
+        : [];
 
   const params = sysCfgJson
     ? {
@@ -829,7 +845,7 @@ export async function fetchLiveSystemState(
       ? (sJson.awayTemps as Record<number, number>)
       : prev.schedule.awayTemps;
 
-  let algoHistory: Record<number, ZoneAlgoHistory> = prev.algoHistory;
+  let algoHistory: Record<number, ZoneAlgoHistory> = activeCloudDeviceId ? {} : prev.algoHistory;
   for (const algoJson of algoJsonList) {
     if (Number(algoJson.zone) <= 0) continue;
     const zid = Number(algoJson.zone);
@@ -916,6 +932,12 @@ export async function fetchLiveSystemState(
     firmwareVersion: String(bJson.firmwareVersion ?? prev.firmwareVersion),
     zones: hasZonesArray ? zones : prev.zones,
     bleSensors,
+    bleSearching:
+      bleJson.searching !== undefined ? Boolean(bleJson.searching) : prev.bleSearching,
+    bleSearchRemainingSec:
+      bleJson.searchRemainingSec !== undefined
+        ? Number(bleJson.searchRemainingSec)
+        : prev.bleSearchRemainingSec,
     weather: {
       ...prev.weather,
       coords: wxCoords,
@@ -1092,6 +1114,38 @@ export async function fetchBleBatteryHistory(): Promise<Array<{ mac: string; mon
     .map((r) => ({ mac: r.mac!, month: r.month!, pct: r.pct! }));
 }
 
+export interface BleBindkeysResponse {
+  count: number;
+  max: number;
+  keys: string[];
+}
+
+export async function fetchBleBindkeys(): Promise<BleBindkeysResponse> {
+  const data = await apiGet<{ count?: number; max?: number; keys?: string[] }>('api/ble/bindkeys');
+  const keys = Array.isArray(data.keys) ? data.keys.map((k) => String(k).toUpperCase()) : [];
+  return {
+    count: Number(data.count ?? keys.length),
+    max: Number(data.max ?? 12),
+    keys,
+  };
+}
+
+export async function saveBleBindkey(
+  mac: string,
+  key: string,
+): Promise<{ status: string; mac: string; configured: boolean; total: number }> {
+  return apiPost('api/ble/bindkey', {
+    mac: mac.trim().toUpperCase(),
+    key: key.trim().toLowerCase(),
+  });
+}
+
+export async function importBleBindkeysJson(
+  map: Record<string, string>,
+): Promise<{ status: string; imported: number; skipped: number; total: number }> {
+  return apiPost('api/ble/bindkey', map, true);
+}
+
 export interface OtaPullStatus {
   currentVersion: string;
   checkEnabled: boolean;
@@ -1126,4 +1180,21 @@ export async function triggerOtaCheck(): Promise<{ status: string; state: string
 
 export async function triggerOtaPull(): Promise<{ status: string; state: string }> {
   return apiPost<{ status: string; state: string }>('api/ota/pull');
+}
+
+export async function fetchConsoleTail(): Promise<{
+  status: string;
+  truncated: boolean;
+  logs: string;
+}> {
+  return apiPost('api/console/tail', {});
+}
+
+export async function triggerSystemReboot(): Promise<{
+  status: string;
+  rebooting?: boolean;
+  delayMs?: number;
+  error?: string;
+}> {
+  return apiPost('api/system/reboot', {});
 }

@@ -1149,7 +1149,7 @@ class TestHubSaaS(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(enc_hdr, "aes256gcm-v1")
         self.assertEqual(hb1["status"], "ok")
-        self.assertEqual(hb1["pollSec"], 20)
+        self.assertEqual(hb1["pollSec"], 10)
         self.assertEqual(hb1["commands"], [])
 
         st, devs = owner.request("GET", "/api/devices")
@@ -1349,10 +1349,17 @@ class TestHubSaaS(unittest.TestCase):
         self.assertEqual(st, 200)
 
         # Member role restrictions
-        for blocked_sub in ("boiler/on", "setup/zone-add", "ota/pull", "config/system"):
+        for blocked_sub in ("boiler/on", "setup/zone-add", "ota/pull", "config/system", "console/tail", "system/reboot"):
             st, body = member.request("POST", f"/api/devices/{dev_id}/api/{blocked_sub}", {})
             self.assertEqual(st, 403, blocked_sub)
             self.assertEqual(body["error"], "insufficient_role", blocked_sub)
+
+        # Owner remote diagnostics allowlist checks
+        for allowed_sub in ("console/tail", "system/reboot"):
+            norm_path, status_code, err = hub_server.validate_cloud_command(allowed_sub, "", "owner")
+            self.assertEqual(status_code, 0, allowed_sub)
+            self.assertEqual(norm_path, f"/api/{allowed_sub}", allowed_sub)
+            self.assertIsNone(err, allowed_sub)
 
         # Owner allowlist restrictions
         for blocked_path in (

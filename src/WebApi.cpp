@@ -887,6 +887,45 @@ void handleApiZoneToggle() {
   }
 }
 
+void handleApiZoneRelayTest() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  if (thermalZones.isAutoMode()) {
+    server.send(409, "application/json", F("{\"status\":\"error\",\"error\":\"manual_mode_required\"}"));
+    return;
+  }
+  if (!server.hasArg("id") && !server.hasArg("zone")) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"missing zone id\"}"));
+    return;
+  }
+  int idVal = server.hasArg("id") ? server.arg("id").toInt() : server.arg("zone").toInt();
+  size_t idx = (idVal >= 1 && idVal <= (int)thermalZones.getZoneCount())
+                   ? (size_t)(idVal - 1)
+                   : (size_t)idVal;
+  if (idx >= thermalZones.getZoneCount()) {
+    server.send(404, "application/json", F("{\"status\":\"error\",\"error\":\"zone_not_found\"}"));
+    return;
+  }
+  bool on = !thermalZones.getStatus(idx).relayEngaged;
+  if (server.hasArg("state")) {
+    String s = server.arg("state");
+    s.toLowerCase();
+    on = (s == "on" || s == "1" || s == "true");
+  }
+  bool keptOpen = false;
+  if (!thermalZones.setRelayTest(idx, on, 600000UL, &keptOpen)) {
+    server.send(409, "application/json", F("{\"status\":\"error\",\"error\":\"manual_mode_required\"}"));
+    return;
+  }
+  JsonOut o;
+  o.put("{\"status\":\"ok\",\"zone\":%u,\"relayEngaged\":%s,\"heldOpen\":%s,\"remainingSec\":%lu,\"autoOffSec\":600}",
+        (unsigned)thermalZones.getConfig(idx).id,
+        tf(thermalZones.getStatus(idx).relayEngaged),
+        tf(keptOpen),
+        (unsigned long)thermalZones.getRelayTestRemainingSec(idx));
+  o.end();
+}
+
 void handleApiSeason() {
   String m = server.arg("mode");
   m.toLowerCase();
@@ -942,14 +981,32 @@ void handleApiBleBatteryHistory() {
 
 static void writeBleSensorsJson(JsonOut& o) {
   if (!bleScanner.isSearching()) bleScanner.prune();
-  o.put("{\"scanning\":%s,\"count\":%u,\"sensors\":[", tf(bleScanner.isScanning()), (unsigned)bleScanner.getSensorCount());
-  for (size_t i = 0; i < bleScanner.getSensorCount(); i++) {
-    const BleSensorData *s = bleScanner.getSensor(i);
+  size_t count = bleScanner.getSensorCount();
+  size_t validCount = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (bleScanner.getSensorSlot(i)) validCount++;
+  }
+  o.put("{\"scanning\":%s,\"searching\":%s,\"searchRemainingSec\":%lu,\"count\":%u,\"sensors\":[",
+        tf(bleScanner.isScanning()), tf(bleScanner.isSearching()),
+        (unsigned long)bleScanner.searchRemainingSec(), (unsigned)validCount);
+  size_t written = 0;
+  uint32_t nowMs = millis();
+  for (size_t i = 0; i < count; i++) {
+    const BleSensorData *s = bleScanner.getSensorSlot(i);
     if (!s)
       continue;
-    o.put("%s{\"name\":\"%s\",\"mac\":\"%s\",\"temp\":%.2f,\"hum\":%.1f,\"bat\":%d,\"rssi\":%d,\"packets\":%lu,\"source\":\"%s\",\"ageSec\":%lu}",
-          i > 0 ? "," : "", s->name, s->mac, (double)s->temperature, (double)s->humidity, (int)s->battery, (int)s->rssi,
-          (unsigned long)s->packetCount, bleScanner.getSourceStr(s->source), (unsigned long)((millis() - s->lastSeenMs) / 1000));
+    uint32_t refMs = s->valid ? s->lastSeenMs : s->lastAdvMs;
+    uint32_t ageSec = refMs ? ((nowMs - refMs) / 1000UL) : 0UL;
+    double tempOut = s->valid ? (double)s->temperature : 0.0;
+    o.put("%s{\"name\":\"%s\",\"mac\":\"%s\",\"temp\":%.2f,\"hum\":%.1f,\"bat\":%d,\"rssi\":%d,\"packets\":%lu,"
+          "\"source\":\"%s\",\"ageSec\":%lu,\"valid\":%s,\"protocol\":\"%s\",\"productId\":%u,"
+          "\"model\":\"%s\",\"encrypted\":%s,\"hasKey\":%s,\"decryptFail\":%s}",
+          written > 0 ? "," : "", s->name, s->mac, tempOut, (double)s->humidity, (int)s->battery, (int)s->rssi,
+          (unsigned long)s->packetCount, bleScanner.getSourceStr(s->source), (unsigned long)ageSec,
+          tf(s->valid), BleSensorScanner::getProtocolStr(s->protocol), (unsigned)s->productId,
+          BleSensorScanner::getModelStr(s->protocol, s->productId),
+          tf(s->encrypted), tf(s->hasBindKey), tf(s->decryptFail));
+    written++;
   }
   o.put("]}");
 }
@@ -957,6 +1014,125 @@ static void writeBleSensorsJson(JsonOut& o) {
 void handleApiBleSensors() {
   JsonOut o;
   writeBleSensorsJson(o);
+  o.end();
+}
+
+static void writeBleBindkeysJson(JsonOut &o) {
+  size_t n = bleScanner.getBindKeyCount();
+  o.put("{\"count\":%u,\"max\":%u,\"keys\":[", (unsigned)n, (unsigned)BLE_MAX_BINDKEYS);
+  size_t written = 0;
+  for (size_t i = 0; i < n; i++) {
+    char macBuf[18];
+    if (!bleScanner.getBindKeyMac(i, macBuf, sizeof(macBuf))) continue;
+    o.put("%s\"%s\"", written > 0 ? "," : "", macBuf);
+    written++;
+  }
+  o.put("]}");
+}
+
+String buildBleBindkeysJson() {
+  String out;
+  JsonOut o(&out, 256);
+  writeBleBindkeysJson(o);
+  o.end();
+  return out;
+}
+
+void handleApiBleBindkeysGet() {
+  JsonOut o;
+  writeBleBindkeysJson(o);
+  o.end();
+}
+
+static bool validHexKey32(const String &s) {
+  if (s.length() != 32) return false;
+  for (size_t i = 0; i < 32; i++) {
+    if (!isxdigit((unsigned char)s[i])) return false;
+  }
+  return true;
+}
+
+void handleApiBleBindkeyPost() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+
+  // Batch JSON mode: {"AA:BB:CC:DD:EE:FF": "32hex", ...}
+  if (server.hasArg("plain")) {
+    String body = server.arg("plain");
+    body.trim();
+    if (body.startsWith("{")) {
+      JsonDocument doc;
+      DeserializationError err = deserializeJson(doc, body);
+      if (err || !doc.is<JsonObject>()) {
+        server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"invalid JSON object\"}"));
+        return;
+      }
+      size_t imported = 0, skipped = 0;
+      for (JsonPairConst kv : doc.as<JsonObjectConst>()) {
+        String mac = String(kv.key().c_str());
+        mac.trim();
+        mac.toUpperCase();
+        String key = kv.value().is<const char*>() ? String(kv.value().as<const char*>()) : String("");
+        key.trim();
+        if (mac.length() != 17 || !validHexKey32(key)) {
+          skipped++;
+          continue;
+        }
+        if (bleScanner.setBindKey(mac.c_str(), key.c_str())) {
+          imported++;
+        } else {
+          skipped++;
+        }
+      }
+      if (imported > 0) bleScanner.startSearch();
+      JsonOut o;
+      o.put("{\"status\":\"ok\",\"imported\":%u,\"skipped\":%u,\"total\":%u}",
+            (unsigned)imported, (unsigned)skipped, (unsigned)bleScanner.getBindKeyCount());
+      o.end();
+      return;
+    }
+  }
+
+  // Single form/query mode: mac=AA:BB:...&key=32hex (empty key removes)
+  String mac = server.hasArg("mac") ? server.arg("mac") : String("");
+  mac.trim();
+  mac.toUpperCase();
+  String key = server.hasArg("key") ? server.arg("key") : String("");
+  key.trim();
+  if (mac.length() != 17) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Invalid MAC (expected AA:BB:CC:DD:EE:FF)\"}"));
+    return;
+  }
+  for (size_t i = 0; i < 17; i++) {
+    char c = mac[i];
+    if (i % 3 == 2 ? c != ':' : !isxdigit((unsigned char)c)) {
+      server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Invalid MAC format\"}"));
+      return;
+    }
+  }
+
+  if (key.length() == 0) {
+    bleScanner.removeBindKey(mac.c_str());
+    JsonOut o;
+    o.put("{\"status\":\"ok\",\"mac\":\"%s\",\"configured\":false,\"total\":%u}",
+          mac.c_str(), (unsigned)bleScanner.getBindKeyCount());
+    o.end();
+    return;
+  }
+
+  if (!validHexKey32(key)) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Bindkey must be exactly 32 hex characters\"}"));
+    return;
+  }
+
+  if (!bleScanner.setBindKey(mac.c_str(), key.c_str())) {
+    server.send(409, "application/json", F("{\"status\":\"error\",\"error\":\"Bindkey store full (max 12)\"}"));
+    return;
+  }
+  bleScanner.startSearch();
+  JsonOut o;
+  o.put("{\"status\":\"ok\",\"mac\":\"%s\",\"configured\":true,\"total\":%u}",
+        mac.c_str(), (unsigned)bleScanner.getBindKeyCount());
   o.end();
 }
 
@@ -992,19 +1168,28 @@ void handleApiSetupDiscoveredSensors() {
   size_t count = bleScanner.getSensorCount();
   size_t written = 0;
   for (size_t i = 0; i < count; i++) {
-    const BleSensorData *s = bleScanner.getSensor(i);
-    if (!s || !s->valid)
+    const BleSensorData *s = bleScanner.getSensorSlot(i);
+    if (!s)
       continue;
     if (written > 0)
       json += ",";
+    uint32_t refMs = s->valid ? s->lastSeenMs : s->lastAdvMs;
+    uint32_t ageSec = refMs ? ((millis() - refMs) / 1000UL) : 0UL;
     json += "{";
     json += "\"mac\":\"" + String(s->mac) + "\",";
     json += "\"name\":\"" + String(s->name) + "\",";
-    json += "\"temp\":" + String(s->temperature, 1) + ",";
+    json += "\"temp\":" + String(s->valid ? s->temperature : 0.0f, 1) + ",";
     json += "\"hum\":" + String(s->humidity, 1) + ",";
     json += "\"bat\":" + String(s->battery) + ",";
     json += "\"rssi\":" + String(s->rssi) + ",";
-    json += "\"ageSec\":" + String((millis() - s->lastSeenMs) / 1000) + ",";
+    json += "\"ageSec\":" + String(ageSec) + ",";
+    json += "\"valid\":" + String(s->valid ? "true" : "false") + ",";
+    json += "\"protocol\":\"" + String(BleSensorScanner::getProtocolStr(s->protocol)) + "\",";
+    json += "\"productId\":" + String((unsigned)s->productId) + ",";
+    json += "\"model\":\"" + String(BleSensorScanner::getModelStr(s->protocol, s->productId)) + "\",";
+    json += "\"encrypted\":" + String(s->encrypted ? "true" : "false") + ",";
+    json += "\"hasKey\":" + String(s->hasBindKey ? "true" : "false") + ",";
+    json += "\"decryptFail\":" + String(s->decryptFail ? "true" : "false") + ",";
     int zoneNumber = 0;  // 1-based number of the zone that uses this sensor, 0 = none (FR-11.5)
     for (size_t z = 0; z < thermalZones.getZoneCount(); z++) {
       const ThermalZoneConfig &zc = thermalZones.getConfig(z);
@@ -1678,10 +1863,26 @@ void handleApiScheduleEnable() {
 
 void handleApiScheduleLevel() {
   sendCorsHeaders();
-  int zone = server.arg("zone").toInt();
+  String zoneArg = server.arg("zone");
   int level = ThermalZoneManager::parseLevel(server.arg("level").c_str());
+  float temp = server.arg("temp").toFloat();
+  if (zoneArg == "all" || zoneArg == "0") {
+    if (level != (int)LEVEL_AWAY || temp < 5.0f || temp > 28.0f) {
+      server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use zone=all with level=away, temp=5..28\"}"));
+      return;
+    }
+    thermalZones.beginScheduleBatch();
+    size_t zCount = thermalZones.getZoneCount();
+    for (size_t i = 0; i < zCount; i++) {
+      thermalZones.setLevelTemp(i, (ComfortLevel)level, temp);
+    }
+    thermalZones.endScheduleBatch();
+    sendScheduleJson();
+    return;
+  }
+  int zone = zoneArg.toInt();
   if (zone < 1 || level < 0 ||
-      !thermalZones.setLevelTemp(zone - 1, (ComfortLevel)level, server.arg("temp").toFloat())) {
+      !thermalZones.setLevelTemp(zone - 1, (ComfortLevel)level, temp)) {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use zone=1..3, level=day|night|away, temp=5..28\"}"));
     return;
   }
@@ -1884,8 +2085,43 @@ void handleApiAlgoHistory() {
   telemetryHistory.streamAlgoHistoryJson(server, z);
 }
 
-void handleApiConfigSystemGet() {
-  JsonOut o;
+String buildGasReadingsJson() {
+  String out;
+  out.reserve(1200);
+  struct StrGasCtx {
+    String* dst;
+    bool first;
+  } ctx{&out, true};
+  char hdr[96];
+  int hn = snprintf(hdr, sizeof(hdr), "{\"count\":%u,\"replaced\":%lu,\"readings\":[",
+                    (unsigned)telemetryHistory.gasReadingCount(),
+                    (unsigned long)telemetryHistory.gasReadingsReplaced());
+  if (hn > 0) out += hdr;
+  telemetryHistory.gasReadingsForEach(
+      [](uint32_t e, uint32_t idx, uint32_t rt, void* p) {
+        StrGasCtx* c = (StrGasCtx*)p;
+        char item[96];
+        int n;
+        if (rt == TelemetryHistoryManager::GAS_NO_RUNTIME) {
+          n = snprintf(item, sizeof(item), "%s{\"time\":%lu,\"index\":%.3f,\"runtimeSec\":null}",
+                       c->first ? "" : ",", (unsigned long)e, (double)idx / 1000.0);
+        } else {
+          n = snprintf(item, sizeof(item), "%s{\"time\":%lu,\"index\":%.3f,\"runtimeSec\":%lu}",
+                       c->first ? "" : ",", (unsigned long)e, (double)idx / 1000.0, (unsigned long)rt);
+        }
+        c->first = false;
+        if (n > 0) *(c->dst) += item;
+      },
+      &ctx);
+  out += "]}";
+  return out;
+}
+
+String buildEventsJson() {
+  return diagEngine.eventsJson();
+}
+
+static void writeConfigSystemJson(JsonOut &o) {
   auto pi = [](Param q) { return (long)paramStore.get(q); };
   auto pf = [](Param q) { return (double)paramStore.getf(q); };
   o.put("{\"status\":\"ok\",\"zonesCount\":%u,\"openLoopBypass\":%s,\"actuatorDelaySec\":%lu,\"pumpOverrunSec\":%lu,",
@@ -1911,6 +2147,19 @@ void handleApiConfigSystemGet() {
           z.sensorMac, (int)z.relayPin, tf(z.enabled), (unsigned)z.circuits);
   }
   o.put("]}");
+}
+
+String buildConfigSystemJson() {
+  String out;
+  JsonOut o(&out, 1400);
+  writeConfigSystemJson(o);
+  o.end();
+  return out;
+}
+
+void handleApiConfigSystemGet() {
+  JsonOut o;
+  writeConfigSystemJson(o);
   o.end();
 }
 
@@ -2380,17 +2629,19 @@ void handleApiWifiSetup() {
         }
       }
     }
+    wifiRestartMdns();
     char ser[12] = "";
     cloudClient.getSerial(ser, sizeof(ser));
-    char esc[72], escSer[24], escCode[16], escCloudErr[192];
+    char esc[72], escSer[24], escCode[16], escCloudErr[192], escMdns[48];
     jsonEscapeInto(ssid.c_str(), esc, sizeof(esc));
     jsonEscapeInto(ser, escSer, sizeof(escSer));
     jsonEscapeInto(pairCode, escCode, sizeof(escCode));
     jsonEscapeInto(cloudErr, escCloudErr, sizeof(escCloudErr));
+    jsonEscapeInto(wifiGetMdnsHost(), escMdns, sizeof(escMdns));
     char resp[576];
     snprintf(resp, sizeof(resp),
-             "{\"status\":\"ok\",\"ssid\":\"%s\",\"ip\":\"%s\",\"mdns\":\"http://smartheating.local\",\"serial\":\"%s\",\"cloudEnabled\":%s,\"claimUrl\":\"https://heating.mysmarthome.cc/?claim=%s\",\"pairCode\":\"%s\",\"cloudError\":\"%s\"}",
-             esc, WiFi.localIP().toString().c_str(), escSer, tf(wantCloud), escSer, escCode, escCloudErr);
+             "{\"status\":\"ok\",\"ssid\":\"%s\",\"ip\":\"%s\",\"mdns\":\"http://%s.local\",\"serial\":\"%s\",\"cloudEnabled\":%s,\"claimUrl\":\"https://heating.mysmarthome.cc/?claim=%s\",\"pairCode\":\"%s\",\"cloudError\":\"%s\"}",
+             esc, WiFi.localIP().toString().c_str(), escMdns, escSer, tf(wantCloud), escSer, escCode, escCloudErr);
     server.send(200, "application/json", resp);
     wifiScheduleReboot(180000);
     return;
@@ -2406,6 +2657,53 @@ void handleApiWifiFinish() {
   sendCorsHeaders();
   server.send(200, "application/json", F("{\"status\":\"ok\",\"rebooting\":true}"));
   wifiScheduleReboot(600);
+}
+
+void handleApiConsoleTail() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  String full = netConsole.getLogsSince(0);
+  const size_t kMaxRaw = 1350;
+  size_t total = full.length();
+  bool truncated = total > kMaxRaw;
+  size_t start = truncated ? (total - kMaxRaw) : 0;
+  if (truncated) {
+    int nl = full.indexOf('\n', (unsigned int)start);
+    if (nl >= 0 && (size_t)nl + 1 < total) {
+      start = (size_t)nl + 1;
+    }
+  }
+
+  String out;
+  while (true) {
+    JsonDocument doc;
+    doc["status"] = "ok";
+    doc["truncated"] = truncated;
+    doc["logs"] = full.substring((unsigned int)start);
+    out = "";
+    serializeJson(doc, out);
+    if (out.length() <= 1980 || start + 64 >= total) break;
+    truncated = true;
+    start += 128;
+    int nl = full.indexOf('\n', (unsigned int)start);
+    if (nl >= 0 && (size_t)nl + 1 < total) start = (size_t)nl + 1;
+  }
+  server.send(200, "application/json", out);
+}
+
+void handleApiSystemReboot() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  // FR-3 safety gate: refuse reboot while boiler is ON or in overrun PENDING_OFF
+  if ((boilerRadio.hasTransmittedOnce() && boilerRadio.isLastCommandOn()) ||
+      boilerRadio.getPendingAction() == PENDING_OFF) {
+    server.send(409, "application/json",
+                F("{\"status\":\"error\",\"error\":\"Centrala este pornita sau in oprire intarziata; asteapta oprirea inainte de restart.\"}"));
+    return;
+  }
+  netConsole.println(F("[SYSTEM] Remote reboot scheduled (4.5s)"));
+  server.send(200, "application/json", F("{\"status\":\"ok\",\"rebooting\":true,\"delayMs\":4500}"));
+  wifiScheduleReboot(4500);
 }
 
 void handleCaptiveProbe() {
@@ -2788,16 +3086,17 @@ void handleApiOtaPull() {
 void handleApiCloudStatus() {
   CloudStatus st;
   cloudClient.getStatus(st);
-  char escSer[24], escDev[48], escUrl[192], escCode[16], escErr[256];
+  char escSer[24], escDev[48], escUrl[192], escCode[16], escErr[256], escMdns[48];
   jsonEscapeInto(st.serial, escSer, sizeof(escSer));
   jsonEscapeInto(st.deviceId, escDev, sizeof(escDev));
   jsonEscapeInto(st.serverUrl, escUrl, sizeof(escUrl));
   jsonEscapeInto(st.pairCode, escCode, sizeof(escCode));
   jsonEscapeInto(st.lastError, escErr, sizeof(escErr));
+  jsonEscapeInto(wifiGetMdnsHost(), escMdns, sizeof(escMdns));
 
   JsonOut o;
-  o.put("{\"enabled\":%s,\"paired\":%s,\"serial\":\"%s\",\"deviceId\":\"%s\",\"serverUrl\":\"%s\",",
-        tf(st.enabled), tf(st.paired), escSer, escDev, escUrl);
+  o.put("{\"enabled\":%s,\"paired\":%s,\"serial\":\"%s\",\"deviceId\":\"%s\",\"serverUrl\":\"%s\",\"mdnsHost\":\"%s\",",
+        tf(st.enabled), tf(st.paired), escSer, escDev, escUrl, escMdns);
   o.put("\"pairingActive\":%s,\"pairCode\":\"%s\",\"pairExpiresSec\":%lu,",
         tf(st.pairingActive), escCode, (unsigned long)st.pairExpiresSec);
   o.put("\"busy\":%s,\"syncedOnce\":%s,\"lastSyncSecAgo\":%lu,\"lastError\":\"%s\"}",
@@ -2887,9 +3186,12 @@ void registerWebRoutes() {
   server.on("/api/zones/window/clear", HTTP_POST, handleApiZoneWindowClear);
   server.on("/api/zones/window/threshold", HTTP_POST, handleApiZoneWindowThreshold);
   server.on("/api/zones/sensor", HTTP_POST, handleApiZoneSensor);
+  server.on("/api/zones/relay-test", HTTP_POST, handleApiZoneRelayTest);
   server.on("/api/mode", HTTP_POST, handleApiMode);
   server.on("/api/season", HTTP_POST, handleApiSeason);
   server.on("/api/ble/sensors", HTTP_GET, handleApiBleSensors);
+  server.on("/api/ble/bindkeys", HTTP_GET, handleApiBleBindkeysGet);
+  server.on("/api/ble/bindkey", HTTP_POST, handleApiBleBindkeyPost);
   server.on("/api/ble/battery-history", HTTP_GET, handleApiBleBatteryHistory);
   server.on("/api/diag/status", HTTP_GET, handleApiDiagStatus);
   server.on("/api/diag/inject", HTTP_GET, handleApiDiagInjectGet);
@@ -2960,4 +3262,7 @@ void registerWebRoutes() {
   server.on("/api/cloud/enable", HTTP_POST, handleApiCloudEnable);
   server.on("/api/cloud/pair", HTTP_POST, handleApiCloudPair);
   server.on("/api/cloud/unpair", HTTP_POST, handleApiCloudUnpair);
+  server.on("/api/console/tail", HTTP_GET, handleApiConsoleTail);
+  server.on("/api/console/tail", HTTP_POST, handleApiConsoleTail);
+  server.on("/api/system/reboot", HTTP_POST, handleApiSystemReboot);
 }

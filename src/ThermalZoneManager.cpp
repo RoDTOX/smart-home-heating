@@ -73,6 +73,7 @@ ThermalZoneManager::ThermalZoneManager()
         _zoneRuntimeTodaySec[i] = 0;
         _zoneRuntimeYesterdaySec[i] = 0;
         _zoneRuntimeMsAcc[i] = 0;
+        _relayTestExpireMs[i] = 0;
     }
     _lastZoneRuntimeMs = 0;
     _lastDay = 0;
@@ -738,6 +739,9 @@ void ThermalZoneManager::setAutoMode(bool autoMode) {
         eventLog.add(EV_MODE, 0, RS_USER, 0, prev ? 1 : 0, autoMode ? 1 : 0);
     }
     if (!autoMode) _boilerDemand = false;  // MANUAL: a running boiler is the user's, only frost (FR-16.1) starts or stops it
+    else {
+        for (size_t i = 0; i < MAX_THERMAL_ZONES; i++) _relayTestExpireMs[i] = 0;
+    }
     persistConfig();
     netConsole.printf("[Thermal] Operation mode switched to: %s\n", _mode.isAutoMode() ? "AUTO" : "MANUAL");
 }
@@ -831,6 +835,27 @@ void ThermalZoneManager::setRelayManual(size_t index, bool on) {
         if (st.relayEngaged) netConsole.printf("[Thermal][MANUAL] Zone %u valve held open: boiler ON or overrun (FR-3)\n", _configs[index].id);
     }
     netConsole.printf("[Thermal][MANUAL] Relay Zone %u switched to %s\n", _configs[index].id, on ? "ON" : "OFF");
+}
+
+bool ThermalZoneManager::setRelayTest(size_t index, bool on, uint32_t autoOffMs, bool* keptOpenBySafety) {
+    App::ControlLock lock;
+    if (keptOpenBySafety) *keptOpenBySafety = false;
+    if (index >= _zoneCount || index >= MAX_THERMAL_ZONES || _mode.isAutoMode()) return false;
+    setRelayManual(index, on);
+    if (on) {
+        _relayTestExpireMs[index] = millis() + (autoOffMs > 0 ? autoOffMs : 600000UL);
+        if (_relayTestExpireMs[index] == 0) _relayTestExpireMs[index] = 1;
+    } else {
+        _relayTestExpireMs[index] = 0;
+        if (keptOpenBySafety && _statuses[index].relayEngaged) *keptOpenBySafety = true;
+    }
+    return true;
+}
+
+uint32_t ThermalZoneManager::getRelayTestRemainingSec(size_t index) const {
+    if (index >= MAX_THERMAL_ZONES || _mode.isAutoMode() || _relayTestExpireMs[index] == 0) return 0;
+    int32_t rem = (int32_t)(_relayTestExpireMs[index] - millis());
+    return rem > 0 ? (uint32_t)(rem / 1000UL) : 0;
 }
 
 void ThermalZoneManager::setPumpManual(bool on) {
@@ -1484,6 +1509,17 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
 
     modeTick(now);
 
+    // Safety auto-off for manual relay tests (10 min default)
+    if (!_mode.isAutoMode()) {
+        for (size_t i = 0; i < MAX_THERMAL_ZONES; i++) {
+            if (_relayTestExpireMs[i] != 0 && (int32_t)(now - _relayTestExpireMs[i]) >= 0) {
+                _relayTestExpireMs[i] = 0;
+                setRelayManual(i, false);
+                netConsole.printf("[Thermal][MANUAL] Zone %u relay test auto-off (safety timeout)\n", _configs[i].id);
+            }
+        }
+    }
+
     // 1. Evaluate heat demand per zone
     _frostProtectionActive = false;
 
@@ -1522,8 +1558,11 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
         }
 
         if (!_configs[i].enabled) {
-            _statuses[i].state = ZONE_DISABLED;
-            _statuses[i].demand = false;
+            bool manualRelayTestActive = (!_mode.isAutoMode() && _relayTestExpireMs[i] != 0);
+            if (!manualRelayTestActive) {
+                _statuses[i].state = ZONE_DISABLED;
+                _statuses[i].demand = false;
+            }
             _statuses[i].sensorFault = false;
             diagEngine.clearDtc(Dtc::ERR_SENSOR_TIMEOUT, _configs[i].id);  // a disabled zone has no sensor fault
             evaluateFrost(i, found, currentTemp);  // FR-16.1: a disabled zone is protected too

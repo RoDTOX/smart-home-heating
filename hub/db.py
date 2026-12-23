@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-SNAPSHOT_KEYS = ("zones", "boilerStatus", "diag", "ble", "schedule", "ota")
+SNAPSHOT_KEYS = ("zones", "boilerStatus", "diag", "ble", "schedule", "ota", "gasReadings", "events", "configSystem", "bindkeys")
 DEVICE_ROLES = ("owner", "installer", "member")
 
 

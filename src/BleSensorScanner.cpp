@@ -2,31 +2,38 @@
 #include "NetworkConsole.h"
 #include "ParamStore.h"
 #include "DiagnosticEngine.h"
+#include <mbedtls/ccm.h>
+#include <ctype.h>
 #include <math.h>
 #include <new>
+#include <stdlib.h>
 
 BleSensorScanner bleScanner;
+
+static bool isMiThermometerPid(uint16_t pid) {
+    return pid == 0x5BEA || pid == 0x55B5 || pid == 0x055B || pid == 0x2832;
+}
 
 BleSensorScanner::BleSensorScanner()
     : _pBLEScan(nullptr),
       _sensorCount(0),
       _isScanning(false),
       _lastScanCheckMs(0) {
+    memset(&_sensors, 0, sizeof(_sensors));
     for (size_t i = 0; i < BLE_STATIC_SLOTS; i++) {
-        _sensors[i].mac[0] = '\0';
-        _sensors[i].name[0] = '\0';
         _sensors[i].temperature = -999.0f;
-        _sensors[i].humidity = -999.0f;
-        _sensors[i].battery = 0;
-        _sensors[i].rssi = 0;
-        _sensors[i].lastSeenMs = 0;
-        _sensors[i].packetCount = 0;
+        _sensors[i].humidity = 0.0f;
+        _sensors[i].battery = 100;
         _sensors[i].source = SRC_NONE;
-        _sensors[i].valid = false;
+        _sensors[i].protocol = PROTO_UNKNOWN;
     }
+    memset(&_keyStore, 0, sizeof(_keyStore));
+    _keyStore.magic = 0x5B;
+    _keyStore.version = 1;
 }
 
 void BleSensorScanner::begin() {
+    loadBindKeys();
     Serial.println(F("[BLE] Initializing ESP32 NimBLE stack (passive observer)..."));
     NimBLEDevice::init("ESP32-SmartHeating");
 
@@ -87,7 +94,7 @@ void BleSensorScanner::restartScan() {
     _lastScanCheckMs = millis();
 
     if (started) {
-        Serial.println(F("[BLE] Continuous passive BLE scanner active (listening for BTHome v2 & PVVX)..."));
+        Serial.println(F("[BLE] Continuous passive BLE scanner active (listening for BTHome v2, PVVX & MiBeacon v5)..."));
     } else {
         Serial.println(F("[BLE] WARNING: BLE scan failed to start. Will retry in update loop."));
     }
@@ -210,28 +217,452 @@ void BleSensorScanner::update() {
 }
 
 
-const char* BleSensorScanner::resolveNameForMac(const char* mac, const char* advName, char* outBuf, size_t bufLen) {
+const char* BleSensorScanner::resolveNameForMac(const char* mac, const char* advName, uint16_t productId, char* outBuf, size_t bufLen) {
     if (!mac || bufLen == 0) return "";
 
-    // 1. Check if advertised name has useful text (e.g. "ATC_84A1E8")
+    // 1. Check if advertised name has useful text (e.g. "ATC_84A1E8" or "MJWSD06MMC")
     if (advName && strlen(advName) > 0 && strncasecmp(advName, "ESP", 3) != 0) {
         strncpy(outBuf, advName, bufLen - 1);
         outBuf[bufLen - 1] = '\0';
         return outBuf;
     }
 
-    // 2. Fallback: generate friendly name from last 4 characters of MAC
+    // 2. Fallback: generate friendly name from model hint + last 4 characters of MAC
+    const char* prefix = "BLE";
+    if (productId == 0x5BEA || productId == 0x55B5) prefix = "Mi3Mini";
+    else if (productId == 0x055B) prefix = "Mi2";
+    else if (productId == 0x2832) prefix = "Mi3";
+
     size_t macLen = strlen(mac);
     if (macLen >= 5) {
-        snprintf(outBuf, bufLen, "BLE-%c%c%c%c",
-                 mac[macLen - 5], mac[macLen - 4], mac[macLen - 2], mac[macLen - 1]);
+        snprintf(outBuf, bufLen, "%s-%c%c%c%c",
+                 prefix, mac[macLen - 5], mac[macLen - 4], mac[macLen - 2], mac[macLen - 1]);
     } else {
-        snprintf(outBuf, bufLen, "BLE-Sensor");
+        snprintf(outBuf, bufLen, "%s-Sensor", prefix);
     }
     return outBuf;
 }
 
-bool BleSensorScanner::parsePayload(const uint8_t* payload, size_t length, float& outTemp, float& outHum, uint8_t& outBat) {
+bool BleSensorScanner::parseMacBytes(const char* macStr, uint8_t outBe[6]) {
+    if (!macStr || !outBe || strlen(macStr) != 17) return false;
+    for (int i = 0; i < 6; i++) {
+        char hi = macStr[i * 3];
+        char lo = macStr[i * 3 + 1];
+        if (!isxdigit((unsigned char)hi) || !isxdigit((unsigned char)lo)) return false;
+        if (i < 5 && macStr[i * 3 + 2] != ':') return false;
+        char pair[3] = { hi, lo, '\0' };
+        outBe[i] = (uint8_t)strtoul(pair, nullptr, 16);
+    }
+    return true;
+}
+
+void BleSensorScanner::formatMacStr(const uint8_t macBe[6], char outStr[18]) {
+    snprintf(outStr, 18, "%02X:%02X:%02X:%02X:%02X:%02X",
+             macBe[0], macBe[1], macBe[2], macBe[3], macBe[4], macBe[5]);
+}
+
+static int hexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+void BleSensorScanner::loadBindKeys() {
+    BleBindKeyStore loaded;
+    memset(&loaded, 0, sizeof(loaded));
+    bool ok = paramStore.loadBlob("blekeys", &loaded, sizeof(loaded));
+    portENTER_CRITICAL(&tableMux);
+    if (ok && loaded.magic == 0x5B && loaded.version == 1) {
+        uint8_t count = 0;
+        for (size_t i = 0; i < BLE_MAX_BINDKEYS; i++) {
+            if (loaded.entries[i].used > 1) {
+                loaded.entries[i].used = 0;
+            }
+            if (loaded.entries[i].used == 1) count++;
+        }
+        loaded.count = count;
+        _keyStore = loaded;
+    } else {
+        memset(&_keyStore, 0, sizeof(_keyStore));
+        _keyStore.magic = 0x5B;
+        _keyStore.version = 1;
+    }
+    portEXIT_CRITICAL(&tableMux);
+    Serial.printf("[BLE] Loaded %u MiBeacon bindkey(s) from NVS\n", (unsigned)_keyStore.count);
+}
+
+bool BleSensorScanner::saveBindKeys() {
+    BleBindKeyStore snap;
+    portENTER_CRITICAL(&tableMux);
+    snap = _keyStore;
+    portEXIT_CRITICAL(&tableMux);
+    return paramStore.saveBlob("blekeys", &snap, sizeof(snap));
+}
+
+bool BleSensorScanner::lookupBindKeyBytes(const uint8_t macBe[6], uint8_t outKey[16]) const {
+    bool found = false;
+    portENTER_CRITICAL(&tableMux);
+    for (size_t i = 0; i < BLE_MAX_BINDKEYS; i++) {
+        if (_keyStore.entries[i].used == 1 && memcmp(_keyStore.entries[i].mac, macBe, 6) == 0) {
+            if (outKey) memcpy(outKey, _keyStore.entries[i].key, 16);
+            found = true;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&tableMux);
+    return found;
+}
+
+void BleSensorScanner::syncSlotKeyState(const char* mac, bool hasKey) {
+    portENTER_CRITICAL(&tableMux);
+    for (size_t i = 0; i < _sensorCount; i++) {
+        BleSensorData* s = slotPtr(i);
+        if (s && strcasecmp(s->mac, mac) == 0) {
+            s->hasBindKey = hasKey;
+            s->decryptFail = false;
+            s->hasMiCnt = false;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&tableMux);
+}
+
+bool BleSensorScanner::setBindKey(const char* mac, const char* hexKey32) {
+    if (!mac) return false;
+    if (!hexKey32 || hexKey32[0] == '\0') {
+        return removeBindKey(mac);
+    }
+    uint8_t macBe[6];
+    if (!parseMacBytes(mac, macBe)) return false;
+    if (strlen(hexKey32) != 32) return false;
+    uint8_t keyBytes[16];
+    for (size_t i = 0; i < 16; i++) {
+        int hi = hexNibble(hexKey32[i * 2]);
+        int lo = hexNibble(hexKey32[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return false;
+        keyBytes[i] = (uint8_t)((hi << 4) | lo);
+    }
+
+    bool changed = false;
+    bool ok = false;
+    portENTER_CRITICAL(&tableMux);
+    int idx = -1;
+    int freeIdx = -1;
+    for (size_t i = 0; i < BLE_MAX_BINDKEYS; i++) {
+        if (_keyStore.entries[i].used == 1) {
+            if (memcmp(_keyStore.entries[i].mac, macBe, 6) == 0) {
+                idx = (int)i;
+                break;
+            }
+        } else if (freeIdx < 0) {
+            freeIdx = (int)i;
+        }
+    }
+    if (idx >= 0) {
+        if (memcmp(_keyStore.entries[idx].key, keyBytes, 16) != 0) {
+            memcpy(_keyStore.entries[idx].key, keyBytes, 16);
+            changed = true;
+        }
+        ok = true;
+    } else if (freeIdx >= 0) {
+        memcpy(_keyStore.entries[freeIdx].mac, macBe, 6);
+        memcpy(_keyStore.entries[freeIdx].key, keyBytes, 16);
+        _keyStore.entries[freeIdx].used = 1;
+        _keyStore.count++;
+        changed = true;
+        ok = true;
+    }
+    portEXIT_CRITICAL(&tableMux);
+
+    if (!ok) return false;
+    char normMac[18];
+    formatMacStr(macBe, normMac);
+    syncSlotKeyState(normMac, true);
+    if (changed) {
+        saveBindKeys();
+    }
+    return true;
+}
+
+bool BleSensorScanner::removeBindKey(const char* mac) {
+    uint8_t macBe[6];
+    if (!parseMacBytes(mac, macBe)) return false;
+
+    bool changed = false;
+    portENTER_CRITICAL(&tableMux);
+    for (size_t i = 0; i < BLE_MAX_BINDKEYS; i++) {
+        if (_keyStore.entries[i].used == 1 && memcmp(_keyStore.entries[i].mac, macBe, 6) == 0) {
+            memset(&_keyStore.entries[i], 0, sizeof(_keyStore.entries[i]));
+            if (_keyStore.count > 0) _keyStore.count--;
+            changed = true;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&tableMux);
+
+    char normMac[18];
+    formatMacStr(macBe, normMac);
+    syncSlotKeyState(normMac, false);
+    if (changed) {
+        saveBindKeys();
+    }
+    return changed;
+}
+
+bool BleSensorScanner::hasBindKey(const char* mac) const {
+    uint8_t macBe[6];
+    if (!parseMacBytes(mac, macBe)) return false;
+    return lookupBindKeyBytes(macBe, nullptr);
+}
+
+size_t BleSensorScanner::getBindKeyCount() const {
+    size_t c = 0;
+    portENTER_CRITICAL(&tableMux);
+    c = _keyStore.count;
+    portEXIT_CRITICAL(&tableMux);
+    return c;
+}
+
+bool BleSensorScanner::getBindKeyMac(size_t index, char* outMac, size_t outLen) const {
+    if (!outMac || outLen < 18) return false;
+    bool found = false;
+    uint8_t macBe[6] = {0};
+    portENTER_CRITICAL(&tableMux);
+    size_t seen = 0;
+    for (size_t i = 0; i < BLE_MAX_BINDKEYS; i++) {
+        if (_keyStore.entries[i].used == 1) {
+            if (seen == index) {
+                memcpy(macBe, _keyStore.entries[i].mac, 6);
+                found = true;
+                break;
+            }
+            seen++;
+        }
+    }
+    portEXIT_CRITICAL(&tableMux);
+    if (found) formatMacStr(macBe, outMac);
+    return found;
+}
+
+bool BleSensorScanner::decodeMiBeaconObjects(const uint8_t* buf, size_t len,
+                                             bool& hasTemp, float& outTemp,
+                                             bool& hasHum, float& outHum,
+                                             bool& hasBat, uint8_t& outBat) {
+    hasTemp = false;
+    hasHum = false;
+    hasBat = false;
+    size_t idx = 0;
+    while (idx + 3 <= len) {
+        uint16_t objId = (uint16_t)(buf[idx] | ((uint16_t)buf[idx + 1] << 8));
+        uint8_t objLen = buf[idx + 2];
+        idx += 3;
+        if (idx + objLen > len) break;
+        const uint8_t* v = &buf[idx];
+        idx += objLen;
+
+        if (objId == 0x1004 && objLen == 2) {
+            int16_t raw = (int16_t)(v[0] | ((uint16_t)v[1] << 8));
+            outTemp = raw / 10.0f;
+            hasTemp = true;
+        } else if (objId == 0x1006 && objLen == 2) {
+            uint16_t raw = (uint16_t)(v[0] | ((uint16_t)v[1] << 8));
+            outHum = raw / 10.0f;
+            hasHum = true;
+        } else if (objId == 0x100A && objLen == 1) {
+            outBat = v[0] > 100 ? 100 : v[0];
+            hasBat = true;
+        } else if (objId == 0x100D && objLen == 4) {
+            int16_t tRaw = (int16_t)(v[0] | ((uint16_t)v[1] << 8));
+            uint16_t hRaw = (uint16_t)(v[2] | ((uint16_t)v[3] << 8));
+            outTemp = tRaw / 10.0f;
+            outHum = hRaw / 10.0f;
+            hasTemp = true;
+            hasHum = true;
+        } else if ((objId == 0x4801 || objId == 0x4C01) && objLen == 4) {
+            float f = 0.0f;
+            memcpy(&f, v, sizeof(float));
+            if (isfinite(f)) {
+                outTemp = f;
+                hasTemp = true;
+            }
+        } else if (objId == 0x4802 && objLen == 1) {
+            outHum = (float)v[0];
+            hasHum = true;
+        } else if (objId == 0x4C08 && objLen == 4) {
+            float f = 0.0f;
+            memcpy(&f, v, sizeof(float));
+            if (isfinite(f)) {
+                outHum = f;
+                hasHum = true;
+            }
+        } else if (objId == 0x4A01 && objLen == 1) {
+            outBat = v[0] > 100 ? 100 : v[0];
+            hasBat = true;
+        }
+    }
+    return hasTemp || hasHum || hasBat;
+}
+
+bool BleSensorScanner::handleMiBeacon(const char* mac, const char* advName, const uint8_t* data, size_t len, int8_t rssi) {
+    if (!mac || !data || len < 5) return false;
+
+    uint16_t frameCtrl = (uint16_t)(data[0] | ((uint16_t)data[1] << 8));
+    uint16_t productId = (uint16_t)(data[2] | ((uint16_t)data[3] << 8));
+    uint8_t frameCnt = data[4];
+
+    bool isEncrypted = (frameCtrl & 0x0008u) != 0;
+    bool hasMac = (frameCtrl & 0x0010u) != 0;
+    bool hasCap = (frameCtrl & 0x0020u) != 0;
+    bool hasObj = (frameCtrl & 0x0040u) != 0;
+    uint8_t version = (uint8_t)((frameCtrl >> 12) & 0x0Fu);
+
+    uint8_t macBe[6];
+    if (!parseMacBytes(mac, macBe)) return false;
+
+    uint8_t keyBuf[16] = {0};
+    bool hasKey = lookupBindKeyBytes(macBe, keyBuf);
+    bool knownThermo = isMiThermometerPid(productId);
+    if (!knownThermo && !hasKey && !isAssigned(mac, advName)) {
+        return false; // Ignore unrelated Xiaomi bands/phones/neighbors
+    }
+
+    size_t off = 5;
+    uint8_t macLe[6];
+    for (int i = 0; i < 6; i++) macLe[i] = macBe[5 - i];
+    if (hasMac) {
+        if (off + 6 > len) return false;
+        memcpy(macLe, data + off, 6);
+        off += 6;
+    }
+    if (hasCap) {
+        if (off + 1 > len) return false;
+        uint8_t cap = data[off++];
+        if (cap & 0x20u) {
+            if (off + 2 > len) return false;
+            off += 2;
+        }
+    }
+
+    if (!hasObj) {
+        if (knownThermo && _searching) {
+            updateOrAddSensor(mac, advName, false, 0.0f, false, 0.0f, false, 0, rssi,
+                              SRC_BLE_DIRECT, PROTO_MIBEACON, productId, isEncrypted, hasKey, false);
+        }
+        return true;
+    }
+
+    bool hasTemp = false, hasHum = false, hasBat = false;
+    float temp = 0.0f, hum = 0.0f;
+    uint8_t bat = 0;
+    uint32_t fullCnt = frameCnt;
+
+    if (isEncrypted) {
+        if (version < 4 || len < off + 8) {
+            return false;
+        }
+        size_t cipherLen = len - off - 7;
+        if (cipherLen == 0 || cipherLen > 32) {
+            return false;
+        }
+        if (!hasKey) {
+            // Expose sensor during search or when assigned so the UI prompts for its bindkey
+            updateOrAddSensor(mac, advName, false, 0.0f, false, 0.0f, false, 0, rssi,
+                              SRC_BLE_DIRECT, PROTO_MIBEACON, productId, true, false, false);
+            return true;
+        }
+
+        const uint8_t* cipher = data + off;
+        const uint8_t* extCnt = data + off + cipherLen;
+        const uint8_t* mic = extCnt + 3;
+        fullCnt = (uint32_t)frameCnt
+                | ((uint32_t)extCnt[0] << 8)
+                | ((uint32_t)extCnt[1] << 16)
+                | ((uint32_t)extCnt[2] << 24);
+
+        // Deduplicate repeated RF broadcasts with same (frame_cnt, ext_cnt) so FR-53 jump check stays accurate
+        bool isDup = false;
+        portENTER_CRITICAL(&tableMux);
+        for (size_t i = 0; i < _sensorCount; i++) {
+            BleSensorData* s = slotPtr(i);
+            if (s && strcasecmp(s->mac, mac) == 0) {
+                if (s->hasMiCnt && s->lastMiCnt == fullCnt && !s->decryptFail) {
+                    s->rssi = rssi;
+                    if (rssi < s->minRssi) s->minRssi = rssi;
+                    if (rssi > s->maxRssi) s->maxRssi = rssi;
+                    s->packetCount++;
+                    s->lastAdvMs = millis();
+                    isDup = true;
+                }
+                break;
+            }
+        }
+        portEXIT_CRITICAL(&tableMux);
+        if (isDup) return true;
+
+        uint8_t nonce[12];
+        memcpy(nonce, macLe, 6);
+        nonce[6] = data[2];
+        nonce[7] = data[3];
+        nonce[8] = frameCnt;
+        nonce[9] = extCnt[0];
+        nonce[10] = extCnt[1];
+        nonce[11] = extCnt[2];
+        const uint8_t aad[1] = { 0x11 };
+        uint8_t plain[32] = {0};
+
+        mbedtls_ccm_context ccm;
+        mbedtls_ccm_init(&ccm);
+        int rc = mbedtls_ccm_setkey(&ccm, MBEDTLS_CIPHER_ID_AES, keyBuf, 128);
+        if (rc == 0) {
+            rc = mbedtls_ccm_auth_decrypt(&ccm, cipherLen, nonce, sizeof(nonce), aad, sizeof(aad),
+                                          cipher, plain, mic, 4);
+        }
+        mbedtls_ccm_free(&ccm);
+
+        if (rc != 0) {
+            updateOrAddSensor(mac, advName, false, 0.0f, false, 0.0f, false, 0, rssi,
+                              SRC_BLE_DIRECT, PROTO_MIBEACON, productId, true, true, true);
+            return true;
+        }
+        decodeMiBeaconObjects(plain, cipherLen, hasTemp, temp, hasHum, hum, hasBat, bat);
+    } else {
+        // Unencrypted MiBeacon objects
+        if (off >= len) return false;
+        bool isDup = false;
+        portENTER_CRITICAL(&tableMux);
+        for (size_t i = 0; i < _sensorCount; i++) {
+            BleSensorData* s = slotPtr(i);
+            if (s && strcasecmp(s->mac, mac) == 0) {
+                if (s->hasMiCnt && s->lastMiCnt == fullCnt) {
+                    s->rssi = rssi;
+                    if (rssi < s->minRssi) s->minRssi = rssi;
+                    if (rssi > s->maxRssi) s->maxRssi = rssi;
+                    s->packetCount++;
+                    s->lastAdvMs = millis();
+                    isDup = true;
+                }
+                break;
+            }
+        }
+        portEXIT_CRITICAL(&tableMux);
+        if (isDup) return true;
+        decodeMiBeaconObjects(data + off, len - off, hasTemp, temp, hasHum, hum, hasBat, bat);
+    }
+
+    if (hasTemp && (temp < -40.0f || temp > 80.0f)) hasTemp = false;
+    if (hasHum && (hum < 0.0f || hum > 100.0f)) hasHum = false;
+
+    updateOrAddSensor(mac, advName, hasTemp, temp, hasHum, hum, hasBat, bat, rssi,
+                      SRC_BLE_DIRECT, PROTO_MIBEACON, productId, isEncrypted, hasKey, false, true, fullCnt);
+    return true;
+}
+
+bool BleSensorScanner::parsePayload(const uint8_t* payload, size_t length, float& outTemp, float& outHum, uint8_t& outBat,
+                                    SensorProtocol& outProto, const uint8_t*& outMiData, size_t& outMiLen) {
+    outProto = PROTO_UNKNOWN;
+    outMiData = nullptr;
+    outMiLen = 0;
     if (!payload || length < 4) return false;
 
     size_t idx = 0;
@@ -253,41 +684,52 @@ bool BleSensorScanner::parsePayload(const uint8_t* payload, size_t length, float
                 outTemp = temp_raw / 100.0f;
                 outHum = hum_raw / 100.0f;
                 outBat = adData[14];
+                outProto = PROTO_PVVX;
                 return true;
             }
 
-            // 2. BTHome v2 (UUID 0xFCD2)
+            // 2. BTHome v2 unencrypted (UUID 0xFCD2)
             if (uuid == 0xFCD2 && adDataLen >= 4) {
-                size_t bi = 3; // Skip 2 bytes UUID + 1 byte BTHome header
-                bool gotTemp = false;
-                bool gotHum = false;
-                uint8_t bat = 100;
-                while (bi < adDataLen) {
-                    uint8_t objId = adData[bi++];
-                    if (objId == 0x01 && bi < adDataLen) {
-                        bat = adData[bi++];
-                    } else if (objId == 0x02 && bi + 1 < adDataLen) {
-                        int16_t t_raw = (int16_t)(adData[bi] | (adData[bi + 1] << 8));
-                        outTemp = t_raw * 0.01f;
-                        bi += 2;
-                        gotTemp = true;
-                    } else if (objId == 0x03 && bi + 1 < adDataLen) {
-                        uint16_t h_raw = (uint16_t)(adData[bi] | (adData[bi + 1] << 8));
-                        outHum = h_raw * 0.01f;
-                        bi += 2;
-                        gotHum = true;
-                    } else if (objId == 0x0C && bi + 1 < adDataLen) {
-                        bi += 2; // Voltage in mV
-                    } else if (objId == 0x00 && bi < adDataLen) {
-                        bi += 1; // Packet counter
-                    } else {
-                        break;
+                uint8_t hdr = adData[2];
+                if ((hdr & 0x01u) == 0 && (hdr & 0xE0u) == 0x40u) {
+                    size_t bi = 3; // Skip 2 bytes UUID + 1 byte BTHome header
+                    bool gotTemp = false;
+                    bool gotHum = false;
+                    uint8_t bat = 100;
+                    while (bi < adDataLen) {
+                        uint8_t objId = adData[bi++];
+                        if (objId == 0x01 && bi < adDataLen) {
+                            bat = adData[bi++];
+                        } else if (objId == 0x02 && bi + 1 < adDataLen) {
+                            int16_t t_raw = (int16_t)(adData[bi] | (adData[bi + 1] << 8));
+                            outTemp = t_raw * 0.01f;
+                            bi += 2;
+                            gotTemp = true;
+                        } else if (objId == 0x03 && bi + 1 < adDataLen) {
+                            uint16_t h_raw = (uint16_t)(adData[bi] | (adData[bi + 1] << 8));
+                            outHum = h_raw * 0.01f;
+                            bi += 2;
+                            gotHum = true;
+                        } else if (objId == 0x0C && bi + 1 < adDataLen) {
+                            bi += 2; // Voltage in mV
+                        } else if (objId == 0x00 && bi < adDataLen) {
+                            bi += 1; // Packet counter
+                        } else {
+                            break;
+                        }
+                    }
+                    if (gotTemp && gotHum) {
+                        outBat = bat;
+                        outProto = PROTO_BTHOME_V2;
+                        return true;
                     }
                 }
-                if (gotTemp && gotHum) {
-                    outBat = bat;
-                    return true;
-                }
+            }
+
+            // 3. MiBeacon (UUID 0xFE95)
+            if (uuid == 0xFE95 && adDataLen >= 7) {
+                outMiData = adData + 2;
+                outMiLen = adDataLen - 2;
             }
         }
         idx += adLen + 1;
@@ -312,7 +754,10 @@ void BleSensorScanner::onResult(const NimBLEAdvertisedDevice* advertisedDevice) 
     float temp = -999.0f;
     float hum = -999.0f;
     uint8_t bat = 0;
+    bool gotBat = false;
     bool decoded = false;
+    SensorProtocol proto = PROTO_UNKNOWN;
+    std::string miData;
 
     // 1. Try parsing service data via UUID directly (NimBLE convenience methods)
     if (advertisedDevice->haveServiceData()) {
@@ -325,59 +770,79 @@ void BleSensorScanner::onResult(const NimBLEAdvertisedDevice* advertisedDevice) 
             temp = temp_raw / 100.0f;
             hum = hum_raw / 100.0f;
             bat = bytes[12];
+            gotBat = true;
+            proto = PROTO_PVVX;
             decoded = true;
         }
 
-        // Check BTHome v2 (0xFCD2)
+        // Check BTHome v2 unencrypted (0xFCD2)
         if (!decoded) {
             std::string bthomeData = advertisedDevice->getServiceData(NimBLEUUID((uint16_t)0xFCD2));
             if (bthomeData.size() >= 2) {
                 const uint8_t* bytes = (const uint8_t*)bthomeData.data();
                 size_t len = bthomeData.size();
-                size_t bi = 1; // Skip BTHome header byte
-                bool gotTemp = false;
-                bool gotHum = false;
-                uint8_t b = 100;
-                while (bi < len) {
-                    uint8_t objId = bytes[bi++];
-                    if (objId == 0x01 && bi < len) {
-                        b = bytes[bi++];
-                    } else if (objId == 0x02 && bi + 1 < len) {
-                        int16_t t_raw = (int16_t)(bytes[bi] | (bytes[bi + 1] << 8));
-                        temp = t_raw * 0.01f;
-                        bi += 2;
-                        gotTemp = true;
-                    } else if (objId == 0x03 && bi + 1 < len) {
-                        uint16_t h_raw = (uint16_t)(bytes[bi] | (bytes[bi + 1] << 8));
-                        hum = h_raw * 0.01f;
-                        bi += 2;
-                        gotHum = true;
-                    } else if (objId == 0x0C && bi + 1 < len) {
-                        bi += 2;
-                    } else if (objId == 0x00 && bi < len) {
-                        bi += 1;
-                    } else {
-                        break;
+                uint8_t hdr = bytes[0];
+                if ((hdr & 0x01u) == 0 && (hdr & 0xE0u) == 0x40u) {
+                    size_t bi = 1; // Skip BTHome header byte
+                    bool gotTemp = false;
+                    bool gotHum = false;
+                    uint8_t b = 100;
+                    while (bi < len) {
+                        uint8_t objId = bytes[bi++];
+                        if (objId == 0x01 && bi < len) {
+                            b = bytes[bi++];
+                            gotBat = true;
+                        } else if (objId == 0x02 && bi + 1 < len) {
+                            int16_t t_raw = (int16_t)(bytes[bi] | (bytes[bi + 1] << 8));
+                            temp = t_raw * 0.01f;
+                            bi += 2;
+                            gotTemp = true;
+                        } else if (objId == 0x03 && bi + 1 < len) {
+                            uint16_t h_raw = (uint16_t)(bytes[bi] | (bytes[bi + 1] << 8));
+                            hum = h_raw * 0.01f;
+                            bi += 2;
+                            gotHum = true;
+                        } else if (objId == 0x0C && bi + 1 < len) {
+                            bi += 2;
+                        } else if (objId == 0x00 && bi < len) {
+                            bi += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (gotTemp && gotHum) {
+                        bat = b;
+                        proto = PROTO_BTHOME_V2;
+                        decoded = true;
                     }
                 }
-                if (gotTemp && gotHum) {
-                    bat = b;
-                    decoded = true;
-                }
             }
+        }
+
+        // Check MiBeacon v4/v5 (0xFE95)
+        if (!decoded) {
+            miData = advertisedDevice->getServiceData(NimBLEUUID((uint16_t)0xFE95));
         }
     }
 
     // 2. Fallback: Parse raw payload vector if service data lookup didn't decode
+    const uint8_t* rawMiPtr = nullptr;
+    size_t rawMiLen = 0;
     if (!decoded) {
         const std::vector<uint8_t>& rawPayload = advertisedDevice->getPayload();
         if (!rawPayload.empty()) {
-            decoded = parsePayload(rawPayload.data(), rawPayload.size(), temp, hum, bat);
+            decoded = parsePayload(rawPayload.data(), rawPayload.size(), temp, hum, bat, proto, rawMiPtr, rawMiLen);
+            if (decoded && proto == PROTO_PVVX) gotBat = true;
         }
     }
 
     if (!decoded) {
-        return; // Not a supported sensor advertisement
+        if (miData.size() >= 5) {
+            handleMiBeacon(mac, advNameStd.c_str(), (const uint8_t*)miData.data(), miData.size(), (int8_t)rssi);
+        } else if (rawMiPtr && rawMiLen >= 5) {
+            handleMiBeacon(mac, advNameStd.c_str(), rawMiPtr, rawMiLen, (int8_t)rssi);
+        }
+        return;
     }
 
     // Filter spurious out-of-range sensor spikes
@@ -385,19 +850,24 @@ void BleSensorScanner::onResult(const NimBLEAdvertisedDevice* advertisedDevice) 
         return;
     }
 
-    char nameBuf[32];
-    resolveNameForMac(mac, advNameStd.c_str(), nameBuf, sizeof(nameBuf));
-
-    updateOrAddSensor(mac, nameBuf, temp, hum, bat, (int8_t)rssi, SRC_BLE_DIRECT);
+    updateOrAddSensor(mac, advNameStd.c_str(), true, temp, true, hum, gotBat, bat, (int8_t)rssi,
+                      SRC_BLE_DIRECT, proto, 0, false, false, false);
 }
 
-
-void BleSensorScanner::updateOrAddSensor(const char* mac, const char* name, float temp, float hum, uint8_t bat, int8_t rssi, SensorSource src) {
+void BleSensorScanner::updateOrAddSensor(const char* mac, const char* advName, bool hasTemp, float temp,
+                                         bool hasHum, float hum, bool hasBat, uint8_t bat, int8_t rssi,
+                                         SensorSource src, SensorProtocol proto, uint16_t productId,
+                                         bool encrypted, bool hasKey, bool decryptFail,
+                                         bool setMiCnt, uint32_t miCnt) {
     BleSensorData* target = nullptr;
     const float vMin = paramStore.getf(Param::ValidMin), vMax = paramStore.getf(Param::ValidMax);
     const float maxJump = paramStore.getf(Param::MaxJump);
     bool accepted = true, raise103 = false, raise104 = false;
     char dtcName[32] = "";
+    char nameBuf[32] = "";
+    resolveNameForMac(mac, advName, productId, nameBuf, sizeof(nameBuf));
+    bool hasRealAdvName = advName && strlen(advName) > 0 && strncasecmp(advName, "ESP", 3) != 0;
+
     portENTER_CRITICAL(&tableMux);  // prune() in loop() compacts the table; lookup and update must not interleave
 
     for (size_t i = 0; i < _sensorCount; i++) {
@@ -410,7 +880,7 @@ void BleSensorScanner::updateOrAddSensor(const char* mac, const char* name, floa
 
     if (!target) {
         // A zone's sensor always has its place; others are kept only during a search, 32 at most (FR-11.5, FR-11.6)
-        bool assigned = isAssigned(mac, name);
+        bool assigned = isAssigned(mac, nameBuf);
         size_t unassigned = 0;
         if (!assigned && _searching) {
             for (size_t i = 0; i < _sensorCount; i++) {
@@ -424,6 +894,12 @@ void BleSensorScanner::updateOrAddSensor(const char* mac, const char* name, floa
             if (target) {
                 _sensorCount++;
                 memset(target, 0, sizeof(*target));  // a slot freed by prune() still holds the old sensor
+                target->temperature = -999.0f;
+                target->humidity = 0.0f;
+                target->battery = 100;
+                target->minRssi = rssi;
+                target->maxRssi = rssi;
+                target->valid = false;
             }
         }
     }
@@ -436,41 +912,55 @@ void BleSensorScanner::updateOrAddSensor(const char* mac, const char* name, floa
     }
 
     if (target) {
-        strncpy(target->name, name, sizeof(target->name) - 1);
-        target->name[sizeof(target->name) - 1] = '\0';
-        target->battery = bat;
+        if (hasRealAdvName || target->name[0] == '\0') {
+            strncpy(target->name, nameBuf, sizeof(target->name) - 1);
+            target->name[sizeof(target->name) - 1] = '\0';
+        }
+        if (hasBat) target->battery = bat;
+        if (hasHum) target->humidity = hum;
         target->rssi = rssi;
         if (rssi < target->minRssi) target->minRssi = rssi;
         if (rssi > target->maxRssi) target->maxRssi = rssi;
         target->packetCount++;
+        target->lastAdvMs = millis();
         target->source = src;
-
-        // Plausibility (FR-53): only accepted readings reach control, window detection and the timeout
-        if (temp < vMin || temp > vMax) {
-            accepted = false;
-            raise103 = !target->outOfBounds && isAssigned(target->mac, target->name);
-            target->outOfBounds = true;
-        } else {
-            target->outOfBounds = false;
-            if (target->valid && fabsf(temp - target->temperature) > maxJump) {
-                if (target->pendValid && fabsf(temp - target->pending) <= 0.5f) {
-                    target->pendValid = false;  // confirmed by the next reading
-                } else {
-                    if (target->pendValid) raise104 = noteDiscard(target) && isAssigned(target->mac, target->name);  // the held value was not confirmed
-                    target->pending = temp;
-                    target->pendValid = true;
-                    accepted = false;
-                }
-            } else if (target->pendValid) {
-                target->pendValid = false;
-                raise104 = noteDiscard(target) && isAssigned(target->mac, target->name);
-            }
+        if (proto != PROTO_UNKNOWN) target->protocol = proto;
+        if (productId != 0) target->productId = productId;
+        target->encrypted = encrypted;
+        target->hasBindKey = hasKey;
+        target->decryptFail = decryptFail;
+        if (setMiCnt) {
+            target->hasMiCnt = true;
+            target->lastMiCnt = miCnt;
         }
-        if (accepted) {
-            target->temperature = temp;
-            target->humidity = hum;
-            target->lastSeenMs = millis();
-            target->valid = true;
+
+        // Plausibility (FR-53): only accepted temperature readings reach control, window detection and the timeout
+        if (hasTemp) {
+            if (temp < vMin || temp > vMax) {
+                accepted = false;
+                raise103 = !target->outOfBounds && isAssigned(target->mac, target->name);
+                target->outOfBounds = true;
+            } else {
+                target->outOfBounds = false;
+                if (target->valid && fabsf(temp - target->temperature) > maxJump) {
+                    if (target->pendValid && fabsf(temp - target->pending) <= 0.5f) {
+                        target->pendValid = false;  // confirmed by the next reading
+                    } else {
+                        if (target->pendValid) raise104 = noteDiscard(target) && isAssigned(target->mac, target->name);  // the held value was not confirmed
+                        target->pending = temp;
+                        target->pendValid = true;
+                        accepted = false;
+                    }
+                } else if (target->pendValid) {
+                    target->pendValid = false;
+                    raise104 = noteDiscard(target) && isAssigned(target->mac, target->name);
+                }
+            }
+            if (accepted) {
+                target->temperature = temp;
+                target->lastSeenMs = millis();
+                target->valid = true;
+            }
         }
         strlcpy(dtcName, target->name, sizeof(dtcName));
     }
@@ -503,15 +993,22 @@ bool BleSensorScanner::noteDiscard(BleSensorData* s) {
 void BleSensorScanner::ingestExternalReading(const char* mac, const char* name, float temp, float hum, uint8_t bat, int8_t rssi) {
     if (!mac || strlen(mac) == 0) return;
 
-    char nameBuf[32];
-    resolveNameForMac(mac, name, nameBuf, sizeof(nameBuf));
-    updateOrAddSensor(mac, nameBuf, temp, hum, bat, rssi, SRC_BLE_DIRECT);
+    updateOrAddSensor(mac, name, true, temp, true, hum, true, bat, rssi,
+                      SRC_BLE_DIRECT, PROTO_PVVX, 0, false, false, false);
 }
 
 const BleSensorData* BleSensorScanner::getSensor(size_t index) const {
     if (index < _sensorCount) {
         const BleSensorData* s = slotPtr(index);
         if (s && s->valid) return s;
+    }
+    return nullptr;
+}
+
+const BleSensorData* BleSensorScanner::getSensorSlot(size_t index) const {
+    if (index < _sensorCount) {
+        const BleSensorData* s = slotPtr(index);
+        if (s && s->mac[0] != '\0') return s;
     }
     return nullptr;
 }
@@ -549,4 +1046,25 @@ const char* BleSensorScanner::getSourceStr(SensorSource src) const {
         case SRC_BLE_DIRECT:   return "BLE-Direct (ESP32)";
         default:               return "None";
     }
+}
+
+const char* BleSensorScanner::getProtocolStr(SensorProtocol proto) {
+    switch (proto) {
+        case PROTO_PVVX:      return "pvvx";
+        case PROTO_BTHOME_V2: return "bthome2";
+        case PROTO_MIBEACON:  return "mibeacon";
+        default:              return "unknown";
+    }
+}
+
+const char* BleSensorScanner::getModelStr(SensorProtocol proto, uint16_t productId) {
+    if (proto == PROTO_PVVX) return "PVVX";
+    if (proto == PROTO_BTHOME_V2) return "BTHome v2";
+    if (proto == PROTO_MIBEACON) {
+        if (productId == 0x5BEA || productId == 0x55B5) return "MJWSD06MMC";
+        if (productId == 0x055B) return "LYWSD03MMC";
+        if (productId == 0x2832) return "MJWSD05MMC";
+        return "MiBeacon";
+    }
+    return "Unknown";
 }

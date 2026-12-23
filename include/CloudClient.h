@@ -35,6 +35,7 @@ public:
   void getSerial(char* out, size_t cap) const;
   void setDeviceName(const char* name);
   void getDeviceName(char* out, size_t cap) const;
+  bool getCustomDeviceName(char* out, size_t cap) const;
 
   bool startPairing(char* errBuf = nullptr, size_t errCap = 0, bool allowWhileAp = false, bool persist = true);
   bool unpair(char* errBuf = nullptr, size_t errCap = 0);
