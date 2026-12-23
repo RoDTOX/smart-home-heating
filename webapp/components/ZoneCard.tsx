@@ -276,7 +276,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 <>
                   <Flame className="h-3 w-3 shrink-0 animate-sh-flick" strokeWidth={1.75} aria-hidden="true" />
                   <span className="font-mono-tabular block text-[9.5px] leading-none font-bold sm:text-[10.5px]">
-                    {remOnMin !== null ? `${remOnMin}m` : `${dutyPct}%`}
+                    {dutyPct}%
                   </span>
                 </>
               ) : remOffMin !== null ? (

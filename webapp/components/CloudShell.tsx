@@ -629,9 +629,29 @@ export const CloudTopBar: React.FC<{
                 Serial: <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>{current.serial || '—'}</strong>
               </span>
               <span>
-                Local: <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>http://smartheating.local</strong>
-                {current.lanIp ? ` (${current.lanIp})` : ''}
+                Local:{' '}
+                {current.lanIp ? (
+                  <a
+                    href={`http://${current.lanIp}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono-tabular font-bold underline"
+                    style={{ color: 'var(--fg)' }}
+                  >
+                    http://{current.lanIp}
+                  </a>
+                ) : (
+                  <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>—</strong>
+                )}
               </span>
+              {current.mdnsHost && (
+                <span>
+                  mDNS:{' '}
+                  <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                    http://{current.mdnsHost}.local
+                  </strong>
+                </span>
+              )}
             </div>
 
             <div className="mt-3 flex gap-2">

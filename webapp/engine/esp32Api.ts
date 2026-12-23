@@ -656,7 +656,12 @@ export async function fetchLiveSystemState(
       runtimeTodaySec: Number(rz.runtimeTodaySec ?? 0),
       runtimeYesterdaySec: Number(rz.runtimeYesterdaySec ?? 0),
       state: mapZoneStateCode(String(rz.state ?? ''), enabled, frostActive, windowOpen, sensorFault),
-      history24h: histByZone[id] && histByZone[id].length > 0 ? histByZone[id] : prevZone?.history24h ?? [],
+      history24h:
+        histByZone[id] && histByZone[id].length > 0
+          ? histByZone[id]
+          : opts.fetchHeavy && prevZone && prevZone.id !== id
+            ? []
+            : prevZone?.history24h ?? [],
     };
   });
 
@@ -919,9 +924,13 @@ export async function fetchLiveSystemState(
     }
   }
 
-  const wxCoords =
-    cachedLocationCoords ??
-    String((sysCfgJson?.location as string | undefined) ?? prev.weather.coords ?? '44.43,26.10');
+  const sysLoc =
+    typeof sysCfgJson?.location === 'string' && sysCfgJson.location.trim().length > 0
+      ? sysCfgJson.location.trim()
+      : null;
+  const wxCoords = activeCloudDeviceId
+    ? sysLoc ?? prev.weather.coords ?? '44.43,26.10'
+    : cachedLocationCoords ?? sysLoc ?? prev.weather.coords ?? '44.43,26.10';
   if (!cachedOpenMeteo || cachedOpenMeteo.coords !== wxCoords || opts.fetchHeavy) {
     await fetchOpenMeteoForecast(wxCoords);
   }

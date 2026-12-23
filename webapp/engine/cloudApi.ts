@@ -26,6 +26,7 @@ export interface CloudDevice {
   mac: string;
   serial?: string;
   lanIp?: string;
+  mdnsHost?: string;
   activatedAt?: string;
   name: string;
   fwVersion: string;
