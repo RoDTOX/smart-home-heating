@@ -634,8 +634,10 @@ export const App: React.FC = () => {
         // ignore transient network errors during reboot/offline
       }
     };
-    void loadOta();
-    if (!otaBusy) return;
+    if (!otaBusy) {
+      void loadOta();
+      return;
+    }
     const id = setInterval(() => void loadOta(), 2000);
     return () => {
       cancelled = true;
@@ -648,7 +650,7 @@ export const App: React.FC = () => {
     void triggerOtaCheck()
       .then(() => {
         showToast('Verific update-uri pe Hub...');
-        return fetchOtaStatus().then((st) => setOtaStatus(st));
+        setOtaStatus((prev) => (prev ? { ...prev, state: 'checking', lastError: '' } : prev));
       })
       .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare verificare OTA.'));
   };
@@ -658,7 +660,9 @@ export const App: React.FC = () => {
     void triggerOtaPull()
       .then(() => {
         showToast('Descărcare și instalare OTA pornite...');
-        return fetchOtaStatus().then((st) => setOtaStatus(st));
+        setOtaStatus((prev) =>
+          prev ? { ...prev, state: 'downloading', progressPct: 0, lastError: '' } : prev
+        );
       })
       .catch((err) => showToast(err instanceof Error ? err.message : 'Nu pot porni Pull-OTA acum.'));
   };
