@@ -211,73 +211,6 @@ static void getUniqueMdnsHost(char* out, size_t cap) {
   snprintf(out, cap, "smartheating-%02x%02x%02x", mac[3], mac[4], mac[5]);
 }
 
-static void buildMdnsBaseName(char* out, size_t cap) {
-  if (!out || cap == 0) return;
-  char raw[40] = "";
-  if (!cloudClient.getCustomDeviceName(raw, sizeof(raw)) || raw[0] == '\0') {
-    strlcpy(out, "smartheating", cap);
-    return;
-  }
-
-  char slug[24] = "";
-  size_t len = 0;
-  bool pendingDash = false;
-  const unsigned char* p = reinterpret_cast<const unsigned char*>(raw);
-  while (*p != '\0' && len < 20) {
-    char mapped = 0;
-    if (*p == 0xC3 && p[1] != '\0') {
-      if (p[1] == 0x82 || p[1] == 0xA2) mapped = 'a';
-      else if (p[1] == 0x8E || p[1] == 0xAE) mapped = 'i';
-      p += 2;
-    } else if (*p == 0xC4 && p[1] != '\0') {
-      if (p[1] == 0x82 || p[1] == 0x83) mapped = 'a';
-      p += 2;
-    } else if (*p == 0xC5 && p[1] != '\0') {
-      if (p[1] == 0x9E || p[1] == 0x9F) mapped = 's';
-      else if (p[1] == 0xA2 || p[1] == 0xA3) mapped = 't';
-      p += 2;
-    } else if (*p == 0xC8 && p[1] != '\0') {
-      if (p[1] == 0x98 || p[1] == 0x99) mapped = 's';
-      else if (p[1] == 0x9A || p[1] == 0x9B) mapped = 't';
-      p += 2;
-    } else if (*p >= 0x80) {
-      size_t skip = 1;
-      if ((*p & 0xE0) == 0xC0) skip = 2;
-      else if ((*p & 0xF0) == 0xE0) skip = 3;
-      else if ((*p & 0xF8) == 0xF0) skip = 4;
-      for (size_t i = 0; i < skip && *p != '\0'; i++) p++;
-    } else {
-      unsigned char c = *p++;
-      if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
-        mapped = static_cast<char>(c);
-      } else if (c >= 'A' && c <= 'Z') {
-        mapped = static_cast<char>(c - 'A' + 'a');
-      }
-    }
-
-    if (mapped != 0) {
-      if (pendingDash && len > 0 && len + 1 < 20) {
-        slug[len++] = '-';
-      }
-      pendingDash = false;
-      slug[len++] = mapped;
-    } else if (len > 0) {
-      pendingDash = true;
-    }
-  }
-  while (len > 0 && slug[len - 1] == '-') len--;
-  slug[len] = '\0';
-
-  if (slug[0] == '\0' || strcmp(slug, "smartheating") == 0) {
-    strlcpy(out, "smartheating", cap);
-  } else if (strncmp(slug, "smartheating-", 13) == 0) {
-    if (slug[13] != '\0') strlcpy(out, slug, cap);
-    else strlcpy(out, "smartheating", cap);
-  } else {
-    snprintf(out, cap, "smartheating-%s", slug);
-  }
-}
-
 static void ensureMdnsStarted(bool forceRestart = false) {
   if (WiFi.status() != WL_CONNECTED) return;
   if (_mdnsStarted) {
@@ -290,18 +223,16 @@ static void ensureMdnsStarted(bool forceRestart = false) {
   getUniqueMdnsHost(fallback, sizeof(fallback));
   bool probeReady = MDNS.begin(fallback);
 
-  char base[32] = "";
-  buildMdnsBaseName(base, sizeof(base));
   char chosen[40] = "";
   strlcpy(chosen, fallback, sizeof(chosen));
 
   if (probeReady) {
     // Allow ESP32 mDNS UDP multicast socket to settle before probing peers on LAN
     delay(400);
-    for (uint8_t idx = 1; idx <= 4; idx++) {
+    for (uint8_t idx = 0; idx < 4; idx++) {
       char cand[40] = "";
-      if (idx == 1) strlcpy(cand, base, sizeof(cand));
-      else snprintf(cand, sizeof(cand), "%s-%u", base, (unsigned)idx);
+      if (idx == 0) strlcpy(cand, "smartheating", sizeof(cand));
+      else snprintf(cand, sizeof(cand), "smartheating-%u", (unsigned)idx);
       IPAddress found(0, 0, 0, 0);
       for (uint8_t attempt = 0; attempt < 2; attempt++) {
         found = MDNS.queryHost(cand, 1500);
