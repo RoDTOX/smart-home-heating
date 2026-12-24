@@ -40,6 +40,8 @@ void wifiGetActiveSsid(char* out, size_t cap);
 bool wifiSaveCredentials(const char* ssid, const char* pass);
 void wifiReconnectSaved();
 void wifiScheduleReboot(uint32_t delayMs = 2500);
+void systemFactoryReset(const char* source);
+void systemScheduleFactoryReset(uint32_t delayMs = 2500);
 const char* wifiGetMdnsHost();
 void wifiRestartMdns();
 

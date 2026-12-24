@@ -2728,6 +2728,34 @@ void handleApiSystemReboot() {
   wifiScheduleReboot(4500);
 }
 
+void handleApiSystemFactoryReset() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  // FR-3 safety gate: refuse factory reset while boiler is ON or in overrun PENDING_OFF
+  if ((boilerRadio.hasTransmittedOnce() && boilerRadio.isLastCommandOn()) ||
+      boilerRadio.getPendingAction() == PENDING_OFF) {
+    server.send(409, "application/json",
+                F("{\"status\":\"error\",\"error\":\"Centrala este pornita sau in oprire intarziata; asteapta oprirea inainte de resetare la fabrica.\"}"));
+    return;
+  }
+  String confirm = server.arg("confirm");
+  if (confirm.length() == 0 && server.hasArg("plain")) {
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) == DeserializationError::Ok) {
+      confirm = doc["confirm"] | "";
+    }
+  }
+  if (confirm != "FACTORY_RESET") {
+    server.send(400, "application/json",
+                F("{\"status\":\"error\",\"error\":\"Confirmare invalida. Trimite confirm=FACTORY_RESET.\"}"));
+    return;
+  }
+  netConsole.println(F("[SYSTEM] Remote factory reset scheduled (2.5s)"));
+  server.send(200, "application/json",
+              F("{\"status\":\"ok\",\"factoryResetting\":true,\"delayMs\":2500}"));
+  systemScheduleFactoryReset(2500);
+}
+
 void handleCaptiveProbe() {
   if (isWifiPortalClient()) {
     sendCaptiveRedirect();
@@ -3284,4 +3312,5 @@ void registerWebRoutes() {
   server.on("/api/console/tail", HTTP_GET, handleApiConsoleTail);
   server.on("/api/console/tail", HTTP_POST, handleApiConsoleTail);
   server.on("/api/system/reboot", HTTP_POST, handleApiSystemReboot);
+  server.on("/api/system/factory-reset", HTTP_POST, handleApiSystemFactoryReset);
 }

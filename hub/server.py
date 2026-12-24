@@ -126,6 +126,7 @@ CLOUD_CMD_OWNER_SUBPATHS = frozenset({
     "ota/pull",
     "console/tail",
     "system/reboot",
+    "system/factory-reset",
     "assistant/key",
     "assistant/chat",
 })

@@ -26,10 +26,12 @@
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <HTTPUpdateServer.h>
+#include <LittleFS.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <esp_task_wdt.h>
 #include <esp_idf_version.h>
+#include <nvs_flash.h>
 
 WebServer server(80);
 HTTPUpdateServer httpUpdater;
@@ -118,6 +120,7 @@ static char     _mdnsHost[40] = "smartheating";
 static DNSServer dnsServer;
 static bool     wifiSetupPinned = false;
 static uint32_t pendingRebootMs = 0;
+static uint32_t pendingFactoryResetMs = 0;
 static char     g_wifiSsid[33] = {0};
 static char     g_wifiPass[65] = {0};
 
@@ -179,6 +182,52 @@ void wifiReconnectSaved() {
 
 void wifiScheduleReboot(uint32_t delayMs) {
   pendingRebootMs = millis() + delayMs;
+}
+
+void systemScheduleFactoryReset(uint32_t delayMs) {
+  pendingFactoryResetMs = millis() + delayMs;
+}
+
+void systemFactoryReset(const char* source) {
+  const char* src = (source && source[0]) ? source : "unknown";
+  Serial.printf("[SYSTEM][FACTORY-RESET] Initiated by %s\n", src);
+  netConsole.printf("[SYSTEM][FACTORY-RESET] Initiated by %s\n", src);
+
+  // FR-3 / NFR-1.4 safe shutdown before erasing state
+  boilerRadio.sendBoilerOff(true, RS_USER);
+  delay(150);
+
+  // Remove data/backup/history/event files on LittleFS while preserving local Web UI (/index.html.gz)
+  if (LittleFS.begin(false)) {
+    File root = LittleFS.open("/");
+    if (root && root.isDirectory()) {
+      char toDelete[24][48];
+      size_t delCount = 0;
+      File entry = root.openNextFile();
+      while (entry && delCount < 24) {
+        const char* name = entry.name();
+        String fullPath = (name && name[0] == '/') ? String(name) : (String("/") + String(name ? name : ""));
+        bool isUi = (fullPath == "/index.html.gz" || fullPath == "/index.html");
+        if (!entry.isDirectory() && fullPath.length() > 1 && fullPath.length() < 48 && !isUi) {
+          strlcpy(toDelete[delCount++], fullPath.c_str(), sizeof(toDelete[0]));
+        }
+        entry = root.openNextFile();
+      }
+      root.close();
+      for (size_t i = 0; i < delCount; i++) {
+        LittleFS.remove(toDelete[i]);
+        Serial.printf("[SYSTEM][FACTORY-RESET] Removed LittleFS %s\n", toDelete[i]);
+      }
+    }
+  }
+
+  // Wipe all NVS namespaces (zones, boiler, wifi, cloud, ble bindkeys, auth, ota, schedule)
+  esp_err_t err = nvs_flash_erase();
+  Serial.printf("[SYSTEM][FACTORY-RESET] nvs_flash_erase() => %d\n", (int)err);
+  nvs_flash_init();
+
+  delay(200);
+  ESP.restart();
 }
 
 void wifiStartSetupPortal(bool pinned) {
@@ -470,7 +519,9 @@ static void checkPhysicalResetButton() {
         wifiStartSetupPortal(true);
         blinkLed(2, 80);
       } else if (holdMs >= 30000) {
-        Serial.println(F("[SYSTEM] BOOT button held 30s+: Full factory reset deferred to Step 14."));
+        Serial.println(F("[SYSTEM] BOOT button held 30s+: Executing full factory reset (preserving /index.html.gz)."));
+        blinkLed(5, 60);
+        systemFactoryReset("BOOT_BTN_30S");
       } else {
         Serial.println(F("[SYSTEM] BOOT button released < 5s (ignored)."));
       }
@@ -590,6 +641,10 @@ void loop() {
     if (digitalRead(PIN_BOOT_BTN) == HIGH) {
       ledWrite((millis() % 1250UL) < 250UL ? HIGH : LOW, RS_WIFI, false);
     }
+  }
+  if (pendingFactoryResetMs != 0 && (int32_t)(millis() - pendingFactoryResetMs) >= 0) {
+    pendingFactoryResetMs = 0;
+    systemFactoryReset("API");
   }
   if (pendingRebootMs != 0 && (int32_t)(millis() - pendingRebootMs) >= 0) {
     ESP.restart();

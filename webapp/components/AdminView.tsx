@@ -33,6 +33,7 @@ import {
   importBleBindkeysJson,
   saveBleBindkey,
   subscribeApiTrace,
+  triggerFactoryReset,
   type ApiTraceEntry,
   type OtaPullStatus,
 } from '../engine/esp32Api';
@@ -224,6 +225,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [logsBusy, setLogsBusy] = useState(false);
   const [rebootConfirm, setRebootConfirm] = useState(false);
   const [rebootBusy, setRebootBusy] = useState(false);
+  const [factoryStep, setFactoryStep] = useState<0 | 1 | 2>(0);
+  const [factoryBusy, setFactoryBusy] = useState(false);
+  const [factoryMsg, setFactoryMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => subscribeApiTrace(() => setApiTrace(getApiTrace())), []);
 
@@ -1453,8 +1457,102 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   Deconectare
                 </button>
               )}
+              {liveMode && (
+                <button
+                  type="button"
+                  disabled={factoryBusy}
+                  onClick={() => {
+                    setFactoryMsg(null);
+                    setFactoryStep((s) => (s === 0 ? 1 : 0));
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Resetare la fabrică</span>
+                </button>
+              )}
             </div>
           </div>
+
+          {liveMode && factoryStep > 0 && (
+            <div
+              className="mt-3 rounded-xl border p-3 text-xs"
+              style={{ background: 'rgba(239,68,68,0.08)', borderColor: 'var(--danger)' }}
+            >
+              <p className="font-semibold" style={{ color: 'var(--danger)' }}>
+                {factoryStep === 1
+                  ? 'Atenție: șterge definitiv Wi-Fi, Cloud, zone, senzori, bindkeys și istoricul. Pagina locală rămâne intactă.'
+                  : 'Confirmare finală: placa va intra în modul SmartHeating-Setup după restart.'}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {factoryStep === 1 ? (
+                  <button
+                    type="button"
+                    disabled={factoryBusy}
+                    onClick={() => setFactoryStep(2)}
+                    className="min-h-[32px] rounded-lg px-3 py-1 text-[11px] font-bold"
+                    style={{ background: 'var(--danger)', color: '#fff' }}
+                  >
+                    Da, continuă
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={factoryBusy}
+                    onClick={() => {
+                      setFactoryBusy(true);
+                      setFactoryMsg(null);
+                      void triggerFactoryReset()
+                        .then((r) => {
+                          if (r?.status === 'ok') {
+                            setFactoryMsg({
+                              ok: true,
+                              text: 'Resetare la fabrică pornită. Placa repornește în modul SmartHeating-Setup.',
+                            });
+                            setFactoryStep(0);
+                          } else {
+                            setFactoryMsg({
+                              ok: false,
+                              text: r?.error || 'Eroare la resetarea la fabrică.',
+                            });
+                          }
+                        })
+                        .catch((e: unknown) => {
+                          setFactoryMsg({
+                            ok: false,
+                            text: e instanceof Error ? e.message : 'Eroare de rețea.',
+                          });
+                        })
+                        .finally(() => setFactoryBusy(false));
+                    }}
+                    className="min-h-[32px] rounded-lg px-3 py-1 text-[11px] font-bold disabled:opacity-50"
+                    style={{ background: 'var(--danger)', color: '#fff' }}
+                  >
+                    {factoryBusy ? 'Se resetează...' : 'ȘTERGE DEFINITIV'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={factoryBusy}
+                  onClick={() => setFactoryStep(0)}
+                  className="min-h-[32px] rounded-lg border px-3 py-1 text-[11px] font-semibold"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  Anulează
+                </button>
+              </div>
+            </div>
+          )}
+
+          {factoryMsg && (
+            <p
+              className="mt-2 text-[11px] font-semibold"
+              style={{ color: factoryMsg.ok ? 'var(--ok)' : 'var(--danger)' }}
+            >
+              {factoryMsg.text}
+            </p>
+          )}
 
           {!isCloudMode && liveMode && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>

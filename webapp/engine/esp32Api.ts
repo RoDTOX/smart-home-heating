@@ -465,8 +465,8 @@ export async function fetchLiveSystemState(
     };
   });
 
-  // Rotate ring buffer chronologically, filter invalid/0C slots, and bucket 24h into 24 hourly points
-  let history5d: GlobalHistoryPoint[] = prev.history5d;
+  // Never carry over simulator mock history24h/history5d when syncing with a live board (LAN or Cloud)
+  let history5d: GlobalHistoryPoint[] = activeCloudDeviceId ? [] : prev.history5d;
   const histByZone: Record<number, ZoneHistoryPoint[]> = {};
   const outdoorTempNow = Number(zJson.outdoorTemp ?? bJson.outdoorTemp ?? prev.weather.temp);
 
@@ -530,6 +530,10 @@ export async function fetchLiveSystemState(
     }
 
     // Group into clock-aligned hourly buckets (HH:00) so X-axis labels and valve bars match whole hours
+    for (const rz of rawZones) {
+      const zid = Number(rz.id ?? 0);
+      if (zid > 0) histByZone[zid] = [];
+    }
     for (const zi of [1, 2, 3]) histByZone[zi] = [];
 
     if (cleanSlots.length > 0) {
@@ -603,7 +607,11 @@ export async function fetchLiveSystemState(
     if (valid5d.length > 0) {
       const stride = valid5d.length > 40 ? Math.ceil(valid5d.length / 40) : 1;
       history5d = valid5d.filter((_, i) => i % stride === 0 || i === valid5d.length - 1);
+    } else {
+      history5d = [];
     }
+  } else if (activeCloudDeviceId) {
+    history5d = [];
   }
 
   const zones: ZoneState[] = rawZones.map((rz, idx) => {
@@ -658,7 +666,7 @@ export async function fetchLiveSystemState(
       state: mapZoneStateCode(String(rz.state ?? ''), enabled, frostActive, windowOpen, sensorFault),
       history24h: Object.prototype.hasOwnProperty.call(histByZone, id)
         ? histByZone[id]
-        : prevZone?.history24h ?? [],
+        : (activeCloudDeviceId ? [] : prevZone?.history24h ?? []),
     };
   });
 
@@ -1203,4 +1211,13 @@ export async function triggerSystemReboot(): Promise<{
   error?: string;
 }> {
   return apiPost('api/system/reboot', {});
+}
+
+export async function triggerFactoryReset(): Promise<{
+  status: string;
+  factoryResetting?: boolean;
+  delayMs?: number;
+  error?: string;
+}> {
+  return apiPost('api/system/factory-reset', { confirm: 'FACTORY_RESET' });
 }
