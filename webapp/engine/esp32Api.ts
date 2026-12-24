@@ -656,12 +656,9 @@ export async function fetchLiveSystemState(
       runtimeTodaySec: Number(rz.runtimeTodaySec ?? 0),
       runtimeYesterdaySec: Number(rz.runtimeYesterdaySec ?? 0),
       state: mapZoneStateCode(String(rz.state ?? ''), enabled, frostActive, windowOpen, sensorFault),
-      history24h:
-        histByZone[id] && histByZone[id].length > 0
-          ? histByZone[id]
-          : opts.fetchHeavy && prevZone && prevZone.id !== id
-            ? []
-            : prevZone?.history24h ?? [],
+      history24h: Object.prototype.hasOwnProperty.call(histByZone, id)
+        ? histByZone[id]
+        : prevZone?.history24h ?? [],
     };
   });
 
