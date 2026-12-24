@@ -389,6 +389,10 @@ export const App: React.FC = () => {
   const writeEpochRef = React.useRef(0);
   const pendingTargetsRef = React.useRef<Record<number, { target: number; holdUntil: number }>>({});
   const pendingScheduleModeRef = React.useRef<{ mode: ScheduleMode; holdUntil: number } | null>(null);
+  const pendingAwayRef = React.useRef<{ away: boolean; untilEpoch: number; holdUntil: number } | null>(null);
+  const pendingFlagsRef = React.useRef<
+    Partial<Record<'enabled' | 'preheat' | 'windowGuard', { value: boolean; holdUntil: number }>>
+  >({});
   const setpointTimerRef = React.useRef<Record<number, number>>({});
 
   const applyPendingLocks = (nextState: HeatingSystemState): HeatingSystemState => {
@@ -416,6 +420,26 @@ export const App: React.FC = () => {
         pendingScheduleModeRef.current = null;
       } else {
         out = { ...out, schedule: { ...out.schedule, mode: mLock.mode } };
+      }
+    }
+    const aLock = pendingAwayRef.current;
+    if (aLock) {
+      if (nowMs >= aLock.holdUntil || out.schedule.away === aLock.away) {
+        pendingAwayRef.current = null;
+      } else {
+        out = {
+          ...out,
+          schedule: { ...out.schedule, away: aLock.away, awayUntilEpoch: aLock.untilEpoch },
+        };
+      }
+    }
+    for (const flag of ['enabled', 'preheat', 'windowGuard'] as const) {
+      const fLock = pendingFlagsRef.current[flag];
+      if (!fLock) continue;
+      if (nowMs >= fLock.holdUntil || out.schedule[flag] === fLock.value) {
+        delete pendingFlagsRef.current[flag];
+      } else {
+        out = { ...out, schedule: { ...out.schedule, [flag]: fLock.value } };
       }
     }
     return out;
@@ -547,6 +571,8 @@ export const App: React.FC = () => {
       invalidateWeatherCache();
       pendingTargetsRef.current = {};
       pendingScheduleModeRef.current = null;
+      pendingAwayRef.current = null;
+      pendingFlagsRef.current = {};
       setSystem((prev) => ({
         ...prev,
         zones: [],
@@ -897,6 +923,7 @@ export const App: React.FC = () => {
         const prevAway = system.schedule.away;
         const prevUntil = system.schedule.awayUntilEpoch ?? 0;
         writeEpochRef.current++;
+        pendingAwayRef.current = { away: false, untilEpoch: 0, holdUntil: Date.now() + 8000 };
         setAwayBusy(true);
         setSystem((prev) => ({
           ...prev,
@@ -908,6 +935,7 @@ export const App: React.FC = () => {
             triggerLiveRefresh();
           })
           .catch((e) => {
+            pendingAwayRef.current = null;
             setSystem((prev) => ({
               ...prev,
               schedule: { ...prev.schedule, away: prevAway, awayUntilEpoch: prevUntil },
@@ -968,6 +996,7 @@ export const App: React.FC = () => {
         const prevAway = system.schedule.away;
         const prevUntil = system.schedule.awayUntilEpoch ?? 0;
         writeEpochRef.current++;
+        pendingAwayRef.current = { away: true, untilEpoch, holdUntil: Date.now() + 8000 };
         setAwayBusy(true);
         setSystem((prev) => ({
           ...prev,
@@ -999,6 +1028,7 @@ export const App: React.FC = () => {
                 : 'Mod Plecat activat (temperaturi per cameră).',
             );
           } catch (e) {
+            pendingAwayRef.current = null;
             setSystem((prev) => ({
               ...prev,
               schedule: { ...prev.schedule, away: prevAway, awayUntilEpoch: prevUntil },
@@ -1043,6 +1073,7 @@ export const App: React.FC = () => {
       const prevAway = system.schedule.away;
       const prevUntil = system.schedule.awayUntilEpoch ?? 0;
       writeEpochRef.current++;
+      pendingAwayRef.current = { away: true, untilEpoch, holdUntil: Date.now() + 8000 };
       setAwayBusy(true);
       setSystem((prev) => ({
         ...prev,
@@ -1063,6 +1094,7 @@ export const App: React.FC = () => {
           );
         })
         .catch((e) => {
+          pendingAwayRef.current = null;
           setSystem((prev) => ({
             ...prev,
             schedule: { ...prev.schedule, away: prevAway, awayUntilEpoch: prevUntil },
@@ -1147,13 +1179,15 @@ export const App: React.FC = () => {
       handleToggleAway();
       return;
     }
-    const nextVal = !system.schedule[flag];
+    const prevVal = system.schedule[flag];
+    const nextVal = !prevVal;
     setSystem((prev) => ({
       ...prev,
       schedule: { ...prev.schedule, [flag]: nextVal },
     }));
     if (liveMode) {
       writeEpochRef.current++;
+      pendingFlagsRef.current[flag] = { value: nextVal, holdUntil: Date.now() + 8000 };
       const payload =
         flag === 'enabled'
           ? { enabled: nextVal ? 1 : 0 }
@@ -1162,7 +1196,14 @@ export const App: React.FC = () => {
             : { window: nextVal ? 1 : 0 };
       void apiPost('api/schedule/enable', payload)
         .then(() => triggerLiveRefresh())
-        .catch((e) => showToast(`Eroare program: ${e instanceof Error ? e.message : String(e)}`));
+        .catch((e) => {
+          delete pendingFlagsRef.current[flag];
+          setSystem((prev) => ({
+            ...prev,
+            schedule: { ...prev.schedule, [flag]: prevVal },
+          }));
+          showToast(`Eroare program: ${e instanceof Error ? e.message : String(e)}`);
+        });
     }
     showToast('Setare program actualizată.');
   };

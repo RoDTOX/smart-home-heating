@@ -1091,16 +1091,28 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <button
             type="button"
+            disabled={awayBusy}
+            aria-busy={awayBusy}
             onClick={() => onToggleFlag('away')}
-            className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors sm:w-auto"
+            className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors disabled:cursor-wait disabled:opacity-70 sm:w-auto"
             style={
               schedule.away
                 ? { background: 'var(--frost)', borderColor: 'transparent', color: '#16171b' }
                 : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
             }
           >
-            <Plane className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{schedule.away ? 'Dezactivează modul Plecat' : 'Activează modul Plecat'}</span>
+            {awayBusy ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Plane className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {awayBusy
+                ? 'Se aplică...'
+                : schedule.away
+                  ? 'Dezactivează modul Plecat'
+                  : 'Activează modul Plecat'}
+            </span>
           </button>
           <span className="inline-flex items-start gap-1.5 text-xs" style={{ color: 'var(--muted)' }}>
             <Thermometer className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
