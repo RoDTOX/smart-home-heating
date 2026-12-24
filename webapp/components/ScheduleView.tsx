@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Flame,
+  Loader2,
   Plane,
   RotateCcw,
   Thermometer,
@@ -33,6 +34,7 @@ import type {
 
 interface ScheduleViewProps {
   state: HeatingSystemState;
+  awayBusy?: boolean;
   onToggleFlag: (flag: 'enabled' | 'preheat' | 'windowGuard' | 'away') => void;
   onUpdateSchedule: (nextSchedule: ScheduleState, toastMsg?: string) => void;
   onFactoryReset: () => void;
@@ -394,6 +396,7 @@ const MomentsTable: React.FC<MomentsTableProps> = ({
 
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
   state,
+  awayBusy = false,
   onToggleFlag,
   onUpdateSchedule,
   onFactoryReset,
@@ -574,9 +577,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             <button
               type="button"
+              disabled={awayBusy}
+              aria-busy={awayBusy}
               aria-pressed={schedule.away}
               onClick={() => onToggleFlag('away')}
-              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors"
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-60"
               style={
                 schedule.away
                   ? {
@@ -591,18 +596,24 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     }
               }
             >
-              <Plane className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {awayBusy ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+              ) : (
+                <Plane className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
               <span className="truncate">
-                {schedule.away
-                  ? schedule.awayUntilEpoch && schedule.awayUntilEpoch > 0
-                    ? `Plecat · ${new Date(schedule.awayUntilEpoch * 1000).toLocaleString('ro-RO', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}`
-                    : 'Plecat · revino'
-                  : 'Mod Plecat'}
+                {awayBusy
+                  ? 'Se aplică...'
+                  : schedule.away
+                    ? schedule.awayUntilEpoch && schedule.awayUntilEpoch > 0
+                      ? `Plecat · ${new Date(schedule.awayUntilEpoch * 1000).toLocaleString('ro-RO', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}`
+                      : 'Plecat · revino'
+                    : 'Mod Plecat'}
               </span>
             </button>
             <button

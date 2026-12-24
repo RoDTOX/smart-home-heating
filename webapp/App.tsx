@@ -183,6 +183,7 @@ export const App: React.FC = () => {
   const [voiceActive, setVoiceActive] = useState(false);
   const [gasModalOpen, setGasModalOpen] = useState(false);
   const [awayModalOpen, setAwayModalOpen] = useState(false);
+  const [awayBusy, setAwayBusy] = useState(false);
   const [awayTempDraft, setAwayTempDraft] = useState(16.0);
   const [awayPerRoomDraft, setAwayPerRoomDraft] = useState(false);
   const [awayPerZoneDraft, setAwayPerZoneDraft] = useState<Record<number, number>>({});
@@ -878,6 +879,7 @@ export const App: React.FC = () => {
   };
 
   const handleToggleAway = () => {
+    if (awayBusy) return;
     if (system.schedule.away) {
       // Currently away -> return immediately
       if (!liveMode) {
@@ -885,17 +887,32 @@ export const App: React.FC = () => {
           ...toggleAwayMode(prev, false),
           schedule: { ...toggleAwayMode(prev, false).schedule, awayUntilEpoch: 0 },
         }));
+        showToast('Mod Plecat dezactivat.');
       } else {
+        const prevAway = system.schedule.away;
+        const prevUntil = system.schedule.awayUntilEpoch ?? 0;
         writeEpochRef.current++;
+        setAwayBusy(true);
         setSystem((prev) => ({
           ...prev,
           schedule: { ...prev.schedule, away: false, awayUntilEpoch: 0 },
         }));
         void apiPost('api/schedule/enable', { away: 0, until: 0 })
-          .then(() => triggerLiveRefresh())
-          .catch((e) => showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`));
+          .then(() => {
+            showToast('Mod Plecat dezactivat.');
+            triggerLiveRefresh();
+          })
+          .catch((e) => {
+            setSystem((prev) => ({
+              ...prev,
+              schedule: { ...prev.schedule, away: prevAway, awayUntilEpoch: prevUntil },
+            }));
+            showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`);
+          })
+          .finally(() => {
+            setTimeout(() => setAwayBusy(false), 600);
+          });
       }
-      showToast('Mod Plecat dezactivat.');
       return;
     }
     const firstAway = Object.values(system.schedule.awayTemps)[0];
@@ -912,6 +929,7 @@ export const App: React.FC = () => {
   };
 
   const handleActivateAway = () => {
+    if (awayBusy) return;
     const clampedTemp = round1(Math.min(25, Math.max(5, awayTempDraft)));
     let untilEpoch = 0;
     if (!awayNoReturnDate && awayReturnLocal) {
@@ -942,7 +960,10 @@ export const App: React.FC = () => {
           return toggleAwayMode(withTemps, true);
         });
       } else {
+        const prevAway = system.schedule.away;
+        const prevUntil = system.schedule.awayUntilEpoch ?? 0;
         writeEpochRef.current++;
+        setAwayBusy(true);
         setSystem((prev) => ({
           ...prev,
           schedule: {
@@ -952,6 +973,7 @@ export const App: React.FC = () => {
             awayTemps: { ...prev.schedule.awayTemps, ...nextAwayTemps },
           },
         }));
+        setAwayModalOpen(false);
         void (async () => {
           try {
             for (const z of system.zones) {
@@ -966,10 +988,22 @@ export const App: React.FC = () => {
             }
             await apiPost('api/schedule/enable', { away: 1, until: untilEpoch });
             triggerLiveRefresh();
+            showToast(
+              untilEpoch > 0
+                ? 'Mod Plecat activat (temperaturi per cameră) până la întoarcere.'
+                : 'Mod Plecat activat (temperaturi per cameră).',
+            );
           } catch (e) {
+            setSystem((prev) => ({
+              ...prev,
+              schedule: { ...prev.schedule, away: prevAway, awayUntilEpoch: prevUntil },
+            }));
             showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`);
+          } finally {
+            setTimeout(() => setAwayBusy(false), 600);
           }
         })();
+        return;
       }
       setAwayModalOpen(false);
       showToast(
@@ -994,26 +1028,46 @@ export const App: React.FC = () => {
         };
         return toggleAwayMode(withTemps, true);
       });
+      setAwayModalOpen(false);
+      showToast(
+        untilEpoch > 0
+          ? `Mod Plecat activat (${clampedTemp.toFixed(1)}°C) până la întoarcere.`
+          : `Mod Plecat activat (${clampedTemp.toFixed(1)}°C).`,
+      );
     } else {
+      const prevAway = system.schedule.away;
+      const prevUntil = system.schedule.awayUntilEpoch ?? 0;
       writeEpochRef.current++;
+      setAwayBusy(true);
       setSystem((prev) => ({
         ...prev,
         schedule: { ...prev.schedule, away: true, awayUntilEpoch: untilEpoch },
       }));
+      setAwayModalOpen(false);
       void apiPost('api/schedule/enable', {
         away: 1,
         temp: clampedTemp.toFixed(1),
         until: untilEpoch,
       })
-        .then(() => triggerLiveRefresh())
-        .catch((e) => showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`));
+        .then(() => {
+          triggerLiveRefresh();
+          showToast(
+            untilEpoch > 0
+              ? `Mod Plecat activat (${clampedTemp.toFixed(1)}°C) până la întoarcere.`
+              : `Mod Plecat activat (${clampedTemp.toFixed(1)}°C).`,
+          );
+        })
+        .catch((e) => {
+          setSystem((prev) => ({
+            ...prev,
+            schedule: { ...prev.schedule, away: prevAway, awayUntilEpoch: prevUntil },
+          }));
+          showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`);
+        })
+        .finally(() => {
+          setTimeout(() => setAwayBusy(false), 600);
+        });
     }
-    setAwayModalOpen(false);
-    showToast(
-      untilEpoch > 0
-        ? `Mod Plecat activat (${clampedTemp.toFixed(1)}°C) până la întoarcere.`
-        : `Mod Plecat activat (${clampedTemp.toFixed(1)}°C).`,
-    );
   };
 
   const handleRefreshWeather = () => {
@@ -2039,6 +2093,7 @@ export const App: React.FC = () => {
               {activeView === 'schedule' && (
                 <ScheduleView
                   state={system}
+                  awayBusy={awayBusy}
                   onToggleFlag={handleScheduleFlag}
                   onUpdateSchedule={handleUpdateSchedule}
                   onFactoryReset={handleScheduleFactoryReset}
@@ -2371,19 +2426,21 @@ export const App: React.FC = () => {
               <div className="mt-5 grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-end">
                 <button
                   type="button"
+                  disabled={awayBusy}
                   onClick={() => setAwayModalOpen(false)}
-                  className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold sm:min-h-[36px]"
+                  className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold disabled:opacity-50 sm:min-h-[36px]"
                   style={{ background: 'var(--elev)', color: 'var(--fg)' }}
                 >
                   Anulează
                 </button>
                 <button
                   type="button"
+                  disabled={awayBusy}
                   onClick={handleActivateAway}
-                  className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold sm:min-h-[36px]"
+                  className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold disabled:opacity-50 sm:min-h-[36px]"
                   style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                 >
-                  Activează Mod Plecat
+                  {awayBusy ? 'Se aplică...' : 'Activează Mod Plecat'}
                 </button>
               </div>
             </div>
