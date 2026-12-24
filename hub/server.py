@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
 import re
@@ -655,7 +656,18 @@ class HubHandler(BaseHTTPRequestHandler):
             user = self.require_user()
             if not user:
                 return
-            nearby = self.db.list_nearby_pairs(self._client_wan_ip())
+            wan_ip = self._client_wan_ip()
+            lookup_ip = wan_ip
+            ipv4_param = (parse_qs(urlparse(self.path).query).get("ipv4", [""])[0] or "").strip()
+            if ipv4_param and ":" in wan_ip:
+                if self._throttle("nearby_ipv4", user["id"], 20, 60):
+                    return
+                try:
+                    lookup_ip = str(ipaddress.IPv4Address(ipv4_param))
+                except ValueError:
+                    lookup_ip = wan_ip
+            nearby = self.db.list_nearby_pairs(lookup_ip)
+            print(f"[sh-hub] nearby user={user['id']} wan={wan_ip} lookup={lookup_ip} count={len(nearby)}", flush=True)
             self.send_json(200, {"status": "ok", "nearby": nearby})
             return
 

@@ -80,12 +80,14 @@ private:
   volatile bool _wifiRecoveryRequested = false;
   volatile DeferredOta _deferredOta = DeferredOta::None;
   bool _syncedOnce = false;
+  bool _pendingFullSync = false;
   uint8_t _consecNetFails = 0;
   uint32_t _bootMs = 0;
   uint32_t _pollIntervalMs = 20000UL;
   uint32_t _lastSyncAttemptMs = 0;
   uint32_t _lastSyncOkMs = 0;
   uint32_t _lastSyncDoneMs = 0;
+  uint32_t _lastFullSyncMs = 0;
   uint64_t _lastSentSeq = 0;
   uint32_t _hbSeqCounter = 0;
   char _lastError[128] = "";

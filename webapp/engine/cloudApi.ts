@@ -163,9 +163,31 @@ export async function cloudListDevices(): Promise<CloudDevice[]> {
   return Array.isArray(j.devices) ? j.devices : [];
 }
 
+async function fetchClientIpv4(): Promise<string | null> {
+  try {
+    const ctl = new AbortController();
+    const timer = window.setTimeout(() => ctl.abort(), 2500);
+    const res = await fetch('https://api4.ipify.org?format=json', { signal: ctl.signal, cache: 'no-store' });
+    window.clearTimeout(timer);
+    if (!res.ok) return null;
+    const j = (await res.json()) as { ip?: string };
+    const ip = typeof j.ip === 'string' ? j.ip.trim() : '';
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? ip : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function cloudListNearby(): Promise<NearbyDevice[]> {
   const j = await hubFetch<{ nearby: NearbyDevice[] }>('/api/devices/nearby');
-  return Array.isArray(j.nearby) ? j.nearby : [];
+  const first = Array.isArray(j.nearby) ? j.nearby : [];
+  if (first.length > 0) return first;
+  // Fallback for dual-stack IPv6 networks (e.g. Digi Wi-Fi) where phone reaches Cloudflare via IPv6
+  // while the ESP32 registers pair_sessions with the router's public IPv4.
+  const ipv4 = await fetchClientIpv4();
+  if (!ipv4) return first;
+  const j2 = await hubFetch<{ nearby: NearbyDevice[] }>(`/api/devices/nearby?ipv4=${encodeURIComponent(ipv4)}`);
+  return Array.isArray(j2.nearby) ? j2.nearby : first;
 }
 
 export async function cloudClaimDevice(code: string, name: string): Promise<CloudDevice> {

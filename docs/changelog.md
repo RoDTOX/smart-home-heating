@@ -5,6 +5,12 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [24.12.2026] - Fix DTC-402 Low-RAM Spikes in CloudClient & DiagnosticEngine
+
+- **In-place AES-256-GCM (`include/ShCrypto.h`, `src/ShCrypto.cpp`):** added `shAes256GcmEncryptInPlace()` and `shAes256GcmDecryptInPlace()` leveraging mbedTLS in-place GCM support so callers avoid allocating separate plaintext and ciphertext buffers simultaneously.
+- **Single-buffer + delta heartbeat (`include/CloudClient.h`, `src/CloudClient.cpp`):** reserved a single heartbeat `String` with `SH_GCM_NONCE_LEN` leading bytes (`20480 B` full / `9216 B` normal) and encrypted/decrypted heartbeat payloads in-place (eliminating the second ~16–20 KB `wire` and ~6 KB `respPlain` allocations and repeated `String` reallocations from the old `5120 B` reserve). Sent heavy/static snapshot keys (`schedule`, `gasReadings`, `events`, `configSystem`, `bindkeys` ~11.4 KB) only on initial sync, after a command ack (`_fastFollowupPending`), or every `5 min` (`CLOUD_FULL_SYNC_INTERVAL_MS`); normal heartbeats carry only live keys (`zones`, `boilerStatus`, `diag`, `ble`, `ota`, ~6–7 KB) with zero server changes required (`sh-hub` already upserts per key).
+- **Zero-temporary event serialization (`src/DiagnosticEngine.cpp`):** rewrote `DiagnosticEngine::eventsJson()` with `snprintf` into a single pre-reserved buffer instead of 8–10 temporary `String` allocations per event.
+
 ## [23.12.2026] - Lot 2 UI/UX Overhaul, Trusa Remote Diagnostics & Real Pull-OTA (`feat/cloud-3b2`)
 
 - **Trusa Remote (`include/CloudCommandPolicy.h`, `hub/server.py`, `src/WebApi.cpp`):** added owner-only Cloud commands `POST|GET /api/console/tail` (capped `<= 1980 B` JSON inside `CloudClient` `2048 B` loopback cap) and `POST /api/system/reboot` (FR-3 safety gate returns `409` if boiler ON or `PENDING_OFF`; `4.5 s` delay so `cmd-ack` finishes). Wired Cloud remote tail + 2-step `Restart placă` button into `AdminView.tsx` (`Sistem & CLI`).

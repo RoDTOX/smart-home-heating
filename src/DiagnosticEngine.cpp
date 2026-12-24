@@ -163,18 +163,22 @@ void DiagnosticEngine::recordRestart(uint32_t resetReason) {
 String DiagnosticEngine::eventsJson() const {
   static const char *TYPES[] = {"dtc-raised", "dtc-cleared", "restart"};
   String json;
-  json.reserve(96 + _evCount * 110);
-  json = "{\"count\":" + String(_evCount) + ",\"events\":[";
+  json.reserve(40 + _evCount * 92);
+  char buf[128];
+  snprintf(buf, sizeof(buf), "{\"count\":%u,\"events\":[", (unsigned)_evCount);
+  json = buf;
   for (uint8_t i = 0; i < _evCount; i++) {
     const EventRecord &e = _events[(_evHead + EVENT_RING_SIZE - 1 - i) % EVENT_RING_SIZE];
-    if (i > 0)
-      json += ",";
-    json += "{\"time\":" + String(e.time);
-    json += String(",\"timeValid\":") + ((e.flags & 1) ? "true" : "false");
-    json += String(",\"type\":\"") + TYPES[e.type < 3 ? e.type : 0] + "\"";
-    json += String(",\"code\":\"") + (e.code < DTC_COUNT ? DTC_TABLE[e.code].code : "") + "\"";
-    json += ",\"zone\":" + String(e.zone);
-    json += ",\"value\":" + String(e.value) + "}";
+    int n = snprintf(buf, sizeof(buf),
+                     "%s{\"time\":%lu,\"timeValid\":%s,\"type\":\"%s\",\"code\":\"%s\",\"zone\":%u,\"value\":%d}",
+                     i > 0 ? "," : "",
+                     (unsigned long)e.time,
+                     (e.flags & 1) ? "true" : "false",
+                     TYPES[e.type < 3 ? e.type : 0],
+                     (e.code < DTC_COUNT ? DTC_TABLE[e.code].code : ""),
+                     (unsigned)e.zone,
+                     (int)e.value);
+    if (n > 0) json += buf;
   }
   json += "]}";
   return json;

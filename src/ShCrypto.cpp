@@ -196,3 +196,51 @@ bool shAes256GcmDecrypt(const uint8_t key[SH_AES_KEY_LEN],
   mbedtls_gcm_free(&gcm);
   return ok;
 }
+
+bool shAes256GcmEncryptInPlace(const uint8_t key[SH_AES_KEY_LEN],
+                               const uint8_t* aad, size_t aadLen,
+                               uint8_t* wireBuf, size_t plainLen) {
+  if (!key || !wireBuf || (aadLen > 0 && !aad)) return false;
+
+  esp_fill_random(wireBuf, SH_GCM_NONCE_LEN);
+
+  mbedtls_gcm_context gcm;
+  mbedtls_gcm_init(&gcm);
+  bool ok = false;
+  uint8_t* dataPtr = wireBuf + SH_GCM_NONCE_LEN;
+  if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) == 0 &&
+      mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, plainLen,
+                                wireBuf, SH_GCM_NONCE_LEN,
+                                aad, aadLen,
+                                dataPtr, dataPtr,
+                                SH_GCM_TAG_LEN, dataPtr + plainLen) == 0) {
+    ok = true;
+  }
+  mbedtls_gcm_free(&gcm);
+  return ok;
+}
+
+bool shAes256GcmDecryptInPlace(const uint8_t key[SH_AES_KEY_LEN],
+                               const uint8_t* aad, size_t aadLen,
+                               uint8_t* wireBuf, size_t inLen,
+                               size_t* plainLenOut) {
+  if (!key || !wireBuf || !plainLenOut || inLen < SH_GCM_OVERHEAD) return false;
+  if (aadLen > 0 && !aad) return false;
+
+  size_t ctLen = inLen - SH_GCM_OVERHEAD;
+  uint8_t* dataPtr = wireBuf + SH_GCM_NONCE_LEN;
+  mbedtls_gcm_context gcm;
+  mbedtls_gcm_init(&gcm);
+  bool ok = false;
+  if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) == 0 &&
+      mbedtls_gcm_auth_decrypt(&gcm, ctLen,
+                               wireBuf, SH_GCM_NONCE_LEN,
+                               aad, aadLen,
+                               dataPtr + ctLen, SH_GCM_TAG_LEN,
+                               dataPtr, dataPtr) == 0) {
+    *plainLenOut = ctLen;
+    ok = true;
+  }
+  mbedtls_gcm_free(&gcm);
+  return ok;
+}

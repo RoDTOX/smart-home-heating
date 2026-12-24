@@ -31,4 +31,12 @@ bool shAes256GcmDecrypt(const uint8_t key[SH_AES_KEY_LEN],
                         const uint8_t* inBuf, size_t inLen,
                         uint8_t* plainOut, size_t* plainLenOut);
 
+bool shAes256GcmEncryptInPlace(const uint8_t key[SH_AES_KEY_LEN],
+                               const uint8_t* aad, size_t aadLen,
+                               uint8_t* wireBuf, size_t plainLen);
+bool shAes256GcmDecryptInPlace(const uint8_t key[SH_AES_KEY_LEN],
+                               const uint8_t* aad, size_t aadLen,
+                               uint8_t* wireBuf, size_t inLen,
+                               size_t* plainLenOut);
+
 #endif  // SH_CRYPTO_H

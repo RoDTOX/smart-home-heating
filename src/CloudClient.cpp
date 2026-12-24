@@ -35,6 +35,7 @@ struct __attribute__((packed)) CloudNameRecord {
   char name[36];
 };
 constexpr uint32_t CLOUD_HEARTBEAT_MS = 20000UL;
+constexpr uint32_t CLOUD_FULL_SYNC_INTERVAL_MS = 300000UL;
 constexpr uint32_t CLOUD_BOOT_DELAY_MS = 10000UL;
 constexpr uint32_t CLOUD_PAIR_POLL_MS = 5000UL;
 constexpr uint32_t CLOUD_AUTO_PAIR_POLL_MS = 15000UL;
@@ -641,6 +642,8 @@ void CloudClient::update() {
     return;
   }
   if (now - _bootMs < CLOUD_BOOT_DELAY_MS) return;
+  bool includeFull = !_syncedOnce || _fastFollowupPending || _lastFullSyncMs == 0 ||
+                     (now - _lastFullSyncMs >= CLOUD_FULL_SYNC_INTERVAL_MS);
   if (_fastFollowupPending) {
     if (now - _lastSyncDoneMs < 500UL) return;
     _fastFollowupPending = false;
@@ -648,9 +651,11 @@ void CloudClient::update() {
     return;
   }
 
-  // Assemble JSON snapshots one section at a time on Core 1 to avoid holding 6 Strings simultaneously
+  // Reserve a single buffer with SH_GCM_NONCE_LEN leading bytes so runHeartbeatTask() encrypts in-place
+  // without allocating a second 16-20 KB wire buffer or repeatedly reallocating String.
   _pendingPayload = String();
-  _pendingPayload.reserve(5120);
+  _pendingPayload.reserve(includeFull ? 20480 : 9216);
+  for (size_t i = 0; i < SH_GCM_NONCE_LEN; i++) _pendingPayload += ' ';
   _pendingPayload += "{\"fwVersion\":\"";
   _pendingPayload += APP_VERSION;
   _pendingPayload += "\",\"lanIp\":\"";
@@ -663,20 +668,23 @@ void CloudClient::update() {
   { String s = buildDiagStatusJson(); _pendingPayload += s; }
   _pendingPayload += ",\"ble\":";
   { String s = buildBleSensorsJson(); _pendingPayload += s; }
-  _pendingPayload += ",\"schedule\":";
-  { String s = buildScheduleJson(); _pendingPayload += s; }
   _pendingPayload += ",\"ota\":";
   { String s = buildOtaStatusJson(); _pendingPayload += s; }
-  _pendingPayload += ",\"gasReadings\":";
-  { String s = buildGasReadingsJson(); _pendingPayload += s; }
-  _pendingPayload += ",\"events\":";
-  { String s = buildEventsJson(); _pendingPayload += s; }
-  _pendingPayload += ",\"configSystem\":";
-  { String s = buildConfigSystemJson(); _pendingPayload += s; }
-  _pendingPayload += ",\"bindkeys\":";
-  { String s = buildBleBindkeysJson(); _pendingPayload += s; }
+  if (includeFull) {
+    _pendingPayload += ",\"schedule\":";
+    { String s = buildScheduleJson(); _pendingPayload += s; }
+    _pendingPayload += ",\"gasReadings\":";
+    { String s = buildGasReadingsJson(); _pendingPayload += s; }
+    _pendingPayload += ",\"events\":";
+    { String s = buildEventsJson(); _pendingPayload += s; }
+    _pendingPayload += ",\"configSystem\":";
+    { String s = buildConfigSystemJson(); _pendingPayload += s; }
+    _pendingPayload += ",\"bindkeys\":";
+    { String s = buildBleBindkeysJson(); _pendingPayload += s; }
+  }
   _pendingPayload += "}";
 
+  _pendingFullSync = includeFull;
   _lastSyncAttemptMs = now;
   _busy = true;
   if (xTaskCreatePinnedToCore(heartbeatEntry, "cld_hb", 6144, this, 1, nullptr, 0) != pdPASS) {
@@ -926,16 +934,20 @@ void CloudClient::runHeartbeatTask() {
   KeyGuard keyGuard{hbKey, sizeof(hbKey)};
   shDeriveHeartbeatKey(_deviceToken, hbKey);
 
-  size_t plainLen = reqBody.length();
+  size_t rawLen = reqBody.length();
+  bool hasPrefix = (rawLen >= SH_GCM_NONCE_LEN);
+  size_t plainLen = hasPrefix ? (rawLen - SH_GCM_NONCE_LEN) : 0;
   size_t wireLen = SH_GCM_OVERHEAD + plainLen;
-  std::unique_ptr<uint8_t[]> wire(new (std::nothrow) uint8_t[wireLen]);
-  bool encOk = wire != nullptr &&
-               shAes256GcmEncrypt(hbKey,
-                                  reinterpret_cast<const uint8_t*>(aad), (size_t)aadLen,
-                                  reinterpret_cast<const uint8_t*>(reqBody.c_str()), plainLen,
-                                  wire.get());
-  reqBody = String();
+  bool encOk = hasPrefix;
+  if (encOk) {
+    for (size_t i = 0; i < SH_GCM_TAG_LEN; i++) reqBody += ' ';
+    encOk = (reqBody.length() == wireLen) &&
+            shAes256GcmEncryptInPlace(hbKey,
+                                      reinterpret_cast<const uint8_t*>(aad), (size_t)aadLen,
+                                      reinterpret_cast<uint8_t*>(&reqBody[0]), plainLen);
+  }
   if (!encOk) {
+    reqBody = String();
     setError("Eroare criptare heartbeat");
     _busy = false;
     return;
@@ -949,6 +961,7 @@ void CloudClient::runHeartbeatTask() {
   {
     CloudHttpSession sess;
     if (!sess.begin(url)) {
+      reqBody = String();
       setError("Eroare init HTTP heartbeat");
       if (_paired && WiFi.status() == WL_CONNECTED && ++_consecNetFails >= 6) {
         _consecNetFails = 0;
@@ -964,10 +977,10 @@ void CloudClient::runHeartbeatTask() {
     sess.http.addHeader("X-SH-Caps", "cmd-v1");
     sess.http.addHeader("X-SH-Device", _deviceId);
     sess.http.addHeader("X-SH-Seq", seqStr);
-    code = sess.http.POST(wire.get(), wireLen);
-    wire.reset();
+    code = sess.http.POST(reinterpret_cast<uint8_t*>(&reqBody[0]), wireLen);
+    reqBody = String();
     if (code == HTTP_CODE_OK && sess.http.header("X-SH-Enc") == "aes256gcm-v1") {
-      respWire.reset(new (std::nothrow) uint8_t[kMaxRespWire]);
+      respWire.reset(new (std::nothrow) uint8_t[kMaxRespWire + 1]);
       if (respWire && readBinaryResponse(sess.http, respWire.get(), kMaxRespWire, respWireLen)) {
         encResp = true;
       } else {
@@ -980,6 +993,10 @@ void CloudClient::runHeartbeatTask() {
   if (code == HTTP_CODE_OK) {
     _syncedOnce = true;
     _lastSyncOkMs = millis();
+    if (_pendingFullSync) {
+      _lastFullSyncMs = _lastSyncOkMs;
+      _pendingFullSync = false;
+    }
     _consecNetFails = 0;
     _wifiRecoveryRequested = false;
     _lastError[0] = '\0';
@@ -990,19 +1007,17 @@ void CloudClient::runHeartbeatTask() {
     if (encResp && respWire && respWireLen >= SH_GCM_OVERHEAD) {
       char respAad[64];
       int respAadLen = snprintf(respAad, sizeof(respAad), "hb-resp:%s:%s", _deviceId, seqStr);
-      size_t plainCap = respWireLen - SH_GCM_OVERHEAD;
-      std::unique_ptr<uint8_t[]> respPlain(new (std::nothrow) uint8_t[plainCap + 1]);
       size_t respPlainLen = 0;
-      bool decOk = respAadLen > 0 && (size_t)respAadLen < sizeof(respAad) && respPlain != nullptr &&
-                   shAes256GcmDecrypt(hbKey,
-                                      reinterpret_cast<const uint8_t*>(respAad), (size_t)respAadLen,
-                                      respWire.get(), respWireLen,
-                                      respPlain.get(), &respPlainLen);
-      respWire.reset();
+      bool decOk = respAadLen > 0 && (size_t)respAadLen < sizeof(respAad) &&
+                   shAes256GcmDecryptInPlace(hbKey,
+                                             reinterpret_cast<const uint8_t*>(respAad), (size_t)respAadLen,
+                                             respWire.get(), respWireLen,
+                                             &respPlainLen);
       if (decOk) {
+        char* respPlain = reinterpret_cast<char*>(respWire.get() + SH_GCM_NONCE_LEN);
         respPlain[respPlainLen] = '\0';
         JsonDocument respDoc;
-        if (!deserializeJson(respDoc, respPlain.get(), respPlainLen)) {
+        if (!deserializeJson(respDoc, respPlain, respPlainLen)) {
           if (respDoc["pollSec"].is<int>()) {
             _pollIntervalMs = shClampCloudPollSec(respDoc["pollSec"].as<int>()) * 1000UL;
           }
@@ -1024,7 +1039,7 @@ void CloudClient::runHeartbeatTask() {
           }
         }
       }
-      respPlain.reset();
+      respWire.reset();
     } else {
       respWire.reset();
     }
