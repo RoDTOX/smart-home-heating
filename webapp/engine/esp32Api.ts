@@ -432,17 +432,15 @@ export async function fetchLiveSystemState(
   let sysCfgJson: Record<string, unknown> | null = null;
 
   if (opts.fetchHeavy) {
-    if (!activeCloudDeviceId) {
-      try {
-        hist24Json = await apiGet<Record<string, unknown>>('api/history?range=24h');
-      } catch {
-        // optional on transient error
-      }
-      try {
-        hist5dJson = await apiGet<Record<string, unknown>>('api/history?range=5d');
-      } catch {
-        // optional
-      }
+    try {
+      hist24Json = await apiGet<Record<string, unknown>>('api/history?range=24h');
+    } catch {
+      // optional on transient error
+    }
+    try {
+      hist5dJson = await apiGet<Record<string, unknown>>('api/history?range=5d');
+    } catch {
+      // optional
     }
     try {
       gasReadingsJson = await apiGet<Record<string, unknown>>('api/boiler/gas-readings');
@@ -501,7 +499,7 @@ export async function fetchLiveSystemState(
   });
 
   // Never carry over simulator mock history24h/history5d when syncing with a live board (LAN or Cloud)
-  let history5d: GlobalHistoryPoint[] = activeCloudDeviceId ? [] : prev.history5d;
+  let history5d: GlobalHistoryPoint[] = activeCloudDeviceId && opts.fetchHeavy ? [] : prev.history5d;
   const histByZone: Record<number, ZoneHistoryPoint[]> = {};
   const outdoorTempNow = Number(zJson.outdoorTemp ?? bJson.outdoorTemp ?? prev.weather.temp);
 
@@ -645,7 +643,7 @@ export async function fetchLiveSystemState(
     } else {
       history5d = [];
     }
-  } else if (activeCloudDeviceId) {
+  } else if (activeCloudDeviceId && opts.fetchHeavy) {
     history5d = [];
   }
 
@@ -701,7 +699,7 @@ export async function fetchLiveSystemState(
       state: mapZoneStateCode(String(rz.state ?? ''), enabled, frostActive, windowOpen, sensorFault),
       history24h: Object.prototype.hasOwnProperty.call(histByZone, id)
         ? histByZone[id]
-        : (activeCloudDeviceId ? [] : prevZone?.history24h ?? []),
+        : (activeCloudDeviceId && opts.fetchHeavy ? [] : prevZone?.history24h ?? []),
     };
   });
 

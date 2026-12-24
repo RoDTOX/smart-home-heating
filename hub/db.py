@@ -127,6 +127,16 @@ class HubDB:
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (device_id, key)
             );
+            CREATE TABLE IF NOT EXISTS device_history (
+                device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                bucket_ts INTEGER NOT NULL,
+                z1 REAL NOT NULL DEFAULT 0,
+                z2 REAL NOT NULL DEFAULT 0,
+                z3 REAL NOT NULL DEFAULT 0,
+                outdoor REAL NOT NULL DEFAULT -100,
+                flags INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (device_id, bucket_ts)
+            );
             CREATE TABLE IF NOT EXISTS device_commands (
                 id TEXT PRIMARY KEY,
                 device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -651,8 +661,116 @@ class HubDB:
                         """,
                         (device_id, key, payload, now),
                     )
+            self._record_history_sample(device_id, snapshots, now)
             self._conn.commit()
         return True
+
+    def _record_history_sample(self, device_id: str, snapshots: dict, now: int) -> None:
+        z_snap = snapshots.get("zones")
+        if not isinstance(z_snap, dict):
+            return
+        raw_zones = z_snap.get("zones")
+        if not isinstance(raw_zones, list):
+            return
+        z_temps = {1: 0.0, 2: 0.0, 3: 0.0}
+        flags = 0x80
+        valve_bits = {1: 0x04, 2: 0x08, 3: 0x10}
+        for rz in raw_zones:
+            if not isinstance(rz, dict):
+                continue
+            try:
+                zid = int(rz.get("id") or 0)
+            except (TypeError, ValueError):
+                continue
+            if zid in z_temps:
+                try:
+                    t_val = float(rz.get("currentTemp") or 0.0)
+                except (TypeError, ValueError):
+                    t_val = 0.0
+                if -20.0 <= t_val <= 60.0:
+                    z_temps[zid] = round(t_val, 1)
+                if rz.get("relayEngaged") or rz.get("valveOpen") or rz.get("relayOn"):
+                    flags |= valve_bits[zid]
+        b_snap = snapshots.get("boilerStatus")
+        if isinstance(b_snap, dict):
+            if b_snap.get("boilerOn") or str(b_snap.get("state") or "").upper() == "ON":
+                flags |= 0x01
+        try:
+            outdoor = round(float(z_snap.get("outdoorTemp")), 1)
+        except (TypeError, ValueError):
+            outdoor = -100.0
+        bucket_ts = (now // 300) * 300
+        self._conn.execute(
+            """
+            INSERT INTO device_history(device_id, bucket_ts, z1, z2, z3, outdoor, flags)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(device_id, bucket_ts) DO UPDATE SET
+                z1 = CASE WHEN excluded.z1 > 1.0 THEN excluded.z1 ELSE device_history.z1 END,
+                z2 = CASE WHEN excluded.z2 > 1.0 THEN excluded.z2 ELSE device_history.z2 END,
+                z3 = CASE WHEN excluded.z3 > 1.0 THEN excluded.z3 ELSE device_history.z3 END,
+                outdoor = CASE WHEN excluded.outdoor > -90.0 THEN excluded.outdoor ELSE device_history.outdoor END,
+                flags = device_history.flags | excluded.flags
+            """,
+            (device_id, bucket_ts, z_temps[1], z_temps[2], z_temps[3], outdoor, flags),
+        )
+        self._conn.execute(
+            "DELETE FROM device_history WHERE device_id = ? AND bucket_ts < ?",
+            (device_id, now - 5 * 86400),
+        )
+
+    def get_device_history(self, device_id: str, range_name: str = "24h") -> dict:
+        now = int(time.time())
+        if range_name == "5d":
+            step_sec = 1800
+            since = now - 5 * 86400
+        else:
+            range_name = "24h"
+            step_sec = 300
+            since = now - 86400
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT bucket_ts, z1, z2, z3, outdoor, flags
+                FROM device_history
+                WHERE device_id = ? AND bucket_ts >= ?
+                ORDER BY bucket_ts ASC
+                """,
+                (device_id, since),
+            ).fetchall()
+        if step_sec == 300:
+            points = [
+                [i, round(float(r["z1"]), 1), round(float(r["z2"]), 1), round(float(r["z3"]), 1), round(float(r["outdoor"]), 1), int(r["flags"])]
+                for i, r in enumerate(rows)
+            ]
+        else:
+            buckets: dict[int, list] = {}
+            for r in rows:
+                b = (int(r["bucket_ts"]) // step_sec) * step_sec
+                buckets.setdefault(b, []).append(r)
+            points = []
+            for i, b in enumerate(sorted(buckets.keys())):
+                grp = buckets[b]
+                z1_vals = [float(x["z1"]) for x in grp if float(x["z1"]) > 1.0]
+                z2_vals = [float(x["z2"]) for x in grp if float(x["z2"]) > 1.0]
+                z3_vals = [float(x["z3"]) for x in grp if float(x["z3"]) > 1.0]
+                out_vals = [float(x["outdoor"]) for x in grp if float(x["outdoor"]) > -90.0]
+                fl = 0x80
+                for x in grp:
+                    fl |= int(x["flags"])
+                points.append([
+                    i,
+                    round(sum(z1_vals) / len(z1_vals), 1) if z1_vals else 0.0,
+                    round(sum(z2_vals) / len(z2_vals), 1) if z2_vals else 0.0,
+                    round(sum(z3_vals) / len(z3_vals), 1) if z3_vals else 0.0,
+                    round(sum(out_vals) / len(out_vals), 1) if out_vals else -100.0,
+                    fl,
+                ])
+        return {
+            "range": range_name,
+            "stepSec": step_sec,
+            "currentSlot": max(0, len(points) - 1),
+            "points": points,
+        }
 
     def _device_row_to_dict(self, row: sqlite3.Row, role: str, now: int) -> dict:
         last_seen = int(row["last_seen_at"] or 0)

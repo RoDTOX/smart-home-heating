@@ -685,6 +685,12 @@ class HubHandler(BaseHTTPRequestHandler):
                 )
                 self.send_raw_json(200, combined)
                 return
+            if subpath == "history":
+                qs = parse_qs(parsed.query)
+                rng = (qs.get("range") or ["24h"])[0]
+                rng = "5d" if rng == "5d" else "24h"
+                self.send_json(200, self.db.get_device_history(dev_id, rng))
+                return
             snap_key = SNAPSHOT_ROUTE_MAP.get(subpath)
             if not snap_key:
                 self.send_json(404, {"status": "error", "error": "not_available_in_cloud_3b1"})
