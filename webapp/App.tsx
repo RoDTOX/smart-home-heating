@@ -39,8 +39,10 @@ import {
   clearAdminPassword,
   fetchLiveSystemState,
   fetchOtaStatus,
+  getPendingWritesCount,
   hasAdminPassword,
   invalidateWeatherCache,
+  subscribePendingWrites,
   setAdminPassword,
   setAuthRequiredHandler,
   setCloudDeviceId,
@@ -184,6 +186,9 @@ export const App: React.FC = () => {
   const [gasModalOpen, setGasModalOpen] = useState(false);
   const [awayModalOpen, setAwayModalOpen] = useState(false);
   const [awayBusy, setAwayBusy] = useState(false);
+  const [pendingWrites, setPendingWrites] = useState(() => getPendingWritesCount());
+
+  useEffect(() => subscribePendingWrites(setPendingWrites), []);
   const [awayTempDraft, setAwayTempDraft] = useState(16.0);
   const [awayPerRoomDraft, setAwayPerRoomDraft] = useState(false);
   const [awayPerZoneDraft, setAwayPerZoneDraft] = useState<Record<number, number>>({});
@@ -576,7 +581,7 @@ export const App: React.FC = () => {
           selectedZoneId: expandedZoneRef.current ?? 1,
           fetchHeavy,
         });
-        if (!cancelled && writeEpochRef.current === startEpoch) {
+        if (!cancelled && writeEpochRef.current === startEpoch && getPendingWritesCount() === 0) {
           const nextState = applyPendingLocks(res.state);
           setLiveConnectError(null);
           setCloudWaitingHeartbeat(false);
@@ -778,7 +783,7 @@ export const App: React.FC = () => {
       fetchAlgo,
     })
       .then((res) => {
-        if (writeEpochRef.current !== startEpoch) return;
+        if (writeEpochRef.current !== startEpoch || getPendingWritesCount() > 0) return;
         const nextState = applyPendingLocks(res.state);
         setLiveMode(true);
         setLiveReady(true);
@@ -1926,6 +1931,30 @@ export const App: React.FC = () => {
             voiceActive={voiceActive}
             onToggleAssistant={() => setAssistantOpen((o) => !o)}
           />
+        )}
+
+        {liveMode && pendingWrites > 0 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed left-1/2 top-3 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md"
+            style={{
+              background: 'rgba(15, 23, 42, 0.88)',
+              borderColor: 'var(--tint)',
+              color: 'var(--fg)',
+            }}
+          >
+            <span
+              className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+              style={{ color: 'var(--tint)' }}
+              aria-hidden="true"
+            />
+            <span>
+              {pendingWrites > 1
+                ? `Se sincronizează (${pendingWrites} comenzi)...`
+                : 'Se sincronizează comanda...'}
+            </span>
+          </div>
         )}
 
         <main className={`sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 sm:px-4 sm:pt-3 ${showDashboardChrome ? 'pb-24 md:pb-5' : 'pb-6'}`}>

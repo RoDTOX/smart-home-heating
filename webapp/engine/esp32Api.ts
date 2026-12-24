@@ -30,6 +30,24 @@ let cachedOpenMeteo: {
 } | null = null;
 let cachedLocationCoords: string | null = null;
 
+const pendingWriteListeners = new Set<(count: number) => void>();
+let pendingWritesCount = 0;
+
+function notifyPendingWrites(): void {
+  for (const cb of pendingWriteListeners) cb(pendingWritesCount);
+}
+
+export function getPendingWritesCount(): number {
+  return pendingWritesCount;
+}
+
+export function subscribePendingWrites(cb: (count: number) => void): () => void {
+  pendingWriteListeners.add(cb);
+  return () => {
+    pendingWriteListeners.delete(cb);
+  };
+}
+
 export function invalidateWeatherCache(): void {
   cachedOpenMeteo = null;
   cachedLocationCoords = null;
@@ -252,37 +270,54 @@ export async function apiPost<T = unknown>(
   isJson = false,
   skipAuthModal = false,
 ): Promise<T> {
+  const trackPending =
+    path !== 'api/auth/verify' &&
+    path !== 'api/console/tail' &&
+    !path.startsWith('api/assistant/');
+  if (trackPending) {
+    pendingWritesCount++;
+    notifyPendingWrites();
+  }
   const target = resolveEspPath(path);
-  const { ok, status, text } = await withEsp32Slot(async () => {
-    const headers: Record<string, string> = { ...authHeaders() };
-    let body: string | undefined;
-    if (params !== undefined) {
-      if (isJson) {
-        headers['Content-Type'] = 'application/json';
-        body = JSON.stringify(params);
-      } else {
-        const usp = new URLSearchParams();
-        for (const [k, v] of Object.entries(params as Record<string, unknown>)) {
-          if (v !== undefined && v !== null) usp.set(k, String(v));
+  let resPayload: { ok: boolean; status: number; text: string };
+  try {
+    resPayload = await withEsp32Slot(async () => {
+      const headers: Record<string, string> = { ...authHeaders() };
+      let body: string | undefined;
+      if (params !== undefined) {
+        if (isJson) {
+          headers['Content-Type'] = 'application/json';
+          body = JSON.stringify(params);
+        } else {
+          const usp = new URLSearchParams();
+          for (const [k, v] of Object.entries(params as Record<string, unknown>)) {
+            if (v !== undefined && v !== null) usp.set(k, String(v));
+          }
+          body = usp.toString();
+          headers['Content-Type'] = 'application/x-www-form-urlencoded';
         }
-        body = usp.toString();
-        headers['Content-Type'] = 'application/x-www-form-urlencoded';
       }
+      const payloadPreview = body ? (body.length > 120 ? `${body.slice(0, 120)}…` : body) : undefined;
+      const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      try {
+        const res = await fetch(target, { method: 'POST', headers, body, credentials: 'same-origin' });
+        const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+        recordApiTrace({ method: 'POST', path: target, payload: payloadPreview, status: res.status, ms, ok: res.ok });
+        const resText = await res.text();
+        return { ok: res.ok, status: res.status, text: resText };
+      } catch (err) {
+        const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+        recordApiTrace({ method: 'POST', path: target, payload: payloadPreview, status: 0, ms, ok: false });
+        throw err;
+      }
+    });
+  } finally {
+    if (trackPending) {
+      pendingWritesCount = Math.max(0, pendingWritesCount - 1);
+      notifyPendingWrites();
     }
-    const payloadPreview = body ? (body.length > 120 ? `${body.slice(0, 120)}…` : body) : undefined;
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    try {
-      const res = await fetch(target, { method: 'POST', headers, body, credentials: 'same-origin' });
-      const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
-      recordApiTrace({ method: 'POST', path: target, payload: payloadPreview, status: res.status, ms, ok: res.ok });
-      const resText = await res.text();
-      return { ok: res.ok, status: res.status, text: resText };
-    } catch (err) {
-      const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
-      recordApiTrace({ method: 'POST', path: target, payload: payloadPreview, status: 0, ms, ok: false });
-      throw err;
-    }
-  });
+  }
+  const { ok, status, text } = resPayload;
 
   if (!ok) {
     if (
