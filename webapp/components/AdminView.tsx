@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Battery,
@@ -134,6 +134,59 @@ interface AdminViewProps {
   onCloudUnpair?: () => void;
 }
 
+const ZoneNameInput: React.FC<{
+  id: string;
+  value: string;
+  onCommit: (nextName: string) => void;
+}> = ({ id, value, onCommit }) => {
+  const [draft, setDraft] = useState(value);
+  const editingRef = useRef(false);
+
+  useEffect(() => {
+    if (!editingRef.current) setDraft(value);
+  }, [value]);
+
+  const commit = () => {
+    editingRef.current = false;
+    const cleaned = draft.trim();
+    if (!cleaned) {
+      setDraft(value);
+      return;
+    }
+    if (cleaned !== value) {
+      onCommit(cleaned);
+    }
+  };
+
+  return (
+    <input
+      id={id}
+      type="text"
+      value={draft}
+      onFocus={() => {
+        editingRef.current = true;
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          setDraft(value);
+          editingRef.current = false;
+          e.currentTarget.blur();
+        }
+      }}
+      className="w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
+      style={{
+        background: 'var(--surface)',
+        borderColor: 'var(--border)',
+        color: 'var(--fg)',
+      }}
+    />
+  );
+};
+
 export const AdminView: React.FC<AdminViewProps> = ({
   state,
   liveMode = false,
@@ -181,6 +234,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [cityLookupMsg, setCityLookupMsg] = useState<string | null>(null);
   const [batteryHistory, setBatteryHistory] = useState<BleBatteryRecord[]>([]);
   const [billingDay, setBillingDay] = useState<number>(() => {
+    const remote = Number(state.params.gasBillingDay);
+    if (Number.isFinite(remote) && remote >= 1 && remote <= 28) return remote;
     try {
       const saved = Number(localStorage.getItem('shh-billing-day'));
       return Number.isFinite(saved) && saved >= 1 && saved <= 28 ? saved : 1;
@@ -188,6 +243,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return 1;
     }
   });
+  useEffect(() => {
+    const remote = Number(state.params.gasBillingDay);
+    if (Number.isFinite(remote) && remote >= 1 && remote <= 28) {
+      setBillingDay(remote);
+      try {
+        localStorage.setItem('shh-billing-day', String(remote));
+      } catch {
+        // ignore
+      }
+    }
+  }, [state.params.gasBillingDay]);
   const [importText, setImportText] = useState('');
   const [importReport, setImportReport] = useState<{
     ok: boolean;
@@ -1043,17 +1109,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     >
                       Nume zonă
                     </label>
-                    <input
+                    <ZoneNameInput
                       id={`zone-name-${z.id}`}
-                      type="text"
                       value={z.name}
-                      onChange={(e) => onUpdateZoneConfig(z.id, { name: e.target.value })}
-                      className="w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
-                      style={{
-                        background: 'var(--surface)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--fg)',
-                      }}
+                      onCommit={(nextName) => onUpdateZoneConfig(z.id, { name: nextName })}
                     />
                   </div>
 
@@ -1860,7 +1919,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {onOtaCheck && (
                 <button
                   type="button"
-                  disabled={!liveMode || otaStatus?.state === 'checking' || otaStatus?.state === 'downloading'}
+                  disabled={!liveMode || otaStatus?.state === 'checking' || otaStatus?.state === 'downloading' || otaStatus?.state === 'waiting_boiler_off'}
                   onClick={onOtaCheck}
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
@@ -1872,13 +1931,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {otaStatus?.updateAvailable && onOtaPull && (
                 <button
                   type="button"
-                  disabled={!liveMode || !otaStatus.canStartOta || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting'}
+                  disabled={!liveMode || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting' || otaStatus.state === 'waiting_boiler_off'}
                   onClick={onOtaPull}
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-45"
                   style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Instalează v{otaStatus.latestVersion}</span>
+                  <span>
+                    {otaStatus.state === 'waiting_boiler_off'
+                      ? 'Se oprește centrala…'
+                      : otaStatus.canStartOta
+                        ? `Instalează v${otaStatus.latestVersion}`
+                        : `Oprește & Instalează v${otaStatus.latestVersion}`}
+                  </span>
                 </button>
               )}
             </div>
@@ -1891,9 +1956,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {otaStatus.hasChecked && (
                 <span>Ultima verificare: acum {otaStatus.lastCheckSecAgo < 60 ? `${otaStatus.lastCheckSecAgo}s` : `${Math.round(otaStatus.lastCheckSecAgo / 60)}m`}</span>
               )}
-              {!otaStatus.canStartOta && otaStatus.quietReason && (
-                <span style={{ color: 'var(--warn)' }}>Blocaj siguranță: {otaStatus.quietReason}</span>
-              )}
+              {otaStatus.state === 'waiting_boiler_off' ? (
+                <span style={{ color: 'var(--warn)' }}>
+                  Se oprește centrala în siguranță (respectă min. run FR-4 și overrun FR-3), apoi pornește flash-ul automat.
+                </span>
+              ) : !otaStatus.canStartOta && otaStatus.quietReason ? (
+                <span style={{ color: 'var(--warn)' }}>Centrala activă — la apăsare se oprește în siguranță înainte de flash.</span>
+              ) : null}
               {otaStatus.lastError && (
                 <span style={{ color: 'var(--danger)' }}>Eroare: {otaStatus.lastError}</span>
               )}
@@ -2073,6 +2142,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     } catch {
                       // ignore
                     }
+                    const res = onUpdateParam('gasBillingDay', d);
+                    if (!res.ok) setParamError(res.error ?? 'Valoare invalidă');
+                    else setParamError(null);
                   }}
                   className="font-mono-tabular w-full rounded-lg border px-2 py-1.5 text-xs font-bold"
                   style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
@@ -2549,6 +2621,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </div>
                     <div className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
                       Senzor: {z.sensorName || 'Neasociat'} · TPI {z.learnedDuty.toFixed(1)}%
+                      {z.valveOpen && (state.boiler.on || state.boiler.overrunRemainingSec > 0) && (
+                        <span style={{ color: 'var(--warn)' }}>
+                          {' '}· Protectie centrală (FR-3)
+                        </span>
+                      )}
                     </div>
                   </div>
                   <button

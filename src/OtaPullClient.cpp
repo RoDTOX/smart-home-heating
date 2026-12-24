@@ -5,6 +5,7 @@
 #include "ParamStore.h"
 #include "ShCrypto.h"
 #include "TelemetryHistoryManager.h"
+#include "ThermalZoneManager.h"
 #include "TimeAndWeatherService.h"
 #include "Version.h"
 
@@ -220,11 +221,32 @@ bool OtaPullClient::setConfig(bool checkEnabled, const char* serverUrl) {
 }
 
 void OtaPullClient::update() {
+  uint32_t now = millis();
+  if (_quiescePending && !_busy) {
+    static constexpr uint32_t OTA_QUIESCE_TIMEOUT_MS = 900000UL; // 15 min safety cap
+    if (now - _quiesceStartMs >= OTA_QUIESCE_TIMEOUT_MS) {
+      _quiescePending = false;
+      thermalZones.setOtaQuiesce(false);
+      setError("Timeout oprire centrala pentru OTA (posibil anti-inghet activ)");
+      return;
+    }
+    const char* reason = nullptr;
+    if (maintenance.canStartOta(&reason) && !cloudClient.isBusy() && !timeAndWeather.isFetching() &&
+        WiFi.status() == WL_CONNECTED && hasOtaHeadroom()) {
+      _quiescePending = false;
+      char err[128] = "";
+      if (!triggerPull(err, sizeof(err))) {
+        thermalZones.setOtaQuiesce(false);
+        setError(err[0] ? err : "Eroare pornire OTA dupa oprirea centralei");
+      }
+    }
+    return;
+  }
+
   if (!_checkEnabled || _busy || cloudClient.isBusy() || timeAndWeather.isFetching()) return;
   if (WiFi.status() != WL_CONNECTED || wifiIsSoftApActive()) return;
   if (!hasOtaHeadroom()) return;
 
-  uint32_t now = millis();
   if (!_bootCheckDone) {
     uint32_t bootDelay = (esp_reset_reason() == ESP_RST_PANIC) ? OTA_PANIC_BACKOFF_MS : OTA_BOOT_CHECK_DELAY_MS;
     if (now - _bootMs < bootDelay) return;
@@ -238,6 +260,10 @@ void OtaPullClient::update() {
 }
 
 void OtaPullClient::setError(const char* msg) {
+  if (_quiescePending || thermalZones.isOtaQuiesced()) {
+    _quiescePending = false;
+    thermalZones.setOtaQuiesce(false);
+  }
   strlcpy(_lastError, msg ? msg : "unknown error", sizeof(_lastError));
   _state = OtaPullState::Error;
 }
@@ -333,6 +359,31 @@ bool OtaPullClient::triggerCheck(char* errBuf, size_t errCap) {
 }
 
 bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
+  if (_busy) {
+    if (errBuf) strlcpy(errBuf, "OTA deja in desfasurare", errCap);
+    return false;
+  }
+  if (_quiescePending) {
+    return true;
+  }
+  if (!maintenance.canStartOta(nullptr)) {
+    // Request controlled boiler shutdown (respects FR-3 overrun & FR-4 burnerMinRun; FR-16.1 frost still wins)
+    if (WiFi.status() != WL_CONNECTED) {
+      if (errBuf) strlcpy(errBuf, "Wi-Fi neconectat", errCap);
+      return false;
+    }
+    if (!_fwUrl[0] || !isHex64(_fwSha256) || !_updateAvailable || !shIsNewerVersion(_latestVersion, APP_VERSION)) {
+      if (errBuf) strlcpy(errBuf, "Manifest OTA invalid sau niciun update mai nou", errCap);
+      return false;
+    }
+    _quiescePending = true;
+    _quiesceStartMs = millis();
+    _state = OtaPullState::WaitingBoilerOff;
+    _progressPct = 0;
+    _lastError[0] = '\0';
+    thermalZones.setOtaQuiesce(true);
+    return true;
+  }
   if (!preflightPull(errBuf, errCap, false)) return false;
   _busy = true;
   _state = OtaPullState::Downloading;
@@ -340,6 +391,7 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
   _lastError[0] = '\0';
   if (xTaskCreatePinnedToCore(pullTaskEntry, "ota_pull", 6144, this, 1, nullptr, 0) != pdPASS) {
     _busy = false;
+    thermalZones.setOtaQuiesce(false);
     setError("Eroare pornire task OTA");
     if (errBuf) strlcpy(errBuf, _lastError, errCap);
     return false;

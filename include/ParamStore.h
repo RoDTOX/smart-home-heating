@@ -54,6 +54,7 @@ enum class Param : uint8_t {
     SolarLimit,          // W/m2 (200..800 W/m2, default 400 W/m2) FR-70
     SolarReduction,      // % (10..60%, default 30%) FR-70
     MinLoops,            // circuits (1..7, default 3) FR-63
+    GasBillingDay,       // 1..28 day of month for gas billing cycle
     Count
 };
 

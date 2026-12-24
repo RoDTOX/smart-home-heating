@@ -191,6 +191,17 @@ export const PARAM_SPECS: ParamSpec[] = [
     description: 'Tarif utilizat pentru calculul costului zilnic și lunar.',
   },
   {
+    key: 'gasBillingDay',
+    label: 'Zi factură gaz',
+    unit: 'zi',
+    min: 1,
+    max: 28,
+    step: 1,
+    defaultValue: 1,
+    safetyCritical: false,
+    description: 'Ziua din lună în care se resetează ciclul de facturare a gazului.',
+  },
+  {
     key: 'gasFlameRate',
     label: 'Debit nominal arzător',
     unit: 'm³/h',
@@ -219,6 +230,7 @@ export const DEFAULT_PARAMS: SystemParams = {
   pumpControlEnabled: false,
   boilerRelayWired: false,
   gasPrice: 3.3,
+  gasBillingDay: 1,
   gasFlameRate: 0.6,
 };
 

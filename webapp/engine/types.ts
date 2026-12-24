@@ -26,6 +26,7 @@ export interface ZoneHistoryPoint {
   target: number;
   outdoor: number;
   valve: number; // 0..1 duty proportion
+  boilerDuty?: number; // 0..1 boiler firing proportion in this hour
 }
 
 export interface ZoneState {
@@ -235,6 +236,7 @@ export interface SystemParams {
   pumpControlEnabled: boolean;
   boilerRelayWired: boolean;
   gasPrice: number; // 1.0..10.0 Lei/m3
+  gasBillingDay?: number; // 1..28 day of month for gas billing cycle
   gasFlameRate: number; // 0.2..2.5 m3/h
 }
 
@@ -257,6 +259,7 @@ export interface GlobalHistoryPoint {
   z3: number;
   outdoor: number;
   boilerOn: boolean;
+  boilerDuty?: number; // 0..1 boiler firing proportion in this bucket
 }
 
 export interface AlgoCyclePoint {

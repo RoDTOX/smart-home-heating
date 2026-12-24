@@ -119,7 +119,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
             </span>
             <span className="whitespace-nowrap">
               <strong style={{ color: activePoint.valve > 0 ? '#f97316' : 'var(--muted)' }}>
-                {Math.round(activePoint.valve * 60)}m/h
+                {Math.round(activePoint.valve * 100)}% ({Math.round(activePoint.valve * 60)}m/h)
               </strong>
             </span>
           </>
@@ -230,6 +230,20 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
         {/* Room temperature smooth line */}
         <path d={tempPath} fill="none" stroke="var(--fg)" strokeWidth={2.2} />
 
+        {/* Sample dots on room temperature */}
+        {data.map((d, i) => (
+          <circle
+            key={`zdot-${i}`}
+            cx={x(i)}
+            cy={yRoom(d.temp)}
+            r={hoverIdx === i ? 3.5 : 1.7}
+            fill="var(--fg)"
+            stroke="var(--surface)"
+            strokeWidth={hoverIdx === i ? 1.5 : 0.7}
+            opacity={hoverIdx === i ? 1 : 0.75}
+          />
+        ))}
+
         {/* Interactive hover columns */}
         {data.map((_, i) => (
           <rect
@@ -268,7 +282,7 @@ interface DynamicTelemetryPoint {
   label: string;
   zoneTemps: Record<number, number>;
   outdoor: number;
-  boilerOn: boolean;
+  boilerDuty: number; // 0..1 proportion of interval with boiler firing
 }
 
 export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
@@ -300,11 +314,17 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
             zoneTemps[z.id] = Math.round((p.z1 + offset) * 10) / 10;
           }
         });
+        const duty =
+          typeof p.boilerDuty === 'number'
+            ? Math.max(0, Math.min(1, p.boilerDuty))
+            : p.boilerOn
+              ? 1
+              : 0;
         return {
           label: p.label,
           zoneTemps,
           outdoor: p.outdoor,
-          boilerOn: p.boilerOn,
+          boilerDuty: duty,
         };
       });
     }
@@ -312,17 +332,25 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
     const baseHistory = zones[0]?.history24h ?? [];
     return baseHistory.map((pt, i) => {
       const zoneTemps: Record<number, number> = {};
-      let anyHeavyValve = false;
+      let maxValveDuty = 0;
+      let explicitBoilerDuty: number | undefined;
       zones.forEach((z) => {
         const zPt = z.history24h[i];
         zoneTemps[z.id] = zPt ? zPt.temp : z.currentTemp;
-        if ((zPt?.valve ?? 0) >= 0.65) anyHeavyValve = true;
+        if (typeof zPt?.boilerDuty === 'number') {
+          explicitBoilerDuty = zPt.boilerDuty;
+        }
+        if ((zPt?.valve ?? 0) > maxValveDuty) maxValveDuty = zPt?.valve ?? 0;
       });
+      const duty =
+        typeof explicitBoilerDuty === 'number'
+          ? Math.max(0, Math.min(1, explicitBoilerDuty))
+          : Math.max(0, Math.min(1, maxValveDuty));
       return {
         label: pt.hourLabel,
         zoneTemps,
         outdoor: pt.outdoor,
-        boilerOn: anyHeavyValve,
+        boilerDuty: duty,
       };
     });
   }, [range, zones, history5d]);
@@ -399,6 +427,10 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
               </span>
             ))}
             <span style={{ color: 'var(--idle)' }}>Ext: {activePoint.outdoor.toFixed(1)}°</span>
+            <span style={{ color: activePoint.boilerDuty > 0 ? '#f97316' : 'var(--muted)' }}>
+              Ardere: {Math.round(activePoint.boilerDuty * 100)}%
+              {range === '24h' ? ` (${Math.round(activePoint.boilerDuty * 60)}m/h)` : ''}
+            </span>
           </>
         ) : (
           <span style={{ color: 'var(--muted)' }}>Fără date telemetrie</span>
@@ -464,21 +496,22 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
           );
         })}
 
-        {/* Boiler active bottom strips strictly inside plot bounds */}
+        {/* Boiler firing duty bars proportional to % of interval */}
         {series.map((p, i) => {
-          if (!p.boilerOn) return null;
-          const segW = Math.min(8, Math.max(4, pw / n - 4));
+          if (p.boilerDuty <= 0) return null;
+          const segW = Math.min(10, Math.max(4, (pw / n) * 0.62));
           const bx = Math.max(L, Math.min(W - R - segW, x(i) - segW / 2));
+          const bh = Math.max(3, Math.min(1, p.boilerDuty) * ph);
           return (
             <rect
               key={`gb-${i}`}
               x={bx}
-              y={T + ph - 5}
+              y={T + ph - bh}
               width={segW}
-              height={4.5}
-              rx={1.5}
+              height={bh}
+              rx={1.8}
               fill="#f97316"
-              opacity={0.9}
+              opacity={hoverIdx === i ? 0.58 : 0.28}
             />
           );
         })}
@@ -503,6 +536,22 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
             strokeWidth={zp.strokeWidth}
           />
         ))}
+
+        {/* Sampling dots for each zone curve */}
+        {series.map((p, i) =>
+          zones.map((z, idx) => (
+            <circle
+              key={`gd-${z.id}-${i}`}
+              cx={x(i)}
+              cy={yRoom(p.zoneTemps[z.id] ?? z.currentTemp)}
+              r={hoverIdx === i ? 3.4 : 1.5}
+              fill={ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length]}
+              stroke="var(--surface)"
+              strokeWidth={hoverIdx === i ? 1.4 : 0.6}
+              opacity={hoverIdx === i ? 1 : 0.72}
+            />
+          )),
+        )}
 
         {/* Hover overlay */}
         {series.map((_, i) => (

@@ -587,6 +587,8 @@ export async function fetchLiveSystemState(
         const d = new Date(hrEpoch * 1000);
         const label = `${String(d.getHours()).padStart(2, '0')}:00`;
         const avgOut = slice.reduce((a, s) => a + s.out, 0) / slice.length;
+        const boilerOnCount = slice.filter((s) => (s.flags & 0x01) !== 0).length;
+        const boilerDuty = boilerOnCount / slice.length;
         for (const zi of [1, 2, 3]) {
           const avgZ = slice.reduce((a, s) => a + s.z[zi - 1], 0) / slice.length;
           const vBit = valveBitByZone[zi] ?? 0x01;
@@ -599,6 +601,7 @@ export async function fetchLiveSystemState(
             target: zTarget,
             outdoor: Math.round(avgOut * 10) / 10,
             valve: onCount / slice.length,
+            boilerDuty,
           });
         }
       }
@@ -638,8 +641,29 @@ export async function fetchLiveSystemState(
     }
 
     if (valid5d.length > 0) {
-      const stride = valid5d.length > 40 ? Math.ceil(valid5d.length / 40) : 1;
-      history5d = valid5d.filter((_, i) => i % stride === 0 || i === valid5d.length - 1);
+      const targetBuckets = 40;
+      if (valid5d.length <= targetBuckets) {
+        history5d = valid5d.map((p) => ({ ...p, boilerDuty: p.boilerOn ? 1 : 0 }));
+      } else {
+        const bucketSize = Math.ceil(valid5d.length / targetBuckets);
+        const aggregated: GlobalHistoryPoint[] = [];
+        for (let i = 0; i < valid5d.length; i += bucketSize) {
+          const slice = valid5d.slice(i, i + bucketSize);
+          const len = slice.length;
+          const onCount = slice.filter((p) => p.boilerOn).length;
+          const duty = onCount / len;
+          aggregated.push({
+            label: slice[slice.length - 1].label,
+            z1: Math.round((slice.reduce((a, p) => a + p.z1, 0) / len) * 10) / 10,
+            z2: Math.round((slice.reduce((a, p) => a + p.z2, 0) / len) * 10) / 10,
+            z3: Math.round((slice.reduce((a, p) => a + p.z3, 0) / len) * 10) / 10,
+            outdoor: Math.round((slice.reduce((a, p) => a + p.outdoor, 0) / len) * 10) / 10,
+            boilerOn: onCount > 0,
+            boilerDuty: duty,
+          });
+        }
+        history5d = aggregated;
+      }
     } else {
       history5d = [];
     }
@@ -837,6 +861,10 @@ export async function fetchLiveSystemState(
         pumpControlEnabled: Boolean(sysCfgJson.pumpControlEnabled ?? prev.params.pumpControlEnabled),
         boilerRelayWired: Number(sysCfgJson.boilerLinkType ?? (prev.params.boilerRelayWired ? 1 : 0)) === 1,
         gasPrice: Number(sysCfgJson.gasPrice ?? prev.params.gasPrice),
+        gasBillingDay:
+          sysCfgJson.gasBillingDay !== undefined
+            ? Math.max(1, Math.min(28, Math.round(Number(sysCfgJson.gasBillingDay))))
+            : prev.params.gasBillingDay,
         gasFlameRate: Number(sysCfgJson.gasFlameRate ?? prev.params.gasFlameRate),
       }
     : prev.params;
@@ -1197,7 +1225,7 @@ export interface OtaPullStatus {
   currentVersion: string;
   checkEnabled: boolean;
   serverUrl: string;
-  state: 'idle' | 'checking' | 'downloading' | 'rebooting' | 'error';
+  state: 'idle' | 'checking' | 'downloading' | 'rebooting' | 'error' | 'waiting_boiler_off';
   progressPct: number;
   updateAvailable: boolean;
   latestVersion: string;

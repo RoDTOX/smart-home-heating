@@ -93,6 +93,8 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
   const [gasMetric, setGasMetric] = useState<'cost' | 'm3'>('cost');
   const [gasRange, setGasRange] = useState<'days' | 'months'>('days');
   const [billingDay, setBillingDay] = useState<number>(() => {
+    const remote = Number(state.params.gasBillingDay);
+    if (Number.isFinite(remote) && remote >= 1 && remote <= 28) return remote;
     try {
       const saved = Number(localStorage.getItem('shh-billing-day'));
       return Number.isFinite(saved) && saved >= 1 && saved <= 28 ? saved : 1;
@@ -100,6 +102,18 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
       return 1;
     }
   });
+
+  React.useEffect(() => {
+    const remote = Number(state.params.gasBillingDay);
+    if (Number.isFinite(remote) && remote >= 1 && remote <= 28) {
+      setBillingDay(remote);
+      try {
+        localStorage.setItem('shh-billing-day', String(remote));
+      } catch {
+        // ignore
+      }
+    }
+  }, [state.params.gasBillingDay]);
 
   React.useEffect(() => {
     const syncBillingDay = () => {
@@ -151,9 +165,9 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
   }, [gasOpen]);
   const { weather, boiler, gas } = state;
 
-  // Compute consumption since the last billing day (if readings span that date)
+  // Compute consumption since the last billing day (strict reset at billingDay)
   const billingM3 = React.useMemo(() => {
-    if (billingDay === 1 || !gas.estimatedIndex || gas.readings.length === 0) {
+    if (billingDay === 1) {
       return gas.monthM3;
     }
     const now = new Date();
@@ -163,18 +177,30 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
         : new Date(now.getFullYear(), now.getMonth() - 1, billingDay, 0, 0, 0);
     const startEpoch = Math.floor(startDate.getTime() / 1000);
     const sorted = [...gas.readings].sort((a, b) => a.time - b.time);
-    const before = [...sorted].reverse().find((r) => r.time <= startEpoch);
-    const after = sorted.find((r) => r.time > startEpoch);
-    if (before && after && after.time > before.time) {
-      const frac = (startEpoch - before.time) / (after.time - before.time);
-      const startIdx = before.index + frac * (after.index - before.index);
-      return Math.max(0, Number((gas.estimatedIndex - startIdx).toFixed(2)));
+    if (gas.estimatedIndex && sorted.length > 0) {
+      const before = [...sorted].reverse().find((r) => r.time <= startEpoch);
+      const after = sorted.find((r) => r.time > startEpoch);
+      if (before && after && after.time > before.time) {
+        const frac = (startEpoch - before.time) / (after.time - before.time);
+        const startIdx = before.index + frac * (after.index - before.index);
+        return Math.max(0, Number((gas.estimatedIndex - startIdx).toFixed(2)));
+      }
+      if (after) {
+        return Math.max(0, Number((gas.estimatedIndex - after.index).toFixed(2)));
+      }
     }
-    if (after) {
-      return Math.max(0, Number((gas.estimatedIndex - after.index).toFixed(2)));
+    // No reading covering the billing reset date yet: sum daily entries from billingDay onward
+    if (Array.isArray(gas.dailyHistory) && gas.dailyHistory.length > 0) {
+      const daysElapsed = Math.max(
+        1,
+        Math.floor((now.getTime() - startDate.getTime()) / 86400000) + 1,
+      );
+      const recent = gas.dailyHistory.slice(-daysElapsed);
+      const sum = recent.reduce((acc, d) => acc + (Number.isFinite(d.m3) ? d.m3 : 0), 0);
+      return Math.max(0, Number(sum.toFixed(2)));
     }
-    return gas.monthM3;
-  }, [billingDay, gas.estimatedIndex, gas.monthM3, gas.readings]);
+    return 0;
+  }, [billingDay, gas.dailyHistory, gas.estimatedIndex, gas.monthM3, gas.readings]);
 
   const guardLabel =
     boiler.interlockRemainingSec > 0

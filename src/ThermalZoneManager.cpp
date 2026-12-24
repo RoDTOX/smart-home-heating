@@ -858,6 +858,12 @@ uint32_t ThermalZoneManager::getRelayTestRemainingSec(size_t index) const {
     return rem > 0 ? (uint32_t)(rem / 1000UL) : 0;
 }
 
+void ThermalZoneManager::setOtaQuiesce(bool active) {
+    App::ControlLock lock;
+    _otaQuiesced = active;
+    netConsole.printf("[Thermal] OTA quiesce %s\n", active ? "ENABLED (waiting safe boiler OFF)" : "CLEARED (resuming heating)");
+}
+
 void ThermalZoneManager::setPumpManual(bool on) {
     App::ControlLock lock;
     // Relay 4 is the pump only with pump control on; otherwise it may be a zone output (FR-11.3)
@@ -1697,6 +1703,7 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
 
     // 4. Boiler (FR-2, FR-4): AUTO follows the zones; MANUAL only frost (FR-16.1) starts or stops it
     bool wantOn = _mode.isAutoMode() ? anyZoneReadyForBoiler : anyFrostZoneReady;
+    if (_otaQuiesced && !anyFrostZoneReady) wantOn = false;  // OTA quiesce: FR-16.1 frost still wins
     if (wantOn) {
         _boilerDemand = true;
         if (boiler.getPendingAction() == PENDING_OFF) boiler.cancelPendingAction(RS_DEMAND);  // desired ON again (FR-32)

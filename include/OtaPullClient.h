@@ -49,6 +49,7 @@ enum class OtaPullState : uint8_t {
   Downloading = 2,
   Rebooting = 3,
   Error = 4,
+  WaitingBoilerOff = 5,
 };
 
 struct OtaPullStatus {
@@ -93,6 +94,8 @@ private:
   volatile OtaPullState _state = OtaPullState::Idle;
   volatile uint8_t _progressPct = 0;
   volatile bool _busy = false;
+  bool _quiescePending = false;
+  uint32_t _quiesceStartMs = 0;
   bool _bootCheckDone = false;
   uint32_t _bootMs = 0;
   uint32_t _lastCheckMs = 0;
