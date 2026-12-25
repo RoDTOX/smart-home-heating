@@ -139,13 +139,14 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
     startHm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
+  const isActivelyHeating = zone.frostActive || (zone.valveOpen && zone.duty > 0);
   const ringFillPct = zone.frostActive
     ? 100
     : zone.windowOpen
       ? 100
       : !zone.sensorOnline
         ? Math.max(15, dutyPct)
-        : zone.valveOpen
+        : isActivelyHeating
           ? Math.max(8, dutyPct)
           : remOffMin !== null
             ? Math.max(8, dutyPct)
@@ -157,8 +158,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
 
   return (
     <section
-      className={`sh-card relative overflow-hidden p-0 ${zone.valveOpen ? 'sh-zone-heating' : ''}`}
-      style={{ '--zone-acc': vis.accentVar } as React.CSSProperties}
+      className={`sh-card relative overflow-hidden p-0 ${isActivelyHeating ? 'sh-zone-heating' : ''}`}
+      style={{ '--zone-acc': isActivelyHeating ? vis.accentVar : 'var(--idle)' } as React.CSSProperties}
       aria-label={`Zonă ${zone.name}`}
     >
       {/* Collapsed / Accordion Header Button */}
@@ -174,7 +175,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
           <div
             className="relative flex h-[48px] w-[48px] shrink-0 items-center justify-center sm:h-[52px] sm:w-[52px]"
             title={
-              zone.valveOpen
+              isActivelyHeating
                 ? `Ciclu activ: ${dutyPct}% (${Math.round(zone.duty * 60)} min/h)`
                 : vis.label
             }
@@ -192,7 +193,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 fillOpacity="0.5"
                 stroke="var(--border)"
                 strokeWidth="3"
-                strokeDasharray={zone.valveOpen || zone.frostActive || zone.windowOpen || !zone.sensorOnline ? undefined : '2.7 2.7'}
+                strokeDasharray={isActivelyHeating || zone.frostActive || zone.windowOpen || !zone.sensorOnline ? undefined : '2.7 2.7'}
               />
               {ringFillPct > 0 && (
                 <circle
@@ -212,7 +213,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
 
             <div
               className="relative z-10 flex h-full w-full -translate-y-[0.5px] flex-col items-center justify-center gap-[1px] text-center leading-none"
-              style={{ color: vis.accentVar }}
+              style={{ color: isActivelyHeating || zone.frostActive || zone.windowOpen || !zone.sensorOnline ? vis.accentVar : 'var(--idle)' }}
             >
               {zone.frostActive ? (
                 <>
@@ -229,7 +230,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   <Wind className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span className="font-mono-tabular block text-[8px] leading-none font-bold">PAUZĂ</span>
                 </>
-              ) : zone.valveOpen ? (
+              ) : isActivelyHeating ? (
                 <>
                   <Flame className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span className="font-mono-tabular block text-[9.5px] leading-none font-bold sm:text-[10.5px]">
@@ -432,7 +433,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               <div className="text-center leading-tight">
                 <strong
                   className="sh-display-num block text-[22px] font-bold"
-                  style={{ color: vis.accentVar }}
+                  style={{ color: isActivelyHeating || zone.frostActive || zone.windowOpen || !zone.sensorOnline ? vis.accentVar : 'var(--idle)' }}
                 >
                   {zone.targetTemp.toFixed(1)}°C
                 </strong>

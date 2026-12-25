@@ -15,7 +15,9 @@ import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, unquote, urlparse
+from urllib.request import Request as UrlRequest, urlopen
 
 from crypto_v1 import (
     decrypt_cmd_ack,
@@ -128,8 +130,6 @@ CLOUD_CMD_OWNER_SUBPATHS = frozenset({
     "console/tail",
     "system/reboot",
     "system/factory-reset",
-    "assistant/key",
-    "assistant/chat",
 })
 
 
@@ -548,6 +548,42 @@ class HubHandler(BaseHTTPRequestHandler):
             self.send_json(200, ov)
             return
 
+        if path == "/api/admin/ai/settings":
+            if not self.require_admin():
+                return
+            st = self.db.get_ai_settings()
+            masked = [f"...{k[-4:]}" if len(k) > 4 else "****" for k in st["apiKeys"]]
+            self.send_json(
+                200,
+                {
+                    "status": "ok",
+                    "configured": len(st["apiKeys"]) > 0,
+                    "keyCount": len(st["apiKeys"]),
+                    "keysMasked": masked,
+                    "model": st["model"],
+                    "fallbackModels": st["fallbackModels"],
+                    "dailyPoolLimit": st["dailyPoolLimit"],
+                    "userMinDaily": st["userMinDaily"],
+                    "userMaxDaily": st["userMaxDaily"],
+                },
+            )
+            return
+
+        if path == "/api/assistant/health":
+            user = self.current_user()
+            st = self.db.get_ai_settings()
+            resp = {
+                "configured": len(st["apiKeys"]) > 0,
+                "backend": "hub",
+                "voiceSupported": False,
+                "directBrowserMode": False,
+                "textModel": st["model"],
+            }
+            if user:
+                resp["quota"] = self.db.get_ai_quota_status(user["id"])
+            self.send_json(200, resp)
+            return
+
         m_adm_snap = re.match(r"^/api/admin/devices/([^/]+)/snapshots$", path)
         if m_adm_snap:
             if not self.require_admin():
@@ -723,6 +759,148 @@ class HubHandler(BaseHTTPRequestHandler):
 
         if path == "/api/admin/ota/upload":
             self._handle_admin_ota_upload(parsed)
+            return
+
+        if path == "/api/admin/ai/settings":
+            if not self.require_admin():
+                return
+            body, err = self.read_json_body(16384)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            st = self.db.set_ai_settings(body)
+            masked = [f"...{k[-4:]}" if len(k) > 4 else "****" for k in st["apiKeys"]]
+            self.send_json(
+                200,
+                {
+                    "status": "ok",
+                    "configured": len(st["apiKeys"]) > 0,
+                    "keyCount": len(st["apiKeys"]),
+                    "keysMasked": masked,
+                    "model": st["model"],
+                    "fallbackModels": st["fallbackModels"],
+                    "dailyPoolLimit": st["dailyPoolLimit"],
+                    "userMinDaily": st["userMinDaily"],
+                    "userMaxDaily": st["userMaxDaily"],
+                },
+            )
+            return
+
+        if path == "/api/assistant/chat":
+            user = self.require_user()
+            if not user:
+                return
+            st = self.db.get_ai_settings()
+            keys = st["apiKeys"]
+            if not keys:
+                self.send_json(503, {"error": "Asistentul AI nu este configurat încă pe server."})
+                return
+            quota = self.db.get_ai_quota_status(user["id"])
+            if quota["remaining"] <= 0:
+                self.send_json(
+                    429,
+                    {
+                        "error": f"Ai atins limita zilnică ({quota['limit']} cereri/zi). Revino mâine.",
+                        "quota": quota,
+                    },
+                )
+                return
+            body, err = self.read_json_body(256 * 1024)
+            if err:
+                self.send_json(400, {"error": err})
+                return
+            contents = body.get("contents")
+            if not isinstance(contents, list) or not contents:
+                self.send_json(400, {"error": "invalid_contents"})
+                return
+            snapshot = body.get("systemSnapshot")
+            tools = body.get("tools")
+            sys_text = (
+                "Ești asistentul SmartHeat pentru controlul încălzirii în pardoseală. "
+                "Răspunde concis în limba română, fără introduceri sau încheieri inutile."
+            )
+            if snapshot:
+                sys_text += "\n\nStare curentă sistem (JSON):\n" + json.dumps(snapshot, ensure_ascii=False)[:12000]
+            payload_obj: dict = {
+                "contents": contents[-24:],
+                "systemInstruction": {"parts": [{"text": sys_text}]},
+            }
+            if isinstance(tools, list) and tools:
+                payload_obj["tools"] = [{"functionDeclarations": tools}]
+            payload_bytes = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
+
+            candidates: list[str] = []
+            for m in [st["model"], *st["fallbackModels"]]:
+                if m and m not in candidates:
+                    candidates.append(m)
+
+            start_idx = self.db.next_ai_key_index(len(keys))
+            last_status = 502
+            last_err = "Eroare la apelul Gemini API."
+            for m in candidates:
+                for offset in range(len(keys)):
+                    api_key = keys[(start_idx + offset) % len(keys)]
+                    url = (
+                        f"https://generativelanguage.googleapis.com/v1beta/models/"
+                        f"{m}:generateContent"
+                    )
+                    req = UrlRequest(
+                        url,
+                        data=payload_bytes,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/json",
+                            "x-goog-api-key": api_key,
+                        },
+                    )
+                    try:
+                        with urlopen(req, timeout=25) as r:
+                            raw = json.loads(r.read().decode("utf-8"))
+                        cands = raw.get("candidates") or []
+                        content = cands[0].get("content") if cands else None
+                        parts = content.get("parts") if isinstance(content, dict) else []
+                        reply_text = ""
+                        fn_calls = []
+                        for p in parts if isinstance(parts, list) else []:
+                            if isinstance(p, dict):
+                                if isinstance(p.get("text"), str) and not p.get("thought"):
+                                    reply_text += p["text"]
+                                fc = p.get("functionCall")
+                                if isinstance(fc, dict):
+                                    item = {"name": fc.get("name", ""), "args": fc.get("args", {})}
+                                    if fc.get("id"):
+                                        item["id"] = fc["id"]
+                                    fn_calls.append(item)
+                        new_quota = self.db.increment_ai_usage(user["id"])
+                        self.send_json(
+                            200,
+                            {
+                                "text": reply_text,
+                                "functionCalls": fn_calls,
+                                "modelContent": content,
+                                "model": m,
+                                "quota": new_quota,
+                            },
+                        )
+                        return
+                    except HTTPError as he:
+                        last_status = he.code
+                        try:
+                            err_json = json.loads(he.read().decode("utf-8", errors="replace"))
+                            last_err = str((err_json.get("error") or {}).get("message") or f"HTTP {he.code}")
+                        except Exception:
+                            last_err = f"HTTP {he.code}"
+                        if he.code in (429, 403):
+                            continue  # try next key
+                        if he.code in (404, 503):
+                            break  # try next model
+                        self.send_json(he.code, {"error": last_err})
+                        return
+                    except (URLError, TimeoutError, OSError) as ue:
+                        last_status = 504
+                        last_err = f"Eroare rețea către Gemini API: {ue}"
+                        continue
+            self.send_json(last_status, {"error": last_err})
             return
 
         if path == "/api/admin/login":

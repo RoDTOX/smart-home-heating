@@ -333,6 +333,18 @@ void BoilerRadioTrigger::updateRuntimeDayMonth(uint8_t day, uint8_t month) {
         return;
     }
     bool changed = false;
+    if (day != _lastDay || month != _lastMonth) {
+        if (_lastCommandOn && _flameStartTimeMs > 0) {
+            uint32_t now = millis();
+            if (now >= _flameStartTimeMs) {
+                uint32_t burnSec = (now - _flameStartTimeMs) / 1000;
+                _runtimeTotalSec += burnSec;
+                _runtimeTodaySec += burnSec;
+                _runtimeThisMonthSec += burnSec;
+            }
+            _flameStartTimeMs = now;
+        }
+    }
     if (day != _lastDay) {
         _runtimeYesterdaySec = _runtimeTodaySec;
         _runtimeTodaySec = 0;

@@ -168,9 +168,15 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
             </span>
           </div>
         ) : (
-          <div className="flex min-w-0 items-center gap-2 text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-            <WeatherIcon code={weather.code} isDay={weather.isDay} className="h-4 w-4 shrink-0" />
-            <span className="truncate">Ora sistem · {weather.city}</span>
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-2 text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+            <div className="flex min-w-0 items-center gap-2">
+              <WeatherIcon code={weather.code} isDay={weather.isDay} className="h-4 w-4 shrink-0" />
+              <span className="truncate">Ora sistem</span>
+            </div>
+            <div className="flex min-w-0 items-center gap-1 pr-1 text-right" style={{ color: 'var(--fg)' }}>
+              <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} style={{ color: 'var(--heat)' }} aria-hidden="true" />
+              <span className="truncate">{weather.city}</span>
+            </div>
           </div>
         )}
         <ChevronDown
@@ -200,12 +206,9 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
               <div className="sh-display-num text-[26px] font-bold sm:text-[28px]">
                 {weather.temp.toFixed(1)}°C
               </div>
-              <div className="mt-1 flex items-center justify-end gap-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-                <MapPin className="h-3 w-3 shrink-0" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                <span>
-                  {WMO_RO[weather.code] ?? 'Variabil'}
-                  {weather.forecast2h !== undefined ? ` · +2h: ${weather.forecast2h.toFixed(1)}°` : ''}
-                </span>
+              <div className="mt-1 text-right text-[11px]" style={{ color: 'var(--muted)' }}>
+                {WMO_RO[weather.code] ?? 'Variabil'}
+                {weather.forecast2h !== undefined ? ` · +2h: ${weather.forecast2h.toFixed(1)}°` : ''}
               </div>
             </div>
           </div>
@@ -368,40 +371,38 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '
     }
   }
 
+  const anyZoneCallingHeat = state.zones.some((z) => z.enabled && (z.frostActive || (z.duty > 0 && !z.windowOpen)));
   const statusText = boiler.on
     ? 'Încălzește'
-    : boiler.interlockRemainingSec > 0
-      ? 'Se deschid circuitele'
-      : boiler.antiCycleRemainingSec > 0
-        ? 'Pauză protecție'
-        : boiler.overrunRemainingSec > 0
-          ? 'Post-circulare pompă'
-          : anyValveOpen
+    : boiler.overrunRemainingSec > 0 && !anyZoneCallingHeat
+      ? 'Post-circulare'
+      : anyZoneCallingHeat && boiler.interlockRemainingSec > 0
+        ? 'Se deschid circuitele'
+        : anyZoneCallingHeat && boiler.antiCycleRemainingSec > 0
+          ? 'Pauză protecție'
+          : anyZoneCallingHeat && anyValveOpen
             ? 'Se pregătește pornirea'
             : 'Oprită';
 
-  const statusColor = boiler.on
-    ? 'var(--heat)'
-    : anyValveOpen || hasActiveGuard
-      ? 'var(--warn)'
-      : 'var(--fg)';
+  const activeGuardShown =
+    hasActiveGuard && (anyZoneCallingHeat || boiler.overrunRemainingSec > 0 || boiler.on);
 
   const subText = `${boiler.autoMode ? 'Automat' : 'Manual'}${
-    hasActiveGuard
+    activeGuardShown
       ? ` · ${guardLabel.toLowerCase()} (${guardValue})`
-      : tpiTimingLabel
+      : tpiTimingLabel && anyZoneCallingHeat
         ? ` · ${tpiTimingLabel.toLowerCase()} ${tpiTimingValue}`
-        : !boiler.on && anyValveOpen
+        : !boiler.on && anyValveOpen && anyZoneCallingHeat
           ? ' · deschidere circuite'
           : ''
   }`;
 
   const fullSubText = `${boiler.autoMode ? 'Automat' : 'Manual'}${
-    hasActiveGuard
+    activeGuardShown
       ? ` · ${guardLabelFull.toLowerCase()} (${guardValue})`
-      : tpiTimingLabel
+      : tpiTimingLabel && anyZoneCallingHeat
         ? ` · ${tpiTimingLabel.toLowerCase()} ${tpiTimingValue}`
-        : !boiler.on && anyValveOpen
+        : !boiler.on && anyValveOpen && anyZoneCallingHeat
           ? ' · deschidere circuite'
           : ''
   }`;
@@ -430,11 +431,10 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '
         </div>
         <div className="min-w-0 flex-1">
           <div
-            className="truncate text-[12.5px] leading-tight font-bold tracking-[-0.015em] sm:text-[13px]"
-            title={`Centrală · ${statusText}`}
+            className="truncate text-[13px] leading-tight font-bold tracking-[-0.015em]"
+            title={`Heating ${boiler.on ? 'ON' : 'OFF'} · ${statusText}`}
           >
-            <span style={{ color: 'var(--muted)' }}>Centrală · </span>
-            <strong style={{ color: statusColor }}>{statusText}</strong>
+            Heating
           </div>
           <div
             className="mt-0.5 truncate text-[11px] leading-tight"
@@ -446,18 +446,16 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '
         </div>
       </div>
 
-      <div className="font-mono-tabular shrink-0 text-right">
-        <div className="text-[11px] leading-tight whitespace-nowrap sm:text-xs">
-          <span style={{ color: 'var(--muted)' }}>Azi </span>
-          <strong>{formatDurationRo(boiler.todaySec)}</strong>
-        </div>
-        <div
-          className="mt-0.5 text-[10.5px] leading-tight whitespace-nowrap sm:text-[11px]"
-          style={{ color: 'var(--muted)' }}
-        >
-          Ieri {formatDurationRo(boiler.yesterdaySec)}
-        </div>
-      </div>
+      <span
+        className="font-mono-tabular shrink-0 rounded-full border px-2.5 py-1 text-[11px] leading-none font-bold tracking-[0.04em]"
+        style={
+          boiler.on
+            ? { background: 'var(--heat)', borderColor: 'var(--heat)', color: '#fff' }
+            : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }
+        }
+      >
+        {boiler.on ? 'ON' : 'OFF'}
+      </span>
     </section>
   );
 };
@@ -631,6 +629,9 @@ export const GasIsland: React.FC<GasIslandProps> = ({ state, onOpenGasModal, cla
                   Index estimat: ~{Math.round(gas.estimatedIndex ?? 0)} m³
                 </div>
               )}
+              <div className="font-mono-tabular mt-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                Centrală azi {formatDurationRo(state.boiler.todaySec)} · ieri {formatDurationRo(state.boiler.yesterdaySec)}
+              </div>
             </div>
             <div className="flex flex-col items-end gap-1">
               <div className="flex items-center gap-1.5">

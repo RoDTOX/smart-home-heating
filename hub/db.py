@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import math
+import os
 import re
 import secrets
 import sqlite3
@@ -191,6 +192,16 @@ class HubDB:
                 enabled INTEGER NOT NULL DEFAULT 0,
                 recovery_hashes TEXT NOT NULL DEFAULT '[]',
                 updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ai_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS ai_usage_daily (
+                user_id TEXT NOT NULL,
+                day TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (user_id, day)
             );
             """
         )
@@ -1452,3 +1463,142 @@ class HubDB:
         with self._lock:
             self._conn.execute("DELETE FROM totp_secrets WHERE subject = ?", (subject,))
             self._conn.commit()
+
+    def get_ai_settings(self) -> dict:
+        with self._lock:
+            rows = self._conn.execute("SELECT key, value FROM ai_settings").fetchall()
+        raw = {str(r["key"]): str(r["value"]) for r in rows}
+        keys_str = raw.get("api_keys") if raw.get("api_keys", "").strip() else os.environ.get("GEMINI_API_KEYS", "")
+        keys = [k.strip() for k in re.split(r"[\s,;]+", keys_str) if k.strip()]
+        model = (raw.get("model") or os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash-lite").strip()
+        fallbacks_str = raw.get("fallback_models") or os.environ.get(
+            "GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-2.0-flash"
+        )
+        fallbacks = [m.strip() for m in re.split(r"[\s,;]+", fallbacks_str) if m.strip()]
+
+        def _int_val(db_k: str, env_k: str, default: int, lo: int, hi: int) -> int:
+            s = raw.get(db_k) or os.environ.get(env_k) or ""
+            try:
+                v = int(s)
+            except (TypeError, ValueError):
+                v = default
+            return max(lo, min(hi, v))
+
+        pool_limit = _int_val("daily_pool_limit", "AI_DAILY_POOL_LIMIT", 500, 1, 100000)
+        min_daily = _int_val("user_min_daily", "AI_USER_MIN_DAILY", 20, 1, 1000)
+        max_daily = _int_val("user_max_daily", "AI_USER_MAX_DAILY", 30, min_daily, 1000)
+        rr_index = _int_val("rr_index", "", 0, 0, 1_000_000_000)
+        return {
+            "apiKeys": keys,
+            "model": model,
+            "fallbackModels": fallbacks,
+            "dailyPoolLimit": pool_limit,
+            "userMinDaily": min_daily,
+            "userMaxDaily": max_daily,
+            "rrIndex": rr_index,
+        }
+
+    def set_ai_settings(self, patch: dict) -> dict:
+        allowed: dict[str, str] = {}
+        if "apiKeys" in patch:
+            raw_keys = patch["apiKeys"]
+            if isinstance(raw_keys, list):
+                keys = [str(k).strip() for k in raw_keys if str(k).strip()]
+            else:
+                keys = [k.strip() for k in re.split(r"[\s,;]+", str(raw_keys or "")) if k.strip()]
+            allowed["api_keys"] = ",".join(keys)
+        if "model" in patch:
+            m = str(patch["model"] or "").strip()
+            if m:
+                allowed["model"] = m
+        if "fallbackModels" in patch:
+            fm = patch["fallbackModels"]
+            if isinstance(fm, list):
+                items = [str(x).strip() for x in fm if str(x).strip()]
+            else:
+                items = [x.strip() for x in re.split(r"[\s,;]+", str(fm or "")) if x.strip()]
+            allowed["fallback_models"] = ",".join(items)
+        for src_k, db_k, lo, hi in (
+            ("dailyPoolLimit", "daily_pool_limit", 1, 100000),
+            ("userMinDaily", "user_min_daily", 1, 1000),
+            ("userMaxDaily", "user_max_daily", 1, 1000),
+        ):
+            if src_k in patch:
+                try:
+                    v = max(lo, min(hi, int(patch[src_k])))
+                    allowed[db_k] = str(v)
+                except (TypeError, ValueError):
+                    pass
+        if allowed:
+            with self._lock:
+                for k, v in allowed.items():
+                    self._conn.execute(
+                        "INSERT INTO ai_settings(key, value) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (k, v),
+                    )
+                self._conn.commit()
+        return self.get_ai_settings()
+
+    def next_ai_key_index(self, key_count: int) -> int:
+        if key_count <= 0:
+            return 0
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM ai_settings WHERE key = 'rr_index'").fetchone()
+            cur = int(row["value"]) if row and str(row["value"]).isdigit() else 0
+            nxt = (cur + 1) % max(1, key_count * 10000)
+            self._conn.execute(
+                "INSERT INTO ai_settings(key, value) VALUES ('rr_index', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(nxt),),
+            )
+            self._conn.commit()
+            return cur % key_count
+
+    def get_ai_quota_status(self, user_id: str) -> dict:
+        settings = self.get_ai_settings()
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        with self._lock:
+            row_u = self._conn.execute(
+                "SELECT count FROM ai_usage_daily WHERE user_id = ? AND day = ?",
+                (user_id, day),
+            ).fetchone()
+            used = int(row_u["count"]) if row_u else 0
+            row_p = self._conn.execute(
+                "SELECT COALESCE(SUM(count), 0) AS total FROM ai_usage_daily WHERE day = ?",
+                (day,),
+            ).fetchone()
+            pool_used = int(row_p["total"]) if row_p else 0
+            row_act = self._conn.execute(
+                "SELECT COUNT(DISTINCT user_id) AS n FROM device_members",
+            ).fetchone()
+            active_users = max(1, int(row_act["n"]) if row_act else 1)
+        pool_limit = settings["dailyPoolLimit"]
+        min_daily = settings["userMinDaily"]
+        max_daily = settings["userMaxDaily"]
+        fair_share = pool_limit // active_users
+        user_limit = max(min_daily, min(max_daily, fair_share))
+        remaining = max(0, min(user_limit - used, pool_limit - pool_used))
+        return {
+            "day": day,
+            "used": used,
+            "limit": user_limit,
+            "remaining": remaining,
+            "poolUsed": pool_used,
+            "poolLimit": pool_limit,
+            "activeUsers": active_users,
+        }
+
+    def increment_ai_usage(self, user_id: str) -> dict:
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO ai_usage_daily(user_id, day, count)
+                VALUES (?, ?, 1)
+                ON CONFLICT(user_id, day) DO UPDATE SET count = count + 1
+                """,
+                (user_id, day),
+            )
+            self._conn.commit()
+        return self.get_ai_quota_status(user_id)

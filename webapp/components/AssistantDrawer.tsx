@@ -178,10 +178,10 @@ function formatGeminiError(
     case 0:
       return 'Eroare de rețea: Nu s-a putut contacta serviciul asistentului. Verifică internetul sau un eventual blocator de reclame.';
     case 400:
-      return `Cerere invalidă sau cheie de acces incorectă (HTTP 400):${detail || ' Verifică cheia de acces sau reformulează mesajul.'}`;
+      return `Cerere invalidă către asistent (HTTP 400):${detail || ' Reformulează mesajul și reîncearcă.'}`;
     case 401:
     case 403:
-      return `Cheie de acces invalidă sau fără permisiuni (HTTP ${status}): Verifică cheia din setările asistentului.${detail}`;
+      return `Sesiune expirată sau acces neautorizat (HTTP ${status}): Reautentifică-te în contul Cloud.${detail}`;
     case 404:
       return `Profil indisponibil (HTTP 404): Profilul selectat nu este activ pe acest cont.${detail}`;
     case 429:
@@ -213,7 +213,6 @@ function buildDirectSystemPrompt(snapshot: unknown): string {
     '  - **Camere & Casă** (sau **Zone & Parametri** în modul tehnic): adăugare/ștergere camere, tip încălzire (Pardoseală/Calorifere), parametri de siguranță, iar jos cardul **Securitate & Backup Configurație** (`Parola curentă` -> `Parolă nouă` min. 8 caractere -> `Confirmă` -> `Schimbă parola`, `Export/Import JSON`, `Deconectare`).\n' +
     '  - **Senzori Wireless** (sau **Senzori BLE & Relee** în modul tehnic): scanare senzori (suportă nativ **Shelly BLU H&T** și **Xiaomi LYWSD03MMC / MJWSD06MMC** cu firmware PVVX), istoric baterie 36 luni, test relee.\n' +
     '  - Secțiuni avansate (vizibile doar în modul tehnic): **Algoritmi & Calibrare** (calibrare debit gaz, `Zi factură`, `Histerezis`, `Preț gaz`, `Debit nominal`) și **Sistem & CLI** (comenzi live `STATUS`, `DIAG`, `BLE`, `EVENTS` + `Traffic API`).\n' +
-    '- **Cheie asistent**: iconița Cheie din dreapta-sus a acestui asistent (se salvează în memoria controlerului, cu opțiune de ștergere).\n' +
     'GHID RAPID REZOLVARE ALERTE (referință internă; explică simplu dacă nu se cere diagnoză):\n' +
     '- **DTC-101** (senzor pierdut): verifică bateria senzorului și distanța; camera continuă încălzirea în regim de rezervă (FR-51).\n' +
     '- **DTC-401** (Wi-Fi slab): RSSI < -82 dBm, verifică semnalul routerului lângă controler.\n' +
@@ -345,6 +344,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     backend?: string;
     textModel?: string;
     directBrowserMode?: boolean;
+    quota?: { used: number; limit: number; remaining: number };
   } | null>(null);
   const [browserApiKey, setBrowserApiKey] = useState<string>(() => loadBrowserApiKey());
   const [apiKeyDraft, setApiKeyDraft] = useState<string>(() => loadBrowserApiKey());
@@ -443,29 +443,17 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           voiceSupported: data.voiceSupported !== false,
           backend: typeof data.backend === 'string' ? data.backend : undefined,
           textModel: typeof data.textModel === 'string' ? data.textModel : undefined,
-          directBrowserMode: Boolean(data.directBrowserMode),
-        });
-        if (isEsp) {
-          fetch('api/assistant/key', { credentials: 'same-origin', headers: authHeaders() })
-            .then((kr) => (kr.ok ? kr.json() : null))
-            .then((kd) => {
-              if (cancelled || !kd || typeof kd !== 'object') return;
-              const espKey = typeof kd.key === 'string' ? kd.key.trim() : '';
-              setEspKeyStored(Boolean(kd.configured && espKey));
-              if (espKey) {
-                setBrowserApiKey(espKey);
-                setApiKeyDraft(espKey);
-                try {
-                  localStorage.setItem(GEMINI_KEY_STORAGE, espKey);
-                } catch {
-                  // ignore
+          directBrowserMode: false,
+          quota:
+            data.quota && typeof data.quota === 'object'
+              ? {
+                  used: Number(data.quota.used) || 0,
+                  limit: Number(data.quota.limit) || 0,
+                  remaining: Number(data.quota.remaining) || 0,
                 }
-              }
-            })
-            .catch(() => {
-              // ignore key fetch error
-            });
-        }
+              : undefined,
+        });
+        void isEsp;
       })
       .catch(() => {
         // Ignore transient health probe errors
@@ -784,11 +772,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       };
       setMessages((prev) => [...prev, userMsg]);
 
-      const useDirectBrowser = Boolean(
-        assistantHealth?.directBrowserMode ||
-          assistantHealth?.backend === 'esp32' ||
-          (!assistantHealth?.configured && browserApiKey.trim().length > 0),
-      );
+      const useDirectBrowser = false;
       const maxHistoryItems = useDirectBrowser ? 16 : 24;
       const workingHistory: GeminiContent[] = [
         ...historyRef.current.slice(-(maxHistoryItems - 1)),
@@ -962,8 +946,24 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               text?: string;
               functionCalls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
               modelContent?: GeminiContent | null;
+              quota?: { used: number; limit: number; remaining: number };
               error?: string;
             };
+
+            if (json.quota && typeof json.quota === 'object') {
+              setAssistantHealth((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      quota: {
+                        used: Number(json.quota!.used) || 0,
+                        limit: Number(json.quota!.limit) || 0,
+                        remaining: Number(json.quota!.remaining) || 0,
+                      },
+                    }
+                  : prev,
+              );
+            }
 
             if (!resp.ok) {
               throw new Error(formatGeminiError(resp.status, usedModel, json.error, false));
@@ -1094,24 +1094,18 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            {tab === 'chat' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setApiKeyDraft(browserApiKey);
-                  setKeyPanelOpen((v) => !v);
-                }}
-                aria-label="Cheie de acces asistent"
-                title={browserApiKey ? 'Cheie de acces salvată (click pentru modificare)' : 'Setează cheia de acces'}
-                className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:opacity-80"
+            {tab === 'chat' && assistantHealth?.backend === 'hub' && assistantHealth.quota && (
+              <span
+                className="font-mono-tabular rounded-lg border px-2 py-1 text-[10.5px] font-semibold whitespace-nowrap"
                 style={{
                   background: 'var(--elev)',
-                  borderColor: keyPanelOpen || (assistantHealth?.directBrowserMode && !browserApiKey) ? 'var(--heat)' : 'var(--border)',
-                  color: browserApiKey ? 'var(--ok)' : 'var(--warn)',
+                  borderColor: 'var(--border)',
+                  color: assistantHealth.quota.remaining > 0 ? 'var(--muted)' : 'var(--danger)',
                 }}
+                title="Cereri AI consumate astăzi din cota alocată"
               >
-                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
+                {assistantHealth.quota.used}/{assistantHealth.quota.limit} azi
+              </span>
             )}
             {tab === 'chat' && messages.length > 0 && (
               <button
@@ -1188,139 +1182,20 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         {/* CHAT TEXT TAB */}
         {tab === 'chat' && (
           <>
-            {(keyPanelOpen ||
-              ((assistantHealth?.directBrowserMode || assistantHealth?.backend === 'esp32') &&
-                !browserApiKey.trim())) && (
+            {assistantHealth && assistantHealth.backend !== 'hub' && (
               <div
                 className="border-b px-4 py-3 text-xs"
-                style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                style={{ background: 'rgba(245,158,11,0.08)', borderColor: 'var(--border)', color: 'var(--warn)' }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold">
-                    Cheie de acces ({espKeyStored ? 'salvată în controler' : 'salvată local'})
-                  </span>
-                  {browserApiKey.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setKeyPanelOpen(false)}
-                      className="text-[11px] font-semibold hover:opacity-80"
-                      style={{ color: 'var(--muted)' }}
-                    >
-                      Ascunde
-                    </button>
-                  )}
-                </div>
-                <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-                  Se salvează în memoria controlerului — rezistă la actualizări și se încarcă automat pe orice telefon sau tabletă.
-                </p>
-                <div className="mt-2 flex items-center gap-1.5">
-                  <input
-                    type="password"
-                    aria-label="Cheie de acces asistent"
-                    value={apiKeyDraft}
-                    onChange={(e) => setApiKeyDraft(e.target.value)}
-                    placeholder="Cheie API..."
-                    className="font-code min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs outline-none"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                  />
-                  <button
-                    type="button"
-                    disabled={keyBusy}
-                    onClick={async () => {
-                      const trimmed = apiKeyDraft.trim();
-                      setKeyBusy(true);
-                      setKeyStatusMsg(null);
-                      try {
-                        if (assistantHealth?.backend === 'esp32') {
-                          await apiPost('api/assistant/key', { key: trimmed });
-                          setEspKeyStored(trimmed.length > 0);
-                        }
-                        try {
-                          if (trimmed) localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
-                          else localStorage.removeItem(GEMINI_KEY_STORAGE);
-                        } catch {
-                          // ignore
-                        }
-                        setBrowserApiKey(trimmed);
-                        setChatError(null);
-                        setKeyStatusMsg(trimmed ? 'Salvată în controler.' : 'Cheia a fost ștearsă.');
-                        if (trimmed) setKeyPanelOpen(false);
-                      } catch (err) {
-                        setKeyStatusMsg(err instanceof Error ? err.message : 'Eroare la salvare în controler.');
-                      } finally {
-                        setKeyBusy(false);
-                      }
-                    }}
-                    className="rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
-                    style={{ background: 'var(--heat)', color: 'var(--heat-fg)' }}
-                  >
-                    {keyBusy ? '...' : 'Salvează'}
-                  </button>
-                  {(browserApiKey.trim() || espKeyStored) && (
-                    <button
-                      type="button"
-                      disabled={keyBusy}
-                      onClick={async () => {
-                        setKeyBusy(true);
-                        setKeyStatusMsg(null);
-                        try {
-                          if (assistantHealth?.backend === 'esp32') {
-                            await apiPost('api/assistant/key', { key: '' });
-                            setEspKeyStored(false);
-                          }
-                          try {
-                            localStorage.removeItem(GEMINI_KEY_STORAGE);
-                          } catch {
-                            // ignore
-                          }
-                          setBrowserApiKey('');
-                          setApiKeyDraft('');
-                          setKeyStatusMsg('Cheia a fost ștearsă.');
-                        } catch (err) {
-                          setKeyStatusMsg(err instanceof Error ? err.message : 'Eroare la ștergere.');
-                        } finally {
-                          setKeyBusy(false);
-                        }
-                      }}
-                      className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50"
-                      style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--danger)' }}
-                    >
-                      Șterge
-                    </button>
-                  )}
-                </div>
-                {keyStatusMsg && (
-                  <p className="mt-1.5 text-[11px] font-semibold" style={{ color: 'var(--ok)' }}>
-                    {keyStatusMsg}
-                  </p>
-                )}
-                <div className="mt-2.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                  <label htmlFor="sh-gemini-model" className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
-                    Profil răspuns (cu rezervă automată):
-                  </label>
-                  <select
-                    id="sh-gemini-model"
-                    aria-label="Profil răspuns asistent"
-                    value={selectedModel}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSelectedModel(val);
-                      try {
-                        localStorage.setItem(GEMINI_MODEL_STORAGE, val);
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                    className="w-full rounded-lg border px-2 py-1.5 text-[11px] font-semibold outline-none sm:w-auto sm:py-1"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                  >
-                    {GEMINI_MODEL_OPTIONS.map((m) => (
-                      <option key={m.id} value={m.id} style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                Asistentul AI este disponibil doar în modul Cloud (<strong>heating.mysmarthome.cc</strong>) cu acces la internet.
+              </div>
+            )}
+            {assistantHealth?.backend === 'hub' && !assistantHealth.configured && (
+              <div
+                className="border-b px-4 py-3 text-xs"
+                style={{ background: 'rgba(245,158,11,0.08)', borderColor: 'var(--border)', color: 'var(--warn)' }}
+              >
+                Asistentul AI nu este configurat încă pe serverul Cloud (chei API neconfigurate).
               </div>
             )}
 
