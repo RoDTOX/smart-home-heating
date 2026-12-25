@@ -792,6 +792,15 @@ class HubDB:
             (device_id, now - 5 * 86400),
         )
 
+    def clear_device_history(self, device_id: str) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM device_history WHERE device_id = ?",
+                (device_id,),
+            )
+            self._conn.commit()
+            return int(cur.rowcount or 0)
+
     def get_device_history(self, device_id: str, range_name: str = "24h") -> dict:
         now = int(time.time())
         if range_name == "5d":

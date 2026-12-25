@@ -1480,6 +1480,8 @@ class HubHandler(BaseHTTPRequestHandler):
             cmd = self.db.get_command(cmd_id)
             if cmd and cmd["status"] == "done":
                 st = max(200, min(599, int(cmd["http_status"] or 200)))
+                if 200 <= st < 300 and subpath == "history/clear" and "scope=all" in parsed.query:
+                    self.db.clear_device_history(dev_id)
                 rct = cmd["resp_content_type"] or "application/json; charset=utf-8"
                 payload = (cmd["resp_body"] or "").encode("utf-8")[:CMD_MAX_RESP_BYTES]
                 self.send_response(st)

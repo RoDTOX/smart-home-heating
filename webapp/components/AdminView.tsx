@@ -26,6 +26,7 @@ import {
 import { AlgoAnalyticsView } from './AlgoAnalyticsView';
 import { SystemResourcesCard } from './SystemResourcesCard';
 import {
+  clearAllHistoryData,
   clearApiTrace,
   fetchBleBatteryHistory,
   fetchBleBindkeys,
@@ -376,6 +377,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [factoryStep, setFactoryStep] = useState<0 | 1 | 2>(0);
   const [factoryBusy, setFactoryBusy] = useState(false);
   const [factoryMsg, setFactoryMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [dataResetStep, setDataResetStep] = useState<0 | 1>(0);
+  const [dataResetBusy, setDataResetBusy] = useState(false);
+  const [dataResetMsg, setDataResetMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => subscribeApiTrace(() => setApiTrace(getApiTrace())), []);
 
@@ -1855,6 +1859,98 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </button>
             )}
           </div>
+
+          {liveMode && (
+            <div
+              className="mt-3 flex items-center justify-between gap-3 border-t pt-3"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              <span className="min-w-0 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Grafice, consum gaz, index, calibrări & evenimente (păstrează zonele, Wi-Fi și contul)
+              </span>
+              <button
+                type="button"
+                disabled={dataResetBusy}
+                onClick={() => {
+                  setDataResetMsg(null);
+                  setDataResetStep((s) => (s === 0 ? 1 : 0));
+                }}
+                className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-semibold whitespace-nowrap disabled:opacity-50"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--warn)' }}
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Resetează istoric & consum</span>
+              </button>
+            </div>
+          )}
+
+          {liveMode && dataResetStep === 1 && (
+            <div
+              className="mt-3 rounded-xl border p-3 text-xs"
+              style={{ background: 'rgba(245,158,11,0.08)', borderColor: 'var(--warn)' }}
+            >
+              <p className="font-semibold" style={{ color: 'var(--warn)' }}>
+                Șterge istoricul de temperaturi (24h/5d), citirile și indexul contorului de gaz, timpii de ardere, calibrările și evenimentele. Zonele, senzorii, Wi-Fi-ul și contul Cloud rămân intacte.
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={dataResetBusy}
+                  onClick={() => {
+                    setDataResetBusy(true);
+                    setDataResetMsg(null);
+                    void clearAllHistoryData()
+                      .then((r) => {
+                        if (r?.status === 'ok') {
+                          setDataResetMsg({
+                            ok: true,
+                            text:
+                              r.scope === 'all'
+                                ? 'Istoricul, consumul, indexul de gaz și calibrările au fost resetate.'
+                                : 'Graficele și istoricul cloud au fost șterse. Pentru ștergerea completă a indexului de gaz și a calibrărilor este necesar update de firmware.',
+                          });
+                          setDataResetStep(0);
+                        } else {
+                          setDataResetMsg({
+                            ok: false,
+                            text: r?.error || 'Eroare la resetarea istoricului.',
+                          });
+                        }
+                      })
+                      .catch((e: unknown) => {
+                        setDataResetMsg({
+                          ok: false,
+                          text: e instanceof Error ? e.message : 'Eroare de rețea.',
+                        });
+                      })
+                      .finally(() => setDataResetBusy(false));
+                  }}
+                  className="min-h-[32px] rounded-lg px-3 py-1 text-[11px] font-bold disabled:opacity-50"
+                  style={{ background: 'var(--warn)', color: '#111' }}
+                >
+                  {dataResetBusy ? 'Se resetează...' : 'Da, resetează datele'}
+                </button>
+                <button
+                  type="button"
+                  disabled={dataResetBusy}
+                  onClick={() => setDataResetStep(0)}
+                  className="min-h-[32px] rounded-lg border px-3 py-1 text-[11px] font-semibold"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  Anulează
+                </button>
+              </div>
+            </div>
+          )}
+
+          {dataResetMsg && (
+            <p
+              className="mt-2 text-[11px] font-semibold"
+              style={{ color: dataResetMsg.ok ? 'var(--ok)' : 'var(--danger)' }}
+            >
+              {dataResetMsg.text}
+            </p>
+          )}
 
           {liveMode && (
             <div

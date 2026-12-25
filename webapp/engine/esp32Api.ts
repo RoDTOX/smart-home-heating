@@ -1365,3 +1365,12 @@ export async function triggerFactoryReset(): Promise<{
 }> {
   return apiPost('api/system/factory-reset', { confirm: 'FACTORY_RESET' });
 }
+
+export async function clearAllHistoryData(): Promise<{
+  status: string;
+  cleared?: boolean;
+  scope?: string;
+  error?: string;
+}> {
+  return apiPost('api/history/clear?scope=all', {});
+}

@@ -69,6 +69,7 @@ public:
     void saveToFlash();
     void loadFromFlash();
     void clearHistory();
+    void clearAllData();
     void clear5dHistory();
     void sync24hTo5d();
 

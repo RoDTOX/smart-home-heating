@@ -1754,3 +1754,24 @@ void TelemetryHistoryManager::streamBleBatteryHistoryJson(WebServer& server) {
     c.put("]}");
     c.flush();
 }
+
+void TelemetryHistoryManager::clearAllData() {
+    clearHistory();
+    clearAlgoHistory();
+    if (_fsMounted) {
+        LittleFS.remove(FILE_GAS_LOG);
+        LittleFS.remove(FILE_GAS_LOG_TMP);
+        LittleFS.remove(FILE_GAS_READINGS_V1);
+        LittleFS.remove(FILE_GAS_CALIB_OLD);
+        LittleFS.remove(FILE_BLE_BAT);
+        LittleFS.remove(FILE_BLE_BAT_TMP);
+    }
+    s_batCacheCount = 0;
+    s_lastBatCheckMs = 0;
+    paramStore.saveState(StateKey::GasMeterBaseIndex, 0);
+    paramStore.saveState(StateKey::GasMeterBaseSec, 0);
+    paramStore.saveState(StateKey::GasMeterBaseEpoch, 0);
+    paramStore.saveState(StateKey::GasCompacted, 0);
+    paramStore.saveState(StateKey::GasLogMigrated, 1);
+    netConsole.println(F("[HISTORY] Cleared all history, gas readings, algo logs, and battery history."));
+}

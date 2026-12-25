@@ -2074,6 +2074,13 @@ void handleApiHistory() {
 void handleApiHistoryClear() {
   if (!requireAuth()) return;
   sendCorsHeaders();
+  if (server.hasArg("scope") && server.arg("scope") == "all") {
+    telemetryHistory.clearAllData();
+    boilerRadio.resetRuntime();
+    diagEngine.clearEvents();
+    server.send(200, "application/json", F("{\"status\":\"ok\",\"cleared\":true,\"scope\":\"all\"}"));
+    return;
+  }
   telemetryHistory.clearHistory();
   server.send(200, "application/json", F("{\"status\":\"ok\",\"cleared\":true}"));
 }
