@@ -2319,35 +2319,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
         {/* Pull-OTA Remote Updates & 100% Local Opt-Out */}
         <section className="sh-card p-4" aria-label={techMode ? 'Update-uri OTA (Pull-OTA)' : 'Actualizare software'}>
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-bold">{techMode ? 'Update-uri Firmware (Pull-OTA)' : 'Actualizare Software'}</h2>
-                {otaStatus && !otaStatus.checkEnabled ? (
-                  <span
-                    className="rounded-full border px-2 py-0.5 text-[10px] font-bold"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--ok)', color: 'var(--ok)' }}
-                  >
-                    100% Local
-                  </span>
-                ) : otaStatus?.updateAvailable ? (
-                  <span
-                    className="rounded-full px-2 py-0.5 text-[10px] font-bold"
-                    style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-                  >
-                    Disponibil v{otaStatus.latestVersion}
-                  </span>
-                ) : otaStatus ? (
-                  <span
-                    className="rounded-full border px-2 py-0.5 text-[10px] font-bold"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--ok)', color: 'var(--ok)' }}
-                  >
-                    La zi
-                  </span>
-                ) : null}
-              </div>
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold whitespace-nowrap">
+                {techMode ? 'Update-uri Firmware (Pull-OTA)' : 'Actualizare Software'}
+              </h2>
+              {otaStatus && !otaStatus.checkEnabled ? (
+                <span
+                  className="shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--ok)', color: 'var(--ok)' }}
+                >
+                  100% Local
+                </span>
+              ) : otaStatus?.updateAvailable ? (
+                <span
+                  className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap"
+                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                >
+                  Disponibil v{otaStatus.latestVersion}
+                </span>
+              ) : otaStatus ? (
+                <span
+                  className="shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--ok)', color: 'var(--ok)' }}
+                >
+                  La zi
+                </span>
+              ) : null}
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {onOtaCheck && (
                 <button
                   type="button"

@@ -298,6 +298,7 @@ export const App: React.FC = () => {
   const [liveFw, setLiveFw] = useState<string | null>(null);
   const [otaStatus, setOtaStatus] = useState<OtaPullStatus | null>(null);
   const [otaDismissedVer, setOtaDismissedVer] = useState<string | null>(null);
+  const [otaNotesOpen, setOtaNotesOpen] = useState<boolean>(false);
   const [hubModeChecked, setHubModeChecked] = useState<boolean>(() => isSimForced());
   const [isCloudMode, setIsCloudMode] = useState(false);
   const [cloudSmtpConfigured, setCloudSmtpConfigured] = useState(true);
@@ -2080,9 +2081,10 @@ export const App: React.FC = () => {
             <>
               {liveMode && otaStatus && (otaStatus.updateAvailable || otaStatus.state === 'waiting_boiler_off' || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting') && otaDismissedVer !== otaStatus.latestVersion && (
                 <div
-                  className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                  className="mb-3 rounded-xl border px-3 py-2 text-xs"
                   style={{ background: 'var(--elev)', borderColor: 'var(--tint)' }}
                 >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     {otaStatus.state === 'rebooting' ? (
                       <span className="font-bold" style={{ color: 'var(--ok)' }}>
@@ -2104,11 +2106,12 @@ export const App: React.FC = () => {
                         {otaStatus.releaseNotes && (
                           <button
                             type="button"
-                            onClick={() => setActiveView('admin')}
+                            aria-expanded={otaNotesOpen}
+                            onClick={() => setOtaNotesOpen((v) => !v)}
                             className="text-[11px] underline underline-offset-2 opacity-80 hover:opacity-100"
                             style={{ color: 'var(--muted)' }}
                           >
-                            Ce e nou?
+                            {otaNotesOpen ? 'Ascunde' : 'Ce e nou?'}
                           </button>
                         )}
                       </span>
@@ -2127,13 +2130,25 @@ export const App: React.FC = () => {
                     )}
                     <button
                       type="button"
-                      onClick={() => setOtaDismissedVer(otaStatus.latestVersion)}
+                      onClick={() => {
+                        setOtaNotesOpen(false);
+                        setOtaDismissedVer(otaStatus.latestVersion);
+                      }}
                       aria-label="Ascunde notificare actualizare"
                       className="rounded-lg px-1.5 py-0.5 text-sm font-bold opacity-70 hover:opacity-100"
                     >
                       ×
                     </button>
                   </div>
+                  </div>
+                  {otaNotesOpen && otaStatus.releaseNotes && (
+                    <p
+                      className="mt-2 border-t pt-2 text-[11px] leading-relaxed"
+                      style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+                    >
+                      {otaStatus.releaseNotes}
+                    </p>
+                  )}
                 </div>
               )}
               {activeView === 'dashboard' && (() => {
