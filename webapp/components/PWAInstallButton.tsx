@@ -16,11 +16,11 @@ export const PWAInstallButton: React.FC = () => {
         onClick={() => void install()}
         aria-label="Instalează aplicația"
         title="Instalează ca aplicație fără bară browser"
-        className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[18px] px-2.5 py-1 text-xs font-semibold whitespace-nowrap"
+        className="sh-spring-tap inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[18px] px-2 py-1 text-xs font-semibold whitespace-nowrap sm:px-2.5"
         style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
       >
         <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-        <span className="hidden sm:inline">Instalează</span>
+        <span className="hidden lg:inline">Instalează</span>
       </button>
     );
   }
@@ -33,11 +33,11 @@ export const PWAInstallButton: React.FC = () => {
           onClick={() => setShowIOSGuide(true)}
           aria-label="Instalează pe ecranul principal"
           title="Adaugă pe ecranul principal (fără bară browser)"
-          className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[18px] px-2.5 py-1 text-xs font-semibold whitespace-nowrap"
+          className="sh-spring-tap inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[18px] px-2 py-1 text-xs font-semibold whitespace-nowrap sm:px-2.5"
           style={{ background: 'var(--elev)', color: 'var(--fg)' }}
         >
           <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-          <span className="hidden sm:inline">Instalează</span>
+          <span className="hidden lg:inline">Instalează</span>
         </button>
 
         {showIOSGuide &&

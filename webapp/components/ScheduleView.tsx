@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   CalendarClock,
-  Check,
   Copy,
   Flame,
   Loader2,
@@ -43,17 +42,17 @@ interface ScheduleViewProps {
 const MODE_OPTIONS: Array<{ id: ScheduleMode; label: string; desc: string }> = [
   {
     id: '5+2',
-    label: '5 + 2 Zile (L–V / S–D)',
+    label: 'L–V + Weekend',
     desc: 'Program diferențiat: 4 momente zilnice pentru Luni–Vineri și 4 momente pentru Weekend.',
   },
   {
     id: 'daily',
-    label: 'Zilnic unificat (L–D)',
+    label: 'Zilnic',
     desc: 'Același program cu 4 momente zilnice aplicat în toate cele 7 zile ale săptămânii.',
   },
   {
     id: '7days',
-    label: '7 Zile individuale',
+    label: '7 Zile',
     desc: 'Program pe 7 zile: câte 4 momente configurabile independent pentru fiecare zi a săptămânii.',
   },
   {
@@ -548,180 +547,161 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     });
   };
 
+  const returnLabel =
+    schedule.awayUntilEpoch && schedule.awayUntilEpoch > 0
+      ? new Date(schedule.awayUntilEpoch * 1000).toLocaleString('ro-RO', {
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : null;
+
   return (
     <div className="space-y-4">
-      {/* Section 1.1: Mode & Daily Schedules (Honeywell-style) */}
-      <section className="sh-card p-4 sm:p-5" aria-label="Confort și Programare">
-        <div
-          className="flex flex-col gap-3 border-b pb-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
-          style={{ borderColor: 'var(--border)' }}
-        >
-          <div className="flex items-center gap-3">
-            <span
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border"
-              style={{ background: 'var(--elev)', borderColor: 'var(--heat)', color: 'var(--heat)' }}
-            >
-              <CalendarClock className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <h1 className="text-base font-semibold tracking-tight sm:text-lg">
-                1. Confort &amp; Programare
+      {/* Program & Confort */}
+      <section className="sh-card p-4 sm:p-5" aria-label="Program și Confort">
+        <div className="border-b pb-3" style={{ borderColor: 'var(--border)' }}>
+          <div className="flex flex-nowrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
+                style={{ background: 'var(--elev)', borderColor: 'var(--heat)', color: 'var(--heat)' }}
+              >
+                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <h1 className="truncate text-base font-semibold tracking-tight sm:text-lg">
+                Program &amp; Confort
               </h1>
-              <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                Precizie 0.1°C pe {zones.length} zone · Pre-încălzire:{' '}
-                <strong className="font-mono-tabular">{preHeatLead} min</strong>
-              </p>
             </div>
-          </div>
 
-          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={schedule.enabled}
+              aria-label="Program activ"
+              onClick={() => onToggleFlag('enabled')}
+              className="sh-spring-tap inline-flex shrink-0 items-center gap-2 text-xs font-semibold whitespace-nowrap"
+            >
+              <span className="min-[380px]:hidden" style={{ color: schedule.enabled ? 'var(--fg)' : 'var(--muted)' }}>
+                Activ
+              </span>
+              <span className="hidden min-[380px]:inline" style={{ color: schedule.enabled ? 'var(--fg)' : 'var(--muted)' }}>
+                Program activ
+              </span>
+              <span
+                className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors"
+                style={{
+                  background: schedule.enabled ? 'var(--tint)' : 'var(--elev)',
+                  border: `1px solid ${schedule.enabled ? 'var(--tint)' : 'var(--border)'}`,
+                }}
+              >
+                <span
+                  className={`inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform ${
+                    schedule.enabled ? 'translate-x-[21px]' : 'translate-x-[2px]'
+                  }`}
+                />
+              </span>
+            </button>
+          </div>
+          <p className="mt-1.5 text-xs" style={{ color: 'var(--muted)' }}>
+            {zones.length} camere · Pre-încălzire{' '}
+            <strong className="font-mono-tabular">~{preHeatLead} min</strong>
+          </p>
+        </div>
+
+        {schedule.away && (
+          <div
+            className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+            style={{
+              background: 'color-mix(in srgb, var(--frost) 14%, var(--elev))',
+              borderColor: 'color-mix(in srgb, var(--frost) 45%, var(--border))',
+            }}
+          >
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-semibold">
+              <Plane className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--frost)' }} aria-hidden="true" />
+              <span>
+                Mod Plecat activ{returnLabel ? ` până pe ${returnLabel}` : ''}
+              </span>
+            </span>
             <button
               type="button"
               disabled={awayBusy}
-              aria-busy={awayBusy}
-              aria-pressed={schedule.away}
               onClick={() => onToggleFlag('away')}
-              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-60"
-              style={
-                schedule.away
-                  ? {
-                      background: 'var(--frost)',
-                      borderColor: 'transparent',
-                      color: 'var(--frost-fg)',
-                    }
-                  : {
-                      background: 'var(--elev)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--fg)',
-                    }
-              }
+              className="sh-spring-tap inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
+              style={{ background: 'var(--frost)', color: 'var(--frost-fg)' }}
             >
-              {awayBusy ? (
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-              ) : (
-                <Plane className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span className="truncate">
-                {awayBusy
-                  ? 'Se aplică...'
-                  : schedule.away
-                    ? schedule.awayUntilEpoch && schedule.awayUntilEpoch > 0
-                      ? `Plecat · ${new Date(schedule.awayUntilEpoch * 1000).toLocaleString('ro-RO', {
-                          day: '2-digit',
-                          month: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}`
-                      : 'Plecat · revino'
-                    : 'Mod Plecat'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onFactoryReset}
-              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-            >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">Resetare fabrică</span>
+              {awayBusy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+              <span>{awayBusy ? 'Se aplică...' : 'Dezactivează'}</span>
             </button>
           </div>
-        </div>
+        )}
 
-        {/* 1.1 Header & switches */}
-        <div className="mt-4">
-          <div
-            className="text-[11px] font-bold uppercase tracking-wider"
-            style={{ color: 'var(--muted)' }}
-          >
-            1.1 Mod programare &amp; programe zilnice
-          </div>
-
-          <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        {/* Feature toggles & mode selector */}
+        <div className="mt-3">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              role="checkbox"
-              aria-checked={schedule.enabled}
-              onClick={() => onToggleFlag('enabled')}
-              className="sh-spring-tap inline-flex min-h-[36px] items-center gap-2.5 self-start text-sm font-semibold"
+              role="switch"
+              aria-checked={schedule.preheat}
+              onClick={() => onToggleFlag('preheat')}
+              className="sh-spring-tap flex min-h-[36px] min-w-0 items-center justify-between gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap sm:px-3 sm:text-xs"
+              style={{
+                background: 'var(--elev)',
+                borderColor: schedule.preheat ? 'var(--heat)' : 'var(--border)',
+              }}
             >
-              <span
-                className="flex h-5 w-5 items-center justify-center rounded-md border transition-colors"
-                style={
-                  schedule.enabled
-                    ? { background: 'var(--tint)', borderColor: 'var(--tint)', color: 'var(--tint-fg)' }
-                    : { background: 'var(--elev)', borderColor: 'var(--border)' }
-                }
-              >
-                {schedule.enabled && <Check className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />}
-              </span>
-              <span>Program activ</span>
-            </button>
-
-            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={schedule.preheat}
-                onClick={() => onToggleFlag('preheat')}
-                className="inline-flex min-h-[36px] items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold sm:justify-center"
-                style={{
-                  background: 'var(--elev)',
-                  borderColor: schedule.preheat ? 'var(--heat)' : 'var(--border)',
-                }}
-              >
-                <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <Flame
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">Pre-încălzire</span>
-                </span>
-                <span
-                  className="font-mono-tabular shrink-0 text-[10px] font-bold"
+              <span className="inline-flex min-w-0 items-center gap-1 sm:gap-1.5">
+                <Flame
+                  className="hidden h-3.5 w-3.5 shrink-0 min-[390px]:inline"
                   style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
-                >
-                  {schedule.preheat ? 'ON' : 'OFF'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={schedule.windowGuard}
-                onClick={() => onToggleFlag('windowGuard')}
-                className="inline-flex min-h-[36px] items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold sm:justify-center"
-                style={{
-                  background: 'var(--elev)',
-                  borderColor: schedule.windowGuard ? 'var(--heat)' : 'var(--border)',
-                }}
+                  aria-hidden="true"
+                />
+                <span className="truncate">Pre-încălzire</span>
+              </span>
+              <span
+                className="shrink-0 text-[10.5px] font-bold"
+                style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
               >
-                <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <Wind
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: schedule.windowGuard ? 'var(--heat)' : 'var(--muted)' }}
-                    aria-hidden="true"
-                  />
-                  <span className="text-left leading-tight">Fereastră (-{params.windowThreshold.toFixed(1)}°)</span>
-                </span>
-                <span
-                  className="font-mono-tabular shrink-0 text-[10px] font-bold"
+                {schedule.preheat ? 'Pornit' : 'Oprit'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={schedule.windowGuard}
+              onClick={() => onToggleFlag('windowGuard')}
+              className="sh-spring-tap flex min-h-[36px] min-w-0 items-center justify-between gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap sm:px-3 sm:text-xs"
+              style={{
+                background: 'var(--elev)',
+                borderColor: schedule.windowGuard ? 'var(--heat)' : 'var(--border)',
+              }}
+            >
+              <span className="inline-flex min-w-0 items-center gap-1 sm:gap-1.5">
+                <Wind
+                  className="hidden h-3.5 w-3.5 shrink-0 min-[390px]:inline"
                   style={{ color: schedule.windowGuard ? 'var(--heat)' : 'var(--muted)' }}
-                >
-                  {schedule.windowGuard ? 'ON' : 'OFF'}
-                </span>
-              </button>
-            </div>
+                  aria-hidden="true"
+                />
+                <span className="truncate">Fereastră (-{params.windowThreshold.toFixed(1)}°)</span>
+              </span>
+              <span
+                className="shrink-0 text-[10.5px] font-bold"
+                style={{ color: schedule.windowGuard ? 'var(--heat)' : 'var(--muted)' }}
+              >
+                {schedule.windowGuard ? 'Pornit' : 'Oprit'}
+              </span>
+            </button>
           </div>
 
-          {/* Mode selector buttons */}
-          <div className="mt-4">
-            <div className="mb-2 text-xs font-bold">Tip program:</div>
+          {/* Segmented mode control */}
+          <div className="mt-3">
             <div
               role="radiogroup"
               aria-label="Tip program temperatură"
-              className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center"
+              className="grid grid-cols-2 gap-1 rounded-xl border p-1 sm:grid-cols-4"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
             >
               {MODE_OPTIONS.map((opt) => {
                 const active = schedule.mode === opt.id;
@@ -732,18 +712,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     role="radio"
                     aria-checked={active}
                     onClick={() => handleModeChange(opt.id)}
-                    className="min-h-[38px] rounded-xl border px-2.5 py-2 text-center text-xs font-bold leading-tight transition-colors sm:px-3.5"
+                    className="sh-spring-tap min-h-[34px] rounded-lg px-2 py-1.5 text-center text-xs font-bold leading-tight whitespace-nowrap transition-colors"
                     style={
                       active
                         ? {
                             background: 'var(--tint)',
-                            borderColor: 'transparent',
                             color: 'var(--tint-fg)',
                           }
                         : {
-                            background: 'var(--elev)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--fg)',
+                            color: 'var(--muted)',
                           }
                     }
                   >
@@ -955,16 +932,27 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </div>
           )}
         </div>
+        <div
+          className="mt-4 flex flex-wrap items-center justify-end border-t pt-3"
+          style={{ borderColor: 'var(--border)' }}
+        >
+          <button
+            type="button"
+            onClick={onFactoryReset}
+            className="sh-spring-tap inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+          >
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Resetează programul implicit</span>
+          </button>
+        </div>
       </section>
 
-      {/* Section 1.2: Away Temperatures */}
+      {/* Mod Plecat (Vacanță) */}
       <section className="sh-card p-4 sm:p-5" aria-label="Temperaturi mod Plecat">
-        <div
-          className="text-[11px] font-bold uppercase tracking-wider"
-          style={{ color: 'var(--muted)' }}
-        >
-          1.2 Temperaturi mod Plecat (Away)
-        </div>
+        <h2 className="text-sm font-bold">
+          Mod Plecat (Vacanță)
+        </h2>
         <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
           O singură temperatură generală pentru toate zonele, sau personalizată per cameră.
         </p>

@@ -5,6 +5,22 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [25.12.2026] - Compact Dashboard Islands, Refined Settings/Schedule UX & Theme Swatches
+
+- **Dashboard island reordering & compaction (`webapp/App.tsx`, `webapp/components/LeftColumn.tsx`, `webapp/components/RightColumn.tsx`, `webapp/index.css`):**
+  - Removed duplicate mobile summary strip (`Centrală: ... | Afară ...`) under `<Header />` while preserving the conditional active DTC alert banner (`topAlert`).
+  - Split `LeftColumn` into `WeatherIsland`, `BoilerIsland`, and `GasIsland` so mobile renders `Header` -> compact `WeatherIsland` (`38 px`) -> compact unified `BoilerIsland` (`58 px`, `Centrală · <status>` / `Automat` + `Azi`/`Ieri`) -> `ZoneCard`s -> `GasIsland` -> `RightColumn`.
+  - Scoped collapsible `localStorage` keys by viewport class (`isDesktopExpandedViewport()` / `getCollapsibleKey()`) with no mount-time writes so `< 768 px` starts collapsed and `>= 768 px` starts expanded without cross-viewport poisoning.
+  - Balanced 3-column tablet-landscape grid (`minmax(0, 1.12fr) minmax(0, 1.34fr) minmax(0, 0.94fr)`) and added `.sh-events-list-fade` overflow mask + adjusted event list max-height so `1024x768` fits 5 events without mid-glyph clipping.
+- **Settings, Schedule, Theme Swatches & Cloud Modal (`webapp/components/AdminView.tsx`, `webapp/components/ScheduleView.tsx`, `webapp/components/CloudShell.tsx`, `webapp/components/Header.tsx`, `webapp/components/PWAInstallButton.tsx`, `webapp/components/ZoneCard.tsx`, `webapp/engine/themes.ts`, `webapp/components/WeatherBackdrop.tsx`):**
+  - Kept `Setări Sistem` header + `Mod Tehnic` switch on one row with concise consumer subtitle (`${n} camere · v${ver}`), and redesigned `Aspect & Temă` as a compact 6-swatch dual-tone selector (`Carbon`, `Alpin`, `Ardezie`, `OLED`, `Nordic`, `Atmosferă`) with crisper `meteo-live` surface opacity and softened rain streaks.
+  - Rebuilt `Program & Confort`: removed numeric prefixes (`1.`, `1.1`, `1.2`), added master `Program activ` switch in header, moved reset to footer (`Resetează programul implicit`), added full-width non-truncating active Away banner, segmented mode selector (`L–V + Weekend`, `Zilnic`, `7 Zile`, `Constant 24/7`), and equal single-line `Pornit`/`Oprit` feature pills.
+  - Compacted `Locație meteo` (single search/GPS row; hidden raw coords & confirm bar until dirty in `!techMode`; inline `[lat,lon] [Salvează]` in `techMode`), `renderParamGrid`, `Dispozitiv, Backup & Acces` (even grid + separated `Resetare la fabrică` footer), and `Actualizare Software` (`La zi` badge, inline check action, `verificat chiar acum`, iOS toggle switch).
+  - Translated `CloudShell` roles (`Proprietar`, `Membru`, `Instalator`), fixed 2-row invite form, fixed stale `"sau în Admin"` -> `"sau în Setări"`, prevented `Header` brand truncation across `320px–1440px` (even with `PWAInstallButton` + `Plecat`), and harmonized `ZoneCard` `· Boost` sizing.
+- **Housekeeping & live UI deploy (`tools/sh_test_ui.py`, `sh-hub`):**
+  - Updated remaining `"Admin"` selectors in `tools/sh_test_ui.py` to `"Setări"` + `ensure_tech_mode()`.
+  - Published UI-only **`index.html.gz` (`228,649 B`, `sha256=0b65b3093102...`)** signed under existing **`v1.12.24.08`** to `sh-hub` (`192.168.1.11:8098`; `firmware.bin` untouched at `1,484,512 B`, `sha256=bf435dbe5163...`). Local ESP32 `/index.html.gz` update remains pending owner confirmation of UI stability.
+
 ## [25.12.2026] - Industrial Typography, Consumer UI Overhaul, 8-Zone Cloud History & Local Cloud/RTOS Hardening
 
 - **Web UI & Typography (`index.html`, `webapp/*`, `hub/guide.html`, `hub/admin.html` — deployed to `sh-hub` under `v1.12.24.08`):**

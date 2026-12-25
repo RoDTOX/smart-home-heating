@@ -10,6 +10,7 @@ import {
   KeyRound,
   Layers,
   LineChart,
+  MapPin,
   Plus,
   Power,
   Radio,
@@ -281,8 +282,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
   const [paramError, setParamError] = useState<string | null>(null);
   const [coordsDraft, setCoordsDraft] = useState<string | null>(null);
+  const [showManualCoords, setShowManualCoords] = useState(false);
   const [cityQuery, setCityQuery] = useState('');
   const [cityLookupMsg, setCityLookupMsg] = useState<string | null>(null);
+  const coordsDirty = coordsDraft !== null && coordsDraft.trim() !== state.weather.coords;
+
+  const handleCitySearch = async () => {
+    const q = cityQuery.trim();
+    if (q.length < 2) {
+      setCityLookupMsg('Introduceți minim 2 caractere.');
+      return;
+    }
+    setCityLookupMsg('Caut...');
+    try {
+      const res = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=ro`,
+        { signal: AbortSignal.timeout(4000) },
+      );
+      if (!res.ok) throw new Error('HTTP');
+      const data = (await res.json()) as {
+        results?: Array<{ name: string; country?: string; latitude: number; longitude: number }>;
+      };
+      const hit = data.results?.[0];
+      if (!hit) {
+        setCityLookupMsg(`Orașul „${q}” nu a fost găsit.`);
+        return;
+      }
+      setCoordsDraft(`${hit.latitude.toFixed(4)},${hit.longitude.toFixed(4)}`);
+      setCityLookupMsg(`Găsit: ${hit.name}${hit.country ? `, ${hit.country}` : ''}`);
+    } catch {
+      setCityLookupMsg('Eroare la căutarea orașului.');
+    }
+  };
   const [batteryHistory, setBatteryHistory] = useState<BleBatteryRecord[]>([]);
   const [billingDay, setBillingDay] = useState<number>(() => {
     const remote = Number(state.params.gasBillingDay);
@@ -736,7 +767,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         return (
           <div
             key={spec.key}
-            className="flex flex-col justify-between gap-2 rounded-2xl border p-3.5"
+            className="flex flex-col justify-between gap-2 rounded-2xl border p-3"
             style={{
               background: 'var(--elev)',
               borderColor: dirty ? 'var(--heat)' : 'var(--border)',
@@ -761,7 +792,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <span className="font-mono-tabular whitespace-nowrap text-[11px]" style={{ color: 'var(--muted)' }}>
                 {spec.min}–{spec.max} {spec.unit}
               </span>
@@ -1091,15 +1122,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
     <div className="space-y-4">
       {/* Sub-navigation bar */}
       <div className="sh-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-base font-semibold tracking-tight sm:text-lg">
+        <div className="flex flex-nowrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-base font-semibold tracking-tight sm:text-lg">
               {techMode ? 'Setări & Inginerie Controler' : 'Setări Sistem'}
             </h1>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>
+            <p className="truncate text-[11px] sm:text-xs" style={{ color: 'var(--muted)' }}>
               {techMode
                 ? `FW v${state.firmwareVersion} · Placă ${state.boardRelayCount} relee · ${state.zones.length} ${state.zones.length === 1 ? 'zonă configurată' : 'zone configurate'}`
-                : `${state.zones.length} ${state.zones.length === 1 ? 'cameră activă' : 'camere active'} · Software v${state.firmwareVersion}`}
+                : `${state.zones.length} ${state.zones.length === 1 ? 'cameră' : 'camere'} · v${state.firmwareVersion}`}
             </p>
           </div>
           <button
@@ -1107,7 +1138,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             role="switch"
             aria-checked={techMode}
             onClick={() => setTechMode((v) => !v)}
-            className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold"
+            className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap"
             style={
               techMode
                 ? { background: 'var(--warn)', borderColor: 'transparent', color: 'var(--warn-fg)' }
@@ -1152,35 +1183,50 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {tab === 'zones' && (
         <>
         {themeId && onThemeChange && (
-          <section className="sh-card p-4" aria-label="Aspect și temă vizuală">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-sm font-bold">Aspect &amp; Temă Vizuală</h2>
-                <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                  Alege tema aplicației (salvată automat pe acest dispozitiv).
-                </p>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:flex lg:flex-wrap">
-                {THEME_ORDER.map((id) => {
-                  const selected = id === themeId;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => onThemeChange(id)}
-                      className="sh-spring-tap min-h-[34px] rounded-xl border px-3 py-1 text-xs font-semibold whitespace-nowrap"
-                      style={
-                        selected
-                          ? { background: 'var(--tint)', borderColor: 'transparent', color: 'var(--tint-fg)' }
-                          : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
-                      }
+          <section className="sh-card p-3.5" aria-label="Aspect și temă vizuală">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="truncate text-sm font-bold">Aspect &amp; Temă</h2>
+              <span className="shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Salvat pe dispozitiv
+              </span>
+            </div>
+            <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+              {THEME_ORDER.map((id) => {
+                const t = THEMES[id];
+                const selected = id === themeId;
+                const shortLabel = id === 'smartiva-dark' ? 'OLED' : t.label;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={selected}
+                    title={t.label}
+                    onClick={() => onThemeChange(id)}
+                    className="sh-spring-tap flex min-h-[38px] min-w-0 items-center justify-center gap-1.5 rounded-xl border-2 px-2 py-1.5 text-[11px] sm:justify-start sm:text-xs"
+                    style={{
+                      background: selected ? 'color-mix(in srgb, var(--tint) 14%, var(--elev))' : 'var(--elev)',
+                      borderColor: selected ? 'var(--tint)' : 'var(--border)',
+                      color: 'var(--fg)',
+                      fontWeight: selected ? 700 : 600,
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                      style={{
+                        background: `linear-gradient(135deg, ${t.bg} 50%, ${t.surface} 50%)`,
+                        borderColor: t.mode === 'light' ? 'rgba(15, 23, 42, 0.24)' : 'rgba(255, 255, 255, 0.24)',
+                      }}
                     >
-                      {THEMES[id].label}
-                    </button>
-                  );
-                })}
-              </div>
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ background: id === 'meteo-live' ? t.tint : t.heat }}
+                      />
+                    </span>
+                    <span className="truncate whitespace-nowrap">{shortLabel}</span>
+                  </button>
+                );
+              })}
             </div>
           </section>
         )}
@@ -1552,130 +1598,170 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {/* Outdoor Weather Location (FR-9.2) */}
           <div
-            className="mt-4 flex flex-col gap-3 rounded-2xl border p-3.5 lg:flex-row lg:items-center lg:justify-between"
+            className="mt-3.5 space-y-2.5 rounded-2xl border p-3"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
-            <div className="min-w-0">
-              <div className="text-xs font-bold">Locație meteo (Open-Meteo · lat, lon)</div>
-              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                Folosită pentru temperatura exterioară, tendința pe +2 h și prognoza pe 4 zile.
-                {cityLookupMsg && (
-                  <span className="ml-1.5 font-semibold" style={{ color: 'var(--heat)' }}>
-                    {cityLookupMsg}
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1 text-xs font-bold">
+                  {techMode ? 'Locație meteo (Open-Meteo · lat, lon)' : 'Locație meteo'}
+                </div>
+                {techMode ? (
+                  <span
+                    className="font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  >
+                    <MapPin className="h-3 w-3 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                    <span>{state.weather.city || 'Activă'} · {state.weather.temp.toFixed(1)}°C</span>
                   </span>
+                ) : (
+                  <button
+                    type="button"
+                    aria-expanded={showManualCoords}
+                    title="Apasă pentru editare manuală coordonate"
+                    onClick={() => setShowManualCoords((v) => !v)}
+                    className="sh-spring-tap font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
+                    style={{ background: 'var(--surface)', borderColor: showManualCoords ? 'var(--tint)' : 'var(--border)', color: 'var(--fg)' }}
+                  >
+                    <MapPin className="h-3 w-3 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                    <span>{state.weather.city || 'Activă'} · {state.weather.temp.toFixed(1)}°C</span>
+                  </button>
                 )}
+              </div>
+              <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Temperatură exterioară, tendință +2 h și prognoză pe 4 zile.
               </p>
             </div>
-            <div className="flex w-full flex-col gap-2 lg:w-auto lg:flex-row lg:flex-wrap lg:items-center">
-              <div className="flex w-full gap-2 lg:w-auto">
-                <input
-                  type="text"
-                  aria-label="Caută oraș meteo"
-                  value={cityQuery}
-                  onChange={(e) => setCityQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      const btn = e.currentTarget.nextElementSibling as HTMLButtonElement | null;
-                      btn?.click();
-                    }
-                  }}
-                  placeholder="Caută oraș (ex. Otopeni)"
-                  className="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs lg:w-44 lg:flex-none lg:py-1.5"
-                  style={{
-                    background: 'var(--surface)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--fg)',
-                  }}
-                />
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                aria-label="Caută oraș meteo"
+                value={cityQuery}
+                onChange={(e) => setCityQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleCitySearch();
+                  }
+                }}
+                placeholder="Caută oraș (ex. Cluj)"
+                className="min-h-[36px] min-w-0 flex-1 rounded-lg border px-2.5 text-xs"
+                style={{
+                  background: 'var(--surface)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--fg)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => void handleCitySearch()}
+                className="sh-spring-tap min-h-[36px] shrink-0 rounded-lg border px-3 text-xs font-semibold"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              >
+                Caută
+              </button>
+              {typeof window !== 'undefined' && window.isSecureContext && 'geolocation' in navigator && (
                 <button
                   type="button"
-                  onClick={async () => {
-                    const q = cityQuery.trim();
-                    if (q.length < 2) {
-                      setCityLookupMsg('Introduceți minim 2 caractere.');
-                      return;
-                    }
-                    setCityLookupMsg('Caut...');
-                    try {
-                      const res = await fetch(
-                        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=ro`,
-                        { signal: AbortSignal.timeout(4000) },
-                      );
-                      if (!res.ok) throw new Error('HTTP');
-                      const data = (await res.json()) as {
-                        results?: Array<{ name: string; country?: string; latitude: number; longitude: number }>;
-                      };
-                      const hit = data.results?.[0];
-                      if (!hit) {
-                        setCityLookupMsg(`Orașul „${q}” nu a fost găsit.`);
-                        return;
-                      }
-                      setCoordsDraft(`${hit.latitude.toFixed(4)},${hit.longitude.toFixed(4)}`);
-                      setCityLookupMsg(`Găsit: ${hit.name}${hit.country ? `, ${hit.country}` : ''} — apăsați Salvează.`);
-                    } catch {
-                      setCityLookupMsg('Eroare la căutarea orașului.');
-                    }
+                  onClick={() => {
+                    navigator.geolocation.getCurrentPosition(
+                      (pos) => {
+                        setCoordsDraft(`${pos.coords.latitude.toFixed(4)},${pos.coords.longitude.toFixed(4)}`);
+                        setCityLookupMsg('Coordonate GPS preluate');
+                      },
+                      () => {
+                        setCityLookupMsg('GPS indisponibil; folosiți căutarea după oraș.');
+                      },
+                      { timeout: 5000 },
+                    );
                   }}
-                  className="min-h-[34px] shrink-0 rounded-lg border px-3 py-1 text-xs font-semibold"
+                  className="sh-spring-tap min-h-[36px] shrink-0 rounded-lg border px-3 text-xs font-semibold"
                   style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                 >
-                  Caută
+                  GPS
                 </button>
-              </div>
+              )}
+            </div>
 
-              <div className="flex w-full gap-2 lg:w-auto">
+            {!techMode && coordsDirty && !showManualCoords && (
+              <div
+                className="flex flex-col gap-2 rounded-xl border px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                style={{ background: 'var(--surface)', borderColor: 'var(--tint)' }}
+              >
+                <span className="min-w-0 font-semibold" style={{ color: 'var(--fg)' }}>
+                  {cityLookupMsg ?? `Coordonate noi: ${coordsDraft?.trim()}`}
+                </span>
+                <div className="flex shrink-0 items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = (coordsDraft ?? state.weather.coords).trim();
+                      onSetLocation?.(val);
+                      setCoordsDraft(null);
+                      setCityLookupMsg(null);
+                    }}
+                    className="sh-spring-tap min-h-[32px] rounded-lg px-3 text-xs font-bold"
+                    style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                  >
+                    Salvează locația
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoordsDraft(null);
+                      setCityLookupMsg(null);
+                    }}
+                    className="sh-spring-tap min-h-[32px] rounded-lg border px-2.5 text-xs font-semibold"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+                  >
+                    Anulează
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(techMode || showManualCoords) && (
+              <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   aria-label="Coordonate locație meteo (lat,lon)"
                   value={coordsDraft ?? state.weather.coords}
                   onChange={(e) => setCoordsDraft(e.target.value)}
                   placeholder="44.43,26.10"
-                  className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs font-bold lg:w-36 lg:flex-none lg:py-1.5"
+                  className="font-mono-tabular min-h-[36px] min-w-0 flex-1 rounded-lg border px-2.5 text-xs font-bold"
                   style={{
                     background: 'var(--surface)',
-                    borderColor: 'var(--border)',
+                    borderColor: coordsDirty ? 'var(--tint)' : 'var(--border)',
                     color: 'var(--fg)',
                   }}
                 />
-                {typeof window !== 'undefined' && window.isSecureContext && 'geolocation' in navigator && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.geolocation.getCurrentPosition(
-                        (pos) => {
-                          setCoordsDraft(`${pos.coords.latitude.toFixed(4)},${pos.coords.longitude.toFixed(4)}`);
-                          setCityLookupMsg('Coordonate GPS preluate — apăsați Salvează.');
-                        },
-                        () => {
-                          setCityLookupMsg('GPS indisponibil; folosiți căutarea după oraș.');
-                        },
-                        { timeout: 5000 },
-                      );
-                    }}
-                    className="min-h-[34px] shrink-0 rounded-lg border px-3 py-1 text-xs font-semibold"
-                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                  >
-                    GPS
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={!coordsDirty}
+                  onClick={() => {
+                    const val = (coordsDraft ?? state.weather.coords).trim();
+                    onSetLocation?.(val);
+                    setCoordsDraft(null);
+                    setCityLookupMsg(null);
+                  }}
+                  className="sh-spring-tap min-h-[36px] shrink-0 rounded-lg px-3 text-xs font-bold transition-opacity disabled:opacity-45"
+                  style={
+                    coordsDirty
+                      ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                      : { background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--border)' }
+                  }
+                >
+                  Salvează
+                </button>
               </div>
+            )}
 
-              <button
-                type="button"
-                disabled={coordsDraft === null || coordsDraft.trim() === state.weather.coords}
-                onClick={() => {
-                  const val = (coordsDraft ?? state.weather.coords).trim();
-                  onSetLocation?.(val);
-                  setCoordsDraft(null);
-                  setCityLookupMsg(null);
-                }}
-                className="min-h-[36px] w-full shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-opacity disabled:opacity-40 lg:w-auto"
-                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-              >
-                Salvează locația
-              </button>
-            </div>
+            {cityLookupMsg && (!coordsDirty || techMode || showManualCoords) && (
+              <p className="text-[11px] font-semibold" style={{ color: 'var(--heat)' }}>
+                {cityLookupMsg}
+              </p>
+            )}
           </div>
 
           {renderParamGrid(
@@ -1714,77 +1800,85 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
         {/* Compact Security & Config Backup (replaces standalone Config JSON tab) */}
         <section className="sh-card p-4" aria-label="Securitate și backup configurație">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold">Securitate &amp; Backup Configurație</h2>
-              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                {techMode ? (
-                  <>
-                    Parolă acces local (fallback: buton fizic <strong>BOOT</strong> 10s pe ESP32) și export/import rapid JSON.
-                  </>
-                ) : (
-                  <>
-                    Parolă acces local (repornire controler: ține apăsat butonul <strong>BOOT</strong> 10s) și export/import rapid al setărilor.
-                  </>
-                )}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <a
-                href="wifi"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Configurare Wi-Fi</span>
-              </a>
-              <button
-                type="button"
-                onClick={handleExportDownload}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Export JSON</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowJsonImport((v) => !v)}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <FileJson className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Import JSON</span>
-              </button>
-              {onLogout && (
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  className="min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--danger)' }}
-                >
-                  Deconectare
-                </button>
+          <div>
+            <h2 className="text-sm font-bold">
+              {techMode ? 'Securitate & Backup Configurație' : 'Dispozitiv, Backup & Acces'}
+            </h2>
+            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+              {techMode ? (
+                <>
+                  Parolă acces local (fallback: buton fizic <strong>BOOT</strong> 10s pe ESP32) și export/import rapid JSON.
+                </>
+              ) : (
+                'Copie de siguranță a setărilor și administrare conexiune locală.'
               )}
-              {liveMode && (
-                <button
-                  type="button"
-                  disabled={factoryBusy}
-                  onClick={() => {
-                    setFactoryMsg(null);
-                    setFactoryStep((s) => (s === 0 ? 1 : 0));
-                  }}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
-                >
-                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Resetare la fabrică</span>
-                </button>
-              )}
-            </div>
+            </p>
           </div>
+
+          <div className={`mt-3 grid gap-2 ${onLogout ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
+            <a
+              href="wifi"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sh-spring-tap inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-center text-[11px] font-semibold leading-tight sm:text-xs"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            >
+              <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Configurare Wi-Fi</span>
+            </a>
+            <button
+              type="button"
+              onClick={handleExportDownload}
+              className="sh-spring-tap inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-center text-[11px] font-semibold leading-tight sm:text-xs"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{techMode ? 'Export JSON' : 'Salvează backup'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowJsonImport((v) => !v)}
+              className="sh-spring-tap inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-center text-[11px] font-semibold leading-tight sm:text-xs"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            >
+              <FileJson className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{techMode ? 'Import JSON' : 'Încarcă backup'}</span>
+            </button>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="sh-spring-tap inline-flex min-h-[38px] w-full items-center justify-center rounded-xl border px-2 py-1.5 text-center text-[11px] font-semibold leading-tight sm:text-xs"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--danger)' }}
+              >
+                Deconectare
+              </button>
+            )}
+          </div>
+
+          {liveMode && (
+            <div
+              className="mt-3 flex items-center justify-between gap-3 border-t pt-3"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              <span className="min-w-0 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Ștergere completă setări și Wi-Fi
+              </span>
+              <button
+                type="button"
+                disabled={factoryBusy}
+                onClick={() => {
+                  setFactoryMsg(null);
+                  setFactoryStep((s) => (s === 0 ? 1 : 0));
+                }}
+                className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-semibold whitespace-nowrap disabled:opacity-50"
+                style={{ background: 'var(--elev)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Resetare la fabrică</span>
+              </button>
+            </div>
+          )}
 
           {liveMode && factoryStep > 0 && (
             <div
@@ -2129,61 +2223,41 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
         {/* Pull-OTA Remote Updates & 100% Local Opt-Out */}
         <section className="sh-card p-4" aria-label={techMode ? 'Update-uri OTA (Pull-OTA)' : 'Actualizare software'}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-bold">{techMode ? 'Update-uri Firmware (Pull-OTA)' : 'Actualizare Software'}</h2>
-                {otaStatus && !otaStatus.checkEnabled && (
+                {otaStatus && !otaStatus.checkEnabled ? (
                   <span
                     className="rounded-full border px-2 py-0.5 text-[10px] font-bold"
                     style={{ background: 'var(--elev)', borderColor: 'var(--ok)', color: 'var(--ok)' }}
                   >
                     100% Local
                   </span>
-                )}
-                {otaStatus?.updateAvailable && (
+                ) : otaStatus?.updateAvailable ? (
                   <span
                     className="rounded-full px-2 py-0.5 text-[10px] font-bold"
                     style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                   >
                     Disponibil v{otaStatus.latestVersion}
                   </span>
-                )}
+                ) : otaStatus ? (
+                  <span
+                    className="rounded-full border px-2 py-0.5 text-[10px] font-bold"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--ok)', color: 'var(--ok)' }}
+                  >
+                    La zi
+                  </span>
+                ) : null}
               </div>
-              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                {techMode
-                  ? `Verificare ECDSA + SHA-256 din Hub (${otaStatus?.serverUrl ?? 'http://heating.mysmarthome.cc'}). Pornire permisă doar cu centrala oprită.`
-                  : 'Verificare automată a semnăturii de securitate. Instalarea pornește doar cu centrala oprită.'}
-              </p>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {otaStatus && onOtaToggleEnabled && (
-                <button
-                  type="button"
-                  disabled={!liveMode}
-                  onClick={() => onOtaToggleEnabled(!otaStatus.checkEnabled)}
-                  className="min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
-                  style={{
-                    background: 'var(--elev)',
-                    borderColor: otaStatus.checkEnabled ? 'var(--ok)' : 'var(--border)',
-                    color: otaStatus.checkEnabled ? 'var(--ok)' : 'var(--muted)',
-                  }}
-                >
-                  {techMode
-                    ? otaStatus.checkEnabled
-                      ? 'Auto-check 1x/zi: ON'
-                      : 'Auto-check: OFF (Local)'
-                    : otaStatus.checkEnabled
-                      ? 'Verificare automată zilnică: Pornită'
-                      : 'Verificare automată: Oprită (Local)'}
-                </button>
-              )}
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {onOtaCheck && (
                 <button
                   type="button"
                   disabled={!liveMode || otaStatus?.state === 'checking' || otaStatus?.state === 'downloading' || otaStatus?.state === 'waiting_boiler_off'}
                   onClick={onOtaCheck}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold whitespace-nowrap disabled:opacity-50"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${otaStatus?.state === 'checking' ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -2195,7 +2269,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="button"
                   disabled={!liveMode || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting' || otaStatus.state === 'waiting_boiler_off'}
                   onClick={onOtaPull}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-45"
+                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11.5px] font-bold whitespace-nowrap disabled:opacity-45"
                   style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2212,12 +2286,63 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
 
           {otaStatus && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-              <span>Curent: <strong style={{ color: 'var(--fg)' }}>v{otaStatus.currentVersion}</strong></span>
-              <span>{techMode ? 'Hub' : 'Disponibil'}: <strong style={{ color: 'var(--fg)' }}>{otaStatus.latestVersion ? `v${otaStatus.latestVersion}` : '—'}</strong></span>
-              {otaStatus.hasChecked && (
-                <span>Ultima verificare: acum {otaStatus.lastCheckSecAgo < 60 ? `${otaStatus.lastCheckSecAgo}s` : `${Math.round(otaStatus.lastCheckSecAgo / 60)}m`}</span>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+              <span className="font-mono-tabular whitespace-nowrap" style={{ color: 'var(--fg)' }}>
+                v{otaStatus.currentVersion}
+              </span>
+              {techMode && otaStatus.latestVersion && (
+                <span className="whitespace-nowrap">· Hub v{otaStatus.latestVersion}</span>
               )}
+              {otaStatus.hasChecked && (
+                <span className="whitespace-nowrap">
+                  ·{' '}
+                  {otaStatus.lastCheckSecAgo < 5
+                    ? 'verificat chiar acum'
+                    : otaStatus.lastCheckSecAgo < 60
+                      ? `verificat acum ${otaStatus.lastCheckSecAgo}s`
+                      : `verificat acum ${Math.round(otaStatus.lastCheckSecAgo / 60)}m`}
+                </span>
+              )}
+            </p>
+          )}
+
+          {otaStatus && onOtaToggleEnabled && (
+            <div
+              className="mt-3 flex items-center justify-between gap-3 rounded-xl border px-3 py-2"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">Verificare automată zilnică</div>
+                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {techMode
+                    ? `ECDSA + SHA-256 · ${otaStatus.serverUrl ?? 'http://heating.mysmarthome.cc'}`
+                    : 'Instalarea pornește doar cu centrala oprită'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={otaStatus.checkEnabled}
+                aria-label="Verificare automată zilnică"
+                disabled={!liveMode}
+                onClick={() => onOtaToggleEnabled(!otaStatus.checkEnabled)}
+                className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50"
+                style={{
+                  background: otaStatus.checkEnabled ? 'var(--ok)' : 'var(--surface)',
+                  border: `1px solid ${otaStatus.checkEnabled ? 'var(--ok)' : 'var(--border)'}`,
+                }}
+              >
+                <span
+                  className={`inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform ${
+                    otaStatus.checkEnabled ? 'translate-x-[21px]' : 'translate-x-[2px]'
+                  }`}
+                />
+              </button>
+            </div>
+          )}
+
+          {otaStatus && (otaStatus.state === 'waiting_boiler_off' || (!otaStatus.canStartOta && otaStatus.quietReason) || otaStatus.lastError) && (
+            <div className="mt-2.5 flex flex-col gap-1 text-[11px]">
               {otaStatus.state === 'waiting_boiler_off' ? (
                 <span style={{ color: 'var(--warn)' }}>
                   {techMode

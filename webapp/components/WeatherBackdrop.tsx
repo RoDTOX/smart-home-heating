@@ -174,18 +174,18 @@ export const WeatherBackdrop: React.FC<WeatherBackdropProps> = ({ code, isDay })
 
       {/* Slanted falling rain streaks */}
       {scene === 'rain' && (
-        <div className="absolute inset-0">
+        <div className="absolute inset-0 opacity-50">
           {RAINDROPS.map((drop, idx) => (
             <span
               key={idx}
-              className="animate-sh-rain absolute top-0 w-[1.5px] rounded-full"
+              className="animate-sh-rain absolute top-0 w-[1.25px] rounded-full"
               style={{
                 left: drop.left,
                 height: drop.height,
                 animationDelay: drop.delay,
                 animationDuration: drop.duration,
                 background:
-                  'linear-gradient(180deg, rgba(148, 197, 255, 0) 0%, rgba(186, 230, 253, 0.68) 100%)',
+                  'linear-gradient(180deg, rgba(148, 197, 255, 0) 0%, rgba(186, 230, 253, 0.42) 100%)',
               }}
             />
           ))}

@@ -4,7 +4,7 @@ import { AssistantDrawer } from './components/AssistantDrawer';
 import { CloudAuthScreen, CloudEmptyDevices, CloudTopBar, CloudVerifyBanner, fmtErr as fmtCloudErr } from './components/CloudShell';
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, MobileTabBar, type ActiveView } from './components/Header';
-import { LeftColumn } from './components/LeftColumn';
+import { BoilerIsland, GasIsland, WeatherIsland } from './components/LeftColumn';
 import { RightColumn } from './components/RightColumn';
 import { ScheduleView } from './components/ScheduleView';
 import { WeatherBackdrop } from './components/WeatherBackdrop';
@@ -2001,7 +2001,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <main className={`sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 sm:px-4 sm:pt-3 ${showDashboardChrome ? 'pb-24 md:pb-5' : 'pb-6'}`}>
+        <main className={`sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 sm:px-4 sm:pt-3 ${showDashboardChrome ? 'pb-28 md:pb-10' : 'pb-6'}`}>
           {!liveReady || (!isSimForced() && !isCloudMode && !liveMode) ? (
             <div className="flex min-h-[60dvh] items-center justify-center px-3">
               <div className="sh-card w-full max-w-sm p-6 text-center">
@@ -2126,31 +2126,16 @@ export const App: React.FC = () => {
                 </div>
               )}
               {activeView === 'dashboard' && (() => {
-                const topAlert = system.dtcs.find((d) => d.active && d.code !== 'DTC-402');
-                const boilerSummary = system.boiler.on
-                  ? 'Încălzește'
-                  : system.boiler.interlockRemainingSec > 0
-                    ? 'Se deschid circuitele'
-                    : system.boiler.antiCycleRemainingSec > 0
-                      ? 'Pauză protecție'
-                      : system.zones.some((z) => z.valveOpen)
-                        ? 'Se pregătește pornirea'
-                        : 'Oprită';
+                const topAlert = system.dtcs.find(
+                  (d) =>
+                    d.active &&
+                    d.code !== 'DTC-402' &&
+                    (d.severity === 'danger' || d.severity === 'warn'),
+                );
                 return (
                   <>
-                    <div className="mb-3 space-y-2 md:hidden">
-                      <div
-                        className="sh-card flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
-                        aria-label="Rezumat centrală și exterior"
-                      >
-                        <span className="truncate font-semibold" style={{ color: system.boiler.on ? 'var(--heat)' : 'var(--fg)' }}>
-                          Centrală: {boilerSummary}
-                        </span>
-                        <span className="font-mono-tabular shrink-0 whitespace-nowrap" style={{ color: 'var(--muted)' }}>
-                          Afară <strong style={{ color: 'var(--fg)' }}>{system.weather.temp.toFixed(1)}°C</strong>
-                        </span>
-                      </div>
-                      {topAlert && (
+                    {topAlert && (
+                      <div className="mb-3 md:hidden">
                         <button
                           type="button"
                           onClick={() => {
@@ -2167,11 +2152,11 @@ export const App: React.FC = () => {
                           <span className="truncate">Atenție: {topAlert.name}</span>
                           <span className="shrink-0 text-[11px] opacity-80">Detalii</span>
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                     <div className="sh-dashboard-grid sh-wall-gap grid grid-cols-1 items-start gap-3 md:grid-cols-[1fr_1.18fr] md:gap-4 lg:grid-cols-[1fr_1.48fr_1fr] lg:gap-4">
-                      <div className="order-2 min-w-0 md:order-1">
-                        <LeftColumn
+                      <div className="sh-left-col sh-wall-gap gap-3 md:gap-4">
+                        <WeatherIsland
                           state={system}
                           clockHm={clockHm}
                           clockSs={clockSs}
@@ -2179,11 +2164,17 @@ export const App: React.FC = () => {
                           isMeteoLive={themeId === 'meteo-live'}
                           onRefreshWeather={handleRefreshWeather}
                           onSelectWeatherScene={handleSelectWeatherScene}
+                          className="order-1"
+                        />
+                        <BoilerIsland state={system} className="order-2" />
+                        <GasIsland
+                          state={system}
                           onOpenGasModal={() => setGasModalOpen(true)}
+                          className="order-4"
                         />
                       </div>
 
-                      <div className="sh-wall-gap order-1 flex min-w-0 flex-col gap-3 md:order-2">
+                      <div className="sh-wall-gap order-3 flex min-w-0 flex-col gap-3 md:order-2 md:gap-4">
                         {system.zones.map((zone) => (
                           <ZoneCard
                             key={zone.id}
@@ -2200,7 +2191,7 @@ export const App: React.FC = () => {
                         ))}
                       </div>
 
-                      <div className="sh-right-col-span order-3 min-w-0 md:col-span-2 lg:col-span-1">
+                      <div className="sh-right-col-span order-5 min-w-0 md:order-3 md:col-span-2 lg:col-span-1">
                         <RightColumn state={system} onClearEvents={handleClearEvents} />
                       </div>
                     </div>

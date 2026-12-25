@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, ChevronDown, Trash2 } from 'lucide-react';
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
 import { GlobalTelemetryChart } from './Charts';
+import { getCollapsibleKey, isDesktopExpandedViewport } from './LeftColumn';
 
 interface RightColumnProps {
   state: HeatingSystemState;
@@ -13,38 +14,75 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
   const [range, setRange] = useState<'24h' | '5d'>('24h');
   const [chartOpen, setChartOpen] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem('shh-ui-chart-open');
+      const saved = localStorage.getItem(getCollapsibleKey('shh-ui-chart-open'));
       if (saved === '1' || saved === '0') return saved === '1';
     } catch {
       // ignore
     }
-    return typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440;
+    return isDesktopExpandedViewport();
   });
   const [systemOpen, setSystemOpen] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem('shh-ui-system-open');
+      const saved = localStorage.getItem(getCollapsibleKey('shh-ui-system-open'));
       if (saved === '1' || saved === '0') return saved === '1';
     } catch {
       // ignore
     }
-    return typeof window !== 'undefined' && window.innerWidth >= 720 && window.innerHeight > 440;
+    return isDesktopExpandedViewport();
   });
-  React.useEffect(() => {
+  const handleToggleChart = () => {
+    const next = !chartOpen;
+    setChartOpen(next);
     try {
-      localStorage.setItem('shh-ui-chart-open', chartOpen ? '1' : '0');
+      localStorage.setItem(getCollapsibleKey('shh-ui-chart-open'), next ? '1' : '0');
     } catch {
       // ignore
     }
-  }, [chartOpen]);
-  React.useEffect(() => {
+  };
+  const handleToggleSystem = () => {
+    const next = !systemOpen;
+    setSystemOpen(next);
     try {
-      localStorage.setItem('shh-ui-system-open', systemOpen ? '1' : '0');
+      localStorage.setItem(getCollapsibleKey('shh-ui-system-open'), next ? '1' : '0');
     } catch {
       // ignore
     }
-  }, [systemOpen]);
+  };
   const visibleDtcs = state.dtcs.filter((d) => !(d.code === 'DTC-402' && !d.active));
   const visibleEvents = state.events.filter((ev) => ev.code !== 'DTC-402').slice(0, 8);
+  const eventsListRef = useRef<HTMLUListElement>(null);
+  const [eventsFadeBottom, setEventsFadeBottom] = useState(false);
+
+  const updateEventsFade = useCallback(() => {
+    const el = eventsListRef.current;
+    if (!el) {
+      setEventsFadeBottom(false);
+      return;
+    }
+    const moreBelow =
+      el.scrollHeight > el.clientHeight + 2 &&
+      el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+    setEventsFadeBottom(moreBelow);
+  }, []);
+
+  useEffect(() => {
+    if (!systemOpen) {
+      setEventsFadeBottom(false);
+      return;
+    }
+    updateEventsFade();
+    const el = eventsListRef.current;
+    let ro: ResizeObserver | undefined;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateEventsFade);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', updateEventsFade);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateEventsFade);
+    };
+  }, [systemOpen, visibleEvents.length, updateEventsFade]);
   const hasDangerAlert = visibleDtcs.some((d) => d.active && d.severity === 'danger');
   const hasWarnAlert = visibleDtcs.some((d) => d.active && d.severity === 'warn');
 
@@ -54,7 +92,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
       <section className="sh-card sh-wall-pad p-4" aria-label="Telemetrie globală toate camerele">
         <button
           type="button"
-          onClick={() => setChartOpen((v) => !v)}
+          onClick={handleToggleChart}
           aria-expanded={chartOpen}
           className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
         >
@@ -132,7 +170,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
       <section id="sh-system-state" className="sh-card sh-wall-pad p-4" aria-label="Stare sistem">
         <button
           type="button"
-          onClick={() => setSystemOpen((v) => !v)}
+          onClick={handleToggleSystem}
           aria-expanded={systemOpen}
           className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
         >
@@ -236,7 +274,12 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                   <span>Curăță</span>
                 </button>
               </div>
-              <ul className="sh-events-list divide-y overflow-y-auto pr-1 text-[11.5px]" style={{ borderColor: 'var(--border)' }}>
+              <ul
+                ref={eventsListRef}
+                onScroll={updateEventsFade}
+                className={`sh-events-list divide-y overflow-y-auto pr-1 text-[11.5px]${eventsFadeBottom ? ' sh-events-list-fade' : ''}`}
+                style={{ borderColor: 'var(--border)' }}
+              >
                 {visibleEvents.length === 0 ? (
                   <li className="py-1 text-xs" style={{ color: 'var(--muted)' }}>
                     Niciun eveniment recent.

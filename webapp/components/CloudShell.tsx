@@ -17,6 +17,12 @@ import {
   type NearbyDevice,
 } from '../engine/cloudApi';
 
+const ROLE_LABELS_RO: Record<string, string> = {
+  owner: 'Proprietar',
+  member: 'Membru',
+  installer: 'Instalator',
+};
+
 const ERR_LABELS: Record<string, string> = {
   invalid_email: 'Adresă de email invalidă.',
   password_too_short: 'Parola trebuie să aibă minim 8 caractere.',
@@ -584,7 +590,7 @@ export const CloudTopBar: React.FC<{
             <p className="mt-3 text-xs" style={{ color: 'var(--muted)' }}>
               {nearby.length > 0
                 ? 'Sau introdu manual codul unic al plăcii (SH-XXXXXX):'
-                : 'Introdu codul unic al plăcii (tipărit pe cutie / afișat în setup-ul Wi-Fi sau în Admin):'}
+                : 'Introdu codul unic al plăcii (tipărit pe cutie / afișat în setup-ul Wi-Fi sau în Setări):'}
             </p>
             <input
               type="text"
@@ -674,14 +680,14 @@ export const CloudTopBar: React.FC<{
                 type="text"
                 value={renameDraft}
                 onChange={(e) => setRenameDraft(e.target.value)}
-                className="min-h-[38px] flex-1 rounded-xl border px-3 text-xs font-semibold outline-none"
+                className="min-h-[38px] min-w-0 flex-1 rounded-xl border px-3 text-xs font-semibold outline-none"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
               />
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleRename()}
-                className="rounded-xl border px-3 text-xs font-semibold"
+                className="min-h-[38px] shrink-0 rounded-xl border px-3 text-xs font-semibold"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
                 Redenumește
@@ -694,11 +700,14 @@ export const CloudTopBar: React.FC<{
                 {current.members.map((m) => (
                   <div
                     key={m.userId}
-                    className="flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs"
                     style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                   >
-                    <span>
-                      <strong>{m.name}</strong> <span style={{ color: 'var(--muted)' }}>({m.email}) · {m.role}</span>
+                    <span className="min-w-0 break-words">
+                      <strong>{m.name}</strong>{' '}
+                      <span style={{ color: 'var(--muted)' }}>
+                        ({m.email}) · {ROLE_LABELS_RO[m.role] ?? m.role}
+                      </span>
                     </span>
                     {m.userId !== user.id && (
                       <button
@@ -706,6 +715,7 @@ export const CloudTopBar: React.FC<{
                         disabled={busy}
                         onClick={() => void handleRemoveMember(m.userId)}
                         aria-label={`Elimină ${m.email}`}
+                        className="shrink-0"
                         style={{ color: 'var(--danger)' }}
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -716,34 +726,36 @@ export const CloudTopBar: React.FC<{
               </div>
             </div>
 
-            <form onSubmit={(e) => void handleInvite(e)} className="mt-4 flex flex-wrap gap-2">
+            <form onSubmit={(e) => void handleInvite(e)} className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
               <input
                 type="email"
                 required
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
                 placeholder="Email utilizator înregistrat"
-                className="min-h-[38px] min-w-[160px] flex-1 rounded-xl border px-3 text-xs outline-none"
+                className="min-h-[38px] w-full min-w-0 rounded-xl border px-3 text-xs outline-none sm:flex-1"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
               />
-              <select
-                value={inviteRole}
-                onChange={(e) => setInviteRole(e.target.value as 'member' | 'installer' | 'owner')}
-                className="min-h-[38px] rounded-xl border px-2 text-xs outline-none"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-              >
-                <option value="member">Member</option>
-                <option value="installer">Installer</option>
-                <option value="owner">Co-Owner</option>
-              </select>
-              <button
-                type="submit"
-                disabled={busy}
-                className="min-h-[38px] rounded-xl px-3 text-xs font-bold disabled:opacity-50"
-                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-              >
-                Invită
-              </button>
+              <div className="flex items-center gap-2">
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as 'member' | 'installer' | 'owner')}
+                  className="min-h-[38px] flex-1 rounded-xl border px-2.5 text-xs outline-none sm:w-auto sm:flex-none"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                >
+                  <option value="member">Membru</option>
+                  <option value="installer">Instalator</option>
+                  <option value="owner">Co-proprietar</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="min-h-[38px] shrink-0 rounded-xl px-4 text-xs font-bold disabled:opacity-50"
+                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                >
+                  Invită
+                </button>
+              </div>
             </form>
 
             {modalErr && <p className="mt-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>{modalErr}</p>}

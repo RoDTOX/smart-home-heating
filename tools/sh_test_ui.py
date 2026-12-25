@@ -190,6 +190,17 @@ class AgentBrowser:
             if not self.click_button_text(label, exact=True):
                 raise AssertionError(f"Nav button '{label}' not found")
 
+    def ensure_tech_mode(self) -> None:
+        self.eval_js("""
+        (() => {
+          const btn = Array.from(document.querySelectorAll('button[role="switch"]'))
+            .find(b => (b.innerText || '').includes('Mod Tehnic'));
+          if (btn && btn.getAttribute('aria-checked') !== 'true') btn.click();
+          return true;
+        })()
+        """)
+        self.wait(300)
+
     def unlock_local_admin_if_needed(self, password: str = "dev", via_form: bool = False) -> None:
         if via_form:
             has_form = self.eval_js("Boolean(document.querySelector('input[placeholder=\"Parolă Admin\"]'))")
@@ -729,8 +740,9 @@ class UiTestRunner:
         )
         b.unlock_local_admin_if_needed("dev", via_form=False)
         b.wait_for(lambda: "Living" in b.body_text(), timeout_s=15.0, desc="Board 1 loaded after unlock")
-        b.click_nav("Admin")
+        b.click_nav("Setări")
         b.wait(800)
+        b.ensure_tech_mode()
         assert b.click_button_text("Senzori BLE & Relee", exact=False), "BLE tab button missing"
         b.wait_for(
             lambda: "Chei MiBeacon" in b.body_text() and "BLE-" in b.body_text(),
@@ -781,13 +793,13 @@ class UiTestRunner:
             ov_panou = b.eval_js("({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })")
             assert ov_panou["sw"] <= ov_panou["iw"] + 2, f"Panou horizontal overflow: {ov_panou}"
             nav_txt = b.eval_js("document.querySelector('nav[aria-label=\"Navigare principală\"]')?.innerText || ''")
-            for tab in ("Panou", "Program", "Admin"):
+            for tab in ("Panou", "Program", "Setări"):
                 assert tab in str(nav_txt), f"Bottom nav missing '{tab}' on mobile"
-            b.click_nav("Admin")
+            b.click_nav("Setări")
             b.wait(700)
             ov_admin = b.eval_js("({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })")
-            assert ov_admin["sw"] <= ov_admin["iw"] + 2, f"Admin horizontal overflow: {ov_admin}"
-            return f"panou {ov_panou['sw']}/{ov_panou['iw']}px, admin {ov_admin['sw']}/{ov_admin['iw']}px"
+            assert ov_admin["sw"] <= ov_admin["iw"] + 2, f"Setări horizontal overflow: {ov_admin}"
+            return f"panou {ov_panou['sw']}/{ov_panou['iw']}px, setări {ov_admin['sw']}/{ov_admin['iw']}px"
         finally:
             b.set_viewport(1280, 800)
 
@@ -820,10 +832,11 @@ class UiTestRunner:
                 assert fake_rh not in card_txt, f"Fake demo RH '{fake_rh}' leaked on sensorless {zname}"
 
         # Exercise actual Parolă Admin form once on Board 2 (dev-open accepts any non-empty pass)
-        b.click_nav("Admin")
+        b.click_nav("Setări")
         b.wait(600)
         b.unlock_local_admin_if_needed("dev", via_form=True)
         b.wait(900)
+        b.ensure_tech_mode()
         assert b.click_button_text("Algoritmi & Calibrare", exact=False), "Algo tab button missing"
         b.wait(1500)
         txt = b.body_text()
@@ -846,8 +859,9 @@ class UiTestRunner:
 
         b = self.browser
         try:
-            b.click_nav("Admin")
+            b.click_nav("Setări")
             b.wait(600)
+            b.ensure_tech_mode()
             assert b.click_button_text("Senzori BLE & Relee", exact=False), "BLE & Relee tab missing"
             b.wait_for(lambda: "Mod operare controler" in b.body_text(), timeout_s=8.0, desc="Relay matrix")
 
@@ -934,7 +948,7 @@ class UiTestRunner:
             b.click_nav("Program")
             b.wait(1000)
             if initial_mode == "constant":
-                assert b.click_button_text("Zilnic unificat", exact=False), "Daily mode button not found"
+                assert b.click_button_text("Zilnic", exact=True), "Daily mode button not found"
                 b.wait_for(
                     lambda: _http_get_json(f"http://{ip}/api/schedule").get("scheduleMode") in ("unified", "daily"),
                     timeout_s=6.0,
@@ -1074,8 +1088,9 @@ class UiTestRunner:
         # Select Board 1 (Placa 1 Acasa)
         b.set_input_value('select[aria-label="Selectează locuința"]', hub.b1["id"])
         b.wait_for(lambda: "Living" in b.body_text() and "Adults" in b.body_text(), timeout_s=8.0, desc="Placa 1 Panou")
-        b.click_nav("Admin")
+        b.click_nav("Setări")
         b.wait(700)
+        b.ensure_tech_mode()
         assert b.click_button_text("Senzori BLE & Relee", exact=False), "BLE tab missing in Cloud E2E"
         b.wait_for(lambda: "Chei MiBeacon" in b.body_text() and "BLE-" in b.body_text(), timeout_s=8.0, desc="Placa 1 BLE/bindkeys")
         assert b.click_button_text("Chei MiBeacon", exact=False), "Chei MiBeacon toggle missing in Cloud E2E"
@@ -1155,8 +1170,9 @@ class UiTestRunner:
         b.wait_for(lambda: "Zonă 1" in b.body_text(), timeout_s=8.0, desc="Placa 2 selected for cmd-v1")
 
         # Manual Relay Test through encrypted Cloud cmd-v1 queue
-        b.click_nav("Admin")
+        b.click_nav("Setări")
         b.wait(600)
+        b.ensure_tech_mode()
         assert b.click_button_text("Senzori BLE & Relee", exact=False), "BLE & Relee tab missing"
         b.wait_for(lambda: "Mod operare controler" in b.body_text(), timeout_s=8.0, desc="Cloud relay matrix")
 
@@ -1212,7 +1228,7 @@ class UiTestRunner:
         # Schedule 24/7 single click through Cloud queue
         b.click_nav("Program")
         b.wait(900)
-        assert b.click_button_text("Zilnic unificat", exact=False), "Daily mode button missing in Cloud"
+        assert b.click_button_text("Zilnic", exact=True), "Daily mode button missing in Cloud"
         b.wait_for(
             lambda: any(c["path"] == "schedule/mode" and c["params"].get("mode") in ("unified", "daily") for c in hub.executed_cmds),
             timeout_s=8.0,
@@ -1280,8 +1296,9 @@ class UiTestRunner:
             b.open(f"http://{ip}/", wait_ms=2000)
             b.unlock_local_admin_if_needed("dev", via_form=False)
             b.wait_for(lambda: "Zonă 1" in b.body_text(), timeout_s=12.0, desc="Board 2 UI loaded")
-            b.click_nav("Admin")
+            b.click_nav("Setări")
             b.wait(600)
+            b.ensure_tech_mode()
             assert b.click_button_text("Senzori BLE & Relee", exact=False), "BLE & Relee tab missing"
             b.wait_for(lambda: self._relay_row_label("Zonă 1") == "ÎNCHIS", timeout_s=8.0, desc="Zonă 1 row ÎNCHIS")
             b.wait_for(

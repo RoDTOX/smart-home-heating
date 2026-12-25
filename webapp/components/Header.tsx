@@ -67,13 +67,13 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="sh-wall-header sticky top-0 z-30 px-3 pt-2 pb-1 sm:px-4 sm:pt-3">
       {/* LAYER 2: Floating Liquid Glass Navigation Island (Outer 24px - 6px pad = 18px inner) */}
-      <div className="sh-glass-pill sh-wall-header-bar mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-2 py-1.5 sm:gap-3 sm:px-3">
+      <div className="sh-glass-pill sh-wall-header-bar mx-auto flex max-w-[1440px] items-center justify-between gap-1.5 px-1.5 py-1.5 sm:gap-3 sm:px-3">
         {/* Left: Brand Lockup + Live Ambient Strip (lg+) */}
         <div className="flex min-w-0 flex-1 items-center gap-3 md:flex-initial">
           <button
             type="button"
             onClick={() => onViewChange('dashboard')}
-            className="sh-spring-tap flex min-w-0 items-center gap-2 rounded-[18px] pr-1 text-left"
+            className="sh-spring-tap flex min-w-0 items-center gap-1.5 rounded-[18px] pr-0.5 text-left sm:gap-2 sm:pr-1"
             aria-label="Înapoi la panoul principal SmartHome Heating"
           >
             <span
@@ -86,8 +86,8 @@ export const Header: React.FC<HeaderProps> = ({
               <Thermometer className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </span>
             <span className="truncate text-[14px] font-bold tracking-[-0.015em] sm:text-[15px]">
-              <span className="sm:hidden">SmartHeat</span>
-              <span className="hidden sm:inline">SmartHome Heating</span>
+              <span className="lg:hidden">SmartHeat</span>
+              <span className="hidden lg:inline">SmartHome Heating</span>
             </span>
           </button>
 
@@ -153,7 +153,7 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         {/* Right: Quick Away/Home Pill + PWA Install + Minimal AI Action */}
-        <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-2">
           <button
             type="button"
             disabled={awayBusy}
@@ -161,7 +161,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label={schedule.away ? 'Dezactivează Modul Plecat' : 'Activează Modul Plecat'}
             title={schedule.away ? 'Mod Plecat activ — apasă pentru Acasă' : 'Activează Mod Plecat'}
             onClick={onToggleAway}
-            className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-[18px] px-2.5 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 sm:px-3"
+            className="sh-spring-tap inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center gap-1 rounded-[18px] px-2 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 min-[400px]:px-2.5 sm:px-3"
             style={
               schedule.away
                 ? { background: 'var(--frost)', color: 'var(--frost-fg)' }
@@ -175,11 +175,11 @@ export const Header: React.FC<HeaderProps> = ({
             ) : (
               <Home className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             )}
-            <span>
+            <span className="hidden min-[400px]:inline">
               {schedule.away ? (
                 <>
-                  <span className="sm:hidden">Plecat</span>
-                  <span className="hidden sm:inline">{awayTempLabel}</span>
+                  <span className="md:hidden">Plecat</span>
+                  <span className="hidden md:inline">{awayTempLabel}</span>
                 </>
               ) : (
                 'Acasă'
@@ -195,7 +195,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="Deschide asistentul SmartHeat"
             title="Asistent SmartHeat"
             onClick={onToggleAssistant}
-            className="sh-spring-tap relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[18px] px-3 py-1 text-xs font-semibold tracking-tight whitespace-nowrap"
+            className="sh-spring-tap relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[18px] px-2 py-1 text-xs font-semibold tracking-tight whitespace-nowrap sm:px-3"
             style={
               assistantOpen
                 ? { background: 'var(--tint)', color: 'var(--tint-fg)' }

@@ -270,13 +270,13 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               <span className="truncate">{zone.name}</span>
             </h3>
             <div
-              className="font-mono-tabular mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs"
+              className="font-mono-tabular mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10.5px] sm:gap-x-2 sm:text-xs"
               style={{ color: 'var(--muted)' }}
             >
               <span className="whitespace-nowrap">Țintă {zone.targetTemp.toFixed(1)}°</span>
               {zone.isBoost && (
                 <span
-                  className="font-sans text-[11px] font-semibold"
+                  className="font-sans font-semibold whitespace-nowrap"
                   style={{ color: 'var(--heat)' }}
                 >
                   · Boost
