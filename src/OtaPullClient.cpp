@@ -34,6 +34,7 @@ constexpr uint8_t OTA_CFG_MAGIC = 0xA7;
 constexpr uint32_t OTA_BOOT_CHECK_DELAY_MS = 300000UL;    // 5 min after boot
 constexpr uint32_t OTA_PANIC_BACKOFF_MS = 3600000UL;      // 1 h backoff after ESP_RST_PANIC (avoid crash loop)
 constexpr uint32_t OTA_DAILY_INTERVAL_MS = 86400000UL;    // 24 h
+constexpr uint32_t OTA_CRITICAL_RETRY_MS = 1800000UL;    // 30 min backoff after failed/timed-out critical pull
 constexpr uint32_t OTA_MIN_FREE_HEAP = 35000UL;           // no TLS record buffers; lightweight mbedTLS crypto
 constexpr uint32_t OTA_MIN_FREE_HEAP_8BIT = 30000UL;
 constexpr uint32_t OTA_MIN_LARGEST_BLOCK = 16000UL;
@@ -215,6 +216,7 @@ bool OtaPullClient::setConfig(bool checkEnabled, const char* serverUrl) {
   _checkEnabled = checkEnabled;
   if (!_checkEnabled && !_busy) {
     _updateAvailable = false;
+    _critical = false;
   }
   saveConfig();
   return true;
@@ -246,6 +248,20 @@ void OtaPullClient::update() {
   if (!_checkEnabled || _busy || cloudClient.isBusy() || timeAndWeather.isFetching()) return;
   if (WiFi.status() != WL_CONNECTED || wifiIsSoftApActive()) return;
   if (!hasOtaHeadroom()) return;
+
+  if (_critical && _updateAvailable && shIsNewerVersion(_latestVersion, APP_VERSION)) {
+    bool newVer = (strcmp(_criticalAttemptedVer, _latestVersion) != 0);
+    bool cooldownOk = (_lastCriticalAttemptMs == 0) || (now - _lastCriticalAttemptMs >= OTA_CRITICAL_RETRY_MS);
+    if (newVer || cooldownOk) {
+      strlcpy(_criticalAttemptedVer, _latestVersion, sizeof(_criticalAttemptedVer));
+      _lastCriticalAttemptMs = now;
+      char err[128] = "";
+      if (!triggerPull(err, sizeof(err))) {
+        setError(err[0] ? err : "Eroare pornire OTA critic");
+      }
+      return;
+    }
+  }
 
   if (!_bootCheckDone) {
     uint32_t bootDelay = (esp_reset_reason() == ESP_RST_PANIC) ? OTA_PANIC_BACKOFF_MS : OTA_BOOT_CHECK_DELAY_MS;
@@ -447,6 +463,8 @@ void OtaPullClient::runCheckTask() {
   uint32_t uiSz = doc["uiSize"] | 0;
   const char* notes = doc["notes"] | "";
   const char* sig = doc["sig"] | "";
+  bool isCrit = doc["critical"] | false;
+  const char* critSig = doc["criticalSig"] | "";
 
   if (!ver[0] || !fwUrl[0] || !isHex64(fwSha)) {
     setError("Manifest incomplet (lipseste version/fwSha256)");
@@ -470,6 +488,19 @@ void OtaPullClient::runCheckTask() {
     return;
   }
 
+  if (isCrit) {
+    char critCanon[160];
+    int critLen = snprintf(critCanon, sizeof(critCanon), "sh-ota-crit-v1\n%s\n%s\n1", ver, fwSha);
+    if (critLen <= 0 || (size_t)critLen >= sizeof(critCanon) ||
+        !shVerifyOtaManifestSig(reinterpret_cast<const uint8_t*>(critCanon), (size_t)critLen, critSig)) {
+      setError("Semnatura ECDSA critical OTA invalida");
+      _lastCheckMs = millis();
+      _hasChecked = true;
+      _busy = false;
+      return;
+    }
+  }
+
   strlcpy(_latestVersion, ver, sizeof(_latestVersion));
   strlcpy(_fwUrl, fwUrl, sizeof(_fwUrl));
   strlcpy(_fwSha256, fwSha, sizeof(_fwSha256));
@@ -479,6 +510,7 @@ void OtaPullClient::runCheckTask() {
   _uiSize = uiSz;
   strlcpy(_releaseNotes, notes, sizeof(_releaseNotes));
 
+  _critical = isCrit;
   _updateAvailable = shIsNewerVersion(_latestVersion, APP_VERSION);
   _lastCheckMs = millis();
   _hasChecked = true;
@@ -699,6 +731,7 @@ void OtaPullClient::getStatus(OtaPullStatus& out) const {
   out.state = _state;
   out.progressPct = _progressPct;
   out.updateAvailable = _updateAvailable;
+  out.critical = _critical;
   strlcpy(out.latestVersion, _latestVersion, sizeof(out.latestVersion));
   out.fwSize = _fwSize;
   out.uiSize = _uiSize;

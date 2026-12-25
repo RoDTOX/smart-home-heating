@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hub"))
-from crypto_v1 import sign_ota_manifest  # noqa: E402
+from crypto_v1 import sign_ota_critical, sign_ota_manifest  # noqa: E402
 
 DEFAULT_FW = ROOT / ".pio" / "build" / "esp32dev" / "firmware.bin"
 DEFAULT_SIGN_KEY = ROOT / ".secrets" / "ota_sign_priv.pem"
@@ -79,6 +79,7 @@ def main() -> int:
     parser.add_argument("--token", default=os.environ.get("SH_HUB_ADMIN_TOKEN", ""), help="Admin bearer token")
     parser.add_argument("--version", default="", help="Override firmware version (default: APP_VERSION)")
     parser.add_argument("--notes", default="", help="Optional short release notes")
+    parser.add_argument("--critical", action="store_true", help="Mark release as critical (auto-installs via OTA quiesce on enabled boards)")
     parser.add_argument("--fw", default=str(DEFAULT_FW), help="Path to firmware.bin")
     parser.add_argument("--ui", default="", help="Path to index.html.gz")
     parser.add_argument("--sign-key", default=str(DEFAULT_SIGN_KEY), help="Path to ECDSA P-256 private PEM")
@@ -125,9 +126,13 @@ def main() -> int:
         "publishedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     manifest["sig"] = sign_ota_manifest(sign_key_path, manifest)
+    if args.critical:
+        manifest["critical"] = True
+        manifest["criticalSig"] = sign_ota_critical(sign_key_path, manifest)
     manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
 
-    print(f"[sh-publish-ota] Publishing v{version} -> {args.url}")
+    tag = " [CRITICAL]" if args.critical else ""
+    print(f"[sh-publish-ota] Publishing v{version}{tag} -> {args.url}")
     r_fw = upload_file(args.url, args.token, "firmware.bin", fw_bytes)
     print(f"  firmware.bin  : {r_fw['size']} B, sha256={r_fw['sha256'][:12]}...")
     r_ui = upload_file(args.url, args.token, "index.html.gz", ui_bytes)

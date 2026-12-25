@@ -207,7 +207,7 @@
       <h2>Ce actualizezi de pe această pagină</h2>
       <ul>
         <li><strong>Interfața Web (<code>index.html.gz</code>)</strong> — actualizează <strong>imediat</strong> site-ul <code>heating.mysmarthome.cc</code> (la următorul refresh). Nu modifică firmware-ul plăcilor ESP32.</li>
-        <li><strong>Firmware ESP32 (<code>firmware.bin</code> + <code>latest.json</code>)</strong> — publică un pachet în Cloud (Pull-OTA). Plăcile <strong>nu</strong> instalează singure nimic; utilizatorul apasă manual <em>Verifică / Instalează</em> din pagina locală a plăcii.</li>
+        <li><strong>Firmware ESP32 (<code>firmware.bin</code> + <code>latest.json</code>)</strong> — publică un pachet în Cloud (Pull-OTA). Versiunile normale se instalează manual de utilizator; cele marcate <code>critical: true</code> (semnate ECDSA cu <code>tools/sh_publish_ota.py --critical</code>) pornesc automat în siguranță prin oprire controlată (respectând <code>100% Local</code>).</li>
       </ul>
     </div>
 
@@ -549,8 +549,9 @@ function renderOta(){
     return;
   }
   const notes = m.notes ? ` · Note: <span>${esc(m.notes)}</span>` : '';
+  const critPill = m.critical ? ' <span class="pill warn">Critic (auto-instalare)</span>' : '';
   $('otaManifestBox').innerHTML = `
-    <div class="muted">Versiune publicată în manifest: <strong style="color:var(--text)">${esc(m.version || '—')}</strong> · Publicat: <span class="mono">${esc(m.publishedAt || '—')}</span>${notes}</div>
+    <div class="muted">Versiune publicată în manifest: <strong style="color:var(--text)">${esc(m.version || '—')}</strong>${critPill} · Publicat: <span class="mono">${esc(m.publishedAt || '—')}</span>${notes}</div>
     <details class="ota-raw">
       <summary>Vezi JSON brut (latest.json)</summary>
       <pre>${esc(JSON.stringify(m, null, 2))}</pre>

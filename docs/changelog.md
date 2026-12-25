@@ -5,6 +5,15 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [26.12.2026] - Critical Signed OTA Auto-Install (`criticalSig`), History Reset & Hub AI Proxy
+
+- **Backward-compatible signed critical OTA (`hub/crypto_v1.py`, `tools/sh_publish_ota.py`, `include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/WebApi.cpp`, `webapp/`, `hub/admin.html`, `tests/test_hub.py`):**
+  - Preserved existing `sh-ota-v1` manifest signature (`sig`) unchanged so `v1.12.24.08` / `v1.12.26.01` boards keep verifying `latest.json` cleanly.
+  - Added optional `--critical` flag in `tools/sh_publish_ota.py` that sets `critical: true` and signs `sh-ota-crit-v1\n<version>\n<fwSha256>\n1` into `criticalSig` using the same ECDSA P-256 private key.
+  - In `OtaPullClient.cpp`, critical manifests fail-closed on missing/invalid `criticalSig`, auto-trigger `triggerPull()` from `update()` via safe `OTA quiesce` (respects `FR-3` overrun, `FR-4` `burnerMinRun`, `FR-16.1` frost protection, heap headroom, and `checkEnabled` / `100% Local` opt-out), with a 30-min retry cooldown (`OTA_CRITICAL_RETRY_MS`) to avoid continuous quiesce loops.
+  - Exposed `"critical": true|false` in `/api/ota/status`; UI shows non-dismissible `Actualizare critică` banner and `Critic · v...` badge in `AdminView`, and `/admin` shows a `Critic (auto-instalare)` pill.
+  - Added unit test in `tests/test_hub.py` covering valid, tampered, and backward-compatible `criticalSig` verification.
+
 ## [25.12.2026] - Compact Dashboard Islands, Refined Settings/Schedule UX & Theme Swatches
 
 - **Dashboard island reordering & compaction (`webapp/App.tsx`, `webapp/components/LeftColumn.tsx`, `webapp/components/RightColumn.tsx`, `webapp/index.css`):**

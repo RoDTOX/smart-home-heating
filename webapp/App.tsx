@@ -2082,7 +2082,7 @@ export const App: React.FC = () => {
               {liveMode && otaStatus && (otaStatus.updateAvailable || otaStatus.state === 'waiting_boiler_off' || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting') && otaDismissedVer !== otaStatus.latestVersion && (
                 <div
                   className="mb-3 rounded-xl border px-3 py-2 text-xs"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--tint)' }}
+                  style={{ background: 'var(--elev)', borderColor: otaStatus.critical ? 'var(--warn)' : 'var(--tint)' }}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -2100,9 +2100,14 @@ export const App: React.FC = () => {
                       </span>
                     ) : (
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <strong style={{ color: 'var(--tint)' }}>
-                          Actualizare v{otaStatus.latestVersion}
+                        <strong style={{ color: otaStatus.critical ? 'var(--warn)' : 'var(--tint)' }}>
+                          {otaStatus.critical ? 'Actualizare critică' : 'Actualizare'} v{otaStatus.latestVersion}
                         </strong>
+                        {otaStatus.critical && (
+                          <span className="text-[10.5px] opacity-80" style={{ color: 'var(--muted)' }}>
+                            Se instalează automat
+                          </span>
+                        )}
                         {otaStatus.releaseNotes && (
                           <button
                             type="button"
@@ -2128,17 +2133,19 @@ export const App: React.FC = () => {
                         Instalează
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOtaNotesOpen(false);
-                        setOtaDismissedVer(otaStatus.latestVersion);
-                      }}
-                      aria-label="Ascunde notificare actualizare"
-                      className="rounded-lg px-1.5 py-0.5 text-sm font-bold opacity-70 hover:opacity-100"
-                    >
-                      ×
-                    </button>
+                    {!otaStatus.critical && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtaNotesOpen(false);
+                          setOtaDismissedVer(otaStatus.latestVersion);
+                        }}
+                        aria-label="Ascunde notificare actualizare"
+                        className="rounded-lg px-1.5 py-0.5 text-sm font-bold opacity-70 hover:opacity-100"
+                      >
+                        ×
+                      </button>
+                    )}
                   </div>
                   </div>
                   {otaNotesOpen && otaStatus.releaseNotes && (

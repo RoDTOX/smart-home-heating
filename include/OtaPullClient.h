@@ -59,6 +59,7 @@ struct OtaPullStatus {
   OtaPullState state;
   uint8_t progressPct;
   bool updateAvailable;
+  bool critical;
   char latestVersion[24];
   uint32_t fwSize;
   uint32_t uiSize;
@@ -102,6 +103,9 @@ private:
   bool _hasChecked = false;
 
   bool _updateAvailable = false;
+  bool _critical = false;
+  char _criticalAttemptedVer[24] = "";
+  uint32_t _lastCriticalAttemptMs = 0;
   char _latestVersion[24] = "";
   char _fwUrl[128] = "";
   char _fwSha256[65] = "";

@@ -2334,9 +2334,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
               ) : otaStatus?.updateAvailable ? (
                 <span
                   className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap"
-                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                  style={{
+                    background: otaStatus.critical ? 'var(--warn)' : 'var(--tint)',
+                    color: otaStatus.critical ? '#0b1018' : 'var(--tint-fg)',
+                  }}
                 >
-                  Disponibil v{otaStatus.latestVersion}
+                  {otaStatus.critical ? `Critic · v${otaStatus.latestVersion}` : `Disponibil v${otaStatus.latestVersion}`}
                 </span>
               ) : otaStatus ? (
                 <span

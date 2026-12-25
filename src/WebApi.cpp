@@ -3035,8 +3035,8 @@ static void writeOtaStatusJson(JsonOut& o) {
 
   o.put("{\"currentVersion\":\"%s\",\"uiVersion\":\"%s\",\"checkEnabled\":%s,\"serverUrl\":\"%s\",",
         escVer, escUiVer, tf(st.checkEnabled), escUrl);
-  o.put("\"state\":\"%s\",\"progressPct\":%u,\"updateAvailable\":%s,",
-        otaStateName(st.state), (unsigned)st.progressPct, tf(st.updateAvailable));
+  o.put("\"state\":\"%s\",\"progressPct\":%u,\"updateAvailable\":%s,\"critical\":%s,",
+        otaStateName(st.state), (unsigned)st.progressPct, tf(st.updateAvailable), tf(st.critical));
   o.put("\"latestVersion\":\"%s\",\"fwSize\":%lu,\"uiSize\":%lu,\"releaseNotes\":\"%s\",",
         escLatest, (unsigned long)st.fwSize, (unsigned long)st.uiSize, escNotes);
   o.put("\"hasChecked\":%s,\"lastCheckSecAgo\":%lu,\"lastError\":\"%s\",",

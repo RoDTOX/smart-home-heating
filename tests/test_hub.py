@@ -632,6 +632,14 @@ class TestHubSaaS(unittest.TestCase):
         tampered_sha = dict(manifest, fwSha256="c" * 64)
         self.assertFalse(crypto_v1.verify_ota_manifest(pub_bytes, tampered_sha, sig))
 
+        crit_sig = crypto_v1.sign_ota_critical(key_path, manifest)
+        self.assertEqual(len(crit_sig), 128)
+        self.assertTrue(crypto_v1.verify_ota_critical(pub_bytes, manifest, crit_sig))
+        self.assertTrue(crypto_v1.verify_ota_manifest(pub_bytes, dict(manifest, critical=True, criticalSig=crit_sig), sig))
+        self.assertFalse(crypto_v1.verify_ota_critical(pub_bytes, tampered, crit_sig))
+        self.assertFalse(crypto_v1.verify_ota_critical(pub_bytes, tampered_sha, crit_sig))
+        self.assertFalse(crypto_v1.verify_ota_critical(pub_bytes, manifest, sig))
+
     def test_ota_upload_rejects_double_gzip_ui(self):
         def upload_ui(payload: bytes):
             req = urllib.request.Request(

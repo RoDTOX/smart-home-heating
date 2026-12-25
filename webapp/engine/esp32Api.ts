@@ -1311,6 +1311,7 @@ export interface OtaPullStatus {
   state: 'idle' | 'checking' | 'downloading' | 'rebooting' | 'error' | 'waiting_boiler_off';
   progressPct: number;
   updateAvailable: boolean;
+  critical?: boolean;
   latestVersion: string;
   fwSize: number;
   uiSize: number;

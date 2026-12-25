@@ -140,15 +140,23 @@ def canonical_ota_message(manifest: dict) -> bytes:
     ).encode("utf-8")
 
 
-def sign_ota_manifest(priv_pem_path: Path, manifest: dict) -> str:
+def canonical_ota_critical_message(manifest: dict) -> bytes:
+    return (
+        f"sh-ota-crit-v1\n"
+        f"{manifest['version']}\n"
+        f"{manifest['fwSha256']}\n"
+        f"1"
+    ).encode("utf-8")
+
+
+def _sign_bytes_p256(priv_pem_path: Path, msg: bytes) -> str:
     priv = serialization.load_pem_private_key(Path(priv_pem_path).read_bytes(), password=None)
-    msg = canonical_ota_message(manifest)
     der_sig = priv.sign(msg, ec.ECDSA(hashes.SHA256()))
     r, s = utils.decode_dss_signature(der_sig)
     return (r.to_bytes(32, "big") + s.to_bytes(32, "big")).hex()
 
 
-def verify_ota_manifest(pub_bytes_65: bytes, manifest: dict, sig_hex: str) -> bool:
+def _verify_bytes_p256(pub_bytes_65: bytes, msg: bytes, sig_hex: str) -> bool:
     if not sig_hex or len(sig_hex) != 128:
         return False
     try:
@@ -157,7 +165,23 @@ def verify_ota_manifest(pub_bytes_65: bytes, manifest: dict, sig_hex: str) -> bo
         s = int.from_bytes(sig_raw[32:], "big")
         der_sig = utils.encode_dss_signature(r, s)
         pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), pub_bytes_65)
-        pub.verify(der_sig, canonical_ota_message(manifest), ec.ECDSA(hashes.SHA256()))
+        pub.verify(der_sig, msg, ec.ECDSA(hashes.SHA256()))
         return True
     except Exception:
         return False
+
+
+def sign_ota_manifest(priv_pem_path: Path, manifest: dict) -> str:
+    return _sign_bytes_p256(priv_pem_path, canonical_ota_message(manifest))
+
+
+def verify_ota_manifest(pub_bytes_65: bytes, manifest: dict, sig_hex: str) -> bool:
+    return _verify_bytes_p256(pub_bytes_65, canonical_ota_message(manifest), sig_hex)
+
+
+def sign_ota_critical(priv_pem_path: Path, manifest: dict) -> str:
+    return _sign_bytes_p256(priv_pem_path, canonical_ota_critical_message(manifest))
+
+
+def verify_ota_critical(pub_bytes_65: bytes, manifest: dict, critical_sig_hex: str) -> bool:
+    return _verify_bytes_p256(pub_bytes_65, canonical_ota_critical_message(manifest), critical_sig_hex)
