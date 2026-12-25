@@ -1089,8 +1089,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               <Activity className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--tint)' }} aria-hidden="true" />
               <span>Asistent SmartHeat</span>
             </h2>
-            <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-              Control rapid · Explicare consum · Verificare sistem
+            <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+              Control rapid și consum
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -1131,7 +1131,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           </div>
         </div>
 
-        {/* Mode selector: Chat Text / Voce Live */}
+        {/* Mode selector: Chat Text / Voce Live (only when voice is supported) */}
+        {assistantHealth?.voiceSupported !== false && (
         <div className="border-b px-4 py-2.5" style={{ borderColor: 'var(--border)' }}>
           <div
             role="tablist"
@@ -1178,6 +1179,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             </button>
           </div>
         </div>
+        )}
 
         {/* CHAT TEXT TAB */}
         {tab === 'chat' && (
@@ -1388,7 +1390,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                       void sendChatMessage(inputText);
                     }
                   }}
-                  placeholder="Întreabă sau comandă (ex: setează Z1 la 22.5°C)…"
+                  placeholder="Întreabă sau dă o comandă…"
                   aria-label="Mesaj pentru asistent"
                   disabled={chatBusy}
                   className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border px-3 py-2 text-xs leading-relaxed outline-none disabled:opacity-50"

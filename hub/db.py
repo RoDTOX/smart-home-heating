@@ -1470,9 +1470,9 @@ class HubDB:
         raw = {str(r["key"]): str(r["value"]) for r in rows}
         keys_str = raw.get("api_keys") if raw.get("api_keys", "").strip() else os.environ.get("GEMINI_API_KEYS", "")
         keys = [k.strip() for k in re.split(r"[\s,;]+", keys_str) if k.strip()]
-        model = (raw.get("model") or os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash-lite").strip()
+        model = (raw.get("model") or os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
         fallbacks_str = raw.get("fallback_models") or os.environ.get(
-            "GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-2.0-flash"
+            "GEMINI_FALLBACK_MODELS", "gemini-3.8-flash,gemini-flash-lite-latest"
         )
         fallbacks = [m.strip() for m in re.split(r"[\s,;]+", fallbacks_str) if m.strip()]
 
