@@ -5,6 +5,21 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [25.12.2026] - Industrial Typography, Consumer UI Overhaul, 8-Zone Cloud History & Local Cloud/RTOS Hardening
+
+- **Web UI & Typography (`index.html`, `webapp/*`, `hub/guide.html`, `hub/admin.html` — deployed to `sh-hub` under `v1.12.24.08`):**
+  - Switched typography to `Inter` with proportional `tabular-nums` for UI readouts/labels (`.font-mono-tabular`) and reserved `JetBrains Mono` (`.font-code`) strictly for MAC/IP/GPIO/serial/bindkey/CLI tokens.
+  - Renamed themes to European industrial names (`Carbon`, `Alpin`, `Ardezie`, `Noapte OLED`, `Nordic`, `Atmosferă`), fixed undefined `var(--err)` -> `var(--danger)`, brought `Alpin` light theme (`--zc1..--zc8`, `--idle`, `--warn-fg`, `--frost-fg`, `--ok-fg`, `--heat-fg`, terminal `text-slate-400`) to WCAG AA contrast, and removed decorative SVG waves/flicker animations and AI/model branding (`Asistent SmartHeat`).
+  - Established canonical `Z1..Z8` compact zone labels, mobile-first zone ordering, opaque header scroll scrim, quick `Acasă / Plecat` header pill, coherent collapsed `Consum gaz` summary, plain-language `Panou`/`Program` alerts, and `Setări` home mode vs `Mod Tehnic` switch in `AdminView.tsx`.
+  - Updated `esp32Api.ts` and `Charts.tsx` for real 8-zone history (`11/12`-element hub rows, zero back-filled flat curves, guarded missing outdoor `NaN`, circular `mergeTelemetry24hLabels`, `safeHoverIdx`, `esp32Api.test.ts`).
+- **Cloud Hub (`hub/db.py`, `tests/test_hub.py` — live on `192.168.1.11`):**
+  - Added idempotent SQLite migration expanding `device_history` to `z1..z8`, strict `math.isfinite()` / boolean / `sensorValid` guards, ordered `boilerStatus` key precedence (`boilerOn` -> `boiler` -> `state`, falling back to `zones.boiler` only when absent), 11-element `24h` and 12-element `5d` points with `boiler_duty`.
+- **Local Firmware Hardening (`src/WebApi.cpp`, `include/CloudClient.h`, `src/CloudClient.cpp`, `src/App.cpp` — compiled & verified locally, NOT yet flashed/published):**
+  - Return compact `{"status":"ok"}` on `POST /api/schedule/*` from `127.0.0.1` Cloud loopback (`sendScheduleJson()`) to eliminate `response_too_large`.
+  - Replaced full `20 KB` heartbeat re-sync after every Cloud command with a per-section `_followupDirtyMask` (`schedule`, `configSystem`, `gasReadings`, `bindkeys`, `events`) to avoid `DTC-402` heap spikes.
+  - Require 3 consecutive HTTP `401` responses (`_consecAuthFails`) before clearing Cloud pairing in NVS.
+  - Increased `controlTask` (`ctl`) FreeRTOS stack from `4096 B` to `6144 B`.
+
 ## [24.12.2026] - Fix DTC-402 Low-RAM Spikes in CloudClient & DiagnosticEngine
 
 - **In-place AES-256-GCM (`include/ShCrypto.h`, `src/ShCrypto.cpp`):** added `shAes256GcmEncryptInPlace()` and `shAes256GcmDecryptInPlace()` leveraging mbedTLS in-place GCM support so callers avoid allocating separate plaintext and ciphertext buffers simultaneously.

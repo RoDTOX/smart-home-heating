@@ -77,11 +77,15 @@ private:
   volatile bool _busy = false;
   volatile bool _pendingSave = false;
   volatile bool _fastFollowupPending = false;
+  volatile uint8_t _followupDirtyMask = 0;
+  uint8_t _inFlightDirtyMask = 0;
+  bool _pendingFollowup = false;
   volatile bool _wifiRecoveryRequested = false;
   volatile DeferredOta _deferredOta = DeferredOta::None;
   bool _syncedOnce = false;
   bool _pendingFullSync = false;
   uint8_t _consecNetFails = 0;
+  uint8_t _consecAuthFails = 0;
   uint32_t _bootMs = 0;
   uint32_t _pollIntervalMs = 20000UL;
   uint32_t _lastSyncAttemptMs = 0;

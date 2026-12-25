@@ -1823,6 +1823,10 @@ String buildScheduleJson() {
 }
 
 static void sendScheduleJson() {
+  if (server.method() == HTTP_POST && isCloudLocalRequest()) {
+    server.send(200, "application/json", F("{\"status\":\"ok\"}"));
+    return;
+  }
   server.send(200, "application/json", statusModel.buildScheduleJson());
 }
 

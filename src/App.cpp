@@ -37,11 +37,11 @@ void App::startControlTask(BoilerRadioTrigger* boiler, ThermalZoneManager* zones
     _zones = zones;
 
     // AR-21: Control task runs on Core 1, priority 3 (above loop() at priority 1)
-    // 4096 B stack size, pinned to Core 1
+    // 6144 B stack size, pinned to Core 1
     xTaskCreatePinnedToCore(
         controlTaskLoop,
         "ctl",
-        4096,
+        6144,
         nullptr,
         3,
         &_controlTaskHandle,
@@ -52,7 +52,7 @@ void App::startControlTask(BoilerRadioTrigger* boiler, ThermalZoneManager* zones
 void App::controlTaskLoop(void* param) {
     // Register control task with 90s TWDT (NFR-1.5, AR-21)
     esp_task_wdt_add(NULL);
-    Serial.println(F("[App] Control task (AR-21) initialized on Core 1 (priority 3, stack 4 KB)."));
+    Serial.println(F("[App] Control task (AR-21) initialized on Core 1 (priority 3, stack 6 KB)."));
 
     TickType_t xLastWakeTime = xTaskGetTickCount();
     const TickType_t xPeriod = pdMS_TO_TICKS(1000);

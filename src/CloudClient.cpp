@@ -565,6 +565,12 @@ bool CloudClient::unpair(char* errBuf, size_t errCap) {
   _persistPair = false;
   _pendingSave = false;
   _syncedOnce = false;
+  _pendingFullSync = false;
+  _pendingFollowup = false;
+  _fastFollowupPending = false;
+  _followupDirtyMask = 0;
+  _inFlightDirtyMask = 0;
+  _consecAuthFails = 0;
   _deviceId[0] = '\0';
   _deviceToken[0] = '\0';
   _pairCode[0] = '\0';
@@ -642,11 +648,14 @@ void CloudClient::update() {
     return;
   }
   if (now - _bootMs < CLOUD_BOOT_DELAY_MS) return;
-  bool includeFull = !_syncedOnce || _fastFollowupPending || _lastFullSyncMs == 0 ||
+  bool includeFull = !_syncedOnce || _lastFullSyncMs == 0 ||
                      (now - _lastFullSyncMs >= CLOUD_FULL_SYNC_INTERVAL_MS);
+  bool isFollowup = false;
+  uint8_t dirty = 0;
   if (_fastFollowupPending) {
     if (now - _lastSyncDoneMs < 500UL) return;
-    _fastFollowupPending = false;
+    isFollowup = true;
+    dirty = _followupDirtyMask;
   } else if (_lastSyncAttemptMs != 0 && (now - _lastSyncAttemptMs < _pollIntervalMs)) {
     return;
   }
@@ -654,7 +663,7 @@ void CloudClient::update() {
   // Reserve a single buffer with SH_GCM_NONCE_LEN leading bytes so runHeartbeatTask() encrypts in-place
   // without allocating a second 16-20 KB wire buffer or repeatedly reallocating String.
   _pendingPayload = String();
-  _pendingPayload.reserve(includeFull ? 20480 : 9216);
+  _pendingPayload.reserve(includeFull ? 20480 : (dirty ? 13312 : 9216));
   for (size_t i = 0; i < SH_GCM_NONCE_LEN; i++) _pendingPayload += ' ';
   _pendingPayload += "{\"fwVersion\":\"";
   _pendingPayload += APP_VERSION;
@@ -670,25 +679,38 @@ void CloudClient::update() {
   { String s = buildBleSensorsJson(); _pendingPayload += s; }
   _pendingPayload += ",\"ota\":";
   { String s = buildOtaStatusJson(); _pendingPayload += s; }
-  if (includeFull) {
+  if (includeFull || (dirty & 0x01)) {
     _pendingPayload += ",\"schedule\":";
     { String s = buildScheduleJson(); _pendingPayload += s; }
+  }
+  if (includeFull || (dirty & 0x04)) {
     _pendingPayload += ",\"gasReadings\":";
     { String s = buildGasReadingsJson(); _pendingPayload += s; }
+  }
+  if (includeFull || (dirty & 0x10)) {
     _pendingPayload += ",\"events\":";
     { String s = buildEventsJson(); _pendingPayload += s; }
+  }
+  if (includeFull || (dirty & 0x02)) {
     _pendingPayload += ",\"configSystem\":";
     { String s = buildConfigSystemJson(); _pendingPayload += s; }
+  }
+  if (includeFull || (dirty & 0x08)) {
     _pendingPayload += ",\"bindkeys\":";
     { String s = buildBleBindkeysJson(); _pendingPayload += s; }
   }
   _pendingPayload += "}";
 
   _pendingFullSync = includeFull;
+  _pendingFollowup = isFollowup;
+  _inFlightDirtyMask = includeFull ? 0x1F : dirty;
   _lastSyncAttemptMs = now;
   _busy = true;
   if (xTaskCreatePinnedToCore(heartbeatEntry, "cld_hb", 6144, this, 1, nullptr, 0) != pdPASS) {
     _busy = false;
+    _pendingFullSync = false;
+    _pendingFollowup = false;
+    _inFlightDirtyMask = 0;
     _pendingPayload = "";
     setError("Eroare pornire task heartbeat");
   }
@@ -903,6 +925,13 @@ void CloudClient::runPairPollTask() {
       _claimSecret[0] = '\0';
       _lastSyncAttemptMs = 0;  // trigger first heartbeat promptly
       _lastSentSeq = 0;
+      _lastFullSyncMs = 0;
+      _pendingFullSync = false;
+      _pendingFollowup = false;
+      _fastFollowupPending = false;
+      _followupDirtyMask = 0;
+      _inFlightDirtyMask = 0;
+      _consecAuthFails = 0;
       _cloudEnabled = true;
       _lastError[0] = '\0';
       _pendingSave = true;
@@ -997,7 +1026,14 @@ void CloudClient::runHeartbeatTask() {
       _lastFullSyncMs = _lastSyncOkMs;
       _pendingFullSync = false;
     }
+    if (_pendingFollowup) {
+      _fastFollowupPending = false;
+      _pendingFollowup = false;
+    }
+    _followupDirtyMask &= (uint8_t)~_inFlightDirtyMask;
+    _inFlightDirtyMask = 0;
     _consecNetFails = 0;
+    _consecAuthFails = 0;
     _wifiRecoveryRequested = false;
     _lastError[0] = '\0';
 
@@ -1045,6 +1081,7 @@ void CloudClient::runHeartbeatTask() {
     }
 
     if (cmdCount > 0) {
+      uint8_t dirtyMask = 0;
       String ackJson;
       ackJson.reserve(1024);
       ackJson = "{\"results\":[";
@@ -1055,6 +1092,15 @@ void CloudClient::runHeartbeatTask() {
         String rbody = "{\"status\":\"error\",\"error\":\"command_not_allowed_in_cloud\"}";
         if (shIsCloudCommandPathAllowed(cmds[i].path)) {
           execLoopbackPost(_localSecret, cmds[i].path, cmds[i].ct, cmds[i].body.c_str(), st, rct, rbody);
+          if (strstr(cmds[i].path, "/schedule") != nullptr || strstr(cmds[i].path, "/config/import") != nullptr) dirtyMask |= 0x01;
+          if (strstr(cmds[i].path, "/config") != nullptr || strstr(cmds[i].path, "/setup") != nullptr ||
+              strstr(cmds[i].path, "/zones/window/threshold") != nullptr ||
+              strstr(cmds[i].path, "/zones/toggle") != nullptr ||
+              strstr(cmds[i].path, "/zones/sensor") != nullptr) dirtyMask |= 0x02;
+          if (strstr(cmds[i].path, "/gas") != nullptr) dirtyMask |= 0x04;
+          if (strstr(cmds[i].path, "/bindkey") != nullptr) dirtyMask |= 0x08;
+          if (strstr(cmds[i].path, "/diag") != nullptr || strstr(cmds[i].path, "/system") != nullptr ||
+              strstr(cmds[i].path, "/ota") != nullptr || strstr(cmds[i].path, "/setup/zone-delete") != nullptr) dirtyMask |= 0x10;
         }
         cmds[i].body = String();
         JsonDocument itemDoc;
@@ -1096,15 +1142,24 @@ void CloudClient::runHeartbeatTask() {
         }
       }
       ackWire.reset();
-      _fastFollowupPending = true;
+      _followupDirtyMask |= dirtyMask;
       _lastSyncDoneMs = millis();
+      _fastFollowupPending = true;
     }
   } else if (code == 401) {
-    // Token revoked on hub: stop retrying until re-paired
-    _paired = false;
-    _pendingSave = true;
-    setError("Token cloud revocat (re-asociaza)");
+    // Require 3 consecutive 401 responses before clearing Cloud pairing to tolerate transient proxy/hub restarts
+    if (++_consecAuthFails >= 3) {
+      _consecAuthFails = 0;
+      _paired = false;
+      _pendingSave = true;
+      setError("Token cloud revocat (re-asociaza)");
+    } else {
+      char msg[64];
+      snprintf(msg, sizeof(msg), "Cloud HTTP 401 tranzitoriu (%u/3)", (unsigned)_consecAuthFails);
+      setError(msg);
+    }
   } else {
+    _consecAuthFails = 0;
     char msg[64];
     snprintf(msg, sizeof(msg), "Cloud sync HTTP %d", code);
     setError(msg);
