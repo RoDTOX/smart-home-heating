@@ -282,6 +282,36 @@
       </div>
       <div id="secMsg" class="msg"></div>
     </div>
+
+    <div class="card" style="max-width:540px;margin-top:16px">
+      <h2>Asistent AI (Gemini)</h2>
+      <p class="muted">Cheile API sunt stocate exclusiv pe server (nu se trimit în browser). Alocarea zilnică per utilizator este calculată semi-dinamic între minim și maxim în funcție de utilizatorii activi.</p>
+      <div id="aiStatus" class="msg show">Se încarcă setările AI...</div>
+      <form id="aiForm" style="margin-top:12px">
+        <label for="aiKeysInput">Chei Gemini API (separate prin virgulă sau linie nouă — lasă gol pentru a păstra cheile actuale)</label>
+        <textarea id="aiKeysInput" rows="2" placeholder="AIza... , AIza..." style="width:100%;font-family:monospace;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--fg)"></textarea>
+        <label for="aiModelInput" style="margin-top:10px;display:block">Model principal</label>
+        <input id="aiModelInput" type="text" placeholder="gemini-2.5-flash-lite">
+        <label for="aiFallbackInput" style="margin-top:10px;display:block">Modele de rezervă (separate prin virgulă)</label>
+        <input id="aiFallbackInput" type="text" placeholder="gemini-2.5-flash,gemini-2.0-flash">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px">
+          <div>
+            <label for="aiPoolInput">Pool/zi</label>
+            <input id="aiPoolInput" type="number" min="1" max="100000" value="500">
+          </div>
+          <div>
+            <label for="aiMinInput">Min/user</label>
+            <input id="aiMinInput" type="number" min="1" max="1000" value="20">
+          </div>
+          <div>
+            <label for="aiMaxInput">Max/user</label>
+            <input id="aiMaxInput" type="number" min="1" max="1000" value="30">
+          </div>
+        </div>
+        <div style="margin-top:12px"><button type="submit" id="aiSaveBtn" class="pri">Salvează setări AI</button></div>
+      </form>
+      <div id="aiMsg" class="msg"></div>
+    </div>
   </section>
 </div>
 
@@ -804,7 +834,63 @@ $('snapCopyBtn').addEventListener('click', async () => {
   catch(_) { toast('Nu s-a putut copia.', 'err'); }
 });
 
+async function loadAiSettings(){
+  const box = $('aiStatus');
+  if(!box) return;
+  const r = await api('/api/admin/ai/settings');
+  if(!r.ok){
+    box.textContent = 'Nu s-au putut încărca setările AI.';
+    return;
+  }
+  const d = r.data || {};
+  box.textContent = d.configured
+    ? `Activ · ${d.keyCount} chei (${(d.keysMasked||[]).join(', ')}) · model ${d.model}`
+    : 'Neconfigurat · adaugă cel puțin o cheie Gemini API.';
+  if($('aiModelInput')) $('aiModelInput').value = d.model || 'gemini-2.5-flash-lite';
+  if($('aiFallbackInput')) $('aiFallbackInput').value = (d.fallbackModels || []).join(',');
+  if($('aiPoolInput')) $('aiPoolInput').value = d.dailyPoolLimit ?? 500;
+  if($('aiMinInput')) $('aiMinInput').value = d.userMinDaily ?? 20;
+  if($('aiMaxInput')) $('aiMaxInput').value = d.userMaxDaily ?? 30;
+}
+
+const aiForm = $('aiForm');
+if(aiForm){
+  aiForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = $('aiMsg');
+    const btn = $('aiSaveBtn');
+    const payload = {
+      model: $('aiModelInput').value.trim(),
+      fallbackModels: $('aiFallbackInput').value.trim(),
+      dailyPoolLimit: Number($('aiPoolInput').value) || 500,
+      userMinDaily: Number($('aiMinInput').value) || 20,
+      userMaxDaily: Number($('aiMaxInput').value) || 30,
+    };
+    const keysRaw = $('aiKeysInput').value.trim();
+    if(keysRaw) payload.apiKeys = keysRaw;
+    btn.disabled = true;
+    msg.className = 'msg show';
+    msg.textContent = 'Se salvează...';
+    const r = await api('/api/admin/ai/settings', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(payload),
+    });
+    btn.disabled = false;
+    if(r.ok){
+      $('aiKeysInput').value = '';
+      msg.className = 'msg show ok';
+      msg.textContent = `Salvat! ${r.data.keyCount} chei (${(r.data.keysMasked||[]).join(', ')}).`;
+      await loadAiSettings();
+    } else {
+      msg.className = 'msg show err';
+      msg.textContent = (r.data && r.data.error) || 'Eroare la salvare.';
+    }
+  });
+}
+
 loadOverview(true);
+loadAiSettings();
 </script>
 </body>
 </html>
