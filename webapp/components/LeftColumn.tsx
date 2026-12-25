@@ -371,41 +371,44 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '
     }
   }
 
-  const anyZoneCallingHeat = state.zones.some((z) => z.enabled && (z.frostActive || (z.duty > 0 && !z.windowOpen)));
-  const statusText = boiler.on
-    ? 'Încălzește'
-    : boiler.overrunRemainingSec > 0 && !anyZoneCallingHeat
-      ? 'Post-circulare'
-      : anyZoneCallingHeat && boiler.interlockRemainingSec > 0
-        ? 'Se deschid circuitele'
-        : anyZoneCallingHeat && boiler.antiCycleRemainingSec > 0
-          ? 'Pauză protecție'
-          : anyZoneCallingHeat && anyValveOpen
-            ? 'Se pregătește pornirea'
-            : 'Oprită';
+  const activeHeatZones = state.zones.filter(
+    (z) => z.enabled && (z.frostActive || (z.valveOpen && z.duty > 0) || (z.duty > 0 && !z.windowOpen)),
+  );
+  const activeCount = activeHeatZones.length;
+  const anyZoneCallingHeat = activeCount > 0;
+  const zonesLabel = `${activeCount} ${activeCount === 1 ? 'cameră' : 'camere'}`;
 
-  const activeGuardShown =
-    hasActiveGuard && (anyZoneCallingHeat || boiler.overrunRemainingSec > 0 || boiler.on);
+  let boilerTitle = 'Centrală';
+  let subText = '';
+  let iconKind: 'flame' | 'clock' | 'pause' = 'pause';
 
-  const subText = `${boiler.autoMode ? 'Automat' : 'Manual'}${
-    activeGuardShown
-      ? ` · ${guardLabel.toLowerCase()} (${guardValue})`
-      : tpiTimingLabel && anyZoneCallingHeat
-        ? ` · ${tpiTimingLabel.toLowerCase()} ${tpiTimingValue}`
-        : !boiler.on && anyValveOpen && anyZoneCallingHeat
-          ? ' · deschidere circuite'
-          : ''
-  }`;
-
-  const fullSubText = `${boiler.autoMode ? 'Automat' : 'Manual'}${
-    activeGuardShown
-      ? ` · ${guardLabelFull.toLowerCase()} (${guardValue})`
-      : tpiTimingLabel && anyZoneCallingHeat
-        ? ` · ${tpiTimingLabel.toLowerCase()} ${tpiTimingValue}`
-        : !boiler.on && anyValveOpen && anyZoneCallingHeat
-          ? ' · deschidere circuite'
-          : ''
-  }`;
+  if (boiler.on) {
+    boilerTitle = 'Încălzește';
+    subText = `${boiler.autoMode ? 'Automat' : 'Manual'}${activeCount > 0 ? ` · ${zonesLabel}` : ''}`;
+    iconKind = 'flame';
+  } else if (boiler.overrunRemainingSec > 0 && !anyZoneCallingHeat) {
+    boilerTitle = 'Post-circulare';
+    subText = `Se răcește · ${Math.max(1, Math.ceil(boiler.overrunRemainingSec / 60))} min`;
+    iconKind = 'clock';
+  } else if (anyZoneCallingHeat && boiler.interlockRemainingSec > 0) {
+    boilerTitle = 'Pornește în curând';
+    subText = `Deschide circuitele · ${formatMmSs(boiler.interlockRemainingSec)}`;
+    iconKind = 'clock';
+  } else if (anyZoneCallingHeat && boiler.antiCycleRemainingSec > 0) {
+    boilerTitle = 'Pauză protecție';
+    subText = `Repornește în ${formatMmSs(boiler.antiCycleRemainingSec)}`;
+    iconKind = 'clock';
+  } else if (anyZoneCallingHeat) {
+    boilerTitle = 'Pornire iminentă';
+    subText = `${boiler.autoMode ? 'Automat' : 'Manual'} · ${zonesLabel}`;
+    iconKind = 'clock';
+  } else {
+    boilerTitle = 'Centrală oprită';
+    subText = `${boiler.autoMode ? 'Automat' : 'Manual'}${
+      tpiTimingLabel && tpiTimingValue ? ` · ${tpiTimingLabel.toLowerCase()} ${tpiTimingValue}` : ' · fără cerere'
+    }`;
+    iconKind = 'pause';
+  }
 
   return (
     <section
@@ -418,12 +421,12 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '
           style={{
             background: 'var(--elev)',
             borderColor: boiler.on ? 'var(--heat)' : 'var(--border)',
-            color: boiler.on ? 'var(--heat)' : anyValveOpen || hasActiveGuard ? 'var(--warn)' : 'var(--idle)',
+            color: boiler.on ? 'var(--heat)' : iconKind === 'clock' ? 'var(--warn)' : 'var(--idle)',
           }}
         >
-          {boiler.on ? (
+          {iconKind === 'flame' ? (
             <Flame className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
-          ) : anyValveOpen || hasActiveGuard ? (
+          ) : iconKind === 'clock' ? (
             <Clock className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
           ) : (
             <PauseCircle className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
@@ -432,14 +435,14 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '
         <div className="min-w-0 flex-1">
           <div
             className="truncate text-[13px] leading-tight font-bold tracking-[-0.015em]"
-            title={`Heating ${boiler.on ? 'ON' : 'OFF'} · ${statusText}`}
+            title={`${boilerTitle} · ${subText}`}
           >
-            Heating
+            {boilerTitle}
           </div>
           <div
             className="mt-0.5 truncate text-[11px] leading-tight"
             style={{ color: 'var(--muted)' }}
-            title={fullSubText}
+            title={subText}
           >
             {subText}
           </div>

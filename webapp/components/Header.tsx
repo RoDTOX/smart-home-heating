@@ -74,7 +74,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={() => onViewChange('dashboard')}
             className="sh-spring-tap flex min-w-0 items-center gap-1.5 rounded-[18px] pr-0.5 text-left sm:gap-2 sm:pr-1"
-            aria-label="Înapoi la panoul principal SmartHome Heating"
+            aria-label="Înapoi la panoul principal MySmartHome"
           >
             <span
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[16px]"
@@ -86,8 +86,7 @@ export const Header: React.FC<HeaderProps> = ({
               <Thermometer className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </span>
             <span className="truncate text-[14px] font-bold tracking-[-0.015em] sm:text-[15px]">
-              <span className="lg:hidden">SmartHeat</span>
-              <span className="hidden lg:inline">SmartHome Heating</span>
+              MySmartHome
             </span>
           </button>
 
