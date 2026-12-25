@@ -1862,11 +1862,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {liveMode && (
             <div
-              className="mt-3 flex items-center justify-between gap-3 border-t pt-3"
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 sm:flex-nowrap sm:gap-3"
               style={{ borderColor: 'var(--border)' }}
             >
               <span className="min-w-0 text-[11px]" style={{ color: 'var(--muted)' }}>
-                Grafice, consum gaz, index, calibrări & evenimente (păstrează zonele, Wi-Fi și contul)
+                Grafice, gaz, index și evenimente
               </span>
               <button
                 type="button"
@@ -1879,7 +1879,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--warn)' }}
               >
                 <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Resetează istoric & consum</span>
+                <span>Resetează date</span>
               </button>
             </div>
           )}
@@ -2347,7 +2347,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 ) : null}
               </div>
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               {onOtaCheck && (
                 <button
                   type="button"
@@ -2356,7 +2356,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold whitespace-nowrap disabled:opacity-50"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${otaStatus?.state === 'checking' ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${otaStatus?.state === 'checking' ? 'animate-spin' : ''}`} aria-hidden="true" />
                   <span>{otaStatus?.state === 'checking' ? 'Verific…' : 'Verifică acum'}</span>
                 </button>
               )}
@@ -2365,16 +2365,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="button"
                   disabled={!liveMode || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting' || otaStatus.state === 'waiting_boiler_off'}
                   onClick={onOtaPull}
-                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11.5px] font-bold whitespace-nowrap disabled:opacity-45"
+                  className="sh-spring-tap inline-flex min-h-[34px] max-w-full items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11.5px] font-bold whitespace-nowrap disabled:opacity-45"
                   style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                 >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>
+                  <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
                     {otaStatus.state === 'waiting_boiler_off'
                       ? 'Se oprește centrala…'
-                      : otaStatus.canStartOta
-                        ? `Instalează v${otaStatus.latestVersion}`
-                        : `Oprește & Instalează v${otaStatus.latestVersion}`}
+                      : `Instalează v${otaStatus.latestVersion}`}
                   </span>
                 </button>
               )}
