@@ -3,109 +3,191 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>SmartHeating · Ghid Rapid de Instalare (60s)</title>
+  <title>SmartHeat — Ghid rapid de instalare</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #0b0d12; --surface: #141821; --elev: #1b212d; --fg: #eef2f8;
-      --muted: #98a2b3; --border: rgba(255,255,255,.1); --tint: #3b82f6;
-      --tint-fg: #fff; --ok: #22c55e; --warn: #f59e0b;
+      --bg: #0E1014; --surface: #161920; --elev: #1F232D; --fg: #F3F4F6;
+      --muted: #9CA3AF; --border: rgba(255,255,255,.09); --tint: #2563EB;
+      --tint-fg: #FFFFFF; --ok: #30D158; --heat: #EA7A1E;
+      --ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
     @media (prefers-color-scheme: light) {
       :root {
-        --bg: #f4f6fa; --surface: #fff; --elev: #eef2f7; --fg: #111827;
-        --muted: #4b5563; --border: rgba(15,23,42,.11); --tint: #2563eb;
-        --ok: #15803d; --warn: #b45309;
+        --bg: #F3F4F6; --surface: #FFFFFF; --elev: #EAECF0; --fg: #111827;
+        --muted: #525866; --border: rgba(15,23,42,.09); --tint: #1D4ED8;
+        --ok: #15803D; --heat: #C85A00;
       }
+      .card { box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 4px 16px -4px rgba(15,23,42,.06); }
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.55; }
+    body {
+      margin: 0;
+      font-family: var(--ui);
+      font-variant-numeric: tabular-nums;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
     a { color: var(--tint); text-decoration: none; }
     a:hover { text-decoration: underline; }
-    .wrap { max-width: 780px; margin: 0 auto; padding: 28px 18px 56px; }
-    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
-    h1 { margin: 0; font-size: 22px; }
-    .sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
-    .btn { display: inline-flex; align-items: center; padding: 9px 14px; border-radius: 10px; background: var(--tint); color: var(--tint-fg); font-weight: 700; font-size: 13px; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; margin-bottom: 14px; }
-    h2 { margin: 0 0 10px; font-size: 16px; }
-    h3 { margin: 14px 0 6px; font-size: 14px; color: var(--tint); }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 32px 20px 64px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 26px; }
+    .brand-tag { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--tint); margin-bottom: 4px; }
+    h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; }
+    .sub { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); }
+    .btn { display: inline-flex; align-items: center; padding: 10px 16px; border-radius: 12px; background: var(--tint); color: var(--tint-fg); font-weight: 600; font-size: 13px; white-space: nowrap; }
+    .btn:hover { text-decoration: none; filter: brightness(1.06); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px 22px;
+      margin-bottom: 16px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+    }
+    h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; }
+    h3 { margin: 16px 0 6px; font-size: 14px; font-weight: 600; color: var(--fg); }
     p, li { font-size: 14px; color: var(--fg); }
     ol, ul { margin: 8px 0; padding-left: 20px; }
-    li { margin-bottom: 6px; }
-    code { background: var(--elev); padding: 2px 6px; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
-    .flow { background: var(--elev); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; overflow-x: auto; white-space: pre; line-height: 1.5; }
-    .note { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--elev); font-size: 13px; color: var(--muted); }
+    li { margin-bottom: 7px; }
+    code {
+      background: var(--elev);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+    .compare {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin: 12px 0 14px;
+    }
+    .mode-card {
+      background: var(--elev);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .mode-card.cloud { border-color: rgba(37, 99, 235, 0.35); }
+    .mode-badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .mode-card.cloud .mode-badge { color: var(--tint); border-color: rgba(37, 99, 235, 0.35); }
+    .mode-title { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+    .mode-desc { font-size: 12.5px; color: var(--muted); margin: 0; line-height: 1.5; }
+    .note {
+      margin-top: 12px;
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: var(--elev);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header>
       <div>
-        <h1>SmartHeating · Ghid Rapid (60s)</h1>
-        <p class="sub">Instalare simpla, fara IP-uri, fara coduri care expira si fara parole inutile.</p>
+        <div class="brand-tag">SmartHeat</div>
+        <h1>Ghid rapid de instalare</h1>
+        <p class="sub">Punere în funcțiune simplă, fără adrese IP greu de reținut sau configurări complicate.</p>
       </div>
-      <a class="btn" href="/">Deschide aplicatia</a>
+      <a class="btn" href="/">Deschide aplicația</a>
     </header>
 
     <section class="card">
-      <h2>1. Conectare Wi-Fi (Primul pas)</h2>
-      <div class="flow">Baga in priza -&gt; Wi-Fi "SmartHeating-Setup" -&gt; Alege Wi-Fi + toggle "Acces Cloud"
-  |-- Cloud OFF (Local) -&gt; http://smartheating.local (direct, fara parola)
-  |-- Cloud ON  (SaaS)  -&gt; Link direct -&gt; cont -&gt; placa SH-XXXXXX se leaga automat</div>
+      <h2>1. Conectare Wi-Fi (primul pas)</h2>
       <ol>
-        <li>Alimenteaza placa SmartHeating la priza.</li>
-        <li>Conecteaza telefonul la reteaua Wi-Fi deschisa <code>SmartHeating-Setup</code> (fara parola).</li>
-        <li>Se deschide automat pagina de configurare (sau viziteaza <code>http://192.168.4.1/wifi</code>).</li>
-        <li>Alege reteaua Wi-Fi a casei (2.4 GHz), introdu parola Wi-Fi si alege daca doresti si <strong>Acces de la distanta (Cloud)</strong>, apoi apasa <strong>Salveaza</strong>.</li>
+        <li>Alimentează unitatea SmartHeat.</li>
+        <li>Conectează telefonul la rețeaua Wi-Fi deschisă <code>SmartHeating-Setup</code> (fără parolă).</li>
+        <li>Se deschide automat pagina de configurare (sau accesează <code>http://192.168.4.1/wifi</code>).</li>
+        <li>Alege rețeaua Wi-Fi a locuinței (2.4 GHz), introdu parola și selectează modul dorit: doar local sau și acces de la distanță, apoi apasă <strong>Salvează</strong>.</li>
       </ol>
+      <div class="compare">
+        <div class="mode-card">
+          <span class="mode-badge">Mod Local</span>
+          <p class="mode-title">Direct în rețeaua casei</p>
+          <p class="mode-desc">Funcționează 100% offline, fără cont. Deschizi <code>http://smartheating.local</code> și controlezi camerele direct.</p>
+        </div>
+        <div class="mode-card cloud">
+          <span class="mode-badge">SmartHeat Cloud</span>
+          <p class="mode-title">Control securizat de oriunde</p>
+          <p class="mode-desc">Link direct după configurarea Wi-Fi. Unitatea <code>SH-XXXXXX</code> se asociază automat la contul tău.</p>
+        </div>
+      </div>
     </section>
 
     <section class="card">
-      <h2>2. Accesarea aplicatiei</h2>
-      <h3>Varianta Locala (100% offline, fara cont)</h3>
+      <h2>2. Accesarea aplicației</h2>
+      <h3>Varianta locală (fără cont)</h3>
       <ol>
-        <li>Reconecteaza telefonul la Wi-Fi-ul casei.</li>
-        <li>Deschide <code>http://smartheating.local</code> (sau IP-ul afisat la salvare).</li>
-        <li>Intri <strong>direct, fara parola</strong>, si configurezi camerele si senzorii BLE.</li>
+        <li>Reconectează telefonul la rețeaua Wi-Fi a locuinței.</li>
+        <li>Deschide <code>http://smartheating.local</code> (sau adresa afișată la salvare).</li>
+        <li>Intri direct, fără parolă, și configurezi camerele și senzorii wireless.</li>
       </ol>
-      <div class="note">Optional: poti activa ulterior o parola locala din <strong>Admin -&gt; Securitate LAN</strong>.</div>
+      <div class="note">Opțional: poți activa ulterior o parolă locală din <strong>Setări → Camere &amp; Casă</strong>.</div>
 
       <h3>Varianta Cloud (control de oriunde)</h3>
       <ol>
-        <li>Dupa salvarea Wi-Fi, portalul afiseaza un <strong>link direct</strong>: <code>https://heating.mysmarthome.cc/?claim=SH-XXXXXX</code>.</li>
-        <li>Reconecteaza telefonul la internet (Wi-Fi / 4G) si deschide linkul.</li>
-        <li>Creeaza un cont (email + parola) sau autentifica-te &mdash; <strong>placa se leaga automat la cont</strong>, fara coduri temporare si fara sa astepti confirmarea pe email.</li>
+        <li>După salvarea rețelei Wi-Fi, portalul afișează un link direct de forma <code>https://heating.mysmarthome.cc/?claim=SH-XXXXXX</code>.</li>
+        <li>Reconectează telefonul la internet (Wi-Fi sau date mobile) și deschide link-ul.</li>
+        <li>Creează un cont (email + parolă) sau autentifică-te — <strong>unitatea se leagă automat la cont</strong>, fără coduri temporare și fără să aștepți confirmarea pe email.</li>
       </ol>
-      <div class="note">Emailul <strong>nu blocheaza</strong> nimic: placa merge imediat. Confirma-l din linkul primit pe email (valabil 24h, se poate retrimite din bannerul din aplicatie) ca sa poti recupera parola. Dupa asociere primesti si un email "Dispozitiv activat".</div>
-      <div class="note">Ai pierdut linkul? Deschide <code>https://heating.mysmarthome.cc/</code> de pe acelasi Wi-Fi cu placa si alege-o din <em>Placi gasite in retea</em>, sau introdu codul <code>SH-XXXXXX</code> (il vezi in panoul local <code>http://smartheating.local</code>).</div>
-      <h3>Acces pentru familie si instalator</h3>
-      <p>Din bara <strong>Cloud</strong> deschide <strong>Partajare</strong> si invita un utilizator care are deja cont: <em>Member</em> (vede si regleaza), <em>Installer</em> (configurare) sau <em>Co-Owner</em>. Doar proprietarul poate invita sau elimina oameni.</p>
-      <h3>Schimbi proprietarul sau vinzi placa</h3>
-      <p>O placa asociata nu poate fi preluata de alt cont (protectie impotriva furtului de acces). Proprietarul apasa <strong>Elimina placa din cont</strong> (Partajare), apoi noul utilizator o asociaza normal cu <code>SH-XXXXXX</code>. Placa continua sa functioneze local pe toata durata.</p>
-      <div class="note">Din motive de securitate, dupa prea multe incercari gresite (autentificare, cod de resetare, cod placa) accesul este blocat cateva minute.</div>
-      <div class="note">Poti adauga placa oricand si manual din <strong>+ Adauga placa</strong> cu codul <code>SH-XXXXXX</code> (sau cu 1 click din lista <em>Placi gasite in retea</em>).</div>
+      <div class="note">Confirmarea adresei de email nu blochează utilizarea: încălzirea funcționează imediat. Confirmă link-ul primit pe email (valabil 24 h, poate fi retrimis din bannerul aplicației) pentru a putea recupera parola ulterior.</div>
+      <div class="note">Nu mai găsești link-ul? Deschide <code>https://heating.mysmarthome.cc/</code> de pe același Wi-Fi cu unitatea și selecteaz-o din lista <em>Plăci găsite în rețea</em>, sau introdu codul <code>SH-XXXXXX</code> (vizibil în panoul local).</div>
+
+      <h3>Acces pentru familie și instalator</h3>
+      <p>Din bara <strong>Cloud</strong> deschide <strong>Partajare</strong> și invită un utilizator care are deja cont: <em>Membru</em> (vede și reglează), <em>Instalator</em> (configurare) sau <em>Co-proprietar</em>. Doar proprietarul poate invita sau elimina membri.</p>
+
+      <h3>Schimbarea proprietarului</h3>
+      <p>O unitate asociată nu poate fi preluată de alt cont fără acord. Proprietarul curent apasă <strong>Elimină placa din cont</strong> (din fereastra de partajare), iar noul utilizator o poate asocia folosind codul <code>SH-XXXXXX</code>. Controlul local rămâne funcțional neîntrerupt.</p>
+      <div class="note">Din motive de securitate, după mai multe încercări greșite consecutive (autentificare, cod de resetare sau cod unitate), accesul este suspendat temporar câteva minute.</div>
     </section>
 
     <section class="card">
-      <h2>3. Case cu 2+ distribuitoare (Parter / Etaj)</h2>
-      <p>Un singur cont Cloud accepta oricate placi independente (ex: <em>Parter</em>, <em>Etaj</em>). Fiecare placa are propriul cod <code>SH-XXXXXX</code> si protectii hidraulice autonome. Pentru o centrala comuna, contactele uscate ale releelor se leaga in paralel (OR electric).</p>
+      <h2>3. Locuințe cu mai multe distribuitoare (Parter / Etaj)</h2>
+      <p>Un singur cont Cloud acceptă oricâte unități independente (de exemplu <em>Parter</em> și <em>Etaj</em>). Fiecare unitate are propriul cod <code>SH-XXXXXX</code> și protecții hidraulice autonome. Pentru o centrală comună, contactele uscate ale releelor se leagă în paralel (logică OR electric).</p>
     </section>
 
     <section class="card">
-      <h2>4. Senzori de camera (BLE)</h2>
+      <h2>4. Senzori wireless de cameră</h2>
       <ul>
-        <li>Senzori recomandati: <strong>Xiaomi LYWSD03MMC</strong> cu firmware <strong>pvvx / ATC</strong> (BTHome v2).</li>
-        <li>Flash direct din Chrome/Edge/Android: <a href="https://pvvx.github.io/ATC_MiThermometer/TelinkMiFlasher.html" target="_blank" rel="noopener">Telink MiFlasher</a>.</li>
-        <li>Asociere: <strong>Admin -&gt; Senzori BLE -&gt; Scan</strong> si alege camera pentru fiecare senzor.</li>
+        <li>Senzori recomandați: <strong>Shelly BLU H&amp;T</strong> (BTHome v2) sau <strong>Xiaomi LYWSD03MMC / MJWSD06MMC</strong> (firmware pvvx/ATC sau MiBeacon cu cheie).</li>
+        <li>Pentru rescrierea firmware-ului senzorilor compatibili direct din browser: <a href="https://pvvx.github.io/ATC_MiThermometer/TelinkMiFlasher.html" target="_blank" rel="noopener">Telink MiFlasher</a>.</li>
+        <li>Asociere în aplicație: deschide <strong>Setări → Senzori Wireless → Scanează senzori</strong>, apoi alege camera pentru fiecare senzor.</li>
       </ul>
     </section>
 
     <section class="card">
-      <h2>5. Protectii integrate &amp; Resetare parola</h2>
+      <h2>5. Protecții integrate și resetare parolă</h2>
       <ul>
-        <li><strong>Siguranta hidraulica mereu activa:</strong> interlock deschidere vane (<code>FR-2</code>), overrun racire (<code>FR-3</code>), anti-short-cycling arzator (<code>FR-4</code>), anti-inghet (<code>FR-16.1</code>), fallback pierdere senzor (<code>FR-51</code>).</li>
-        <li><strong>Parola cont Cloud:</strong> foloseste <em>Ai uitat parola?</em> pe pagina de login.</li>
-        <li><strong>Parola locala LAN (daca ai activat-o):</strong> tine apasat butonul fizic <code>BOOT</code> de pe placa 10 secunde (LED-ul clipeste de 3 ori) pentru a dezactiva blocarea LAN fara a sterge setarile.</li>
+        <li><strong>Deschiderea prealabilă a circuitelor:</strong> centrala nu primește comandă de pornire până când actuatoarele zonei nu au timp să se deschidă complet.</li>
+        <li><strong>Răcire controlată (post-circulare):</strong> ultima vană deschisă rămâne deschisă atât timp cât centrala funcționează și pe durata de post-circulare după oprirea flăcării.</li>
+        <li><strong>Protecție anti-ciclare arzător:</strong> timp minim de funcționare și pauză minimă obligatorie între porniri pentru a proteja centrala termică.</li>
+        <li><strong>Protecție anti-îngheț permanentă:</strong> activă automat pe fiecare cameră sub pragul de siguranță, indiferent de modul selectat.</li>
+        <li><strong>Regim automat la pierderea senzorului:</strong> dacă un senzor nu mai transmite temporar, zona continuă încălzirea în regim de rezervă și afișează avertizare.</li>
+        <li><strong>Parola contului Cloud:</strong> folosește opțiunea <em>Ai uitat parola?</em> pe pagina de autentificare.</li>
+        <li><strong>Parola locală LAN:</strong> dacă ai activat o parolă locală și ai uitat-o, ține apăsat butonul fizic <code>BOOT</code> de pe unitate timp de 10 secunde (LED-ul clipește de 3 ori) pentru a dezactiva blocarea locală fără a șterge setările.</li>
       </ul>
     </section>
   </div>

@@ -256,8 +256,8 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
         tpiTimingValue = hasContinuous && remMin >= 55 ? '>60 min' : `~${remMin} min`;
         tpiTimingSub = hasContinuous ? 'continuu' : `până la ${formatClockAfterSec(maxSec)}`;
         tpiTimingTitle = hasContinuous
-          ? 'Recuperare continuă până la atingerea pragului TPI'
-          : `Oprire TPI estimată la ${formatClockAfterSec(maxSec)}`;
+          ? 'Recuperare continuă până la atingerea țintei'
+          : `Oprire estimată la ${formatClockAfterSec(maxSec)}`;
       }
     } else {
       const waitingZones = state.zones
@@ -413,7 +413,9 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
               }}
             >
               {boiler.on ? (
-                <Flame className="h-5 w-5 animate-sh-flick" strokeWidth={1.75} aria-hidden="true" />
+                <Flame className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+              ) : anyValveOpen || hasActiveGuard ? (
+                <Clock className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
               ) : (
                 <PauseCircle className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
               )}
@@ -425,33 +427,39 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
               <div
                 className="truncate text-base leading-tight font-bold tracking-[-0.015em]"
                 style={{
-                  color: boiler.on ? 'var(--heat)' : anyValveOpen ? 'var(--warn)' : 'var(--fg)',
+                  color: boiler.on ? 'var(--heat)' : anyValveOpen || hasActiveGuard ? 'var(--warn)' : 'var(--fg)',
                 }}
               >
                 {boiler.on
-                  ? 'Pornită'
-                  : anyValveOpen
-                    ? 'Pornire în așteptare'
-                    : 'Oprită'}
+                  ? 'Încălzește'
+                  : boiler.interlockRemainingSec > 0
+                    ? 'Se deschid circuitele'
+                    : boiler.antiCycleRemainingSec > 0
+                      ? 'Pauză protecție'
+                      : boiler.overrunRemainingSec > 0
+                        ? 'Post-circulare pompă'
+                        : anyValveOpen
+                          ? 'Se pregătește pornirea'
+                          : 'Oprită'}
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                <span className="truncate">{boiler.autoMode ? 'Automat (TPI)' : 'Manual'}</span>
+                <span className="truncate">{boiler.autoMode ? 'Automat' : 'Manual'}</span>
                 {hasActiveGuard ? (
                   <span
-                    className="font-mono-tabular whitespace-nowrap text-[10px] opacity-75"
+                    className="font-mono-tabular whitespace-nowrap text-[10px] opacity-80"
                     title={
                       boiler.on
-                        ? 'Protecție anti-short-cycling (FR-4): centrala rămâne pornită minim 3 min'
+                        ? 'Protecție centrală: rămâne pornită minim 3 min'
                         : 'Protecție centrală activă'
                     }
                   >
-                    · {guardValue}
+                    · {guardLabel.toLowerCase()} ({guardValue})
                   </span>
                 ) : (
                   !boiler.on &&
                   anyValveOpen && (
-                    <span className="whitespace-nowrap text-[10px] opacity-75">
-                      · vane
+                    <span className="whitespace-nowrap text-[10px] opacity-80">
+                      · deschidere circuite
                     </span>
                   )
                 )}
@@ -531,30 +539,21 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                 className="font-mono-tabular text-right text-[11px] font-semibold whitespace-nowrap sm:text-xs"
                 style={{ color: 'var(--muted)' }}
               >
-                {gas.estimatedIndex !== null ? (
+                {gasMetric === 'cost' ? (
                   <>
-                    <span>~{Math.round(gas.estimatedIndex)} m³</span>
-                    <span className="mx-1">·</span>
+                    <span>Azi </span>
                     <strong style={{ color: 'var(--fg)' }}>
                       {(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei
                     </strong>
-                    <span className="hidden sm:inline"> azi</span>
-                  </>
-                ) : gasMetric === 'cost' ? (
-                  <>
-                    <span>{(gas.monthM3 * gas.pricePerM3).toFixed(0)} Lei</span>
                     <span className="mx-1">·</span>
-                    <strong style={{ color: 'var(--fg)' }}>
-                      {(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei
-                    </strong>
-                    <span className="hidden sm:inline"> azi</span>
+                    <span>Factură {(billingM3 * gas.pricePerM3).toFixed(0)} Lei</span>
                   </>
                 ) : (
                   <>
-                    <span>{gas.monthM3.toFixed(1)} m³</span>
-                    <span className="mx-1">·</span>
+                    <span>Azi </span>
                     <strong style={{ color: 'var(--fg)' }}>{gas.todayM3.toFixed(2)} m³</strong>
-                    <span className="hidden sm:inline"> azi</span>
+                    <span className="mx-1">·</span>
+                    <span>Factură {billingM3.toFixed(1)} m³</span>
                   </>
                 )}
               </span>
@@ -581,6 +580,11 @@ export const LeftColumn: React.FC<LeftColumnProps> = ({
                     ? `${(billingM3 * gas.pricePerM3).toFixed(0)} Lei`
                     : `${billingM3.toFixed(1)} m³`}
                 </div>
+                {(gas.estimatedIndex ?? 0) > 0 && (
+                  <div className="font-mono-tabular mt-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                    Index estimat: ~{Math.round(gas.estimatedIndex ?? 0)} m³
+                  </div>
+                )}
               </div>
               <div className="flex flex-col items-end gap-1">
                 <div className="flex items-center gap-1.5">

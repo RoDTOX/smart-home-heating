@@ -68,7 +68,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
       } else if (!resetSent) {
         await cloudForgot(email);
         setResetSent(true);
-        setInfo('Dacă adresa există, codul de 6 caractere a fost trimis pe email (verifică și Spam / log hub).');
+        setInfo('Dacă adresa există, codul de 6 caractere a fost trimis pe email (verifică și dosarul Spam).');
       } else {
         await cloudReset(email, code, password);
         setMode('login');
@@ -85,15 +85,22 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
   };
 
   return (
-    <div className="mx-auto my-8 w-full max-w-sm px-3">
-      <div className="sh-card sh-modal-in p-5">
+    <div className="mx-auto my-10 w-full max-w-sm px-3">
+      <div className="sh-card sh-modal-in p-6">
         <div className="text-center">
-          <div className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--tint)' }}>
-            SmartHeating Cloud
+          <div className="text-[11px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--tint)' }}>
+            SmartHeat Cloud
           </div>
-          <h1 className="mt-1 text-lg font-bold">
-            {mode === 'login' ? 'Autentificare' : mode === 'register' ? 'Cont nou' : 'Resetare parolă'}
+          <h1 className="mt-1.5 text-xl font-semibold tracking-[-0.02em]">
+            {mode === 'login' ? 'Autentificare' : mode === 'register' ? 'Creează cont' : 'Resetare parolă'}
           </h1>
+          <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+            {mode === 'login'
+              ? 'Acces securizat la sistemul tău de încălzire'
+              : mode === 'register'
+                ? 'Conectează și controlează locuința de oriunde'
+                : 'Primești codul de resetare pe adresa de email'}
+          </p>
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl p-1" style={{ background: 'var(--elev)' }}>
@@ -142,7 +149,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               placeholder="Cod 6 caractere"
-              className="font-mono-tabular min-h-[42px] w-full rounded-xl border px-3 text-sm uppercase outline-none"
+              className="font-code min-h-[42px] w-full rounded-xl border px-3 text-sm uppercase outline-none"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
             />
           )}
@@ -265,6 +272,15 @@ export const CloudVerifyBanner: React.FC<{ user: CloudUser; onToast: (msg: strin
     </div>
   );
 };
+
+function formatSeenAgo(online: boolean, sec: number | null): string {
+  if (online) return 'Online';
+  if (sec === null) return 'neconectat';
+  if (sec >= 86400) return `acum ${Math.floor(sec / 86400)}z`;
+  if (sec >= 3600) return `acum ${Math.floor(sec / 3600)}h`;
+  if (sec >= 60) return `acum ${Math.floor(sec / 60)}m`;
+  return `acum ${sec}s`;
+}
 
 export const CloudTopBar: React.FC<{
   user: CloudUser;
@@ -431,8 +447,7 @@ export const CloudTopBar: React.FC<{
                 {devices.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.online ? '● ' : '○ '}
-                    {d.name}
-                    {d.lastSeenSecAgo !== null ? ` (${d.lastSeenSecAgo}s)` : ' (neconectat)'}
+                    {d.name} ({formatSeenAgo(d.online, d.lastSeenSecAgo)})
                   </option>
                 ))}
               </select>
@@ -441,9 +456,9 @@ export const CloudTopBar: React.FC<{
               <span
                 className="shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold"
                 style={{ borderColor: 'var(--warn)', color: 'var(--warn)' }}
-                title="Placa rulează firmware 3B-1 (doar citire). Fă update firmware pentru control remote."
+                title="Placa rulează o versiune anterioară (doar citire). Actualizează software-ul pentru control de la distanță."
               >
-                3B-1
+                Doar citire
               </span>
             )}
           </div>
@@ -511,15 +526,15 @@ export const CloudTopBar: React.FC<{
         <div
           className="border-b px-3 py-2 text-xs"
           style={{
-            background: 'color-mix(in srgb, var(--err) 14%, var(--surface))',
-            borderColor: 'color-mix(in srgb, var(--err) 45%, var(--border))',
+            background: 'color-mix(in srgb, var(--danger) 14%, var(--surface))',
+            borderColor: 'color-mix(in srgb, var(--danger) 45%, var(--border))',
             color: 'var(--fg)',
           }}
           role="alert"
           data-testid="cloud-offline-banner"
         >
           <div className="mx-auto flex max-w-[1440px] items-center gap-2">
-            <WifiOff className="h-4 w-4 shrink-0" style={{ color: 'var(--err)' }} aria-hidden="true" />
+            <WifiOff className="h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} aria-hidden="true" />
             <span className="leading-snug">
               <strong>Placa „{current.name}” este OFFLINE</strong>
               {' '}
@@ -578,7 +593,7 @@ export const CloudTopBar: React.FC<{
               value={claimCode}
               onChange={(e) => setClaimCode(e.target.value.toUpperCase())}
               placeholder="Cod placă (ex. SH-A1B2C3)"
-              className="font-mono-tabular mt-2 min-h-[42px] w-full rounded-xl border px-3 text-center text-base font-bold uppercase tracking-widest outline-none"
+              className="font-code mt-2 min-h-[42px] w-full rounded-xl border px-3 text-center text-base font-semibold uppercase tracking-widest outline-none"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
             />
             {nearby.length === 0 && (
@@ -626,7 +641,7 @@ export const CloudTopBar: React.FC<{
 
             <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 rounded-xl border px-3 py-2 text-[11px]" style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}>
               <span>
-                Serial: <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>{current.serial || '—'}</strong>
+                Serial: <strong className="font-code" style={{ color: 'var(--fg)' }}>{current.serial || '—'}</strong>
               </span>
               <span>
                 Local:{' '}
@@ -635,19 +650,19 @@ export const CloudTopBar: React.FC<{
                     href={`http://${current.lanIp}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="font-mono-tabular font-bold underline"
+                    className="font-code font-semibold underline"
                     style={{ color: 'var(--fg)' }}
                   >
                     http://{current.lanIp}
                   </a>
                 ) : (
-                  <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>—</strong>
+                  <strong className="font-code" style={{ color: 'var(--fg)' }}>—</strong>
                 )}
               </span>
               {current.mdnsHost && (
                 <span>
                   mDNS:{' '}
-                  <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                  <strong className="font-code" style={{ color: 'var(--fg)' }}>
                     http://{current.mdnsHost}.local
                   </strong>
                 </span>
@@ -803,7 +818,7 @@ const NearbyBoardList: React.FC<{
         >
           <div className="min-w-0">
             <div className="truncate text-xs font-bold">{d.name || 'SmartHeating'}</div>
-            <div className="font-mono-tabular truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+            <div className="font-code truncate text-[11px]" style={{ color: 'var(--muted)' }}>
               {d.serial}
               {d.lanIp ? ` • ${d.lanIp}` : ''}
             </div>
@@ -813,7 +828,7 @@ const NearbyBoardList: React.FC<{
             disabled={busy}
             onClick={() => onClaim(d.code)}
             className="shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
-            style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+            style={{ background: 'var(--tint)', color: 'var(--tint-fg)', boxShadow: '0 1px 2px rgba(0,0,0,0.18)' }}
           >
             {busy ? 'Asociez…' : 'Asociază automat'}
           </button>
@@ -879,7 +894,10 @@ export const CloudEmptyDevices: React.FC<{ onClaimed: (dev: CloudDevice) => void
   return (
     <form onSubmit={(e) => void submit(e)} className="sh-card mx-auto my-10 max-w-sm p-6 text-center">
       <RefreshCw className={`mx-auto h-6 w-6 opacity-70 ${scanBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
-      <h2 className="mt-2 text-base font-bold">Adaugă primul dispozitiv</h2>
+      <h2 className="mt-2.5 text-base font-semibold tracking-[-0.015em]">Asociază primul controler</h2>
+      <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+        Conectează unitatea la contul tău SmartHeat Cloud.
+      </p>
 
       <NearbyBoardList
         nearby={nearby}
@@ -914,7 +932,7 @@ export const CloudEmptyDevices: React.FC<{ onClaimed: (dev: CloudDevice) => void
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               placeholder="Cod placă (ex. SH-A1B2C3)"
-              className="font-mono-tabular min-h-[40px] w-full rounded-xl border px-3 text-center text-sm font-bold uppercase tracking-widest outline-none"
+              className="font-code min-h-[40px] w-full rounded-xl border px-3 text-center text-sm font-semibold uppercase tracking-widest outline-none"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
             />
             <button
@@ -930,11 +948,11 @@ export const CloudEmptyDevices: React.FC<{ onClaimed: (dev: CloudDevice) => void
       ) : (
         <>
           <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-            Introdu codul de asociere (6 caractere) sau serialul plăcii (<code>SH-XXXXXX</code>) afișat în setup-ul Wi-Fi (<code>/wifi</code>) sau în <code>http://smartheating.local</code> → Admin:
+            Introdu codul de asociere (6 caractere) sau serialul unității (<code className="font-code">SH-XXXXXX</code>) afișat în configurarea Wi-Fi (<code className="font-code">/wifi</code>) sau în <code className="font-code">http://smartheating.local</code> → Setări:
           </p>
           {!scanBusy && (
             <p className="mt-1 text-[11px] leading-relaxed opacity-80" style={{ color: 'var(--muted)' }}>
-              Nu apare automat? Dezactivează datele mobile / VPN (sau IPv6) și asigură-te că telefonul este pe același Wi-Fi cu placa.
+              Nu apare automat? Dezactivează datele mobile sau VPN-ul și asigură-te că telefonul este pe același Wi-Fi cu unitatea.
             </p>
           )}
           <input
@@ -942,8 +960,8 @@ export const CloudEmptyDevices: React.FC<{ onClaimed: (dev: CloudDevice) => void
             required
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
-            placeholder="Cod placă (ex. SH-A1B2C3)"
-            className="font-mono-tabular mt-3 min-h-[42px] w-full rounded-xl border px-3 text-center text-base font-bold uppercase tracking-widest outline-none"
+            placeholder="Cod unitate (ex. SH-A1B2C3)"
+            className="font-code mt-3 min-h-[42px] w-full rounded-xl border px-3 text-center text-base font-semibold uppercase tracking-widest outline-none"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
           />
           <input

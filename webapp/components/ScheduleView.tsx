@@ -263,7 +263,7 @@ const MomentsTable: React.FC<MomentsTableProps> = ({
                       className="flex flex-col gap-1 rounded-xl border p-2"
                       style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
                     >
-                      <div className="flex items-center gap-1.5 text-[10.5px] font-semibold" style={{ color: 'var(--muted)' }}>
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-semibold" style={{ color: 'var(--muted)' }} title={z.name}>
                         <i
                           className="inline-block h-2 w-2 shrink-0 rounded-full"
                           style={{ background: ZONE_CHART_COLORS[zIdx % ZONE_CHART_COLORS.length] }}
@@ -306,12 +306,12 @@ const MomentsTable: React.FC<MomentsTableProps> = ({
               <th className="px-3 py-2.5 text-center font-semibold">Oră (24h)</th>
               {zones.map((z, idx) => (
                 <th key={z.id} className="px-2.5 py-2.5 text-center font-semibold">
-                  <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5" title={z.name}>
                     <i
-                      className="inline-block h-2 w-2 rounded-full"
+                      className="inline-block h-2 w-2 shrink-0 rounded-full"
                       style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
                     />
-                    <span className="max-w-[92px] truncate">{z.shortName}</span>
+                    <span className="max-w-[120px] truncate">{z.shortName}</span>
                   </span>
                 </th>
               ))}
@@ -564,7 +564,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               <CalendarClock className="h-5 w-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h1 className="text-base font-extrabold tracking-tight sm:text-lg">
+              <h1 className="text-base font-semibold tracking-tight sm:text-lg">
                 1. Confort &amp; Programare
               </h1>
               <p className="text-xs" style={{ color: 'var(--muted)' }}>
@@ -587,7 +587,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   ? {
                       background: 'var(--frost)',
                       borderColor: 'transparent',
-                      color: '#16171b',
+                      color: 'var(--frost-fg)',
                     }
                   : {
                       background: 'var(--elev)',
@@ -1097,7 +1097,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors disabled:cursor-wait disabled:opacity-70 sm:w-auto"
             style={
               schedule.away
-                ? { background: 'var(--frost)', borderColor: 'transparent', color: '#16171b' }
+                ? { background: 'var(--frost)', borderColor: 'transparent', color: 'var(--frost-fg)' }
                 : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
             }
           >

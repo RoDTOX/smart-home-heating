@@ -38,6 +38,7 @@ import {
   type OtaPullStatus,
 } from '../engine/esp32Api';
 import type { LocalCloudStatus } from '../engine/cloudApi';
+import { THEME_ORDER, THEMES, type ThemeId } from '../engine/themes';
 import {
   buildConfigExport,
   PARAM_SPECS,
@@ -55,7 +56,19 @@ function isMi3Mini(s: BleSensorInfo): boolean {
   );
 }
 
-function formatSensorTypeBadge(s: BleSensorInfo): string {
+function formatSensorTypeBadge(s: BleSensorInfo, techMode = true): string {
+  if (!techMode) {
+    if (s.protocol === 'pvvx') return 'Deschis (rapid)';
+    if (s.protocol === 'bthome2') return 'Shelly BLU';
+    if (s.protocol === 'mibeacon') {
+      if (isMi3Mini(s)) return 'Xiaomi 3 Mini';
+      if (s.productId === 0x055b || (s.model ?? '').toUpperCase() === 'LYWSD03MMC') {
+        return 'Xiaomi 2';
+      }
+      return 'Xiaomi';
+    }
+    return 'Wireless';
+  }
   if (s.protocol === 'pvvx') return 'PVVX Custom';
   if (s.protocol === 'bthome2') return 'BTHome v2';
   if (s.protocol === 'mibeacon') {
@@ -68,7 +81,24 @@ function formatSensorTypeBadge(s: BleSensorInfo): string {
   return 'BLE';
 }
 
-function formatSensorShortTag(s: BleSensorInfo): string {
+function formatSignalLabel(rssi: number): string {
+  if (rssi >= -65) return 'Puternic';
+  if (rssi >= -75) return 'Bun';
+  if (rssi >= -85) return 'Mediu';
+  return 'Slab';
+}
+
+function formatSensorShortTag(s: BleSensorInfo, techMode = true): string {
+  if (!techMode) {
+    if (s.protocol === 'pvvx') return 'Deschis';
+    if (s.protocol === 'bthome2') return 'Shelly BLU';
+    if (s.protocol === 'mibeacon') {
+      if (isMi3Mini(s)) return '3 Mini';
+      if (s.productId === 0x055b || (s.model ?? '').toUpperCase() === 'LYWSD03MMC') return 'Mi2';
+      return 'Xiaomi';
+    }
+    return 'Wireless';
+  }
   if (s.protocol === 'pvvx') return 'PVVX';
   if (s.protocol === 'bthome2') return 'BTHome';
   if (s.protocol === 'mibeacon') {
@@ -81,7 +111,7 @@ function formatSensorShortTag(s: BleSensorInfo): string {
 
 function formatSensorKeyStatus(s: BleSensorInfo, hasSavedKey?: boolean): { label: string; color: string } | null {
   if (s.protocol !== 'mibeacon' && !s.encrypted) return null;
-  if (s.decryptFail) return { label: 'Cheie invalidă', color: 'var(--err)' };
+  if (s.decryptFail) return { label: 'Cheie invalidă', color: 'var(--danger)' };
   if (s.encrypted && !s.hasKey && !hasSavedKey) return { label: 'Cheie lipsă', color: 'var(--warn)' };
   if (s.valid === false) return { label: 'Așteaptă pachet', color: 'var(--muted)' };
   return { label: 'Decriptat OK', color: 'var(--ok)' };
@@ -130,6 +160,8 @@ interface AdminViewProps {
   isCloudMode?: boolean;
   cloudOffline?: boolean;
   localCloudStatus?: LocalCloudStatus | null;
+  themeId?: ThemeId;
+  onThemeChange?: (id: ThemeId) => void;
   onCloudPair?: () => void;
   onCloudUnpair?: () => void;
 }
@@ -223,10 +255,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
   isCloudMode = false,
   cloudOffline = false,
   localCloudStatus,
+  themeId,
+  onThemeChange,
   onCloudPair,
   onCloudUnpair,
 }) => {
+  const [techMode, setTechMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('shh-tech-mode') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [tab, setTab] = useState<AdminTab>('zones');
+  useEffect(() => {
+    try {
+      localStorage.setItem('shh-tech-mode', techMode ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    if (!techMode && (tab === 'algo' || tab === 'console' || tab === 'sim')) {
+      setTab('zones');
+    }
+  }, [techMode, tab]);
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
   const [paramError, setParamError] = useState<string | null>(null);
   const [coordsDraft, setCoordsDraft] = useState<string | null>(null);
@@ -474,8 +525,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
         <div className="flex min-w-0 items-center gap-2">
           <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: 'var(--frost)' }} aria-hidden="true" />
           <span className="leading-snug">
-            <strong>Scanare pasivă BLE activă</strong>
-            {rem > 0 ? ` (${mm}:${ss})` : ''} — PVVX/BTHome apar în 15–60s, Xiaomi Mi3 Mini la 2–5 min. Lista se actualizează automat.
+            {techMode ? (
+              <>
+                <strong>Scanare pasivă BLE activă</strong>
+                {rem > 0 ? ` (${mm}:${ss})` : ''} — PVVX/BTHome apar în 15–60s, Xiaomi Mi3 Mini la 2–5 min. Lista se actualizează automat.
+              </>
+            ) : (
+              <>
+                <strong>Scanare senzori activă</strong>
+                {rem > 0 ? ` (${mm}:${ss})` : ''} — senzorii noi apar în 15–60s (unele modele în 2–5 min). Lista se actualizează automat.
+              </>
+            )}
           </span>
         </div>
         {onStopBleScan && (
@@ -519,7 +579,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return;
     }
     if (!/^[0-9a-f]{32}$/.test(key)) {
-      setBkMsg({ ok: false, text: 'Bindkey trebuie să aibă exact 32 caractere hexadecimale.' });
+      setBkMsg({ ok: false, text: 'Cheia trebuie să aibă exact 32 caractere hexadecimale.' });
       return;
     }
     if (!liveMode) {
@@ -533,7 +593,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
     try {
       await saveBleBindkey(mac, key);
       setBkKey('');
-      setBkMsg({ ok: true, text: `Cheie salvată pentru ${mac}. Scanarea BLE este pornită.` });
+      setBkMsg({
+        ok: true,
+        text: techMode
+          ? `Cheie salvată pentru ${mac}. Scanarea BLE este pornită.`
+          : `Cheie salvată pentru ${mac}. Scanarea senzorilor este pornită.`,
+      });
       await refreshBindkeys();
       onScanBle();
     } catch (err) {
@@ -649,14 +714,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
     };
   }, [tab, liveMode, state.bleSensors]);
 
-  const allTabs: Array<{ id: AdminTab; label: string; icon: React.ReactNode; simOnly?: boolean }> = [
-    { id: 'zones', label: 'Zone & Parametri', icon: <Layers className="h-3.5 w-3.5" /> },
-    { id: 'algo', label: 'Algoritmi & Calibrare', icon: <LineChart className="h-3.5 w-3.5" /> },
-    { id: 'ble', label: 'Senzori BLE & Relee', icon: <Bluetooth className="h-3.5 w-3.5" /> },
-    { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" />, simOnly: true },
-    { id: 'console', label: 'Sistem & CLI', icon: <Terminal className="h-3.5 w-3.5" /> },
+  const allTabs: Array<{ id: AdminTab; label: string; icon: React.ReactNode; simOnly?: boolean; techOnly?: boolean }> = [
+    { id: 'zones', label: techMode ? 'Zone & Parametri' : 'Camere & Casă', icon: <Layers className="h-3.5 w-3.5" /> },
+    { id: 'algo', label: 'Algoritmi & Calibrare', icon: <LineChart className="h-3.5 w-3.5" />, techOnly: true },
+    { id: 'ble', label: techMode ? 'Senzori BLE & Relee' : 'Senzori Wireless', icon: <Bluetooth className="h-3.5 w-3.5" /> },
+    { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" />, simOnly: true, techOnly: true },
+    { id: 'console', label: 'Sistem & CLI', icon: <Terminal className="h-3.5 w-3.5" />, techOnly: true },
   ];
-  const tabs = liveMode ? allTabs.filter((t) => !t.simOnly) : allTabs;
+  const tabs = allTabs.filter((t) => (!t.simOnly || !liveMode) && (!t.techOnly || techMode));
 
   const availableChannels = RELAY_CHANNELS.slice(0, state.boardRelayCount);
   const canAddZone = state.zones.length < state.boardRelayCount;
@@ -767,7 +832,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         className="font-mono-tabular shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold"
         style={
           sw.val
-            ? { background: 'var(--ok)', color: '#16171b' }
+            ? { background: 'var(--ok)', color: 'var(--ok-fg)' }
             : { background: 'var(--surface)', color: 'var(--muted)' }
         }
       >
@@ -804,15 +869,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
     const xOf = (i: number) => (allMonths.length <= 1 ? padL + plotW / 2 : padL + (i / (allMonths.length - 1)) * plotW);
 
     return (
-      <section className="sh-card p-5 lg:col-span-2" aria-label="Istoric baterie senzori BLE">
+      <section
+        className="sh-card p-5 lg:col-span-2"
+        aria-label={techMode ? 'Istoric baterie senzori BLE' : 'Istoric baterie senzori'}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-bold">
               <Battery className="h-4 w-4" style={{ color: 'var(--ok)' }} aria-hidden="true" />
-              <span>Istoric baterie senzori BLE (1 dată / lună · max 36 luni)</span>
+              <span>
+                {techMode
+                  ? 'Istoric baterie senzori BLE (1 dată / lună · max 36 luni)'
+                  : 'Istoric baterie senzori (1 dată / lună · max 36 luni)'}
+              </span>
             </h2>
             <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-              Evoluția lunară salvată în flash pentru fiecare senzor Xiaomi BLE. Prag avertizare baterie slabă: 20%.
+              {techMode
+              ? 'Evoluția lunară salvată în flash pentru fiecare senzor Xiaomi BLE. Prag avertizare baterie slabă: 20%.'
+              : 'Evoluția lunară a bateriei pentru fiecare senzor wireless. Prag avertizare baterie slabă: 20%.'}
             </p>
           </div>
         </div>
@@ -822,11 +896,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
             className="mt-4 rounded-xl border p-4 text-center text-xs"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
           >
-            Încă nu există eșantioane lunare salvate. Primul eșantion se înregistrează automat după sincronizarea orei și recepția senzorilor BLE.
+            Încă nu există eșantioane lunare salvate. Primul eșantion se înregistrează automat după sincronizarea orei și recepția senzorilor{techMode ? ' BLE' : ' wireless'}.
           </div>
         ) : (
           <div className="mt-4 overflow-x-auto">
-            <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto max-h-[210px] w-full min-w-[400px] sm:min-w-0 overflow-visible" role="img" aria-label="Grafic evoluție baterie senzori BLE">
+            <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto max-h-[210px] w-full min-w-[400px] sm:min-w-0 overflow-visible" role="img" aria-label={techMode ? 'Grafic evoluție baterie senzori BLE' : 'Grafic evoluție baterie senzori'}>
               {[100, 60, 20, 0].map((v) => {
                 const y = yOf(v);
                 return (
@@ -915,23 +989,139 @@ export const AdminView: React.FC<AdminViewProps> = ({
     );
   };
 
+  const renderGasBillingCard = (includeHysteresis: boolean) => {
+    const paramKeys: Array<keyof SystemParams> = includeHysteresis
+      ? ['hysteresis', 'gasPrice', 'gasFlameRate']
+      : ['gasPrice', 'gasFlameRate'];
+    return (
+      <section className="sh-card p-4" aria-label="Gaze și facturare">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-bold">Gaze &amp; Facturare</h2>
+          {paramError && (
+            <span role="alert" className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
+              {paramError}
+            </span>
+          )}
+        </div>
+
+        <div className={`mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5 ${includeHysteresis ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+          {/* Zi facturare */}
+          <div
+            className="flex flex-col justify-between gap-2 rounded-xl border p-2 sm:p-2.5"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <div>
+              <div className="text-xs font-bold">Zi factură gaz</div>
+              <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>Ziua lunară (1–28)</div>
+            </div>
+            <select
+              aria-label="Ziua de facturare a gazului"
+              value={billingDay}
+              onChange={(e) => {
+                const d = Number(e.target.value);
+                setBillingDay(d);
+                try {
+                  localStorage.setItem('shh-billing-day', String(d));
+                  window.dispatchEvent(new Event('shh-billing-day-change'));
+                } catch {
+                  // ignore
+                }
+                const res = onUpdateParam('gasBillingDay', d);
+                if (!res.ok) setParamError(res.error ?? 'Valoare invalidă');
+                else setParamError(null);
+              }}
+              className="font-mono-tabular w-full rounded-lg border px-2 py-1.5 text-xs font-bold"
+              style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            >
+              {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                <option key={d} value={d} style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
+                  Ziua {d}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {PARAM_SPECS.filter((s) => paramKeys.includes(s.key)).map((spec) => {
+            const currentVal = state.params[spec.key] as number;
+            const draftVal = paramDraft[spec.key] ?? String(currentVal);
+            const dirty = paramDraft[spec.key] !== undefined && Number(draftVal) !== currentVal;
+            return (
+              <div
+                key={spec.key}
+                className="flex flex-col justify-between gap-2 rounded-xl border p-2 sm:p-2.5"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                <div>
+                  <div className="text-xs font-bold">{spec.label}</div>
+                  <div className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                    {spec.min}–{spec.max} {spec.unit}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 sm:gap-1.5">
+                  <input
+                    type="number"
+                    step={spec.step}
+                    min={spec.min}
+                    max={spec.max}
+                    value={draftVal}
+                    onChange={(e) => setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }))}
+                    aria-label={spec.label}
+                    className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-1.5 py-1.5 text-right text-xs font-bold sm:px-2"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!dirty}
+                    onClick={() => handleParamSave(spec.key)}
+                    className="shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-bold disabled:opacity-40 sm:px-2.5"
+                    style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
   return (
     <div className="space-y-4">
       {/* Sub-navigation bar */}
       <div className="sh-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h1 className="text-base font-extrabold tracking-tight sm:text-lg">
-            Admin &amp; Inginerie Controler
-          </h1>
-          <p className="text-xs" style={{ color: 'var(--muted)' }}>
-            FW v{state.firmwareVersion} · Placă {state.boardRelayCount} relee · {state.zones.length}{' '}
-            {state.zones.length === 1 ? 'zonă configurată' : 'zone configurate'}
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-base font-semibold tracking-tight sm:text-lg">
+              {techMode ? 'Setări & Inginerie Controler' : 'Setări Sistem'}
+            </h1>
+            <p className="text-xs" style={{ color: 'var(--muted)' }}>
+              {techMode
+                ? `FW v${state.firmwareVersion} · Placă ${state.boardRelayCount} relee · ${state.zones.length} ${state.zones.length === 1 ? 'zonă configurată' : 'zone configurate'}`
+                : `${state.zones.length} ${state.zones.length === 1 ? 'cameră activă' : 'camere active'} · Software v${state.firmwareVersion}`}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={techMode}
+            onClick={() => setTechMode((v) => !v)}
+            className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold"
+            style={
+              techMode
+                ? { background: 'var(--warn)', borderColor: 'transparent', color: 'var(--warn-fg)' }
+                : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
+            }
+          >
+            <Cpu className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Mod Tehnic</span>
+          </button>
         </div>
         <div
           role="tablist"
-          aria-label="Secțiuni administrare"
-          className="grid w-full grid-cols-2 gap-1 rounded-xl border p-1 sm:grid-cols-3 lg:flex lg:w-auto lg:flex-wrap lg:items-center"
+          aria-label="Secțiuni setări"
+          className={`grid w-full grid-cols-2 gap-1 rounded-xl border p-1 ${techMode ? 'sm:grid-cols-3 lg:flex lg:w-auto lg:flex-wrap lg:items-center' : 'lg:flex lg:w-auto lg:items-center'}`}
           style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
         >
           {tabs.map((t) => {
@@ -961,16 +1151,51 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* TAB 0: Dynamic Zone Configuration (2 / 4 / 6 / 8 relay boards) */}
       {tab === 'zones' && (
         <>
-        <section className="sh-card p-4 sm:p-5" aria-label="Configurare zone și placă de relee">
+        {themeId && onThemeChange && (
+          <section className="sh-card p-4" aria-label="Aspect și temă vizuală">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-bold">Aspect &amp; Temă Vizuală</h2>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                  Alege tema aplicației (salvată automat pe acest dispozitiv).
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:flex lg:flex-wrap">
+                {THEME_ORDER.map((id) => {
+                  const selected = id === themeId;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => onThemeChange(id)}
+                      className="sh-spring-tap min-h-[34px] rounded-xl border px-3 py-1 text-xs font-semibold whitespace-nowrap"
+                      style={
+                        selected
+                          ? { background: 'var(--tint)', borderColor: 'transparent', color: 'var(--tint-fg)' }
+                          : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
+                      }
+                    >
+                      {THEMES[id].label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
+        <section className="sh-card p-4 sm:p-5" aria-label="Camere și senzori">
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
             <div className="min-w-0">
               <h2 className="flex items-center gap-2 text-sm font-bold">
                 <Layers className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                <span>Configurare Zone &amp; Placă de Relee</span>
+                <span>{techMode ? 'Configurare Zone & Placă de Relee' : 'Camere & Senzori'}</span>
               </h2>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                Numărul de zone este complet configurabil (1–8 zone), indiferent dacă folosești o
-                placă cu 2, 4, 6 sau 8 relee. Zonele adăugate apar automat în Panou, Program și grafice.
+                {techMode
+                  ? 'Numărul de zone este complet configurabil (1–8 zone), indiferent dacă folosești o placă cu 2, 4, 6 sau 8 relee. Zonele adăugate apar automat în Panou, Program și grafice.'
+                  : 'Redenumește camerele, asociază senzorii de temperatură și ajustează corecția (offset). Pentru modificarea numărului de relee sau a pinilor, activează Mod Tehnic.'}
               </p>
             </div>
 
@@ -982,29 +1207,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
                 <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isBleScanning ? 'animate-spin' : ''}`} aria-hidden="true" />
-                <span>{isBleScanning ? 'Scanez BLE…' : 'Scanează BLE'}</span>
+                <span>
+                  {isBleScanning
+                    ? techMode ? 'Scanez BLE…' : 'Scanez senzori…'
+                    : techMode ? 'Scanează BLE' : 'Scanează senzori'}
+                </span>
               </button>
-              <button
-                type="button"
-                disabled={!canAddZone}
-                onClick={onAddZone}
-                className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-45 sm:w-auto"
-                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-                title={
-                  canAddZone
-                    ? 'Adaugă o zonă nouă de încălzire'
-                    : `Limita plăcii de ${state.boardRelayCount} relee a fost atinsă`
-                }
-              >
-                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Adaugă zonă ({state.zones.length}/{state.boardRelayCount})</span>
-              </button>
+              {techMode && (
+                <button
+                  type="button"
+                  disabled={!canAddZone}
+                  onClick={onAddZone}
+                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-45 sm:w-auto"
+                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                  title={
+                    canAddZone
+                      ? 'Adaugă o zonă nouă de încălzire'
+                      : `Limita plăcii de ${state.boardRelayCount} relee a fost atinsă`
+                  }
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Adaugă zonă ({state.zones.length}/{state.boardRelayCount})</span>
+                </button>
+              )}
             </div>
           </div>
 
           {renderBleScanBanner()}
 
-          {/* Relay board capacity selector */}
+          {/* Relay board capacity selector (installer/tech mode only) */}
+          {techMode && (
           <div
             className="mt-4 flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
@@ -1042,6 +1274,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               })}
             </div>
           </div>
+          )}
 
           {/* Configured zones list */}
           <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -1077,26 +1310,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       className="font-mono-tabular rounded-lg px-2.5 py-1 text-[11px] font-bold"
                       style={
                         z.enabled
-                          ? { background: 'var(--ok)', color: '#16171b' }
+                          ? { background: 'var(--ok)', color: 'var(--ok-fg)' }
                           : { background: 'var(--surface)', color: 'var(--muted)' }
                       }
                     >
                       {z.enabled ? 'ACTIVĂ' : 'OPRITĂ'}
                     </button>
-                    <button
-                      type="button"
-                      disabled={state.zones.length <= 1 || deletingZoneId === z.id}
-                      onClick={() => onRemoveZone(z.id)}
-                      aria-label={`Șterge zona ${z.name}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border disabled:opacity-35"
-                      style={{
-                        background: 'var(--surface)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--danger)',
-                      }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
+                    {techMode && (
+                      <button
+                        type="button"
+                        disabled={state.zones.length <= 1 || deletingZoneId === z.id}
+                        onClick={() => onRemoveZone(z.id)}
+                        aria-label={`Șterge zona ${z.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border disabled:opacity-35"
+                        style={{
+                          background: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--danger)',
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1116,6 +1351,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     />
                   </div>
 
+                  {techMode && (
                   <div>
                     <label
                       htmlFor={`zone-relay-${z.id}`}
@@ -1130,7 +1366,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       onChange={(e) =>
                         onUpdateZoneConfig(z.id, { relayPin: Number(e.target.value) })
                       }
-                      className="font-mono-tabular w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                      className="font-code w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
                       style={{
                         background: 'var(--surface)',
                         borderColor: 'var(--border)',
@@ -1141,13 +1377,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         <option
                           key={ch.pin}
                           value={ch.pin}
-                          style={{ background: '#1f2025', color: '#ececf1' }}
+                          style={{ background: 'var(--surface)', color: 'var(--fg)' }}
                         >
                           {ch.label}
                         </option>
                       ))}
                     </select>
                   </div>
+                  )}
 
                   <div>
                     <label
@@ -1155,7 +1392,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       className="mb-1 block text-[11px] font-semibold"
                       style={{ color: 'var(--muted)' }}
                     >
-                      Senzor Xiaomi BLE
+                      {techMode ? 'Senzor Xiaomi BLE' : 'Senzor cameră'}
                     </label>
                     <select
                       id={`zone-sensor-${z.id}`}
@@ -1168,20 +1405,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         color: 'var(--fg)',
                       }}
                     >
-                      <option value="" style={{ background: '#1f2025', color: '#ececf1' }}>
+                      <option value="" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
                         Neasociat (fără senzor)
                       </option>
                       {z.sensorMac &&
                         !state.bleSensors.some((s) => s.mac.toUpperCase() === z.sensorMac.toUpperCase()) && (
                           <option
                             value={z.sensorMac}
-                            style={{ background: '#1f2025', color: '#ececf1' }}
+                            style={{ background: 'var(--surface)', color: 'var(--fg)' }}
                           >
                             {z.sensorMac} (offline)
                           </option>
                         )}
                       {state.bleSensors.map((s) => {
-                        const tag = formatSensorShortTag(s);
+                        const tag = formatSensorShortTag(s, techMode);
                         const reading =
                           s.valid === false
                             ? s.decryptFail
@@ -1194,7 +1431,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <option
                             key={s.mac}
                             value={s.mac}
-                            style={{ background: '#1f2025', color: '#ececf1' }}
+                            style={{ background: 'var(--surface)', color: 'var(--fg)' }}
                           >
                             {s.name} [{tag}] — {reading}
                           </option>
@@ -1269,14 +1506,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         </section>
 
-        <section className="sh-card mt-4 p-4 sm:p-5" aria-label="Locație, ferestre și protecții hidraulice">
+        <section className="sh-card mt-4 p-4 sm:p-5" aria-label="Locație meteo și protecție ferestre">
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-sm font-bold">Locație Meteo, Ferestre &amp; Protecții Hidraulice</h2>
+              <h2 className="text-sm font-bold">
+                {techMode ? 'Locație Meteo, Ferestre & Protecții Hidraulice' : 'Locație Meteo & Protecție Ferestre'}
+              </h2>
               <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                Valorile din afara limitelor de siguranță sunt respinse automat fără a modifica configurația activă.
+                {techMode
+                  ? 'Valorile din afara limitelor de siguranță sunt respinse automat fără a modifica configurația activă.'
+                  : 'Stabilește localitatea pentru prognoză și pragurile pentru fereastră deschisă și anti-îngheț.'}
               </p>
             </div>
+            {techMode && (
             <button
               type="button"
               onClick={() => {
@@ -1290,6 +1532,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Valori implicite §6</span>
             </button>
+            )}
           </div>
 
           {paramError && (
@@ -1435,15 +1678,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </div>
 
-          {renderParamGrid([
-            'windowThreshold',
-            'frostTemp',
-            'interlockDelay',
-            'overrun',
-            'burnerMinRun',
-            'burnerMinPause',
-          ])}
+          {renderParamGrid(
+            techMode
+              ? ['windowThreshold', 'frostTemp', 'interlockDelay', 'overrun', 'burnerMinRun', 'burnerMinPause']
+              : ['windowThreshold', 'frostTemp'],
+          )}
 
+          {techMode && (
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
             {renderSwitch({
               key: 'openLoopBypass',
@@ -1466,7 +1707,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               })}
             </div>
           </div>
+          )}
         </section>
+
+        {!techMode && renderGasBillingCard(false)}
 
         {/* Compact Security & Config Backup (replaces standalone Config JSON tab) */}
         <section className="sh-card p-4" aria-label="Securitate și backup configurație">
@@ -1474,7 +1718,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div>
               <h2 className="text-sm font-bold">Securitate &amp; Backup Configurație</h2>
               <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                Parolă acces local (fallback: buton fizic <strong>BOOT</strong> 10s pe ESP32) și export/import rapid JSON.
+                {techMode ? (
+                  <>
+                    Parolă acces local (fallback: buton fizic <strong>BOOT</strong> 10s pe ESP32) și export/import rapid JSON.
+                  </>
+                ) : (
+                  <>
+                    Parolă acces local (repornire controler: ține apăsat butonul <strong>BOOT</strong> 10s) și export/import rapid al setărilor.
+                  </>
+                )}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1541,7 +1793,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             >
               <p className="font-semibold" style={{ color: 'var(--danger)' }}>
                 {factoryStep === 1
-                  ? 'Atenție: șterge definitiv Wi-Fi, Cloud, zone, senzori, bindkeys și istoricul. Pagina locală rămâne intactă.'
+                  ? 'Atenție: șterge definitiv Wi-Fi, Cloud, zone, senzori, cheile senzorilor și istoricul. Pagina locală rămâne intactă.'
                   : 'Confirmare finală: placa va intra în modul SmartHeating-Setup după restart.'}
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1724,7 +1976,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     setLanLockEnabled(true);
                     setLanNewPass('');
                     setShowLanPassForm(false);
-                    setPassMsg({ ok: true, text: 'Parola LAN a fost activată și salvată pe ESP32.' });
+                    setPassMsg({ ok: true, text: 'Parola LAN a fost activată și salvată pe controler.' });
                   } else {
                     setPassMsg({ ok: false, text: d.error || 'Eroare la activare.' });
                   }
@@ -1781,7 +2033,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   setNewPass1('');
                   setNewPass2('');
                   setShowLanPassForm(false);
-                  setPassMsg({ ok: true, text: 'Parolă actualizată pe ESP32.' });
+                  setPassMsg({ ok: true, text: 'Parolă actualizată pe controler.' });
                 } else {
                   setPassMsg({ ok: false, text: r.error ?? 'Eroare.' });
                 }
@@ -1833,7 +2085,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
           {showJsonImport && (
             <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--border)' }}>
               <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold">Import Configurație JSON (format 1)</span>
+                <span className="text-xs font-semibold">
+                  {techMode ? 'Import Configurație JSON (format 1)' : 'Import configurație JSON'}
+                </span>
                 <button
                   type="button"
                   onClick={handleLoadExportIntoEditor}
@@ -1848,7 +2102,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
                 placeholder='Lipește aici un fișier JSON format 1...'
-                className="font-mono-tabular w-full rounded-xl border p-2.5 text-xs"
+                className="font-code w-full rounded-xl border p-2.5 text-xs"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
               />
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1874,11 +2128,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </section>
 
         {/* Pull-OTA Remote Updates & 100% Local Opt-Out */}
-        <section className="sh-card p-4" aria-label="Update-uri OTA (Pull-OTA)">
+        <section className="sh-card p-4" aria-label={techMode ? 'Update-uri OTA (Pull-OTA)' : 'Actualizare software'}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-bold">Update-uri Firmware (Pull-OTA)</h2>
+                <h2 className="text-sm font-bold">{techMode ? 'Update-uri Firmware (Pull-OTA)' : 'Actualizare Software'}</h2>
                 {otaStatus && !otaStatus.checkEnabled && (
                   <span
                     className="rounded-full border px-2 py-0.5 text-[10px] font-bold"
@@ -1897,7 +2151,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 )}
               </div>
               <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                Verificare ECDSA + SHA-256 din Hub ({otaStatus?.serverUrl ?? 'http://heating.mysmarthome.cc'}). Pornire permisă doar cu centrala oprită.
+                {techMode
+                  ? `Verificare ECDSA + SHA-256 din Hub (${otaStatus?.serverUrl ?? 'http://heating.mysmarthome.cc'}). Pornire permisă doar cu centrala oprită.`
+                  : 'Verificare automată a semnăturii de securitate. Instalarea pornește doar cu centrala oprită.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1913,7 +2169,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     color: otaStatus.checkEnabled ? 'var(--ok)' : 'var(--muted)',
                   }}
                 >
-                  {otaStatus.checkEnabled ? 'Auto-check 1x/zi: ON' : 'Auto-check: OFF (Local)'}
+                  {techMode
+                    ? otaStatus.checkEnabled
+                      ? 'Auto-check 1x/zi: ON'
+                      : 'Auto-check: OFF (Local)'
+                    : otaStatus.checkEnabled
+                      ? 'Verificare automată zilnică: Pornită'
+                      : 'Verificare automată: Oprită (Local)'}
                 </button>
               )}
               {onOtaCheck && (
@@ -1952,16 +2214,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
           {otaStatus && (
             <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
               <span>Curent: <strong style={{ color: 'var(--fg)' }}>v{otaStatus.currentVersion}</strong></span>
-              <span>Hub: <strong style={{ color: 'var(--fg)' }}>{otaStatus.latestVersion ? `v${otaStatus.latestVersion}` : '—'}</strong></span>
+              <span>{techMode ? 'Hub' : 'Disponibil'}: <strong style={{ color: 'var(--fg)' }}>{otaStatus.latestVersion ? `v${otaStatus.latestVersion}` : '—'}</strong></span>
               {otaStatus.hasChecked && (
                 <span>Ultima verificare: acum {otaStatus.lastCheckSecAgo < 60 ? `${otaStatus.lastCheckSecAgo}s` : `${Math.round(otaStatus.lastCheckSecAgo / 60)}m`}</span>
               )}
               {otaStatus.state === 'waiting_boiler_off' ? (
                 <span style={{ color: 'var(--warn)' }}>
-                  Se oprește centrala în siguranță (respectă min. run FR-4 și overrun FR-3), apoi pornește flash-ul automat.
+                  {techMode
+                    ? 'Se oprește centrala în siguranță (respectă timpul minim de funcționare), apoi pornește flash-ul automat.'
+                    : 'Se oprește centrala în siguranță (respectă timpul minim de funcționare), apoi pornește instalarea automată.'}
                 </span>
               ) : !otaStatus.canStartOta && otaStatus.quietReason ? (
-                <span style={{ color: 'var(--warn)' }}>Centrala activă — la apăsare se oprește în siguranță înainte de flash.</span>
+                <span style={{ color: 'var(--warn)' }}>
+                  {techMode
+                    ? 'Centrala activă — la apăsare se oprește în siguranță înainte de flash.'
+                    : 'Centrala activă — la apăsare se oprește în siguranță înainte de instalare.'}
+                </span>
               ) : null}
               {otaStatus.lastError && (
                 <span style={{ color: 'var(--danger)' }}>Eroare: {otaStatus.lastError}</span>
@@ -1972,7 +2240,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           {otaStatus?.state === 'downloading' && (
             <div className="mt-2.5">
               <div className="mb-1 flex justify-between text-[11px] font-semibold">
-                <span>Descărcare &amp; scriere flash OTA…</span>
+                <span>{techMode ? 'Descărcare & scriere flash OTA…' : 'Descărcare & instalare actualizare…'}</span>
                 <span>{otaStatus.progressPct}%</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--elev)' }}>
@@ -1987,11 +2255,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
         {/* Cloud Remote SaaS Pairing (local ESP32 mode only) */}
         {!isCloudMode && (
-          <section className="sh-card p-4" aria-label="Cloud Remote SaaS">
+          <section className="sh-card p-4" aria-label={techMode ? 'Cloud Remote SaaS' : 'Acces de la distanță (Cloud)'}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm font-bold">Cloud Remote (heating.mysmarthome.cc)</h2>
+                  <h2 className="text-sm font-bold">{techMode ? 'Cloud Remote (heating.mysmarthome.cc)' : 'Acces de la Distanță (Cloud)'}</h2>
                   <span
                     className="rounded-full border px-2 py-0.5 text-[10px] font-bold"
                     style={{
@@ -2004,7 +2272,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </span>
                 </div>
                 <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                  Asociere rapidă într-un click prin codul unic al plăcii ({localCloudStatus?.serial || 'SH-XXXXXX'}). Fără activare, placa rămâne 100% offline.
+                  Asociere rapidă într-un click prin codul unic al unității (<code className="font-code">{localCloudStatus?.serial || 'SH-XXXXXX'}</code>). Fără activare, unitatea rămâne 100% offline.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -2053,7 +2321,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
                     Introdu acest cod pe <strong style={{ color: 'var(--fg)' }}>heating.mysmarthome.cc</strong>:
                   </div>
-                  <div className="font-mono-tabular mt-0.5 text-xl font-bold tracking-[0.2em]" style={{ color: 'var(--tint)' }}>
+                  <div className="font-code mt-0.5 text-xl font-semibold tracking-[0.2em]" style={{ color: 'var(--tint)' }}>
                     {localCloudStatus.pairCode.slice(0, 3)}-{localCloudStatus.pairCode.slice(3)}
                   </div>
                 </div>
@@ -2067,22 +2335,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style={{ color: 'var(--muted)' }}>
                 {localCloudStatus.serial && (
                   <span>
-                    Serial: <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>{localCloudStatus.serial}</strong>
+                    Serial: <strong className="font-code" style={{ color: 'var(--fg)' }}>{localCloudStatus.serial}</strong>
                   </span>
                 )}
                 <span>
                   IP Local:{' '}
-                  <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                  <strong className="font-code" style={{ color: 'var(--fg)' }}>
                     {typeof window !== 'undefined' ? window.location.origin : 'http://192.168.1.20'}
                   </strong>
                   {' '}· mDNS:{' '}
-                  <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                  <strong className="font-code" style={{ color: 'var(--fg)' }}>
                     {`http://${localCloudStatus.mdnsHost || 'smartheating'}.local`}
                   </strong>
                 </span>
                 {localCloudStatus.paired && (
                   <span>
-                    ID: <strong style={{ color: 'var(--fg)' }}>{localCloudStatus.deviceId}</strong>
+                    ID: <strong className="font-code" style={{ color: 'var(--fg)' }}>{localCloudStatus.deviceId}</strong>
                   </span>
                 )}
                 {localCloudStatus.syncedOnce && (
@@ -2110,128 +2378,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
             onRunTpiLearningCycle={onRunTpiLearningCycle}
           />
 
-          <section className="sh-card p-4" aria-label="Gaze, facturare și reglare TPI">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-sm font-bold">Gaze, Facturare &amp; Reglare TPI</h2>
-              {paramError && (
-                <span role="alert" className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
-                  {paramError}
-                </span>
-              )}
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4">
-              {/* Zi facturare */}
-              <div
-                className="flex flex-col justify-between gap-2 rounded-xl border p-2 sm:p-2.5"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <div>
-                  <div className="text-xs font-bold">Zi factură gaz</div>
-                  <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>Ziua lunară (1–28)</div>
-                </div>
-                <select
-                  aria-label="Ziua de facturare a gazului"
-                  value={billingDay}
-                  onChange={(e) => {
-                    const d = Number(e.target.value);
-                    setBillingDay(d);
-                    try {
-                      localStorage.setItem('shh-billing-day', String(d));
-                      window.dispatchEvent(new Event('shh-billing-day-change'));
-                    } catch {
-                      // ignore
-                    }
-                    const res = onUpdateParam('gasBillingDay', d);
-                    if (!res.ok) setParamError(res.error ?? 'Valoare invalidă');
-                    else setParamError(null);
-                  }}
-                  className="font-mono-tabular w-full rounded-lg border px-2 py-1.5 text-xs font-bold"
-                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                >
-                  {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
-                    <option key={d} value={d} style={{ background: '#1f2025', color: '#ececf1' }}>
-                      Ziua {d}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Compact Histerezis, Preț gaz, Debit nominal */}
-              {PARAM_SPECS.filter((s) => (['hysteresis', 'gasPrice', 'gasFlameRate'] as Array<keyof SystemParams>).includes(s.key)).map((spec) => {
-                const currentVal = state.params[spec.key] as number;
-                const draftVal = paramDraft[spec.key] ?? String(currentVal);
-                const dirty = paramDraft[spec.key] !== undefined && Number(draftVal) !== currentVal;
-                return (
-                  <div
-                    key={spec.key}
-                    className="flex flex-col justify-between gap-2 rounded-xl border p-2 sm:p-2.5"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-                  >
-                    <div>
-                      <div className="text-xs font-bold">{spec.label}</div>
-                      <div className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                        {spec.min}–{spec.max} {spec.unit}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 sm:gap-1.5">
-                      <input
-                        type="number"
-                        step={spec.step}
-                        min={spec.min}
-                        max={spec.max}
-                        value={draftVal}
-                        onChange={(e) => setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }))}
-                        aria-label={spec.label}
-                        className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-1.5 py-1.5 text-right text-xs font-bold sm:px-2"
-                        style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                      />
-                      <button
-                        type="button"
-                        disabled={!dirty}
-                        onClick={() => handleParamSave(spec.key)}
-                        className="shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-bold disabled:opacity-40 sm:px-2.5"
-                        style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-                      >
-                        OK
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          {renderGasBillingCard(true)}
         </div>
       )}
 
       {/* TAB 2: BLE Sensors & Relays */}
       {tab === 'ble' && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <section className="sh-card p-4 sm:p-5" aria-label="Senzori Xiaomi BLE">
+          <section className="sh-card p-4 sm:p-5" aria-label={techMode ? 'Senzori Xiaomi BLE' : 'Senzori Wireless'}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex min-w-0 items-center gap-2 text-sm font-bold">
                 <Bluetooth className="h-4 w-4 shrink-0" style={{ color: 'var(--frost)' }} aria-hidden="true" />
-                <span>Senzori Xiaomi BLE</span>
+                <span>{techMode ? 'Senzori Xiaomi BLE' : 'Senzori Wireless'}</span>
               </h2>
               <div className="flex flex-wrap items-center gap-2">
                 <select
-                  aria-label="Filtru tip senzor BLE"
+                  aria-label={techMode ? 'Filtru tip senzor BLE' : 'Filtru tip senzor'}
                   value={bleTypeFilter}
                   onChange={(e) => setBleTypeFilter(e.target.value as 'all' | 'open' | 'mi3mini' | 'mi_other')}
                   className="min-h-[34px] rounded-xl border px-2.5 py-1 text-xs font-semibold"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                 >
-                  <option value="all" style={{ background: '#1f2025', color: '#ececf1' }}>
+                  <option value="all" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
                     Toate tipurile ({state.bleSensors.length})
                   </option>
-                  <option value="open" style={{ background: '#1f2025', color: '#ececf1' }}>
-                    PVVX / BTHome v2
+                  <option value="open" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
+                    {techMode ? 'PVVX / BTHome v2' : 'Shelly / Deschis'}
                   </option>
-                  <option value="mi3mini" style={{ background: '#1f2025', color: '#ececf1' }}>
-                    MiBeacon · 3 Mini
+                  <option value="mi3mini" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
+                    {techMode ? 'MiBeacon · 3 Mini' : 'Xiaomi 3 Mini'}
                   </option>
-                  <option value="mi_other" style={{ background: '#1f2025', color: '#ececf1' }}>
-                    MiBeacon · Mi2 / Altele
+                  <option value="mi_other" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
+                    {techMode ? 'MiBeacon · Mi2 / Altele' : 'Xiaomi 2 / Altele'}
                   </option>
                 </select>
                 <button
@@ -2244,7 +2422,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   }}
                 >
                   <KeyRound className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--warn)' }} />
-                  <span>Chei MiBeacon ({bindkeyMacs.length})</span>
+                  <span>{techMode ? `Chei MiBeacon (${bindkeyMacs.length})` : `Chei senzori (${bindkeyMacs.length})`}</span>
                 </button>
                 <button
                   type="button"
@@ -2253,7 +2431,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isBleScanning ? 'animate-spin' : ''}`} />
-                  <span>{isBleScanning ? 'Scanez BLE…' : 'Scanează BLE'}</span>
+                  <span>
+                    {isBleScanning
+                      ? techMode
+                        ? 'Scanez BLE…'
+                        : 'Scanez…'
+                      : techMode
+                        ? 'Scanează BLE'
+                        : 'Scanează senzori'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -2274,7 +2460,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="truncate font-bold">{s.name}</div>
-                        <div className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                        <div className="font-code text-[10.5px]" style={{ color: 'var(--muted)' }}>
                           {s.mac}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -2282,7 +2468,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
                             style={{ background: 'var(--surface)', color: 'var(--fg)' }}
                           >
-                            {formatSensorTypeBadge(s)}
+                            {formatSensorTypeBadge(s, techMode)}
                           </span>
                           {keyStatus && (
                             <span
@@ -2306,11 +2492,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             color: s.zoneId > 0 ? 'var(--ok)' : 'var(--fg)',
                           }}
                         >
-                          <option value="" style={{ background: '#1f2025', color: '#ececf1' }}>
+                          <option value="" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
                             Neasociat
                           </option>
                           {state.zones.map((z) => (
-                            <option key={z.id} value={String(z.id)} style={{ background: '#1f2025', color: '#ececf1' }}>
+                            <option key={z.id} value={String(z.id)} style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
                               Z{z.id} · {z.name}
                             </option>
                           ))}
@@ -2337,7 +2523,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         {s.hum > 0 ? `${Math.round(s.hum)}%` : '—'}
                       </span>
                       <span style={{ color: 'var(--muted)' }}>Bat {s.bat}%</span>
-                      <span style={{ color: 'var(--muted)' }}>{s.rssi} dBm</span>
+                      <span style={{ color: 'var(--muted)' }}>{techMode ? `${s.rssi} dBm` : `Semnal ${formatSignalLabel(s.rssi).toLowerCase()}`}</span>
                     </div>
                   </div>
                 );
@@ -2353,7 +2539,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <th className="px-2 py-2 whitespace-nowrap">Tip / Stare</th>
                     <th className="px-2 py-2 whitespace-nowrap">Temp</th>
                     <th className="px-2 py-2 whitespace-nowrap">Bat</th>
-                    <th className="px-2 py-2 whitespace-nowrap">RSSI</th>
+                    <th className="px-2 py-2 whitespace-nowrap">{techMode ? 'RSSI' : 'Semnal'}</th>
                     <th className="px-2 py-2 whitespace-nowrap">Zonă</th>
                   </tr>
                 </thead>
@@ -2365,7 +2551,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <tr key={s.mac} style={{ borderColor: 'var(--border)' }}>
                         <td className="py-2.5 pr-3">
                           <div className="font-semibold">{s.name}</div>
-                          <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+                          <div className="font-code text-[11px]" style={{ color: 'var(--muted)' }}>
                             {s.mac}
                           </div>
                         </td>
@@ -2375,7 +2561,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               className="rounded-md px-2 py-0.5 text-[10.5px] font-semibold"
                               style={{ background: 'var(--elev)', color: 'var(--fg)' }}
                             >
-                              {formatSensorTypeBadge(s)}
+                              {formatSensorTypeBadge(s, techMode)}
                             </span>
                             {keyStatus && (
                               <span
@@ -2402,7 +2588,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           {s.valid === false ? '—' : `${s.temp.toFixed(1)}°C`}
                         </td>
                         <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5">{s.bat}%</td>
-                        <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5">{s.rssi} dBm</td>
+                        <td className="font-mono-tabular whitespace-nowrap px-2 py-2.5">{techMode ? `${s.rssi} dBm` : formatSignalLabel(s.rssi)}</td>
                         <td className="whitespace-nowrap px-2 py-2.5">
                           <select
                             aria-label={`Asociază senzor ${s.name} la zonă`}
@@ -2415,11 +2601,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               color: s.zoneId > 0 ? 'var(--ok)' : 'var(--fg)',
                             }}
                           >
-                            <option value="" style={{ background: '#1f2025', color: '#ececf1' }}>
+                            <option value="" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
                               Neasociat
                             </option>
                             {state.zones.map((z) => (
-                              <option key={z.id} value={String(z.id)} style={{ background: '#1f2025', color: '#ececf1' }}>
+                              <option key={z.id} value={String(z.id)} style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
                                 Z{z.id} · {z.name}
                               </option>
                             ))}
@@ -2440,10 +2626,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-bold">
                     <KeyRound className="h-3.5 w-3.5" style={{ color: 'var(--warn)' }} />
-                    <span>Chei MiBeacon v5 (AES-128-CCM)</span>
+                    <span>{techMode ? 'Chei MiBeacon v5 (AES-128-CCM)' : 'Chei senzori criptați'}</span>
                   </div>
                   <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-                    {bindkeyMacs.length}/{bindkeyMax} salvate în NVS
+                    {techMode ? `${bindkeyMacs.length}/${bindkeyMax} salvate în NVS` : `${bindkeyMacs.length}/${bindkeyMax} salvate`}
                   </span>
                 </div>
 
@@ -2453,32 +2639,32 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     value={bkMac}
                     onChange={(e) => setBkMac(e.target.value)}
                     placeholder="MAC (AA:BB:CC:DD:EE:FF)"
-                    className="font-mono-tabular rounded-lg border px-2.5 py-1.5 text-xs sm:col-span-3"
+                    className="font-code rounded-lg border px-2.5 py-1.5 text-xs sm:col-span-3"
                     style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                   />
                   <select
-                    aria-label="Tip senzor MiBeacon"
+                    aria-label={techMode ? 'Tip senzor MiBeacon' : 'Model senzor criptat'}
                     value={bkModelType}
                     onChange={(e) => setBkModelType(e.target.value as 'mini3' | 'mi2' | 'other')}
                     className="rounded-lg border px-2 py-1.5 text-xs sm:col-span-3"
                     style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                   >
-                    <option value="mini3" style={{ background: '#1f2025', color: '#ececf1' }}>
+                    <option value="mini3" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
                       Xiaomi 3 Mini (MJWSD06MMC)
                     </option>
-                    <option value="mi2" style={{ background: '#1f2025', color: '#ececf1' }}>
+                    <option value="mi2" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
                       Xiaomi 2 Stock (LYWSD03MMC)
                     </option>
-                    <option value="other" style={{ background: '#1f2025', color: '#ececf1' }}>
-                      Alt MiBeacon v5
+                    <option value="other" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
+                      {techMode ? 'Alt MiBeacon v5' : 'Alt senzor Xiaomi'}
                     </option>
                   </select>
                   <input
                     type="text"
                     value={bkKey}
                     onChange={(e) => setBkKey(e.target.value)}
-                    placeholder="Bindkey (32 caractere hex)"
-                    className="font-mono-tabular rounded-lg border px-2.5 py-1.5 text-xs sm:col-span-4"
+                    placeholder={techMode ? 'Bindkey (32 caractere hex)' : 'Cheie senzor (32 caractere hex)'}
+                    className="font-code rounded-lg border px-2.5 py-1.5 text-xs sm:col-span-4"
                     style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                   />
                   <button
@@ -2486,7 +2672,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     disabled={bkBusy}
                     onClick={() => void handleSaveSingleBindkey()}
                     className="rounded-lg px-3 py-1.5 text-xs font-bold sm:col-span-2"
-                    style={{ background: 'var(--ok)', color: '#0f172a', opacity: bkBusy ? 0.6 : 1 }}
+                    style={{ background: 'var(--ok)', color: 'var(--ok-fg)', opacity: bkBusy ? 0.6 : 1 }}
                   >
                     Salvează
                   </button>
@@ -2494,14 +2680,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                 <div className="space-y-1.5 border-t pt-2.5" style={{ borderColor: 'var(--border)' }}>
                   <label className="block text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
-                    Import rapid `bindkeys.json` (`{`{"AA:BB:...": "32hex"}`}`)
+                    Import rapid (<code className="font-code">bindkeys.json</code> — <code className="font-code">{'{"AA:BB:...": "32hex"}'}</code>)
                   </label>
                   <textarea
                     rows={3}
                     value={bkBatch}
                     onChange={(e) => setBkBatch(e.target.value)}
                     placeholder='{"A4:C1:38:28:EF:67": "00112233445566778899aabbccddeeff"}'
-                    className="font-mono-tabular w-full rounded-lg border p-2 text-[11px]"
+                    className="font-code w-full rounded-lg border p-2 text-[11px]"
                     style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                   />
                   <button
@@ -2519,7 +2705,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 {bkMsg && (
                   <div
                     className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
-                    style={{ background: 'var(--surface)', color: bkMsg.ok ? 'var(--ok)' : 'var(--err)' }}
+                    style={{ background: 'var(--surface)', color: bkMsg.ok ? 'var(--ok)' : 'var(--danger)' }}
                   >
                     {bkMsg.text}
                   </div>
@@ -2528,13 +2714,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 {bindkeyMacs.length > 0 && (
                   <div className="space-y-1 border-t pt-2" style={{ borderColor: 'var(--border)' }}>
                     <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
-                      Chei configurate (valorile brute nu sunt expuse din ESP32):
+                      Chei configurate (valorile brute nu sunt expuse din {techMode ? 'ESP32' : 'controler'}):
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {bindkeyMacs.map((mac) => (
                         <span
                           key={mac}
-                          className="font-mono-tabular inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]"
+                          className="font-code inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]"
                           style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
                         >
                           <span>{mac}</span>
@@ -2544,7 +2730,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             disabled={bkBusy}
                             onClick={() => void handleDeleteBindkey(mac)}
                             className="opacity-70 hover:opacity-100"
-                            style={{ color: 'var(--err)' }}
+                            style={{ color: 'var(--danger)' }}
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -2557,6 +2743,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             )}
           </section>
 
+          {techMode && (
           <section className="sh-card p-4 sm:p-5" aria-label="Matrice Relee și Test Manual">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-sm font-bold">
@@ -2596,7 +2783,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   className="sh-spring-tap min-h-[36px] rounded-[10px] px-3 py-1 text-xs font-semibold"
                   style={
                     !state.boiler.autoMode
-                      ? { background: 'var(--warn)', color: '#16171b' }
+                      ? { background: 'var(--warn)', color: 'var(--warn-fg)' }
                       : { background: 'var(--surface)', color: 'var(--muted)' }
                   }
                 >
@@ -2615,7 +2802,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <div className="min-w-0">
                     <div className="truncate font-bold">
                       {z.name}{' '}
-                      <span className="font-mono-tabular font-normal" style={{ color: 'var(--muted)' }}>
+                      <span className="font-code font-normal" style={{ color: 'var(--muted)' }}>
                         ({z.relayLabel})
                       </span>
                     </div>
@@ -2623,7 +2810,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       Senzor: {z.sensorName || 'Neasociat'} · TPI {z.learnedDuty.toFixed(1)}%
                       {z.valveOpen && (state.boiler.on || state.boiler.overrunRemainingSec > 0) && (
                         <span style={{ color: 'var(--warn)' }}>
-                          {' '}· Protectie centrală (FR-3)
+                          {' '}· Protecție centrală
                         </span>
                       )}
                     </div>
@@ -2645,9 +2832,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
               ))}
             </div>
           </section>
+          )}
 
           {renderBatteryChart()}
 
+          {techMode && (
           <section className="sh-card p-5 lg:col-span-2" aria-label="Parametri senzori și comunicație">
             <h2 className="text-sm font-bold">Parametri Senzori BLE &amp; Comunicație RF</h2>
             <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
@@ -2662,6 +2851,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               })}
             </div>
           </section>
+          )}
         </div>
       )}
 
@@ -2721,7 +2911,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
                   style={
                     z.windowOpen
-                      ? { background: 'var(--warn)', borderColor: 'transparent', color: '#16171b' }
+                      ? { background: 'var(--warn)', borderColor: 'transparent', color: 'var(--warn-fg)' }
                       : { background: 'var(--surface)', borderColor: 'var(--border)' }
                   }
                 >
@@ -2741,7 +2931,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 >
                   <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>
-                    {z.sensorOnline ? 'Simulează pierdere senzor (DTC-101)' : 'Restabilește senzor'}
+                    {z.sensorOnline ? 'Simulează pierdere senzor' : 'Restabilește senzor'}
                   </span>
                 </button>
 
@@ -2913,11 +3103,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
 
           <div
-            className="font-mono-tabular mt-2.5 h-80 overflow-y-auto rounded-xl border p-3.5 text-xs leading-relaxed"
+            className="sh-terminal font-code mt-2.5 h-80 overflow-y-auto rounded-xl border p-3.5 text-xs leading-relaxed"
             style={{
-              background: '#0b0c10',
               borderColor: 'var(--border)',
-              color: '#d9e3f0',
             }}
             aria-live="polite"
           >
@@ -2927,17 +3115,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   Traffic API live ({apiTrace.length} ultimele cereri)
                 </div>
                 {apiTrace.length === 0 ? (
-                  <div className="text-[11px] text-slate-500">Nicio cerere API înregistrată încă.</div>
+                  <div className="text-[11px] text-slate-400">Nicio cerere API înregistrată încă.</div>
                 ) : (
                   [...apiTrace].reverse().map((tr) => (
                     <div key={tr.id} className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
-                      <span className="text-slate-500">[{tr.time}]</span>
+                      <span className="text-slate-400">[{tr.time}]</span>
                       <span className="font-bold" style={{ color: tr.method === 'POST' ? '#fbbf24' : '#38bdf8' }}>
                         {tr.method}
                       </span>
                       <span className="break-all text-slate-200">{tr.path}</span>
                       {tr.payload && <span className="break-all text-amber-200/80">{tr.payload}</span>}
-                      <span className="font-semibold" style={{ color: tr.ok ? '#34d399' : '#f87171' }}>
+                      <span className="font-semibold" style={{ color: tr.ok ? 'var(--ok)' : 'var(--danger)' }}>
                         → {tr.status || 'ERR'} ({tr.ms}ms)
                       </span>
                     </div>
@@ -2983,7 +3171,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               onChange={(e) => setCmdInput(e.target.value)}
               onKeyDown={handleConsoleKeyDown}
               placeholder="Comandă CLI (ex: STATUS, DIAG)..."
-              className="font-mono-tabular min-w-0 flex-1 rounded-xl border px-3 py-2.5 text-xs font-medium"
+              className="font-code min-w-0 flex-1 rounded-xl border px-3 py-2.5 text-xs font-medium"
               style={{
                 background: 'var(--elev)',
                 borderColor: 'var(--border)',

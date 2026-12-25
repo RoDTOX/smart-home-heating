@@ -285,7 +285,7 @@ export const App: React.FC = () => {
       setAdminPassword(oldTrim);
       await apiPost('api/config/credentials', { user: 'admin', pass: newTrim });
       setAdminPassword(newTrim);
-      showToast('Parola locală ESP32 a fost actualizată.');
+      showToast('Parola locală a fost actualizată.');
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Eroare la salvarea parolei.' };
@@ -681,22 +681,22 @@ export const App: React.FC = () => {
     if (!liveMode) return;
     void triggerOtaCheck()
       .then(() => {
-        showToast('Verific update-uri pe Hub...');
+        showToast('Verific actualizări pe Hub...');
         setOtaStatus((prev) => (prev ? { ...prev, state: 'checking', lastError: '' } : prev));
       })
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare verificare OTA.'));
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.'));
   };
 
   const handleOtaPull = () => {
     if (!liveMode) return;
     void triggerOtaPull()
       .then(() => {
-        showToast('Descărcare și instalare OTA pornite...');
+        showToast('Descărcare și instalare actualizare pornite...');
         setOtaStatus((prev) =>
           prev ? { ...prev, state: 'downloading', progressPct: 0, lastError: '' } : prev
         );
       })
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Nu pot porni Pull-OTA acum.'));
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.'));
   };
 
   const handleOtaToggleEnabled = (enabled: boolean) => {
@@ -704,9 +704,13 @@ export const App: React.FC = () => {
     void setOtaConfig(enabled)
       .then((st) => {
         setOtaStatus(st);
-        showToast(enabled ? 'Verificare OTA automată activată (1x/zi).' : 'Mod 100% Local activat (fără trafic cloud OTA).');
+        showToast(
+          enabled
+            ? 'Verificare automată a actualizărilor activată (1x/zi).'
+            : 'Mod 100% local activat (fără verificări automate).',
+        );
       })
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare salvare configurare OTA.'));
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare salvare configurare actualizări.'));
   };
 
   // Poll local ESP32 Cloud pairing/sync status
@@ -1110,7 +1114,7 @@ export const App: React.FC = () => {
   const handleRefreshWeather = () => {
     if (liveMode) {
       triggerLiveRefresh(true);
-      showToast('Date actualizate de pe ESP32.');
+      showToast('Date actualizate de pe controler.');
       return;
     }
     setSystem((prev) => ({
@@ -1156,7 +1160,7 @@ export const App: React.FC = () => {
       void apiPost('api/diag/clear', { events: 1 })
         .then(() => {
           triggerLiveRefresh(true);
-          showToast('DTC-uri și jurnal curățate pe ESP32 (rămâne doar ultimul reboot, FR-62).');
+          showToast('Evenimente și alarme curățate (se păstrează ultima repornire).');
         })
         .catch((e) => showToast(`Eroare curățare jurnal: ${e instanceof Error ? e.message : String(e)}`));
       return;
@@ -1167,11 +1171,11 @@ export const App: React.FC = () => {
         time: clockHm + ':' + clockSs,
         type: 'restart' as const,
         code: 'SYS-REBOOT',
-        message: 'Pornire sigură păstrată conform FR-62.',
+        message: 'Pornire sigură păstrată.',
       };
       return { ...prev, events: [lastReboot] };
     });
-    showToast('Jurnal curățat (ultima repornire păstrată, FR-62).');
+    showToast('Evenimente și alarme curățate (se păstrează ultima repornire).');
   };
 
   const handleScheduleFlag = (flag: 'enabled' | 'preheat' | 'windowGuard' | 'away') => {
@@ -1524,7 +1528,7 @@ export const App: React.FC = () => {
         const apiVal = typeof value === 'boolean' ? (value ? 1 : 0) : value;
         void apiPost('api/config/system', { [apiKey]: apiVal })
           .then(() => triggerLiveRefresh(true))
-          .catch((e) => showToast(`Eroare salvare NVS: ${e instanceof Error ? e.message : String(e)}`));
+          .catch((e) => showToast(`Eroare la salvare: ${e instanceof Error ? e.message : String(e)}`));
       }
     }
     showToast('Parametru salvat cu succes.');
@@ -1537,7 +1541,7 @@ export const App: React.FC = () => {
       params: { ...DEFAULT_PARAMS },
       gas: { ...prev.gas, pricePerM3: DEFAULT_PARAMS.gasPrice },
     }));
-    showToast('Parametrii §6 au fost resetați la valorile implicite.');
+    showToast('Parametrii au fost resetați la valorile implicite.');
   };
 
   const handleRunConsoleCommand = (cmd: string) => {
@@ -1604,8 +1608,8 @@ export const App: React.FC = () => {
     );
     showToast(
       online
-        ? 'Semnal senzor BLE restabilit.'
-        : 'DTC-101 activat — zona trece în regim fallback (max 30%).',
+        ? 'Semnal senzor restabilit.'
+        : 'Protecție la oprirea senzorului activată (regim de rezervă).',
     );
   };
 
@@ -1619,7 +1623,7 @@ export const App: React.FC = () => {
         0,
       ),
     );
-    showToast('Temperatură coborâtă la 10.5°C — protecția anti-îngheț (FR-16.1) a pornit.');
+    showToast('Temperatură coborâtă la 10.5°C — protecția anti-îngheț a pornit.');
   };
 
   const handleToggleAutoMode = (auto: boolean) => {
@@ -1632,7 +1636,7 @@ export const App: React.FC = () => {
       void apiPost('api/mode', { mode: auto ? 'auto' : 'manual' })
         .then(() => {
           triggerLiveRefresh(true);
-          showToast(auto ? 'Regim AUTO (TPI) activat.' : 'Regim MANUAL activat.');
+          showToast(auto ? 'Regim automat activat.' : 'Regim manual activat.');
         })
         .catch((e) => {
           triggerLiveRefresh(true);
@@ -1640,12 +1644,12 @@ export const App: React.FC = () => {
         });
       return;
     }
-    showToast(auto ? 'Regim AUTO (TPI) activat.' : 'Regim MANUAL activat.');
+    showToast(auto ? 'Regim automat activat.' : 'Regim manual activat.');
   };
 
   const handleManualBoilerToggle = (on: boolean) => {
     if (on && !system.zones.some((z) => z.valveOpen)) {
-      showToast('Interlock FR-2: deschide cel puțin o vană înainte de pornirea centralei.');
+      showToast('Deschide cel puțin un circuit înainte de pornirea centralei.');
       return;
     }
     if (liveMode) {
@@ -1684,7 +1688,7 @@ export const App: React.FC = () => {
     if (!z) return;
     if (liveMode) {
       if (system.boiler.autoMode) {
-        showToast('Trece controllerul în modul MANUAL pentru a testa releele.');
+        showToast('Trece controlerul în regim manual pentru a testa releele.');
         return;
       }
       const nextOn = !z.valveOpen;
@@ -1702,7 +1706,7 @@ export const App: React.FC = () => {
         .then((res) => {
           triggerLiveRefresh();
           if (res?.heldOpen) {
-            showToast('Vana rămâne deschisă: centrala este pornită sau în overrun (FR-3).');
+            showToast('Circuitul rămâne deschis cât timp centrala este pornită sau în post-circulare.');
           } else if (res?.relayEngaged) {
             showToast(`Releu Zona ${zoneId} PORNIT (oprire automată după 10 min).`);
           } else {
@@ -1744,11 +1748,11 @@ export const App: React.FC = () => {
       void apiPost('api/setup/sensor-search', { action: 'start' })
         .then(() => {
           triggerLiveRefresh(true);
-          showToast('Scanare pasivă BLE pornită (10 min): PVVX/BTHome 15–60s, Mi3 Mini 2–5 min.');
+          showToast('Scanare senzori pornită — senzorii noi apar automat în 15–60s (unele modele în 2–5 min).');
         })
         .catch((e) => {
           setSystem((prev) => ({ ...prev, bleSearching: false }));
-          showToast(`Eroare scanare BLE: ${e instanceof Error ? e.message : String(e)}`);
+          showToast(`Eroare căutare senzori: ${e instanceof Error ? e.message : String(e)}`);
         });
       return;
     }
@@ -1760,7 +1764,7 @@ export const App: React.FC = () => {
         rssi: Math.max(-88, Math.min(-52, s.rssi + (Math.random() > 0.5 ? 1 : -1))),
       })),
     }));
-    showToast('Scanare pasivă NimBLE finalizată.');
+    showToast('Scanarea senzorilor s-a încheiat.');
   };
 
   const handleStopBleScan = () => {
@@ -1769,9 +1773,9 @@ export const App: React.FC = () => {
       void apiPost('api/setup/sensor-search', { action: 'stop' })
         .then(() => {
           triggerLiveRefresh(true);
-          showToast('Scanare BLE oprită.');
+          showToast('Căutare senzori oprită.');
         })
-        .catch((e) => showToast(`Eroare oprire scanare BLE: ${e instanceof Error ? e.message : String(e)}`));
+        .catch((e) => showToast(`Eroare oprire căutare senzori: ${e instanceof Error ? e.message : String(e)}`));
       return;
     }
     setSystem((prev) => ({ ...prev, bleSearching: false, bleSearchRemainingSec: 0 }));
@@ -1784,7 +1788,7 @@ export const App: React.FC = () => {
     }
     try {
       await triggerSystemReboot();
-      showToast('Placa se restartează (~10s)...');
+      showToast('Controlerul se repornește (~10s)...');
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       showToast(msg);
@@ -1962,10 +1966,9 @@ export const App: React.FC = () => {
         {showDashboardChrome && (
           <Header
             state={system}
-            themeId={themeId}
             activeView={activeView}
             clockHm={clockHm}
-            onThemeChange={setThemeId}
+            awayBusy={awayBusy}
             onViewChange={setActiveView}
             onToggleAway={handleToggleAway}
             assistantOpen={assistantOpen}
@@ -2045,7 +2048,7 @@ export const App: React.FC = () => {
             <div className="sh-card mx-auto mt-12 max-w-md p-6 text-center">
               <div className="text-sm font-bold">Aștept primul pachet de date de la placă…</div>
               <div className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                ESP32 confirmă asocierea și trimite prima telemetrie în ~15–25 secunde.
+                Controlerul confirmă asocierea și trimite primele date în ~15–25 secunde.
               </div>
             </div>
           ) : isCloudMode && !liveMode ? (
@@ -2075,7 +2078,7 @@ export const App: React.FC = () => {
             </div>
           ) : (
             <>
-              {liveMode && otaStatus && (otaStatus.updateAvailable || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting') && otaDismissedVer !== otaStatus.latestVersion && (
+              {liveMode && otaStatus && (otaStatus.updateAvailable || otaStatus.state === 'waiting_boiler_off' || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting') && otaDismissedVer !== otaStatus.latestVersion && (
                 <div
                   className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
                   style={{ background: 'var(--elev)', borderColor: 'var(--tint)' }}
@@ -2083,38 +2086,38 @@ export const App: React.FC = () => {
                   <div className="min-w-0 flex-1">
                     {otaStatus.state === 'rebooting' ? (
                       <span className="font-bold" style={{ color: 'var(--ok)' }}>
-                        Update v{otaStatus.latestVersion} instalat! Controllerul repornește (~10s)…
+                        Actualizare v{otaStatus.latestVersion} instalată! Sistemul repornește (~10s)…
+                      </span>
+                    ) : otaStatus.state === 'waiting_boiler_off' ? (
+                      <span className="font-bold" style={{ color: 'var(--warn)' }}>
+                        Se oprește centrala în siguranță înainte de instalare…
                       </span>
                     ) : otaStatus.state === 'downloading' ? (
                       <span className="font-bold">
-                        Se descarcă update-ul v{otaStatus.latestVersion}… {otaStatus.progressPct}%
+                        Se descarcă actualizarea v{otaStatus.latestVersion}… {otaStatus.progressPct}%
                       </span>
                     ) : (
                       <span>
-                        <strong style={{ color: 'var(--tint)' }}>Update disponibil v{otaStatus.latestVersion}</strong>
+                        <strong style={{ color: 'var(--tint)' }}>Actualizare disponibilă v{otaStatus.latestVersion}</strong>
                         {otaStatus.releaseNotes ? ` · ${otaStatus.releaseNotes}` : ''}
-                        {!otaStatus.canStartOta && otaStatus.quietReason ? (
-                          <span style={{ color: 'var(--warn)' }}> ({otaStatus.quietReason})</span>
-                        ) : null}
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
-                    {otaStatus.state !== 'downloading' && otaStatus.state !== 'rebooting' && (
+                    {otaStatus.state !== 'downloading' && otaStatus.state !== 'rebooting' && otaStatus.state !== 'waiting_boiler_off' && (
                       <button
                         type="button"
-                        disabled={!otaStatus.canStartOta}
                         onClick={handleOtaPull}
-                        className="rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-45"
+                        className="rounded-lg px-2.5 py-1 text-[11px] font-bold"
                         style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                       >
-                        Instalează acum
+                        {otaStatus.canStartOta ? 'Instalează acum' : 'Oprește & Instalează'}
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => setOtaDismissedVer(otaStatus.latestVersion)}
-                      aria-label="Ascunde notificare update"
+                      aria-label="Ascunde notificare actualizare"
                       className="rounded-lg px-1.5 py-0.5 text-sm font-bold opacity-70 hover:opacity-100"
                     >
                       ×
@@ -2122,43 +2125,88 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
-              {activeView === 'dashboard' && (
-                <div className="sh-dashboard-grid sh-wall-gap grid grid-cols-1 items-start gap-3 md:grid-cols-[1fr_1.18fr] md:gap-4 lg:grid-cols-[1fr_1.48fr_1fr] lg:gap-4">
-                  <div className="order-1 min-w-0">
-                    <LeftColumn
-                      state={system}
-                      clockHm={clockHm}
-                      clockSs={clockSs}
-                      dateRo={dateRo}
-                      isMeteoLive={themeId === 'meteo-live'}
-                      onRefreshWeather={handleRefreshWeather}
-                      onSelectWeatherScene={handleSelectWeatherScene}
-                      onOpenGasModal={() => setGasModalOpen(true)}
-                    />
-                  </div>
+              {activeView === 'dashboard' && (() => {
+                const topAlert = system.dtcs.find((d) => d.active && d.code !== 'DTC-402');
+                const boilerSummary = system.boiler.on
+                  ? 'Încălzește'
+                  : system.boiler.interlockRemainingSec > 0
+                    ? 'Se deschid circuitele'
+                    : system.boiler.antiCycleRemainingSec > 0
+                      ? 'Pauză protecție'
+                      : system.zones.some((z) => z.valveOpen)
+                        ? 'Se pregătește pornirea'
+                        : 'Oprită';
+                return (
+                  <>
+                    <div className="mb-3 space-y-2 md:hidden">
+                      <div
+                        className="sh-card flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                        aria-label="Rezumat centrală și exterior"
+                      >
+                        <span className="truncate font-semibold" style={{ color: system.boiler.on ? 'var(--heat)' : 'var(--fg)' }}>
+                          Centrală: {boilerSummary}
+                        </span>
+                        <span className="font-mono-tabular shrink-0 whitespace-nowrap" style={{ color: 'var(--muted)' }}>
+                          Afară <strong style={{ color: 'var(--fg)' }}>{system.weather.temp.toFixed(1)}°C</strong>
+                        </span>
+                      </div>
+                      {topAlert && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const el = document.getElementById('sh-system-state');
+                            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-left text-xs font-semibold"
+                          style={{
+                            background: 'var(--surface)',
+                            borderColor: topAlert.severity === 'danger' ? 'var(--danger)' : 'var(--warn)',
+                            color: topAlert.severity === 'danger' ? 'var(--danger)' : 'var(--warn)',
+                          }}
+                        >
+                          <span className="truncate">Atenție: {topAlert.name}</span>
+                          <span className="shrink-0 text-[11px] opacity-80">Detalii</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="sh-dashboard-grid sh-wall-gap grid grid-cols-1 items-start gap-3 md:grid-cols-[1fr_1.18fr] md:gap-4 lg:grid-cols-[1fr_1.48fr_1fr] lg:gap-4">
+                      <div className="order-2 min-w-0 md:order-1">
+                        <LeftColumn
+                          state={system}
+                          clockHm={clockHm}
+                          clockSs={clockSs}
+                          dateRo={dateRo}
+                          isMeteoLive={themeId === 'meteo-live'}
+                          onRefreshWeather={handleRefreshWeather}
+                          onSelectWeatherScene={handleSelectWeatherScene}
+                          onOpenGasModal={() => setGasModalOpen(true)}
+                        />
+                      </div>
 
-                  <div className="sh-wall-gap order-2 flex min-w-0 flex-col gap-3">
-                    {system.zones.map((zone) => (
-                      <ZoneCard
-                        key={zone.id}
-                        zone={zone}
-                        outdoorTemp={system.weather.temp}
-                        expanded={expandedZoneId === zone.id}
-                        onToggleExpand={() =>
-                          setExpandedZoneId((cur) => (cur === zone.id ? null : zone.id))
-                        }
-                        onSetTarget={(t) => handleSetZoneTarget(zone.id, t)}
-                        onClearBoost={() => handleClearZoneBoost(zone.id)}
-                        onResumeWindow={() => handleResumeWindow(zone.id)}
-                      />
-                    ))}
-                  </div>
+                      <div className="sh-wall-gap order-1 flex min-w-0 flex-col gap-3 md:order-2">
+                        {system.zones.map((zone) => (
+                          <ZoneCard
+                            key={zone.id}
+                            zone={zone}
+                            outdoorTemp={system.weather.temp}
+                            expanded={expandedZoneId === zone.id}
+                            onToggleExpand={() =>
+                              setExpandedZoneId((cur) => (cur === zone.id ? null : zone.id))
+                            }
+                            onSetTarget={(t) => handleSetZoneTarget(zone.id, t)}
+                            onClearBoost={() => handleClearZoneBoost(zone.id)}
+                            onResumeWindow={() => handleResumeWindow(zone.id)}
+                          />
+                        ))}
+                      </div>
 
-                  <div className="sh-right-col-span order-3 min-w-0 md:col-span-2 lg:col-span-1">
-                    <RightColumn state={system} onClearEvents={handleClearEvents} />
-                  </div>
-                </div>
-              )}
+                      <div className="sh-right-col-span order-3 min-w-0 md:col-span-2 lg:col-span-1">
+                        <RightColumn state={system} onClearEvents={handleClearEvents} />
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
 
               {activeView === 'schedule' && (
                 <ScheduleView
@@ -2217,9 +2265,9 @@ export const App: React.FC = () => {
                           className="mt-2 rounded-[10px] border p-2.5 text-[11px] leading-relaxed"
                           style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
                         >
-                          Ține apăsat butonul fizic <strong style={{ color: 'var(--fg)' }}>BOOT</strong> de pe placa ESP32 timp de{' '}
+                          Ține apăsat butonul fizic <strong style={{ color: 'var(--fg)' }}>BOOT</strong> de pe controler timp de{' '}
                           <strong style={{ color: 'var(--fg)' }}>10 secunde</strong> (LED-ul clipește de 3 ori). Parola revine la{' '}
-                          <code className="font-mono-tabular font-bold" style={{ color: 'var(--fg)' }}>smarthome</code> fără să șteargă zonele sau programul.
+                          <code className="font-code font-bold" style={{ color: 'var(--fg)' }}>smarthome</code> fără să șteargă zonele sau programul.
                         </p>
                       )}
                     </form>
@@ -2280,6 +2328,8 @@ export const App: React.FC = () => {
                   isCloudMode={isCloudMode}
                   cloudOffline={Boolean(isCloudMode && cloudDevices.find((d) => d.id === cloudSelectedId)?.online === false)}
                   localCloudStatus={localCloudStatus}
+                  themeId={themeId}
+                  onThemeChange={setThemeId}
                   onCloudPair={handleLocalCloudPair}
                   onCloudUnpair={handleLocalCloudUnpair}
                 />
@@ -2303,15 +2353,15 @@ export const App: React.FC = () => {
               <span className="whitespace-nowrap">
                 {isCloudMode
                   ? cloudDevices.find((d) => d.id === cloudSelectedId)?.supportsCommands
-                    ? 'Cloud 3B-2 (Control Live)'
-                    : 'Cloud 3B-1 (Live)'
+                    ? 'Cloud Conectat'
+                    : 'Cloud (Doar citire)'
                   : liveMode
-                    ? 'Live ESP32'
+                    ? 'Local Conectat'
                     : `Simulator ×${system.simSpeed}`}
               </span>
             </div>
             <div className="opacity-80">
-              ESP32 ({system.boardRelayCount} relee · {system.zones.length} zone) · Immergas Victrix Tera 24
+              Controler încălzire ({system.zones.length} {system.zones.length === 1 ? 'zonă' : 'zone'})
             </div>
           </footer>
         )}
@@ -2587,9 +2637,9 @@ export const App: React.FC = () => {
                   className="mt-2 rounded-[10px] border p-2.5 text-[11px] leading-relaxed"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
                 >
-                  Ține apăsat butonul fizic <strong style={{ color: 'var(--fg)' }}>BOOT</strong> de pe placa ESP32 timp de{' '}
+                  Ține apăsat butonul fizic <strong style={{ color: 'var(--fg)' }}>BOOT</strong> de pe controler timp de{' '}
                   <strong style={{ color: 'var(--fg)' }}>10 secunde</strong> (LED-ul clipește de 3 ori). Parola revine la{' '}
-                  <code className="font-mono-tabular font-bold" style={{ color: 'var(--fg)' }}>smarthome</code> fără să șteargă zonele sau programul.
+                  <code className="font-code font-bold" style={{ color: 'var(--fg)' }}>smarthome</code> fără să șteargă zonele sau programul.
                 </p>
               )}
             </form>

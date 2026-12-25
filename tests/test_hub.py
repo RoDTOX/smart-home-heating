@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT / "hub"))
 
 import server as hub_server  # noqa: E402
 import crypto_v1  # noqa: E402
+import db as hub_db  # noqa: E402
 
 
 class HttpClient:
@@ -887,10 +889,10 @@ class TestHubSaaS(unittest.TestCase):
         with urllib.request.urlopen(f"{self.base_url}/admin", timeout=5) as resp:
             self.assertEqual(resp.status, 200)
             html_body = resp.read().decode("utf-8")
-        self.assertIn("Update Site &amp; Placi", html_body)
+        self.assertIn("Update Site &amp; Plăci", html_body)
         self.assertIn('id="otaUiForm"', html_body)
         self.assertIn('id="otaFilesBox"', html_body)
-        self.assertIn("Actualizeaza Site-ul Web", html_body)
+        self.assertIn("Actualizează Site-ul Web", html_body)
 
         admin = HttpClient(self.base_url)
         st, _ = admin.request("POST", "/api/admin/login", {"token": "test-admin-tok"})
@@ -1431,6 +1433,109 @@ class TestHubSaaS(unittest.TestCase):
         self.assertFalse(leg_dev["supportsCommands"])
         st, _ = owner.request("POST", f"/api/devices/{leg_id}/api/zones/setpoint", {"id": 1, "target": 22})
         self.assertEqual(st, 501)
+
+
+class HubHistoryUnitTest(unittest.TestCase):
+    def test_boiler_status_precedence_and_bool_outdoor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = hub_db.HubDB(Path(tmp))
+            try:
+                base_ts = ((int(time.time()) // 300) * 300) - 900
+                dev_id = "dev-hist-1"
+                base_zones = [
+                    {"id": 1, "currentTemp": 21.5, "sensorValid": True, "relayEngaged": False},
+                    {"id": 2, "currentTemp": 0.0, "sensorValid": False, "relayEngaged": False},
+                ]
+                with database._lock:
+                    database._conn.execute(
+                        "INSERT INTO devices(id, mac, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (dev_id, "AA:BB:CC:DD:EE:01", "Test Hist", "hash", "2026-01-01T00:00:00Z"),
+                    )
+                    database._record_history_sample(
+                        dev_id,
+                        {
+                            "zones": {"boiler": "ON", "outdoorTemp": True, "zones": base_zones},
+                            "boilerStatus": {"boiler": "OFF"},
+                        },
+                        base_ts,
+                    )
+                    database._record_history_sample(
+                        dev_id,
+                        {
+                            "zones": {"boiler": "ON", "outdoorTemp": False, "zones": base_zones},
+                            "boilerStatus": {"boilerOn": False},
+                        },
+                        base_ts + 300,
+                    )
+                    database._record_history_sample(
+                        dev_id,
+                        {
+                            "zones": {"boiler": "ON", "outdoorTemp": -4.5, "zones": base_zones},
+                            "boilerStatus": {"state": "OFF"},
+                        },
+                        base_ts + 600,
+                    )
+                    database._record_history_sample(
+                        dev_id,
+                        {
+                            "zones": {"boiler": "ON", "outdoorTemp": 2.0, "zones": [{"id": 1, "currentTemp": 22.5, "sensorValid": True}]},
+                            "boilerStatus": {"freeHeap": 89000},
+                        },
+                        base_ts + 900,
+                    )
+                    database._record_history_sample(
+                        dev_id,
+                        {
+                            "zones": {"boiler": "OFF", "outdoorTemp": 1.0, "zones": [{"id": 1, "currentTemp": True, "sensorValid": True}]},
+                            "boilerStatus": {"boiler": True},
+                        },
+                        base_ts + 1200,
+                    )
+                    database._record_history_sample(
+                        dev_id,
+                        {
+                            "zones": {"boiler": "ON", "outdoorTemp": 3.0, "zones": base_zones},
+                            "boilerStatus": {"boilerOn": False, "state": "ON"},
+                        },
+                        base_ts + 1500,
+                    )
+                    database._record_history_sample(
+                        dev_id,
+                        {
+                            "zones": {"boiler": "ON", "outdoorTemp": 4.0, "zones": base_zones},
+                            "boilerStatus": {"boiler": ""},
+                        },
+                        base_ts + 1800,
+                    )
+                    database._conn.commit()
+
+                h24 = database.get_device_history(dev_id, "24h")
+                pts = h24["points"]
+                self.assertEqual(len(pts), 7)
+                # Explicit OFF via boiler / boilerOn / state overrides stale zones.boiler == ON
+                self.assertEqual(pts[0][5] & 0x01, 0)
+                self.assertEqual(pts[1][5] & 0x01, 0)
+                self.assertEqual(pts[2][5] & 0x01, 0)
+                # Missing explicit boiler key falls back to zones.boiler == ON
+                self.assertEqual(pts[3][5] & 0x01, 1)
+                # Explicit boolean boiler=True overrides zones.boiler == OFF; currentTemp=True rejected
+                self.assertEqual(pts[4][5] & 0x01, 1)
+                self.assertEqual(pts[4][1], 0.0)
+                # Ordered precedence: boilerOn=False wins over state=ON
+                self.assertEqual(pts[5][5] & 0x01, 0)
+                # Blank string boiler="" is not explicit, so falls back to zones.boiler == ON
+                self.assertEqual(pts[6][5] & 0x01, 1)
+                # Bool outdoorTemp rejected to -100.0 sentinel; valid float preserved
+                self.assertEqual(pts[0][4], -100.0)
+                self.assertEqual(pts[1][4], -100.0)
+                self.assertEqual(pts[2][4], -4.5)
+                self.assertEqual(pts[3][4], 2.0)
+                # 5d mode excludes unrecorded 0.0 zone slots when averaging
+                h5d = database.get_device_history(dev_id, "5d")
+                self.assertGreaterEqual(len(h5d["points"]), 1)
+                self.assertTrue(all(p[2] == 0.0 for p in h5d["points"]))
+            finally:
+                database._conn.close()
 
 
 if __name__ == "__main__":

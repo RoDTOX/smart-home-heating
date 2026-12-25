@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   CheckCircle2,
   KeyRound,
@@ -68,13 +69,31 @@ const MAX_STORED_CHAT_MESSAGES = 40;
 const DEFAULT_GEMINI_MODEL = 'auto';
 
 const GEMINI_MODEL_OPTIONS = [
-  { id: 'auto', label: 'Auto (3.5 Lite / 3.8 la complex — Recomandat)' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Rapid, 500/zi)' },
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Complex, 20/zi)' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Ultra-rapid, 500/zi)' },
-  { id: 'gemini-4-argon', label: 'Gemini 4 Argon (Complex)' },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Preview)' },
+  { id: 'auto', label: 'Auto (Recomandat)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Rapid' },
+  { id: 'gemini-3.8-flash', label: 'Echilibrat' },
+  { id: 'gemini-3.1-flash-lite', label: 'Rapid (alternativ)' },
+  { id: 'gemini-4-argon', label: 'Avansat' },
+  { id: 'gemini-4-hydrogen', label: 'Experimental' },
 ];
+
+const TOOL_ACTION_LABELS: Record<string, string> = {
+  clear_zone_boost: 'Revenire la program',
+  get_system_status: 'Verificare stare',
+  get_tpi_diagnostics: 'Analiză încălzire',
+  navigate_view: 'Deschidere ecran',
+  resume_window_pause: 'Reluare încălzire',
+  run_console_command: 'Comandă sistem',
+  set_away_mode: 'Mod Plecat',
+  set_schedule_flag: 'Actualizare program',
+  set_zone_target: 'Ajustare temperatură',
+  simulate_fault: 'Simulare test',
+  update_system_param: 'Actualizare setare',
+};
+
+function getModelProfileLabel(modelId: string): string {
+  return GEMINI_MODEL_OPTIONS.find((m) => m.id === modelId)?.label ?? 'Asistent';
+}
 
 const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
 
@@ -149,32 +168,32 @@ function buildGeminiHistoryFromMessages(items: ChatMessageItem[]): GeminiContent
 
 function formatGeminiError(
   status: number,
-  model: string,
+  _model: string,
   apiMsg?: string,
   triedFallback?: boolean,
 ): string {
   const detail = apiMsg ? ` (${apiMsg})` : '';
-  const fbNote = triedFallback ? ' Am încercat automat și modelele de rezervă.' : '';
+  const fbNote = triedFallback ? ' Am încercat automat și profilurile de rezervă.' : '';
   switch (status) {
     case 0:
-      return `Eroare de rețea [${model}]: Nu s-a putut contacta generativelanguage.googleapis.com. Verifică internetul sau un eventual ad-blocker.`;
+      return 'Eroare de rețea: Nu s-a putut contacta serviciul asistentului. Verifică internetul sau un eventual blocator de reclame.';
     case 400:
-      return `HTTP 400 (Cerere invalidă / cheie API incorectă) [${model}]:${detail || ' Verifică cheia API sau reformulează mesajul.'}`;
+      return `Cerere invalidă sau cheie de acces incorectă (HTTP 400):${detail || ' Verifică cheia de acces sau reformulează mesajul.'}`;
     case 401:
     case 403:
-      return `HTTP ${status} (Cheie API invalidă sau fără permisiuni) [${model}]: Verifică cheia Gemini din setările asistentului.${detail}`;
+      return `Cheie de acces invalidă sau fără permisiuni (HTTP ${status}): Verifică cheia din setările asistentului.${detail}`;
     case 404:
-      return `HTTP 404 (Model indisponibil) [${model}]: Modelul nu este activ pe acest cont API.${detail}`;
+      return `Profil indisponibil (HTTP 404): Profilul selectat nu este activ pe acest cont.${detail}`;
     case 429:
-      return `HTTP 429 (Limită de cereri / cotă depășită) [${model}]: Cota gratuită sau limita pe minut a fost atinsă.${fbNote} Încearcă peste ~1 minut sau alege alt model.${detail}`;
+      return `Limită de cereri depășită (HTTP 429): Cota disponibilă sau limita pe minut a fost atinsă.${fbNote} Încearcă peste aproximativ 1 minut sau alege alt profil.${detail}`;
     case 503:
-      return `HTTP 503 (Servere Google supraîncărcate) [${model}]: Vârf temporar de trafic la Google.${fbNote} Reîncearcă în câteva secunde.${detail}`;
+      return `Serviciu temporar supraîncărcat (HTTP 503): Vârf temporar de trafic.${fbNote} Reîncearcă în câteva secunde.${detail}`;
     case 500:
     case 502:
     case 504:
-      return `HTTP ${status} (Eroare temporară server Google) [${model}]: Serviciul Gemini a întâmpinat o eroare internă temporară.${fbNote}${detail}`;
+      return `Eroare temporară server (HTTP ${status}): Serviciul asistentului a întâmpinat o eroare internă temporară.${fbNote}${detail}`;
     default:
-      return `HTTP ${status} [${model}]:${detail || ' Eroare neașteptată de la Gemini API.'}`;
+      return `Eroare HTTP ${status}:${detail || ' Eroare neașteptată de la serviciul asistentului.'}`;
   }
 }
 
@@ -183,34 +202,33 @@ function buildDirectSystemPrompt(snapshot: unknown): string {
     'Ești asistentul integrat chiar ÎN aplicația web SmartHeat (utilizatorul este DEJA în aplicație — nu îi spune niciodată "deschide browserul" sau "introdu IP-ul").\n' +
     'REGULI STRICTE DE RĂSPUNS:\n' +
     '1. Fără introduceri ("Iată starea...") și fără formule de încheiere. Începe direct cu răspunsul.\n' +
-    '2. Fii ultra-concis: max 6–8 linii pentru status general, 1–2 linii pentru comenzi (ex: "Gata, **Adults** setat la **22.5°C**.").\n' +
+    '2. Fii ultra-concis: max 6–8 linii pentru status general, 1–2 linii pentru comenzi (ex: "Gata, camera selectată este setată la **22.5°C**.").\n' +
     '3. Formatare curată: folosește DOAR linii scurte cu `- ` și `**bold**` pe cifre/stări/butoane. INTERZIS: `###`, `---`, `*italic*`, tabele Markdown sau liste cu `* `.\n' +
-    '4. Limbaj clar, pe înțelesul omului. Menționează coduri tehnice (FR-x, DTC-xxx, P/I/D) doar dacă utilizatorul cere diagnoză sau există o alarmă activă.\n' +
-    '5. Snapshot-ul live complet al casei este mai jos: răspunde DIRECT din el fără să apelezi get_system_status. Apelează tool-uri doar pentru diagnoză TPI, comenzi CLI, navigare sau modificări.\n' +
+    '4. Răspunde în limba română simplă, pe înțelesul oricui, fără acronime sau coduri tehnice (nu folosi FR-x, DTC-xxx, TPI, PID, BLE, RSSI, RAM, NVS, CLI, OTA, interlock, overrun, fallback) decât dacă utilizatorul cere explicit diagnoză tehnică.\n' +
+    '5. Snapshot-ul live complet al casei este mai jos: răspunde DIRECT din el fără să apelezi get_system_status. Apelează tool-uri doar pentru diagnoză detaliată, comenzi tehnice, navigare sau modificări.\n' +
     'HARTA EXACTĂ A APLICAȚIEI (folosește exact aceste denumiri când îndrumi utilizatorul):\n' +
-    '- **Panou**: Meteo, Centrală (stare TPI), Consum gaz (`Citire index`), carduri camere (click pentru țintă ±0.1°C și grafic 24h), Grafic camere, Stare sistem (DTC-uri + `Curăță`).\n' +
+    '- **Panou**: Meteo, Centrală (stare și putere cerută), Consum gaz (`Citire index`), carduri camere (click pentru țintă ±0.1°C și grafic 24h), Grafic camere, Stare sistem (alerte + `Curăță`).\n' +
     '- **Program**: regim Constant / 5+2 / 7 zile, **Mod Plecat** (temperatură + dată întoarcere + pre-încălzire), Pre-încălzire, Protecție fereastră deschisă.\n' +
-    '- **Admin** (parolă locală, implicit `smarthome`; reset fizic: ține apăsat butonul **BOOT** de pe ESP32 timp de 10s):\n' +
-    '  - **Zone & Parametri**: adăugare/ștergere zone, tip încălzire (Pardoseală/Calorifere), parametri siguranță (interlock FR-2, overrun FR-3, anti-short-cycling FR-4, anti-îngheț FR-16.1), iar jos cardul **Securitate & Backup Configurație** (`Parola curentă` -> `Parolă nouă` min. 8 caractere -> `Confirmă` -> `Schimbă parola`, `Export/Import JSON`, `Deconectare`).\n' +
-    '  - **Algoritmi & Calibrare**: Duty TPI (P/D/M/I), jurnal cicluri, calibrare debit gaz (seara->dimineața), `Zi factură`, `Histerezis`, `Preț gaz`, `Debit nominal`.\n' +
-    '  - **Senzori BLE & Relee**: `Scanează BLE` (suportă nativ **Shelly BLU H&T** BTHome v2 și **Xiaomi LYWSD03MMC / MJWSD06MMC** cu firmware PVVX), istoric baterie 36 luni, test relee.\n' +
-    '  - **Terminal CLI**: comenzi live ESP32 (`STATUS`, `DIAG`, `BLE`, `EVENTS`) + debugger `Traffic API`.\n' +
-    '- **Cheie AI Gemini**: iconița Cheie din dreapta-sus a acestui asistent (se salvează în ESP32 NVS, are și buton `Remove`).\n' +
-    'GHID RAPID REZOLVARE DTC:\n' +
-    '- **DTC-101** (senzor pierdut): verifică bateria senzorului BLE și distanța; zona continuă încălzirea de rezervă (FR-51).\n' +
-    '- **DTC-401** (Wi-Fi slab): RSSI < -82 dBm, verifică semnalul routerului lângă ESP32.\n' +
-    '- **DTC-402** (RAM scăzut): dip temporar < 60 KB, se rezolvă singur peste 75 KB.\n' +
-    '- **DTC-403** (parolă implicită): mergi la **Admin** -> **Zone & Parametri** -> jos la **Securitate & Backup Configurație** -> introdu parola curentă (`smarthome`), parola nouă (min. 8 caractere) și apasă **Schimbă parola**.\n' +
-    'SIGURANȚĂ & TPI: FR-2 interlock, FR-3 overrun, FR-4 anti-short-cycling, FR-16.1 anti-îngheț, FR-51 fallback senzor. TPI FR-47: P + I_eff + D + Meteo_trend pe 60 min (BAND=1.5°C, deficit >=0.40°C/<=0.15°C, MIN_ON=10m).\n' +
+    '- **Setări** (parolă locală, implicit `smarthome`; reset fizic: ține apăsat butonul **BOOT** de pe controler timp de 10s):\n' +
+    '  - **Camere & Casă** (sau **Zone & Parametri** în modul tehnic): adăugare/ștergere camere, tip încălzire (Pardoseală/Calorifere), parametri de siguranță, iar jos cardul **Securitate & Backup Configurație** (`Parola curentă` -> `Parolă nouă` min. 8 caractere -> `Confirmă` -> `Schimbă parola`, `Export/Import JSON`, `Deconectare`).\n' +
+    '  - **Senzori Wireless** (sau **Senzori BLE & Relee** în modul tehnic): scanare senzori (suportă nativ **Shelly BLU H&T** și **Xiaomi LYWSD03MMC / MJWSD06MMC** cu firmware PVVX), istoric baterie 36 luni, test relee.\n' +
+    '  - Secțiuni avansate (vizibile doar în modul tehnic): **Algoritmi & Calibrare** (calibrare debit gaz, `Zi factură`, `Histerezis`, `Preț gaz`, `Debit nominal`) și **Sistem & CLI** (comenzi live `STATUS`, `DIAG`, `BLE`, `EVENTS` + `Traffic API`).\n' +
+    '- **Cheie asistent**: iconița Cheie din dreapta-sus a acestui asistent (se salvează în memoria controlerului, cu opțiune de ștergere).\n' +
+    'GHID RAPID REZOLVARE ALERTE (referință internă; explică simplu dacă nu se cere diagnoză):\n' +
+    '- **DTC-101** (senzor pierdut): verifică bateria senzorului și distanța; camera continuă încălzirea în regim de rezervă (FR-51).\n' +
+    '- **DTC-401** (Wi-Fi slab): RSSI < -82 dBm, verifică semnalul routerului lângă controler.\n' +
+    '- **DTC-402** (RAM scăzut): scădere temporară < 60 KB, se rezolvă singur peste 75 KB.\n' +
+    '- **DTC-403** (parolă implicită): mergi la **Setări** -> **Camere & Casă** -> jos la **Securitate & Backup Configurație** -> introdu parola curentă (`smarthome`), parola nouă (min. 8 caractere) și apasă **Schimbă parola**.\n' +
+    'REFERINȚĂ INTERNĂ (folosește codurile doar la cerere explicită de diagnoză): FR-2 interlock, FR-3 overrun, FR-4 anti-short-cycling, FR-16.1 anti-îngheț, FR-51 fallback senzor. TPI FR-47: P + I_eff + D + Meteo_trend pe 60 min (BAND=1.5°C, deficit >=0.40°C/<=0.15°C, MIN_ON=10m).\n' +
     `Snapshot curent: ${JSON.stringify(snapshot ?? {})}`
   );
 }
 
 const QUICK_PROMPTS = [
-  'Care e statusul casei și al centralei acum?',
-  'Analizează TPI pe Adults — de ce recuperează greu?',
-  'Ridică temperatura în Living cu 0.5°C',
-  'Rulează DIAG și verifică erorile DTC',
+  'Care este starea casei și a centralei acum?',
+  'De ce se încălzește mai greu una dintre camere?',
+  'Cum arată consumul de gaz din ultimele zile?',
+  'Verifică dacă există avertizări sau probleme la sistem',
 ];
 
 function nowHm(): string {
@@ -797,7 +815,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             const apiKey = browserApiKey.trim();
             if (!apiKey) {
               setKeyPanelOpen(true);
-              throw new Error('Introdu cheia API Gemini pentru a folosi chat-ul direct din browser.');
+              throw new Error('Introdu cheia de acces pentru a folosi chat-ul direct din browser.');
             }
             const primaryModel =
               selectedModel === 'auto'
@@ -820,7 +838,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               }
               const candidate = candidates[i];
               usedModel = candidate;
-              pushTrace(`Trimit către ${candidate} (runda ${round + 1})…`);
+              const profileLabel = getModelProfileLabel(candidate);
+              pushTrace(`Trimit cererea (${profileLabel}, pas ${round + 1})…`);
 
               const reqCtrl = new AbortController();
               const onTurnAbort = () => reqCtrl.abort('user');
@@ -859,12 +878,12 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                 const timedOut = reqCtrl.signal.aborted;
                 const reasonLabel = timedOut ? 'timeout după 25s' : 'eroare rețea';
                 if (i + 1 < candidates.length) {
-                  pushTrace(`${candidate}: ${reasonLabel} — trec pe ${candidates[i + 1]}…`);
+                  pushTrace(`${profileLabel}: ${reasonLabel} — încerc profilul de rezervă…`);
                   continue;
                 }
                 throw new Error(
                   timedOut
-                    ? `Timeout după 25s [${candidate}]: Serverele Google nu au răspuns la timp.${candidates.length > 1 ? ' Am încercat și modelele de rezervă.' : ''}`
+                    ? `Timeout după 25s: Serviciul asistentului nu a răspuns la timp.${candidates.length > 1 ? ' Am încercat și profilele de rezervă.' : ''}`
                     : formatGeminiError(0, candidate),
                 );
               }
@@ -876,7 +895,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                 error?: { message?: string };
               };
               if (resp.ok) {
-                pushTrace(`${candidate} a răspuns (HTTP ${resp.status}).`);
+                pushTrace(`Răspuns primit (${profileLabel}).`);
                 succeeded = true;
                 break;
               }
@@ -886,7 +905,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               }
               const retryable = [404, 429, 500, 502, 503, 504].includes(resp.status);
               if (retryable && i + 1 < candidates.length) {
-                pushTrace(`${candidate} HTTP ${resp.status} — trec pe ${candidates[i + 1]}…`);
+                pushTrace(`${profileLabel} HTTP ${resp.status} — încerc profilul de rezervă…`);
                 continue;
               }
               throw new Error(
@@ -916,7 +935,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             }
             payload = { text: replyText, functionCalls, modelContent };
           } else {
-            pushTrace(`Trimit către proxy ${usedModel} (runda ${round + 1})…`);
+            pushTrace(`Trimit cererea (pas ${round + 1})…`);
             const reqCtrl = new AbortController();
             const onTurnAbort = () => reqCtrl.abort('user');
             turnCtrl.signal.addEventListener('abort', onTurnAbort, { once: true });
@@ -965,9 +984,10 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
 
           const responseParts: Array<Record<string, unknown>> = [];
           for (const fc of calls) {
-            pushTrace(`Rulez tool ${fc.name}…`);
+            const actionLabel = TOOL_ACTION_LABELS[fc.name] ?? 'Acțiune sistem';
+            pushTrace(`${actionLabel}…`);
             const result = await executeAssistantTool(fc.name, fc.args, toolCtxRef.current);
-            pushTrace(`Tool ${fc.name}: ${result.ok ? 'OK' : 'EROARE'} (${result.summary})`);
+            pushTrace(`${actionLabel}: ${result.ok ? 'OK' : 'EROARE'} (${result.summary})`);
             executedTools.push({
               id: `${fc.name}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
               name: fc.name,
@@ -1000,10 +1020,10 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             finalReply ||
             (executedTools.length > 0
               ? 'Am executat acțiunile solicitate.'
-              : 'Nu am primit un răspuns textual de la model.'),
+              : 'Nu am primit un răspuns textual.'),
           tools: executedTools.length > 0 ? executedTools : undefined,
           trace: turnTrace.length > 0 ? [...turnTrace] : undefined,
-          meta: `${usedModel} · ${totalSec.toFixed(1)}s`,
+          meta: `${totalSec.toFixed(1)}s`,
           time: nowHm(),
         };
         setMessages((prev) => [...prev, assistantMsg]);
@@ -1046,7 +1066,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       className="fixed inset-0 z-50 flex justify-end bg-black/55"
       role="dialog"
       aria-modal="true"
-      aria-label="Asistent Smart Heating"
+      aria-label="Asistent SmartHeat"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -1065,9 +1085,12 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
         >
           <div className="min-w-0">
-            <h2 className="text-sm font-extrabold tracking-tight">Asistent Smart Heating</h2>
+            <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+              <Activity className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--tint)' }} aria-hidden="true" />
+              <span>Asistent SmartHeat</span>
+            </h2>
             <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-              Diagnoză TPI · Control zone · Voce live
+              Control rapid · Explicare consum · Verificare sistem
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -1078,8 +1101,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   setApiKeyDraft(browserApiKey);
                   setKeyPanelOpen((v) => !v);
                 }}
-                aria-label="Cheie API Gemini"
-                title={browserApiKey ? 'Cheie API Gemini salvată (click pentru modificare)' : 'Setează cheia API Gemini'}
+                aria-label="Cheie de acces asistent"
+                title={browserApiKey ? 'Cheie de acces salvată (click pentru modificare)' : 'Setează cheia de acces'}
                 className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:opacity-80"
                 style={{
                   background: 'var(--elev)',
@@ -1174,7 +1197,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold">
-                    Cheie API Gemini ({espKeyStored ? 'salvată în ESP32 NVS' : 'salvată în ESP32 / browser'})
+                    Cheie de acces ({espKeyStored ? 'salvată în controler' : 'salvată local'})
                   </span>
                   {browserApiKey.trim() && (
                     <button
@@ -1188,16 +1211,16 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   )}
                 </div>
                 <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-                  Se salvează în cipul ESP32 (NVS) — rezistă la flash OTA și se încarcă automat pe orice telefon/tabletă.
+                  Se salvează în memoria controlerului — rezistă la actualizări și se încarcă automat pe orice telefon sau tabletă.
                 </p>
                 <div className="mt-2 flex items-center gap-1.5">
                   <input
                     type="password"
-                    aria-label="Cheie API Gemini"
+                    aria-label="Cheie de acces asistent"
                     value={apiKeyDraft}
                     onChange={(e) => setApiKeyDraft(e.target.value)}
-                    placeholder="AIza..."
-                    className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+                    placeholder="Cheie API..."
+                    className="font-code min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs outline-none"
                     style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                   />
                   <button
@@ -1220,16 +1243,16 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                         }
                         setBrowserApiKey(trimmed);
                         setChatError(null);
-                        setKeyStatusMsg(trimmed ? 'Salvată în ESP32 NVS.' : 'Cheia a fost ștearsă din ESP32.');
+                        setKeyStatusMsg(trimmed ? 'Salvată în controler.' : 'Cheia a fost ștearsă.');
                         if (trimmed) setKeyPanelOpen(false);
                       } catch (err) {
-                        setKeyStatusMsg(err instanceof Error ? err.message : 'Eroare salvare în ESP32.');
+                        setKeyStatusMsg(err instanceof Error ? err.message : 'Eroare la salvare în controler.');
                       } finally {
                         setKeyBusy(false);
                       }
                     }}
                     className="rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
-                    style={{ background: 'var(--heat)', color: '#16171b' }}
+                    style={{ background: 'var(--heat)', color: 'var(--heat-fg)' }}
                   >
                     {keyBusy ? '...' : 'Salvează'}
                   </button>
@@ -1252,7 +1275,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                           }
                           setBrowserApiKey('');
                           setApiKeyDraft('');
-                          setKeyStatusMsg('Cheia a fost ștearsă din ESP32 și browser.');
+                          setKeyStatusMsg('Cheia a fost ștearsă.');
                         } catch (err) {
                           setKeyStatusMsg(err instanceof Error ? err.message : 'Eroare la ștergere.');
                         } finally {
@@ -1262,7 +1285,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                       className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50"
                       style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--danger)' }}
                     >
-                      Remove
+                      Șterge
                     </button>
                   )}
                 </div>
@@ -1273,11 +1296,11 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                 )}
                 <div className="mt-2.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                   <label htmlFor="sh-gemini-model" className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
-                    Model preferat (cu fallback automat):
+                    Profil răspuns (cu rezervă automată):
                   </label>
                   <select
                     id="sh-gemini-model"
-                    aria-label="Model Gemini"
+                    aria-label="Profil răspuns asistent"
                     value={selectedModel}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -1292,7 +1315,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                     style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                   >
                     {GEMINI_MODEL_OPTIONS.map((m) => (
-                      <option key={m.id} value={m.id} style={{ background: '#1f2025', color: '#ececf1' }}>
+                      <option key={m.id} value={m.id} style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
                         {m.label}
                       </option>
                     ))}
@@ -1308,8 +1331,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                     className="rounded-2xl border p-3.5 text-xs leading-relaxed"
                     style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
                   >
-                    Întreabă orice despre temperaturi, consum, algoritmul TPI sau cere direct modificări
-                    (setpoint pe zone, Mod Plecat, opțiuni program, parametri §6, comenzi CLI de debug).
+                    Întreabă despre temperaturi, consum, funcționarea încălzirii sau cere direct modificări
+                    (temperatură pe camere, Mod Plecat, opțiuni program).
                   </div>
 
                   <div className="space-y-1.5">
@@ -1366,7 +1389,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                             />
                           )}
                           <div className="min-w-0">
-                            <span className="font-mono-tabular font-semibold">{t.name}</span>
+                            <span className="font-semibold">{TOOL_ACTION_LABELS[t.name] ?? 'Acțiune sistem'}</span>
                             <span style={{ color: 'var(--muted)' }}> · {t.summary}</span>
                           </div>
                         </div>
@@ -1490,7 +1513,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                       void sendChatMessage(inputText);
                     }
                   }}
-                  placeholder="Întreabă sau comandă (ex: setează Adults la 22.5°C)…"
+                  placeholder="Întreabă sau comandă (ex: setează Z1 la 22.5°C)…"
                   aria-label="Mesaj pentru asistent"
                   disabled={chatBusy}
                   className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border px-3 py-2 text-xs leading-relaxed outline-none disabled:opacity-50"
@@ -1563,8 +1586,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                 </div>
                 <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
                   {assistantHealth?.voiceSupported === false
-                    ? 'Pe ESP32 direct (HTTP local), browserul blochează microfonul. Folosește tab-ul Chat Text (cu dictare din tastatura telefonului).'
-                    : 'Poți întreba de status, analiza TPI sau cere modificări direct prin voce.'}
+                    ? 'Pe rețeaua locală (HTTP), browserul blochează microfonul. Folosește tab-ul Chat Text (cu dictare din tastatura telefonului).'
+                    : 'Poți întreba de stare, explicații consum sau cere modificări direct prin voce.'}
                 </p>
               </div>
 

@@ -43,8 +43,10 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
       // ignore
     }
   }, [systemOpen]);
-  const hasDangerAlert = state.dtcs.some((d) => d.active && d.severity === 'danger');
-  const hasWarnAlert = state.dtcs.some((d) => d.active && d.severity === 'warn');
+  const visibleDtcs = state.dtcs.filter((d) => !(d.code === 'DTC-402' && !d.active));
+  const visibleEvents = state.events.filter((ev) => ev.code !== 'DTC-402').slice(0, 8);
+  const hasDangerAlert = visibleDtcs.some((d) => d.active && d.severity === 'danger');
+  const hasWarnAlert = visibleDtcs.some((d) => d.active && d.severity === 'warn');
 
   return (
     <div className="sh-right-col-inner sh-wall-gap grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 lg:grid-cols-1">
@@ -58,11 +60,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
         >
           <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
             <Activity className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
-            <span className="truncate">
-              {chartOpen
-                ? `Istoric ${range === '24h' ? '24 h' : '5 zile'} · camere`
-                : 'Grafic camere (24 h / 5 zile)'}
-            </span>
+            <span className="truncate">Istoric camere</span>
           </h2>
           <ChevronDown
             className={`h-4 w-4 shrink-0 transition-transform duration-200 ${chartOpen ? 'rotate-180' : ''}`}
@@ -109,12 +107,12 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
 
             <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10.5px]" style={{ color: 'var(--muted)' }}>
               {state.zones.map((z, idx) => (
-                <span key={z.id} className="flex items-center gap-1.5">
+                <span key={z.id} className="flex items-center gap-1.5" title={z.name}>
                   <i
                     className="inline-block h-1.5 w-3 rounded-xs"
                     style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
                   />
-                  {z.shortName}
+                  <span>{z.shortName}</span>
                 </span>
               ))}
               <span className="flex items-center gap-1.5">
@@ -122,7 +120,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                 Afară
               </span>
               <span className="flex items-center gap-1.5">
-                <i className="inline-block h-2 w-2 rounded-xs" style={{ background: '#f97316' }} />
+                <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--heat)' }} />
                 Ardere
               </span>
             </div>
@@ -130,8 +128,8 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
         )}
       </section>
 
-      {/* System State & DTC Diagnostics */}
-      <section className="sh-card sh-wall-pad p-4" aria-label="Stare sistem și coduri diagnoză">
+      {/* System State (plain-language alerts for homeowners) */}
+      <section id="sh-system-state" className="sh-card sh-wall-pad p-4" aria-label="Stare sistem">
         <button
           type="button"
           onClick={() => setSystemOpen((v) => !v)}
@@ -169,13 +167,11 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
         {systemOpen && (
           <>
             <ul className="sh-wall-mt mt-3 divide-y" style={{ borderColor: 'var(--border)' }}>
-              {state.dtcs.length === 0 ? (
+              {visibleDtcs.length === 0 ? (
                 <li className="py-1 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono-tabular text-xs font-bold" style={{ color: 'var(--ok)' }}>
-                        OK
-                      </span>
+                      <span className="inline-block h-2 w-2 rounded-full" style={{ background: 'var(--ok)' }} aria-hidden="true" />
                       <span className="text-xs font-semibold">Fără alarme active</span>
                     </div>
                     <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
@@ -183,11 +179,11 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                     </span>
                   </div>
                   <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                    Toate zonele și senzorii răspund în parametri.
+                    Toate camerele și senzorii răspund în parametri.
                   </p>
                 </li>
               ) : (
-                state.dtcs.map((d, idx) => (
+                visibleDtcs.map((d, idx) => (
                   <li
                     key={`${d.code}-${idx}`}
                     className="py-2 first:pt-0 last:pb-0"
@@ -196,33 +192,26 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <span
-                          className="font-mono-tabular shrink-0 whitespace-nowrap text-xs font-bold"
+                          className="inline-block h-2 w-2 shrink-0 rounded-full"
                           style={{
-                            color:
+                            background:
                               d.severity === 'danger'
                                 ? 'var(--danger)'
                                 : d.severity === 'warn'
                                   ? 'var(--warn)'
                                   : 'var(--ok)',
                           }}
-                        >
-                          {d.code}
-                        </span>
+                          aria-hidden="true"
+                        />
                         <span className="truncate text-xs font-semibold">{d.name}</span>
                       </div>
                       <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[11px]" style={{ color: 'var(--muted)' }}>
                         {d.active ? 'Activ' : 'Istoric'} · {d.at}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-xs leading-snug" style={{ color: 'var(--muted)' }}>
-                      {d.message}
-                    </p>
-                    {d.freezeFrame && (
-                      <p
-                        className="font-mono-tabular mt-1 rounded-[8px] px-2 py-1 text-[10.5px]"
-                        style={{ background: 'var(--elev)', color: 'var(--fg)' }}
-                      >
-                        Snapshot: {d.freezeFrame}
+                    {d.message && (
+                      <p className="mt-0.5 text-xs leading-snug" style={{ color: 'var(--muted)' }}>
+                        {d.message}
                       </p>
                     )}
                   </li>
@@ -230,11 +219,11 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
               )}
             </ul>
 
-            {/* Persistent Event Log (scrollable, 2-row crisp layout) */}
+            {/* Persistent Event Log (plain language, no internal codes) */}
             <div className="sh-wall-mt sh-wall-pt mt-3 border-t pt-3" style={{ borderColor: 'var(--border)' }}>
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-                  Jurnal evenimente ({state.events.length})
+                  Evenimente recente ({visibleEvents.length})
                 </span>
                 <button
                   type="button"
@@ -248,21 +237,22 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                 </button>
               </div>
               <ul className="sh-events-list divide-y overflow-y-auto pr-1 text-[11.5px]" style={{ borderColor: 'var(--border)' }}>
-                {state.events.map((ev) => (
-                  <li key={ev.id} className="py-1.5 first:pt-0 last:pb-0" style={{ borderColor: 'var(--border)' }}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono-tabular font-bold tracking-tight" style={{ color: 'var(--heat)' }}>
-                        {ev.code}
-                      </span>
-                      <span className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                {visibleEvents.length === 0 ? (
+                  <li className="py-1 text-xs" style={{ color: 'var(--muted)' }}>
+                    Niciun eveniment recent.
+                  </li>
+                ) : (
+                  visibleEvents.map((ev) => (
+                    <li key={ev.id} className="flex items-start justify-between gap-2 py-1.5 first:pt-0 last:pb-0" style={{ borderColor: 'var(--border)' }}>
+                      <p className="min-w-0 leading-snug break-words" style={{ color: 'var(--fg)' }}>
+                        {ev.message}
+                      </p>
+                      <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[10.5px]" style={{ color: 'var(--muted)' }}>
                         {ev.time}
                       </span>
-                    </div>
-                    <p className="mt-0.5 leading-snug break-words" style={{ color: 'var(--fg)' }}>
-                      {ev.message}
-                    </p>
-                  </li>
-                ))}
+                    </li>
+                  ))
+                )}
               </ul>
             </div>
           </>

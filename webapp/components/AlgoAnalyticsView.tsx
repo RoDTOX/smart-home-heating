@@ -287,7 +287,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               <Thermometer className="h-3.5 w-3.5" style={{ color: 'var(--frost)' }} aria-hidden="true" />
               <span>Exterior &amp; Tendință 2h</span>
             </div>
-            <div className="font-mono-tabular mt-1 text-base font-extrabold">
+            <div className="font-mono-tabular mt-1 text-base font-bold">
               {state.weather.temp.toFixed(1)}°C
               {state.weather.forecast2h !== undefined ? ` → ${state.weather.forecast2h.toFixed(1)}°` : ''}
             </div>
@@ -304,7 +304,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               <Activity className="h-3.5 w-3.5" style={{ color: 'var(--heat)' }} aria-hidden="true" />
               <span>Frână pantă (D)</span>
             </div>
-            <div className="font-mono-tabular mt-1 text-base font-extrabold" style={{ color: 'var(--heat)' }}>
+            <div className="font-mono-tabular mt-1 text-base font-bold" style={{ color: 'var(--heat)' }}>
               {((cycles[cycles.length - 1]?.dTermPct ?? cycles[cycles.length - 1]?.learnedAfterPct ?? 0) >= 0 ? '+' : '')}
               {(cycles[cycles.length - 1]?.dTermPct ?? cycles[cycles.length - 1]?.learnedAfterPct ?? 0).toFixed(1)}%
             </div>
@@ -321,7 +321,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               <Flame className="h-3.5 w-3.5" style={{ color: 'var(--ok)' }} aria-hidden="true" />
               <span>Duty live TPI</span>
             </div>
-            <div className="font-mono-tabular mt-1 text-base font-extrabold">
+            <div className="font-mono-tabular mt-1 text-base font-bold">
               {breakdown.totalDutyPct.toFixed(0)}%{' '}
               <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
                 ({breakdown.onMinutesPerHour}m/h)
@@ -342,7 +342,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               <LineChart className="h-3.5 w-3.5" style={{ color: 'var(--heat)' }} aria-hidden="true" />
               <span>HeatUpModel EMA</span>
             </div>
-            <div className="font-mono-tabular mt-1 text-base font-extrabold">
+            <div className="font-mono-tabular mt-1 text-base font-bold">
               {zone.heatRateDegPerHour.toFixed(2)} °C/h
             </div>
             <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
@@ -358,7 +358,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               <span>Stare &amp; Precizie</span>
             </div>
             <div
-              className="mt-1 text-base font-extrabold"
+              className="mt-1 text-base font-bold"
               style={{
                 color:
                   Math.abs(zone.targetTemp - zone.currentTemp) <= 0.35
@@ -680,7 +680,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                       cy={ym}
                       r={isSel ? 4.5 : 3}
                       fill="var(--frost)"
-                      stroke="#16171b"
+                      stroke="var(--surface)"
                       strokeWidth={1}
                     />
                     <circle
@@ -783,7 +783,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                       {c.nvsSaved && (
                         <span
                           className="rounded px-1.5 py-0.2 text-[10px] font-bold"
-                          style={{ background: 'var(--warn)', color: '#16171b' }}
+                          style={{ background: 'var(--warn)', color: 'var(--warn-fg)' }}
                         >
                           NVS
                         </span>
@@ -852,7 +852,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                         {c.nvsSaved && (
                           <span
                             className="mr-1.5 inline-block rounded px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold"
-                            style={{ background: 'var(--warn)', color: '#16171b' }}
+                            style={{ background: 'var(--warn)', color: 'var(--warn-fg)' }}
                           >
                             NVS
                           </span>
@@ -951,7 +951,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
             <div className="mt-3.5 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
               <div className="rounded-xl border p-3" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
                 <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>Debit calibrat</div>
-                <div className="font-mono-tabular mt-1 text-base font-extrabold" style={{ color: 'var(--heat)' }}>
+                <div className="font-mono-tabular mt-1 text-base font-bold" style={{ color: 'var(--heat)' }}>
                   {flowM3h.toFixed(3)} m³/h
                 </div>
                 <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
@@ -961,7 +961,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
 
               <div className="rounded-xl border p-3" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
                 <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>Încălzire azi</div>
-                <div className="font-mono-tabular mt-1 text-base font-extrabold" style={{ color: 'var(--fg)' }}>
+                <div className="font-mono-tabular mt-1 text-base font-bold" style={{ color: 'var(--fg)' }}>
                   {todayHeat.toFixed(2)} m³
                 </div>
                 <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
@@ -971,7 +971,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
 
               <div className="rounded-xl border p-3" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
                 <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>ACM azi / total</div>
-                <div className="font-mono-tabular mt-1 text-base font-extrabold" style={{ color: 'var(--frost)' }}>
+                <div className="font-mono-tabular mt-1 text-base font-bold" style={{ color: 'var(--frost)' }}>
                   {todayDhw.toFixed(2)} m³
                 </div>
                 <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
@@ -981,7 +981,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
 
               <div className="rounded-xl border p-3" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
                 <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>Citiri contor salvate</div>
-                <div className="font-mono-tabular mt-1 text-base font-extrabold">
+                <div className="font-mono-tabular mt-1 text-base font-bold">
                   {gas.readings.length} citiri
                 </div>
                 <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>

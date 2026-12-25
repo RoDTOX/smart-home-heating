@@ -82,7 +82,7 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
 
         <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
           Introdu valoarea afișată pe contorul de gaz (m³, până la 3 zecimale). Sistemul recalibrează
-          debitul măsurat și estimarea consumului (FR-35.1).
+          debitul măsurat și estimarea consumului.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3">

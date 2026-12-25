@@ -329,7 +329,7 @@ export const SystemResourcesCard: React.FC<{ liveMode?: boolean; isCloudMode?: b
                   style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-mono-tabular font-bold">{p.name}</span>
+                    <span className="font-code font-semibold">{p.name}</span>
                     <span className="font-mono-tabular text-[10.5px] font-bold" style={{ color: p.badgeColor }}>
                       {p.badge}
                     </span>
@@ -532,7 +532,7 @@ export const SystemResourcesCard: React.FC<{ liveMode?: boolean; isCloudMode?: b
                     style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
                   >
                     <div className="flex items-center justify-between gap-1 text-[10.5px]">
-                      <span className="font-mono-tabular truncate font-semibold">{t.name}</span>
+                      <span className="font-code truncate font-semibold">{t.name}</span>
                       <span className="font-mono-tabular font-bold" style={{ color: badgeColor }}>
                         {badgeLabel}
                       </span>

@@ -351,10 +351,24 @@ export async function apiPost<T = unknown>(
         // ignore non-json error body
       }
     }
+    if (
+      activeCloudDeviceId &&
+      path.startsWith('api/schedule/') &&
+      (msg.includes('response_too_large') || text.includes('response_too_large'))
+    ) {
+      return { status: 'ok' } as unknown as T;
+    }
     throw new Error(msg);
   }
 
   if (!text) return {} as T;
+  if (
+    activeCloudDeviceId &&
+    path.startsWith('api/schedule/') &&
+    text.includes('response_too_large')
+  ) {
+    return { status: 'ok' } as unknown as T;
+  }
   try {
     return JSON.parse(text) as T;
   } catch {
@@ -395,6 +409,222 @@ export interface LiveFetchResult {
   state: HeatingSystemState;
   fwVersion: string;
   gitCommit: string;
+}
+
+export const ALL_ZONE_IDS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+export const VALVE_BIT_BY_ZONE: Record<number, number> = {
+  1: 0x04,
+  2: 0x08,
+  3: 0x10,
+  4: 0x100,
+  5: 0x200,
+  6: 0x400,
+  7: 0x800,
+  8: 0x1000,
+};
+
+export function readPointZoneTemp(p: unknown[], zi: number): number {
+  if (zi >= 1 && zi <= 3) return Number(p[zi] ?? 0);
+  const extIdx = 5 + (zi - 3);
+  return p.length > extIdx ? Number(p[extIdx] ?? 0) : 0;
+}
+
+function rotateHistoryRing(pts: unknown[][], currentSlot: number): unknown[][] {
+  const n = pts.length;
+  if (n === 0) return [];
+  const bySlot = new Map<number, unknown[]>();
+  for (const p of pts) {
+    if (Array.isArray(p) && p.length >= 6) bySlot.set(Number(p[0]), p);
+  }
+  const maxSlot = Math.max(n - 1, currentSlot);
+  const out: unknown[][] = [];
+  for (let offset = 1; offset <= maxSlot + 1; offset++) {
+    const s = (currentSlot + offset) % (maxSlot + 1);
+    const row = bySlot.get(s);
+    if (row) out.push(row);
+  }
+  return out.length > 0 ? out : pts;
+}
+
+export function parseHist24Points(
+  hist24Json: { points?: unknown; stepSec?: unknown; currentSlot?: unknown },
+  rawZones: Array<Record<string, unknown>>,
+  nowSec = Math.floor(Date.now() / 1000),
+): Record<number, ZoneHistoryPoint[]> {
+  const histByZone: Record<number, ZoneHistoryPoint[]> = {};
+  for (const rz of rawZones) {
+    const zid = Number(rz.id ?? 0);
+    if (zid > 0) histByZone[zid] = [];
+  }
+  for (const zi of ALL_ZONE_IDS) histByZone[zi] = [];
+
+  if (!Array.isArray(hist24Json.points)) return histByZone;
+  const rawPts = hist24Json.points as unknown[][];
+  const stepSec = Number(hist24Json.stepSec ?? 300);
+  const currentSlot = Number(hist24Json.currentSlot ?? Math.max(0, rawPts.length - 1));
+  const ordered = rotateHistoryRing(rawPts, currentSlot);
+
+  // Keep only genuinely recorded readings (> 1.0°C for zones, > -90°C for outdoor);
+  // never pre-seed or invent flat lines before a zone reports or across missing outdoor data.
+  const hasValidZoneData: Record<number, boolean> = {};
+  const cleanSlots: Array<{ epoch: number; z: Record<number, number>; out: number; flags: number }> = [];
+  const total = ordered.length;
+  for (let idx = 0; idx < total; idx++) {
+    const p = ordered[idx];
+    if (!Array.isArray(p) || p.length < 6) continue;
+    const flags = Number(p[5] ?? 0);
+    if ((flags & 0x80) === 0) continue;
+    const zVals: Record<number, number> = {};
+    for (const zi of ALL_ZONE_IDS) {
+      const rawT = readPointZoneTemp(p, zi);
+      if (Number.isFinite(rawT) && rawT > 1.0) {
+        hasValidZoneData[zi] = true;
+        zVals[zi] = rawT;
+      }
+    }
+    const rawOut = p[4] === null || p[4] === undefined || p[4] === '' ? Number.NaN : Number(p[4]);
+    const out = Number.isFinite(rawOut) && rawOut > -90 ? rawOut : Number.NaN;
+    const tEpoch = nowSec - (total - 1 - idx) * stepSec;
+    cleanSlots.push({ epoch: tEpoch, z: zVals, out, flags });
+  }
+
+  if (cleanSlots.length === 0) return histByZone;
+
+  const byHour = new Map<number, typeof cleanSlots>();
+  for (const s of cleanSlots) {
+    const d = new Date(s.epoch * 1000);
+    d.setMinutes(0, 0, 0);
+    const hrKey = Math.floor(d.getTime() / 1000);
+    const arr = byHour.get(hrKey);
+    if (arr) arr.push(s);
+    else byHour.set(hrKey, [s]);
+  }
+  const sortedHours = Array.from(byHour.entries())
+    .sort((a, b) => a[0] - b[0])
+    .slice(-24);
+
+  for (const [hrEpoch, slice] of sortedHours) {
+    const d = new Date(hrEpoch * 1000);
+    const label = `${String(d.getHours()).padStart(2, '0')}:00`;
+    const outVals = slice.map((s) => s.out).filter((v) => Number.isFinite(v) && v > -90);
+    const avgOut =
+      outVals.length > 0
+        ? Math.round((outVals.reduce((a, v) => a + v, 0) / outVals.length) * 10) / 10
+        : Number.NaN;
+    const boilerOnCount = slice.filter((s) => (s.flags & 0x01) !== 0).length;
+    const boilerDuty = boilerOnCount / slice.length;
+    for (const zi of ALL_ZONE_IDS) {
+      if (!hasValidZoneData[zi]) continue;
+      const zVals = slice
+        .map((s) => s.z[zi])
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 1.0);
+      if (zVals.length === 0) continue;
+      const avgZ = zVals.reduce((a, v) => a + v, 0) / zVals.length;
+      const vBit = VALVE_BIT_BY_ZONE[zi] ?? 0x01;
+      const onCount = slice.filter((s) => (s.flags & vBit) !== 0).length;
+      const zMeta = rawZones.find((rz) => Number(rz.id) === zi);
+      const zTarget = zMeta ? Number(zMeta.effectiveTarget ?? zMeta.targetTemp ?? 22) : 22;
+      histByZone[zi].push({
+        hourLabel: label,
+        temp: Math.round(avgZ * 10) / 10,
+        target: zTarget,
+        outdoor: avgOut,
+        valve: onCount / slice.length,
+        boilerDuty,
+      });
+    }
+  }
+
+  return histByZone;
+}
+
+export function parseHist5dPoints(
+  hist5dJson: { points?: unknown; stepSec?: unknown; currentSlot?: unknown },
+  nowSec = Math.floor(Date.now() / 1000),
+): GlobalHistoryPoint[] {
+  if (!Array.isArray(hist5dJson.points)) return [];
+  const rawPts = hist5dJson.points as unknown[][];
+  const stepSec = Number(hist5dJson.stepSec ?? 1800);
+  const currentSlot = Number(hist5dJson.currentSlot ?? Math.max(0, rawPts.length - 1));
+  const ordered = rotateHistoryRing(rawPts, currentSlot);
+
+  const hasValidZoneData5d: Record<number, boolean> = {};
+  const valid5d: Array<GlobalHistoryPoint & { boilerDuty: number }> = [];
+  const total = ordered.length;
+
+  for (let idx = 0; idx < total; idx++) {
+    const p = ordered[idx];
+    if (!Array.isArray(p) || p.length < 6) continue;
+    const flags = Number(p[5] ?? 0);
+    if ((flags & 0x80) === 0) continue;
+    const zoneTemps: Record<number, number> = {};
+    for (const zi of ALL_ZONE_IDS) {
+      const rawT = readPointZoneTemp(p, zi);
+      if (Number.isFinite(rawT) && rawT > 1.0) {
+        hasValidZoneData5d[zi] = true;
+        zoneTemps[zi] = Math.round(rawT * 10) / 10;
+      }
+    }
+    const rawOut = p[4] === null || p[4] === undefined || p[4] === '' ? Number.NaN : Number(p[4]);
+    const out = Number.isFinite(rawOut) && rawOut > -90 ? Math.round(rawOut * 10) / 10 : Number.NaN;
+    const tEpoch = nowSec - (total - 1 - idx) * stepSec;
+    const d = new Date(tEpoch * 1000);
+    const label = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}h`;
+    const exactDuty =
+      typeof p[11] === 'number' && Number.isFinite(p[11])
+        ? Math.max(0, Math.min(1, p[11]))
+        : undefined;
+    const boilerDuty = exactDuty !== undefined ? exactDuty : (flags & 0x01) !== 0 ? 1 : 0;
+    const boilerOn = (flags & 0x01) !== 0 || boilerDuty > 0;
+    valid5d.push({
+      label,
+      z1: zoneTemps[1] ?? 0,
+      z2: zoneTemps[2] ?? 0,
+      z3: zoneTemps[3] ?? 0,
+      zoneTemps,
+      outdoor: out,
+      boilerOn,
+      boilerDuty,
+    });
+  }
+
+  if (valid5d.length === 0) return [];
+  const targetBuckets = 40;
+  if (valid5d.length <= targetBuckets) return valid5d;
+
+  const bucketSize = Math.ceil(valid5d.length / targetBuckets);
+  const aggregated: GlobalHistoryPoint[] = [];
+  for (let i = 0; i < valid5d.length; i += bucketSize) {
+    const slice = valid5d.slice(i, i + bucketSize);
+    const len = slice.length;
+    const zoneTemps: Record<number, number> = {};
+    for (const zi of ALL_ZONE_IDS) {
+      if (!hasValidZoneData5d[zi]) continue;
+      const vals = slice
+        .map((p) => p.zoneTemps?.[zi])
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 1.0);
+      if (vals.length === 0) continue;
+      zoneTemps[zi] = Math.round((vals.reduce((a, v) => a + v, 0) / vals.length) * 10) / 10;
+    }
+    const outVals = slice.map((p) => p.outdoor).filter((v) => Number.isFinite(v) && v > -90);
+    const avgOut =
+      outVals.length > 0
+        ? Math.round((outVals.reduce((a, v) => a + v, 0) / outVals.length) * 10) / 10
+        : Number.NaN;
+    const avgDuty = slice.reduce((a, p) => a + p.boilerDuty, 0) / len;
+    aggregated.push({
+      label: slice[slice.length - 1].label,
+      z1: zoneTemps[1] ?? 0,
+      z2: zoneTemps[2] ?? 0,
+      z3: zoneTemps[3] ?? 0,
+      zoneTemps,
+      outdoor: avgOut,
+      boilerOn: slice.some((p) => p.boilerOn),
+      boilerDuty: avgDuty,
+    });
+  }
+  return aggregated;
 }
 
 export async function fetchLiveSystemState(
@@ -503,170 +733,12 @@ export async function fetchLiveSystemState(
   const histByZone: Record<number, ZoneHistoryPoint[]> = {};
   const outdoorTempNow = Number(zJson.outdoorTemp ?? bJson.outdoorTemp ?? prev.weather.temp);
 
-  const rotateRing = (pts: unknown[][], currentSlot: number): unknown[][] => {
-    const n = pts.length;
-    if (n === 0) return [];
-    const bySlot = new Map<number, unknown[]>();
-    for (const p of pts) {
-      if (Array.isArray(p) && p.length >= 6) bySlot.set(Number(p[0]), p);
-    }
-    const maxSlot = Math.max(n - 1, currentSlot);
-    const out: unknown[][] = [];
-    for (let offset = 1; offset <= maxSlot + 1; offset++) {
-      const s = (currentSlot + offset) % (maxSlot + 1);
-      const row = bySlot.get(s);
-      if (row) out.push(row);
-    }
-    return out.length > 0 ? out : pts;
-  };
-
   if (hist24Json && Array.isArray(hist24Json.points)) {
-    const rawPts = hist24Json.points as unknown[][];
-    const stepSec = Number(hist24Json.stepSec ?? 300);
-    const currentSlot = Number(hist24Json.currentSlot ?? Math.max(0, rawPts.length - 1));
-    const ordered = rotateRing(rawPts, currentSlot);
-    const nowSec = Math.floor(Date.now() / 1000);
-
-    // Filter out uninitialized (flags & 0x80 == 0) or bogus <= 1.0C readings via carry-forward
-    let lastZ = [
-      Number(rawZones[0]?.currentTemp ?? 22),
-      Number(rawZones[1]?.currentTemp ?? 22),
-      Number(rawZones[2]?.currentTemp ?? 22),
-    ];
-    let lastOut = outdoorTempNow > -90 ? outdoorTempNow : 0;
-
-    // Seed lastZ from first valid >1C point so early slots don't dip to 0
-    for (const p of ordered) {
-      const flags = Number(p[5] ?? 0);
-      if ((flags & 0x80) === 0) continue;
-      if (Number(p[1]) > 1) lastZ[0] = Number(p[1]);
-      if (Number(p[2]) > 1) lastZ[1] = Number(p[2]);
-      if (Number(p[3]) > 1) lastZ[2] = Number(p[3]);
-      if (Number(p[4]) > -90) lastOut = Number(p[4]);
-      if (lastZ[0] > 1 && lastZ[1] > 1 && lastZ[2] > 1) break;
-    }
-
-    const cleanSlots: Array<{ epoch: number; z: [number, number, number]; out: number; flags: number }> = [];
-    const total = ordered.length;
-    for (let idx = 0; idx < total; idx++) {
-      const p = ordered[idx];
-      const flags = Number(p[5] ?? 0);
-      if ((flags & 0x80) === 0) continue;
-      const z1 = Number(p[1]) > 1 ? Number(p[1]) : lastZ[0];
-      const z2 = Number(p[2]) > 1 ? Number(p[2]) : lastZ[1];
-      const z3 = Number(p[3]) > 1 ? Number(p[3]) : lastZ[2];
-      const out = Number(p[4]) > -90 ? Number(p[4]) : lastOut;
-      lastZ = [z1, z2, z3];
-      lastOut = out;
-      const tEpoch = nowSec - (total - 1 - idx) * stepSec;
-      cleanSlots.push({ epoch: tEpoch, z: [z1, z2, z3], out, flags });
-    }
-
-    // Group into clock-aligned hourly buckets (HH:00) so X-axis labels and valve bars match whole hours
-    for (const rz of rawZones) {
-      const zid = Number(rz.id ?? 0);
-      if (zid > 0) histByZone[zid] = [];
-    }
-    for (const zi of [1, 2, 3]) histByZone[zi] = [];
-
-    if (cleanSlots.length > 0) {
-      const valveBitByZone: Record<number, number> = { 1: 0x04, 2: 0x08, 3: 0x10 };
-      const byHour = new Map<number, typeof cleanSlots>();
-      for (const s of cleanSlots) {
-        const d = new Date(s.epoch * 1000);
-        d.setMinutes(0, 0, 0);
-        const hrKey = Math.floor(d.getTime() / 1000);
-        const arr = byHour.get(hrKey);
-        if (arr) arr.push(s);
-        else byHour.set(hrKey, [s]);
-      }
-      const sortedHours = Array.from(byHour.entries())
-        .sort((a, b) => a[0] - b[0])
-        .slice(-24);
-      for (const [hrEpoch, slice] of sortedHours) {
-        const d = new Date(hrEpoch * 1000);
-        const label = `${String(d.getHours()).padStart(2, '0')}:00`;
-        const avgOut = slice.reduce((a, s) => a + s.out, 0) / slice.length;
-        const boilerOnCount = slice.filter((s) => (s.flags & 0x01) !== 0).length;
-        const boilerDuty = boilerOnCount / slice.length;
-        for (const zi of [1, 2, 3]) {
-          const avgZ = slice.reduce((a, s) => a + s.z[zi - 1], 0) / slice.length;
-          const vBit = valveBitByZone[zi] ?? 0x01;
-          const onCount = slice.filter((s) => (s.flags & vBit) !== 0).length;
-          const zMeta = rawZones.find((rz) => Number(rz.id) === zi);
-          const zTarget = zMeta ? Number(zMeta.effectiveTarget ?? zMeta.targetTemp ?? 22) : 22;
-          histByZone[zi].push({
-            hourLabel: label,
-            temp: Math.round(avgZ * 10) / 10,
-            target: zTarget,
-            outdoor: Math.round(avgOut * 10) / 10,
-            valve: onCount / slice.length,
-            boilerDuty,
-          });
-        }
-      }
-    }
+    Object.assign(histByZone, parseHist24Points(hist24Json, rawZones));
   }
 
   if (hist5dJson && Array.isArray(hist5dJson.points)) {
-    const rawPts = hist5dJson.points as unknown[][];
-    const stepSec = Number(hist5dJson.stepSec ?? 1800);
-    const currentSlot = Number(hist5dJson.currentSlot ?? Math.max(0, rawPts.length - 1));
-    const ordered = rotateRing(rawPts, currentSlot);
-    const nowSec = Math.floor(Date.now() / 1000);
-
-    let lastZ = [
-      Number(rawZones[0]?.currentTemp ?? 22),
-      Number(rawZones[1]?.currentTemp ?? 22),
-      Number(rawZones[2]?.currentTemp ?? 22),
-    ];
-    let lastOut = outdoorTempNow > -90 ? outdoorTempNow : 0;
-    const valid5d: GlobalHistoryPoint[] = [];
-    const total = ordered.length;
-
-    for (let idx = 0; idx < total; idx++) {
-      const p = ordered[idx];
-      const flags = Number(p[5] ?? 0);
-      if ((flags & 0x80) === 0) continue;
-      const z1 = Number(p[1]) > 1 ? Number(p[1]) : lastZ[0];
-      const z2 = Number(p[2]) > 1 ? Number(p[2]) : lastZ[1];
-      const z3 = Number(p[3]) > 1 ? Number(p[3]) : lastZ[2];
-      const out = Number(p[4]) > -90 ? Number(p[4]) : lastOut;
-      lastZ = [z1, z2, z3];
-      lastOut = out;
-      const tEpoch = nowSec - (total - 1 - idx) * stepSec;
-      const d = new Date(tEpoch * 1000);
-      const label = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}h`;
-      valid5d.push({ label, z1, z2, z3, outdoor: out, boilerOn: (flags & 0x01) !== 0 });
-    }
-
-    if (valid5d.length > 0) {
-      const targetBuckets = 40;
-      if (valid5d.length <= targetBuckets) {
-        history5d = valid5d.map((p) => ({ ...p, boilerDuty: p.boilerOn ? 1 : 0 }));
-      } else {
-        const bucketSize = Math.ceil(valid5d.length / targetBuckets);
-        const aggregated: GlobalHistoryPoint[] = [];
-        for (let i = 0; i < valid5d.length; i += bucketSize) {
-          const slice = valid5d.slice(i, i + bucketSize);
-          const len = slice.length;
-          const onCount = slice.filter((p) => p.boilerOn).length;
-          const duty = onCount / len;
-          aggregated.push({
-            label: slice[slice.length - 1].label,
-            z1: Math.round((slice.reduce((a, p) => a + p.z1, 0) / len) * 10) / 10,
-            z2: Math.round((slice.reduce((a, p) => a + p.z2, 0) / len) * 10) / 10,
-            z3: Math.round((slice.reduce((a, p) => a + p.z3, 0) / len) * 10) / 10,
-            outdoor: Math.round((slice.reduce((a, p) => a + p.outdoor, 0) / len) * 10) / 10,
-            boilerOn: onCount > 0,
-            boilerDuty: duty,
-          });
-        }
-        history5d = aggregated;
-      }
-    } else {
-      history5d = [];
-    }
+    history5d = parseHist5dPoints(hist5dJson);
   } else if (activeCloudDeviceId && opts.fetchHeavy) {
     history5d = [];
   }
@@ -680,7 +752,8 @@ export async function fetchLiveSystemState(
     const frostActive = Boolean(rz.frostActive ?? false);
     const windowOpen = Boolean(rz.windowPauseActive ?? rz.windowDetected ?? false);
     const sensorFault = Boolean(rz.sensorFault ?? false);
-    const name = String(rz.name ?? `Zona ${id}`);
+    const rawName = String(rz.name ?? '').trim();
+    const name = rawName || `Zona ${id}`;
     const duty = Number(rz.duty ?? 0);
 
     const zoneAlgo = algoJsonList.find((a) => Number(a.zone) === id);
@@ -688,7 +761,7 @@ export async function fetchLiveSystemState(
       id,
       key: `z${id}`,
       name,
-      shortName: name.split(/[\s+]+/)[0] || name,
+      shortName: `Z${id}`,
       relayLabel: `GPIO${Number(rz.relayPin ?? 32)}`,
       relayPin: Number(rz.relayPin ?? 32),
       circuits: Number(rz.circuits ?? 2),
@@ -754,23 +827,23 @@ export async function fetchLiveSystemState(
   const dtcLabel = (code: string): string => {
     const map: Record<string, string> = {
       'DTC-101': 'Senzor fără semnal',
-      'DTC-102': 'Baterie slabă senzor',
+      'DTC-102': 'Baterie slabă la senzor',
       'DTC-103': 'Temperatură în afara limitelor',
       'DTC-104': 'Senzor instabil (salturi)',
-      'DTC-105': 'Semnal BLE slab',
-      'DTC-201': 'Comenzi centrală blocate (anti-spam)',
+      'DTC-105': 'Semnal slab la senzor',
+      'DTC-201': 'Pauză protecție comenzi centrală',
       'DTC-202': 'Zonă fără efect termic',
       'DTC-203': 'Supratemperatură zonă',
       'DTC-204': 'Centrală nu încălzește',
-      'DTC-301': 'Resetare parametri TPI',
-      'DTC-302': 'Ceas NTP nesincronizat',
-      'DTC-303': 'Rollback OTA efectuat',
+      'DTC-301': 'Calibrare termică resetată',
+      'DTC-302': 'Ceas nesincronizat la internet',
+      'DTC-303': 'Revenire automată la versiunea anterioară',
       'DTC-304': 'Autotest sistem eșuat',
       'DTC-401': 'Semnal Wi-Fi slab',
-      'DTC-402': 'Memorie RAM scăzută',
+      'DTC-402': 'Memorie internă încărcată temporar',
       'DTC-403': 'Parolă implicită activă',
     };
-    return map[code] ?? code;
+    return map[code] ?? 'Atenționare sistem';
   };
 
   const mapDtcSeverity = (raw: unknown): 'ok' | 'warn' | 'danger' => {
@@ -784,10 +857,16 @@ export async function fetchLiveSystemState(
     if (!txt) return txt;
     let out = txt;
     for (const z of zones) {
-      if (z.sensorName && out.includes(z.sensorName) && !out.includes(z.shortName)) {
-        out = out.replace(z.sensorName, `${z.shortName} (${z.sensorName})`);
+      const zLabel = `Z${z.id} (${z.name})`;
+      if (z.sensorName && out.includes(z.sensorName) && !out.includes(zLabel)) {
+        out = out.replace(z.sensorName, zLabel);
       }
     }
+    out = out.replace(/Zon[aă]\s*\((Z\d+\s*\([^)]+\))\)/gi, '$1');
+    out = out.replace(
+      /RSSI degraded\s*\((-?\d+)\s*dBm\)/gi,
+      'semnal slab ($1 dBm) — apropie senzorul de unitate',
+    );
     return out;
   };
 
@@ -820,11 +899,15 @@ export async function fetchLiveSystemState(
               : 'safety';
           const code = String(ev.code ?? '');
           const zId = Number(ev.zone ?? 0);
-          const zName = zId > 0 ? (zones.find((z) => z.id === zId)?.shortName ?? `Zona ${zId}`) : '';
+          const zObj = zId > 0 ? zones.find((z) => z.id === zId) : undefined;
+          const zName =
+            zId > 0
+              ? `Z${zId}${zObj && zObj.name !== `Zona ${zId}` ? ` · ${zObj.name}` : ''}`
+              : '';
           const desc = code ? dtcLabel(code) : 'Eveniment';
           const msg =
             evType === 'restart'
-              ? 'Pornire sigură ESP32 finalizată.'
+              ? 'Repornire sistem finalizată.'
               : evType === 'dtc-raised'
                 ? `${desc} activ${zName ? ` (${zName})` : ''}`
                 : evType === 'dtc-cleared'

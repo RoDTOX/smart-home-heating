@@ -257,6 +257,7 @@ export interface GlobalHistoryPoint {
   z1: number;
   z2: number;
   z3: number;
+  zoneTemps?: Record<number, number>;
   outdoor: number;
   boilerOn: boolean;
   boilerDuty?: number; // 0..1 boiler firing proportion in this bucket

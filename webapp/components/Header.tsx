@@ -1,16 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
   CalendarClock,
-  Check,
-  ChevronDown,
   Flame,
   Home,
+  Loader2,
+  MessageSquare,
   PauseCircle,
+  Plane,
   Settings,
-  Sparkles,
   Thermometer,
 } from 'lucide-react';
-import { THEME_ORDER, THEMES, type ThemeId } from '../engine/themes';
 import { formatMmSs } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -19,10 +18,9 @@ export type ActiveView = 'dashboard' | 'schedule' | 'admin';
 
 interface HeaderProps {
   state: HeatingSystemState;
-  themeId: ThemeId;
   activeView: ActiveView;
   clockHm: string;
-  onThemeChange: (id: ThemeId) => void;
+  awayBusy?: boolean;
   onViewChange: (view: ActiveView) => void;
   onToggleAway: () => void;
   assistantOpen: boolean;
@@ -32,41 +30,25 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   state,
-  themeId,
   activeView,
   clockHm,
-  onThemeChange,
+  awayBusy = false,
   onViewChange,
+  onToggleAway,
   assistantOpen,
   voiceActive,
   onToggleAssistant,
 }) => {
-  const [themeOpen, setThemeOpen] = useState(false);
-  const themeMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!themeOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
-        setThemeOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setThemeOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [themeOpen]);
-
   const { boiler, weather, schedule } = state;
+  const awayVals = Object.values(schedule.awayTemps ?? {}).filter((v) => Number.isFinite(v));
+  const awayTempLabel =
+    awayVals.length > 0 && awayVals.every((v) => Math.abs(v - awayVals[0]) < 0.05)
+      ? `Plecat · ${awayVals[0].toFixed(1)}°`
+      : 'Plecat';
   const boilerLabel = boiler.on
     ? 'centrală pornită'
     : boiler.interlockRemainingSec > 0
-      ? `interlock ${formatMmSs(boiler.interlockRemainingSec)}`
+      ? `deschidere circuite ${formatMmSs(boiler.interlockRemainingSec)}`
       : boiler.antiCycleRemainingSec > 0
         ? `pauză ${formatMmSs(boiler.antiCycleRemainingSec)}`
         : 'centrală oprită';
@@ -79,7 +61,7 @@ export const Header: React.FC<HeaderProps> = ({
       icon: <CalendarClock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />,
       dot: schedule.away,
     },
-    { id: 'admin', label: 'Admin', icon: <Settings className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+    { id: 'admin', label: 'Setări', icon: <Settings className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
   ];
 
   return (
@@ -125,7 +107,7 @@ export const Header: React.FC<HeaderProps> = ({
               style={{ color: boiler.on ? 'var(--heat)' : 'var(--idle)' }}
             >
               {boiler.on ? (
-                <Flame className="h-3.5 w-3.5 animate-sh-flick" strokeWidth={1.75} aria-hidden="true" />
+                <Flame className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               ) : (
                 <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               )}
@@ -170,83 +152,58 @@ export const Header: React.FC<HeaderProps> = ({
           })}
         </nav>
 
-        {/* Right: Borderless Theme Selector + Minimal AI Action */}
-        <div className="flex shrink-0 items-center justify-end gap-2">
-          <div className="relative" ref={themeMenuRef}>
-            <button
-              type="button"
-              aria-label="Temă vizuală"
-              aria-expanded={themeOpen}
-              aria-haspopup="listbox"
-              onClick={() => setThemeOpen((o) => !o)}
-              className="sh-spring-tap inline-flex min-h-[34px] max-w-[116px] items-center gap-1 rounded-[14px] px-2 py-1 text-xs font-semibold hover:opacity-80 sm:max-w-none"
-              style={{ color: 'var(--fg)' }}
-            >
-              <span className="truncate">{THEMES[themeId].label}</span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${themeOpen ? 'rotate-180' : ''}`}
-                style={{ color: 'var(--muted)' }}
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            </button>
-
-            {themeOpen && (
-              <div
-                role="listbox"
-                aria-label="Temă vizuală"
-                className="sh-popover-in absolute right-0 z-50 mt-3 min-w-[164px] rounded-[16px] border p-1"
-                style={{
-                  background: 'var(--surface)',
-                  borderColor: 'var(--border)',
-                  boxShadow: 'var(--glass-shadow)',
-                }}
-              >
-                {THEME_ORDER.map((id) => {
-                  const selected = id === themeId;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => {
-                        onThemeChange(id);
-                        setThemeOpen(false);
-                      }}
-                      className="sh-spring-tap flex min-h-[36px] w-full items-center justify-between gap-2 rounded-[12px] px-3 py-1.5 text-left text-xs font-semibold"
-                      style={
-                        selected
-                          ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
-                          : { color: 'var(--fg)' }
-                      }
-                    >
-                      <span className="truncate">{THEMES[id].label}</span>
-                      {selected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />}
-                    </button>
-                  );
-                })}
-              </div>
+        {/* Right: Quick Away/Home Pill + PWA Install + Minimal AI Action */}
+        <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            disabled={awayBusy}
+            aria-pressed={schedule.away}
+            aria-label={schedule.away ? 'Dezactivează Modul Plecat' : 'Activează Modul Plecat'}
+            title={schedule.away ? 'Mod Plecat activ — apasă pentru Acasă' : 'Activează Mod Plecat'}
+            onClick={onToggleAway}
+            className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-[18px] px-2.5 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 sm:px-3"
+            style={
+              schedule.away
+                ? { background: 'var(--frost)', color: 'var(--frost-fg)' }
+                : { background: 'var(--elev)', color: 'var(--fg)' }
+            }
+          >
+            {awayBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} aria-hidden="true" />
+            ) : schedule.away ? (
+              <Plane className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Home className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             )}
-          </div>
+            <span>
+              {schedule.away ? (
+                <>
+                  <span className="sm:hidden">Plecat</span>
+                  <span className="hidden sm:inline">{awayTempLabel}</span>
+                </>
+              ) : (
+                'Acasă'
+              )}
+            </span>
+          </button>
 
           <PWAInstallButton />
 
           <button
             type="button"
             aria-expanded={assistantOpen}
-            aria-label="Deschide asistentul AI"
-            title="Asistent AI"
+            aria-label="Deschide asistentul SmartHeat"
+            title="Asistent SmartHeat"
             onClick={onToggleAssistant}
-            className="sh-spring-tap relative inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-[18px] px-3 py-1 text-xs font-bold tracking-tight whitespace-nowrap"
+            className="sh-spring-tap relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[18px] px-3 py-1 text-xs font-semibold tracking-tight whitespace-nowrap"
             style={
               assistantOpen
                 ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
                 : { background: 'var(--elev)', color: 'var(--fg)' }
             }
           >
-            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>AI</span>
+            <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>Asistent</span>
             {voiceActive && (
               <span
                 className="h-1.5 w-1.5 rounded-full"
@@ -284,7 +241,7 @@ export const MobileTabBar: React.FC<MobileTabBarProps> = ({
       icon: <CalendarClock className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />,
       dot: awayActive,
     },
-    { id: 'admin', label: 'Admin', icon: <Settings className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> },
+    { id: 'admin', label: 'Setări', icon: <Settings className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> },
   ];
 
   return (

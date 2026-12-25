@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  parseHist24Points,
+  parseHist5dPoints,
+  readPointZoneTemp,
+  VALVE_BIT_BY_ZONE,
+} from './esp32Api';
+
+test('readPointZoneTemp handles 6-element ESP32 and 12-element sh-hub rows', () => {
+  const row6 = [0, 21.1, 22.2, 23.3, 5.0, 0x81];
+  assert.equal(readPointZoneTemp(row6, 1), 21.1);
+  assert.equal(readPointZoneTemp(row6, 2), 22.2);
+  assert.equal(readPointZoneTemp(row6, 3), 23.3);
+  for (let zi = 4; zi <= 8; zi++) {
+    assert.equal(readPointZoneTemp(row6, zi), 0);
+  }
+
+  const row12 = [0, 20.1, 20.2, 20.3, 4.5, 0x81, 20.4, 20.5, 20.6, 20.7, 20.8, 0.35];
+  for (let zi = 1; zi <= 8; zi++) {
+    assert.equal(readPointZoneTemp(row12, zi), Number((20 + zi * 0.1).toFixed(1)));
+  }
+});
+
+test('parseHist24Points emits only real recorded zones, never back-fills late zones, and decodes all 8 valve bits', () => {
+  const baseNow = 1766656800; // aligned top-of-hour epoch (2025-12-25T10:00:00Z)
+  const rawZones = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({ id, targetTemp: 22.0 }));
+
+  // 4 points across 4 hours (stepSec = 3600):
+  // - slot 0,1: Z4 not yet reporting (0), outdoor missing (-127)
+  // - slot 2,3: Z4 reports 21.4 and 21.6, Z5 always 0, Z8 valve bit 0x1000 ON in slot 3
+  const allValveBits = Object.values(VALVE_BIT_BY_ZONE).reduce((a, b) => a | b, 0);
+  const points = [
+    [0, 21.0, 22.0, 23.0, -127, 0x80 | 0x04, 0, 0, 20.0, 20.5, 19.5],
+    [1, 21.2, 22.1, 23.1, null, 0x80 | 0x08, 0, 0, 20.1, 20.6, 19.6],
+    [2, 21.4, 22.2, 23.2, 3.0, 0x80 | 0x01 | 0x100, 21.4, 0, 20.2, 20.7, 19.7],
+    [3, 21.6, 22.3, 23.3, 4.0, 0x80 | allValveBits, 21.6, 0, 20.3, 20.8, 19.8],
+  ];
+
+  const hist = parseHist24Points({ points, stepSec: 3600, currentSlot: 3 }, rawZones, baseNow);
+
+  assert.equal(hist[1].length, 4);
+  assert.equal(hist[2].length, 4);
+  assert.equal(hist[3].length, 4);
+  // Late-joining Z4 must have ONLY the 2 real hours — zero back-filled flat line
+  assert.equal(hist[4].length, 2);
+  assert.equal(hist[4][0].temp, 21.4);
+  assert.equal(hist[4][1].temp, 21.6);
+  // Dead Z5 must have 0 points
+  assert.equal(hist[5].length, 0);
+  assert.equal(hist[8].length, 4);
+
+  // Outdoor missing in slots 0 and 1 must be NaN (never fake 0°C)
+  assert.ok(Number.isNaN(hist[1][0].outdoor));
+  assert.ok(Number.isNaN(hist[1][1].outdoor));
+  assert.equal(hist[1][2].outdoor, 3.0);
+  assert.equal(hist[1][3].outdoor, 4.0);
+
+  // Valve bit decoding across all zones
+  assert.equal(hist[1][0].valve, 1);
+  assert.equal(hist[2][0].valve, 0);
+  assert.equal(hist[2][1].valve, 1);
+  assert.equal(hist[4][0].valve, 1);
+  assert.equal(hist[4][1].valve, 1);
+  assert.equal(hist[8][2].valve, 0);
+  assert.equal(hist[8][3].valve, 1);
+});
+
+test('parseHist24Points on 6-element ESP32 rows never invents Z4..Z6 and handles empty/uninitialized rings', () => {
+  const rawZones = [1, 2, 3, 4, 5, 6].map((id) => ({ id, targetTemp: 21.5 }));
+  const points = [
+    [0, 21.0, 22.0, 23.0, 5.0, 0x80 | 0x01],
+    [1, 21.5, 22.5, 23.5, 6.0, 0x80],
+    [2, 99.0, 99.0, 99.0, 99.0, 0x00], // uninitialized bit cleared -> ignored
+  ];
+  const hist = parseHist24Points({ points, stepSec: 3600, currentSlot: 2 }, rawZones, 1766656800);
+  assert.equal(hist[1].length, 2);
+  assert.equal(hist[2].length, 2);
+  assert.equal(hist[3].length, 2);
+  assert.equal(hist[4].length, 0);
+  assert.equal(hist[5].length, 0);
+  assert.equal(hist[6].length, 0);
+
+  const emptyHist = parseHist24Points({ points: [] }, rawZones, 1766656800);
+  for (let zi = 1; zi <= 8; zi++) {
+    assert.deepEqual(emptyHist[zi], []);
+  }
+});
+
+test('parseHist5dPoints averages exact p[11] duty, omits dead/unreported zones, and guards missing outdoor', () => {
+  // 80 points -> aggregated into 40 buckets of size 2
+  const points: unknown[][] = [];
+  for (let i = 0; i < 80; i++) {
+    const z4 = i < 40 ? 0 : 21.8; // Z4 only joins in second half
+    const duty = i % 2 === 0 ? 0.2 : 0.6; // average per bucket = 0.4
+    const out = i < 2 ? -127 : 2.5;
+    points.push([i, 22.0, 21.0, 20.0, out, 0x80, z4, 0, 19.5, 20.5, 21.5, duty]);
+  }
+  const res = parseHist5dPoints({ points, stepSec: 1800, currentSlot: 79 }, 1766656800);
+  assert.equal(res.length, 40);
+  // First bucket has no valid outdoor (-127) -> NaN, not 0
+  assert.ok(Number.isNaN(res[0].outdoor));
+  assert.equal(res[1].outdoor, 2.5);
+  // Exact duty average in every bucket is 0.4
+  assert.ok(Math.abs((res[0].boilerDuty ?? 0) - 0.4) < 1e-9);
+  assert.equal(res[0].boilerOn, true);
+  // Late-joining Z4 must NOT exist in first 20 buckets, and MUST exist in last 20 buckets
+  assert.equal(res[0].zoneTemps?.[4], undefined);
+  assert.equal(res[19].zoneTemps?.[4], undefined);
+  assert.equal(res[20].zoneTemps?.[4], 21.8);
+  assert.equal(res[39].zoneTemps?.[4], 21.8);
+  // Dead Z5 must never appear
+  for (const b of res) {
+    assert.equal(b.zoneTemps?.[5], undefined);
+  }
+
+  // Null p[11] falls back to flags & 0x01; empty ring returns []
+  const nullDuty = parseHist5dPoints(
+    { points: [[0, 22.0, 0, 0, 1.0, 0x81, 0, 0, 0, 0, 0, null]], stepSec: 1800, currentSlot: 0 },
+    1766656800,
+  );
+  assert.equal(nullDuty[0].boilerDuty, 1);
+  assert.equal(nullDuty[0].zoneTemps?.[2], undefined);
+  assert.deepEqual(parseHist5dPoints({ points: [] }), []);
+});

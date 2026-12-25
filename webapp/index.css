@@ -1,36 +1,49 @@
 @import "tailwindcss";
 
 :root {
-  /* Apple HIG Typography Stack */
-  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
-  --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Typography Stack */
+  --ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Layer 1: Content Plane (Solid & Crisp — NEVER Liquid Glass) */
-  --bg: #000000;
-  --surface: #1C1C1E;
-  --elev: #2C2C2E;
-  --border: rgba(255, 255, 255, 0.10);
-  --fg: #F5F5F7;
-  --muted: rgba(235, 235, 245, 0.64);
-  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+  /* Layer 1: Content Plane (Carbon default — solid & crisp) */
+  --bg: #0E1014;
+  --surface: #161920;
+  --elev: #1F232D;
+  --border: rgba(255, 255, 255, 0.09);
+  --fg: #F3F4F6;
+  --muted: #9CA3AF;
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.36);
 
   /* Selective System Tint & Thermal Semantic Colors */
-  --tint: #0A84FF;
+  --tint: #2563EB;
   --tint-fg: #FFFFFF;
-  --heat: #FF9F0A;
+  --heat: #EA7A1E;
   --heat-fg: #16171B;
-  --glow: rgba(255, 159, 10, 0.28);
+  --glow: rgba(234, 122, 30, 0.20);
   --idle: #7D9EC0;
   --ok: #30D158;
+  --ok-fg: #16171B;
   --warn: #FFD60A;
+  --warn-fg: #16171B;
   --danger: #FF453A;
   --frost: #64D2FF;
+  --frost-fg: #06131F;
 
-  /* Layer 2: Liquid Glass Floating Plane (Navigation, Popovers, Toasts ONLY) */
-  --glass-bg: rgba(28, 28, 30, 0.72);
+  /* Theme-aware Zone Chart Series (Dark Mode) */
+  --zc1: var(--heat);
+  --zc2: var(--ok);
+  --zc3: #C084FC;
+  --zc4: #F472B6;
+  --zc5: #38BDF8;
+  --zc6: #FB923C;
+  --zc7: #2DD4BF;
+  --zc8: #FACC15;
+
+  /* Layer 2: Floating Control Plane (Navigation, Popovers, Toasts) */
+  --glass-bg: rgba(22, 25, 32, 0.90);
   --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-specular: rgba(255, 255, 255, 0.16);
-  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.36);
+  --glass-specular: rgba(255, 255, 255, 0.12);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.38);
   --radius: 20px;
   --blur: 24px;
 }
@@ -59,6 +72,12 @@ body {
 
 /* Optical Typography Helpers */
 .font-mono-tabular {
+  font-family: var(--ui);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1;
+}
+
+.font-code {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
 }
@@ -89,12 +108,43 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: var(--card-shadow);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
+}
+
+[data-mode="light"] {
+  --ok-fg: #FFFFFF;
+  --warn-fg: #FFFFFF;
+  --frost-fg: #FFFFFF;
+  /* Accessible >= 4.5:1 on both #FFFFFF and #EAECF0 */
+  --zc1: #A64B07;
+  --zc2: #166534;
+  --zc3: #7E22CE;
+  --zc4: #BE185D;
+  --zc5: #0369A1;
+  --zc6: #B43B0B;
+  --zc7: #0F766E;
+  --zc8: #8F5706;
+}
+
+.sh-terminal {
+  background: #0B0C10;
+  color: #D9E3F0;
+  --ok: #30D158;
+  --danger: #FF453A;
+  --heat: #EA7A1E;
+}
+
+[data-mode="light"] .sh-card {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px -4px rgba(15, 23, 42, 0.06);
 }
 
 .sh-zone-heating {
-  border-color: color-mix(in srgb, var(--heat) 36%, var(--border));
-  box-shadow: var(--card-shadow), 0 8px 28px -16px var(--glow);
+  border-color: color-mix(in srgb, var(--heat) 32%, var(--border));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
+}
+
+[data-mode="light"] .sh-zone-heating {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px -4px rgba(200, 90, 0, 0.08);
 }
 
 /* LAYER 2 — Apple Liquid Glass Floating Control Plane (NEVER nested inside another glass layer) */
@@ -173,6 +223,15 @@ body {
    PHONE LANDSCAPE (Short height <= 440px in landscape):
    Hide floating bottom tab bar, show inline top-bar nav, use 2-col dashboard
    ============================================================================ */
+.sh-wall-header {
+  background: linear-gradient(
+    180deg,
+    var(--bg) 0%,
+    color-mix(in srgb, var(--bg) 88%, transparent) 72%,
+    transparent 100%
+  );
+}
+
 .sh-bottom-bar {
   display: block;
 }
@@ -331,12 +390,6 @@ body {
 /* ============================================================================
    Thermal & Weather Ambient Animations
    ============================================================================ */
-@keyframes sh-wave {
-  to {
-    transform: translateX(-50%);
-  }
-}
-
 @keyframes sh-radar {
   0% {
     transform: scale(0.85);
@@ -345,18 +398,6 @@ body {
   100% {
     transform: scale(1.9);
     opacity: 0;
-  }
-}
-
-@keyframes sh-flick {
-  0%,
-  100% {
-    transform: scale(1) translateY(0);
-    opacity: 0.95;
-  }
-  50% {
-    transform: scale(1.06) translateY(-1px);
-    opacity: 1;
   }
 }
 
@@ -441,10 +482,6 @@ body {
   }
 }
 
-.animate-sh-wave {
-  animation: sh-wave 9s linear infinite;
-}
-
 .animate-sh-radar {
   animation: sh-radar 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
@@ -452,10 +489,6 @@ body {
 .animate-sh-radar-delay {
   animation: sh-radar 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   animation-delay: 0.7s;
-}
-
-.animate-sh-flick {
-  animation: sh-flick 1.8s ease-in-out infinite;
 }
 
 .animate-sh-sun {
@@ -499,10 +532,8 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-sh-wave,
   .animate-sh-radar,
   .animate-sh-radar-delay,
-  .animate-sh-flick,
   .animate-sh-sun,
   .animate-sh-cloud,
   .animate-sh-cloud-slow,

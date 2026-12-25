@@ -17,8 +17,7 @@ import {
   formatDurationRo,
   formatMmSs,
   round1,
-  TARGET_MAX_C,
-  TARGET_MIN_C,
+  ZONE_CHART_COLORS,
 } from '../engine/heatingEngine';
 import type { ZoneState } from '../engine/types';
 import { ZoneMiniChart } from './Charts';
@@ -53,7 +52,7 @@ function getStatusVisual(zone: ZoneState): {
     return { accentVar: 'var(--muted)', label: 'Zonă dezactivată', icon: 'check' };
   }
   if (!zone.sensorOnline) {
-    return { accentVar: 'var(--danger)', label: 'Senzor fără semnal (fallback)', icon: 'alert' };
+    return { accentVar: 'var(--danger)', label: 'Senzor fără semnal (regim de rezervă)', icon: 'alert' };
   }
   if (zone.windowOpen) {
     return { accentVar: 'var(--warn)', label: 'Fereastră deschisă', icon: 'wind' };
@@ -75,7 +74,7 @@ function getStatusVisual(zone: ZoneState): {
     }
     return {
       accentVar: 'var(--heat)',
-      label: `Încălzire TPI · ${onMin} min/h (${dutyPct}%)${suffix}`,
+      label: `Încălzire · ${onMin} min/h (${dutyPct}%)${suffix}`,
       icon: 'flame',
     };
   }
@@ -84,7 +83,7 @@ function getStatusVisual(zone: ZoneState): {
     const remMin = Math.max(1, Math.ceil(remSec / 60));
     const d = new Date(Date.now() + remSec * 1000);
     const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    return { accentVar: 'var(--idle)', label: `Pauză TPI · pornește în ${remMin}m (la ${hm})`, icon: 'check' };
+    return { accentVar: 'var(--idle)', label: `Pauză · pornește în ${remMin}m (la ${hm})`, icon: 'check' };
   }
   return { accentVar: 'var(--idle)', label: 'Temperatură atinsă', icon: 'check' };
 }
@@ -153,25 +152,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             : 0;
   const ringCircumference = 135.09;
   const ringDashOffset = ringCircumference * (1 - ringFillPct / 100);
-  const marginAboveTarget = round1(zone.currentTemp - zone.targetTemp);
-
-  // Adaptive read-only linear scale so Actual vs Target separation is clear without wasting space
-  const scaleMin = Math.max(
-    TARGET_MIN_C,
-    Math.min(16, Math.floor(Math.min(zone.currentTemp, zone.targetTemp) - 2)),
-  );
-  const scaleMax = Math.min(
-    TARGET_MAX_C,
-    Math.max(26, Math.ceil(Math.max(zone.currentTemp, zone.targetTemp) + 1.5)),
-  );
-  const scaleSpan = Math.max(1, scaleMax - scaleMin);
-  const toScalePct = (t: number) =>
-    Math.max(0, Math.min(100, ((t - scaleMin) / scaleSpan) * 100));
-  const currentPct = toScalePct(zone.currentTemp);
-  const targetPct = toScalePct(zone.targetTemp);
   const delta = Math.round((zone.targetTemp - zone.currentTemp) * 10) / 10;
-  const gapLeft = Math.min(currentPct, targetPct);
-  const gapWidth = Math.abs(targetPct - currentPct);
+  const zoneColor = ZONE_CHART_COLORS[(Math.max(1, zone.id) - 1) % ZONE_CHART_COLORS.length];
 
   return (
     <section
@@ -179,31 +161,6 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
       style={{ '--zone-acc': vis.accentVar } as React.CSSProperties}
       aria-label={`Zonă ${zone.name}`}
     >
-      {/* Subtle warm glow wave at card base while heating */}
-      {zone.valveOpen && (
-        <div
-          className="pointer-events-none absolute right-0 bottom-0 left-0 h-14 overflow-hidden opacity-45"
-          aria-hidden="true"
-        >
-          <svg
-            viewBox="0 0 800 80"
-            preserveAspectRatio="none"
-            className="animate-sh-wave block h-full w-[200%]"
-          >
-            <defs>
-              <linearGradient id={`wv-${zone.key}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor="var(--heat)" stopOpacity="0" />
-                <stop offset="1" stopColor="var(--heat)" stopOpacity="0.48" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M0,36 C100,10 200,62 300,36 C400,10 500,62 600,36 C700,10 750,50 800,36 L800,80 L0,80 Z"
-              fill={`url(#wv-${zone.key})`}
-            />
-          </svg>
-        </div>
-      )}
-
       {/* Collapsed / Accordion Header Button */}
       <button
         type="button"
@@ -218,7 +175,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             className="relative flex h-[48px] w-[48px] shrink-0 items-center justify-center sm:h-[52px] sm:w-[52px]"
             title={
               zone.valveOpen
-                ? `Ciclu TPI activ: ${dutyPct}% (${Math.round(zone.duty * 60)} min/h)`
+                ? `Ciclu activ: ${dutyPct}% (${Math.round(zone.duty * 60)} min/h)`
                 : vis.label
             }
           >
@@ -260,7 +217,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               {zone.frostActive ? (
                 <>
                   <Snowflake className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span className="font-mono-tabular block text-[8.5px] leading-none font-bold">GEL</span>
+                  <span className="font-mono-tabular block text-[7px] leading-none font-bold">ÎNGHEȚ</span>
                 </>
               ) : !zone.sensorOnline ? (
                 <>
@@ -274,7 +231,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 </>
               ) : zone.valveOpen ? (
                 <>
-                  <Flame className="h-3 w-3 shrink-0 animate-sh-flick" strokeWidth={1.75} aria-hidden="true" />
+                  <Flame className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span className="font-mono-tabular block text-[9.5px] leading-none font-bold sm:text-[10.5px]">
                     {dutyPct}%
                   </span>
@@ -290,7 +247,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 <>
                   <Check className="h-3 w-3 shrink-0" strokeWidth={2.25} aria-hidden="true" />
                   <span className="font-mono-tabular block text-[9px] leading-none font-semibold sm:text-[9.5px]">
-                    {marginAboveTarget > 0 ? `+${marginAboveTarget.toFixed(1)}°` : 'OK'}
+                    OK
                   </span>
                 </>
               )}
@@ -298,8 +255,19 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
           </div>
 
           <div className="min-w-0 flex-1">
-            <h3 className="text-[15px] leading-snug font-semibold tracking-[-0.015em] sm:truncate sm:text-[16px]">
-              {zone.name}
+            <h3 className="flex min-w-0 items-center gap-1.5 text-[15px] leading-snug font-semibold tracking-[-0.015em] sm:text-[16px]">
+              <span
+                className="font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] leading-none font-bold"
+                style={{ background: 'var(--elev)', color: 'var(--fg)' }}
+              >
+                <i
+                  className="inline-block h-1.5 w-1.5 rounded-full"
+                  style={{ background: zoneColor }}
+                  aria-hidden="true"
+                />
+                Z{zone.id}
+              </span>
+              <span className="truncate">{zone.name}</span>
             </h3>
             <div
               className="font-mono-tabular mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs"
@@ -389,7 +357,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                     Fereastră deschisă detectată
                   </div>
                   <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-                    Circuitul {zone.relayLabel} în pauză ({formatMmSs(zone.windowPauseRemainingSec)})
+                    Circuitul {zone.name} în pauză ({formatMmSs(zone.windowPauseRemainingSec)})
                   </div>
                 </div>
               </div>
@@ -397,7 +365,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 type="button"
                 onClick={onResumeWindow}
                 className="sh-spring-tap min-h-[36px] rounded-[10px] px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
-                style={{ background: 'var(--warn)', color: '#16171b' }}
+                style={{ background: 'var(--warn)', color: 'var(--warn-fg)' }}
               >
                 Reia încălzirea
               </button>
@@ -419,15 +387,15 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   {zone.windowOpen
                     ? 'Încălzire suspendată'
                     : !zone.sensorOnline
-                      ? 'Fallback fără senzor'
+                      ? 'Senzor fără semnal · regim de avarie'
                       : zone.valveOpen
                         ? remOnMin !== null
-                          ? `${delta > 0 ? `+${delta.toFixed(1)}° · ` : ''}TPI activ · ${remOnMin} min rămase (${Math.round(zone.duty * 60)}m/h)`
-                          : `Încălzire TPI · ${Math.round(zone.duty * 60)} min/h`
+                          ? `Încălzește · încă ~${remOnMin} min`
+                          : `Încălzește (${dutyPct}%)`
                         : delta > 0
                           ? remOffMin !== null
-                            ? `+${delta.toFixed(1)}° · pauză TPI ${remOffMin} min`
-                            : `+${delta.toFixed(1)}° · ${eta.label}`
+                            ? `Sub țintă cu ${delta.toFixed(1)}° · repornește în ${remOffMin} min`
+                            : `Sub țintă cu ${delta.toFixed(1)}° · ${eta.label}`
                           : 'Temperatură atinsă'}
                 </span>
               </div>
@@ -483,74 +451,13 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
-
-            {/* Integrated Read-Only Linear Scale (Actual vs Setpoint) */}
-            <div
-              role="img"
-              aria-label={`Temperatură actuală ${tempDisplay} grade Celsius față de ținta ${zone.targetTemp.toFixed(1)} grade Celsius`}
-              className="pointer-events-none mt-2 select-none"
-            >
-              <div className="relative flex h-4 items-center">
-                <div
-                  className="relative h-1.5 w-full overflow-hidden rounded-full"
-                  style={{ background: 'var(--border)' }}
-                >
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${currentPct}%`,
-                      background: `linear-gradient(90deg, var(--frost) 0%, var(--idle) 55%, ${vis.accentVar} 100%)`,
-                      opacity: 0.8,
-                      transition: 'width 260ms cubic-bezier(0.22, 1, 0.36, 1)',
-                    }}
-                  />
-                  {gapWidth > 0.4 && (
-                    <div
-                      className="absolute top-0 bottom-0"
-                      style={{
-                        left: `${gapLeft}%`,
-                        width: `${gapWidth}%`,
-                        background: delta > 0 ? vis.accentVar : 'var(--idle)',
-                        opacity: delta > 0 ? 0.32 : 0.22,
-                      }}
-                    />
-                  )}
-                </div>
-
-                <span
-                  className="absolute top-1/2 h-3 w-1 -translate-x-1/2 -translate-y-1/2 rounded-xs"
-                  style={{
-                    left: `${currentPct}%`,
-                    background: 'var(--fg)',
-                    transition: 'left 260ms cubic-bezier(0.22, 1, 0.36, 1)',
-                  }}
-                />
-
-                <span
-                  className="absolute top-1/2 h-4 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full"
-                  style={{
-                    left: `${targetPct}%`,
-                    background: vis.accentVar,
-                    transition: 'left 260ms cubic-bezier(0.22, 1, 0.36, 1)',
-                  }}
-                />
-              </div>
-
-              <div
-                className="font-mono-tabular mt-0.5 flex items-center justify-between text-[10.5px]"
-                style={{ color: 'var(--muted)' }}
-              >
-                <span>{scaleMin}°</span>
-                <span>{scaleMax}°</span>
-              </div>
-            </div>
           </div>
 
           {/* Integrated 24h Zone Mini Chart */}
           <div className="sh-wall-pt border-t pt-2.5" style={{ borderColor: 'var(--border)' }}>
             <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
               <span className="font-medium" style={{ color: 'var(--muted)' }}>
-                Ultimele 24 h · {zone.shortName}
+                Ultimele 24 h
               </span>
               <span style={{ color: 'var(--muted)' }}>
                 Azi:{' '}
@@ -573,8 +480,15 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 Țintă
               </span>
               <span className="flex items-center gap-1">
-                <i className="inline-block h-2 w-1.5 rounded-xs" style={{ background: '#f97316' }} />
-                Încălzire (min/h)
+                <i
+                  className="inline-block w-3 border-t border-dashed"
+                  style={{ borderColor: 'var(--idle)' }}
+                />
+                Afară
+              </span>
+              <span className="flex items-center gap-1">
+                <i className="inline-block h-2 w-1.5 rounded-xs" style={{ background: 'var(--heat)' }} />
+                Încălzire
               </span>
             </div>
           </div>

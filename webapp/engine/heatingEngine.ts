@@ -47,14 +47,14 @@ export const RELAY_CHANNELS: readonly RelayChannelOption[] = [
 export const RELAY_PINS = [32, 33, 25, 26, 27, 14, 12, 23] as const;
 
 export const ZONE_CHART_COLORS = [
-  'var(--heat)',
-  'var(--ok)',
-  '#c084fc',
-  '#f472b6',
-  '#38bdf8',
-  '#fb923c',
-  '#2dd4bf',
-  '#facc15',
+  'var(--zc1)',
+  'var(--zc2)',
+  'var(--zc3)',
+  'var(--zc4)',
+  'var(--zc5)',
+  'var(--zc6)',
+  'var(--zc7)',
+  'var(--zc8)',
 ] as const;
 
 export const DAYS_OF_WEEK_RO: readonly string[] = [
@@ -89,7 +89,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 10,
     defaultValue: 180,
     safetyCritical: true,
-    description: 'Timp minim de deschidere a vanelor înainte de pornirea centralei (FR-2).',
+    description: 'Timp minim de deschidere a vanelor înainte de pornirea centralei.',
   },
   {
     key: 'overrun',
@@ -100,7 +100,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 10,
     defaultValue: 180,
     safetyCritical: true,
-    description: 'Ultima vană rămâne deschisă pentru disiparea căldurii reziduale (FR-3).',
+    description: 'Ultima vană rămâne deschisă pentru disiparea căldurii reziduale.',
   },
   {
     key: 'burnerMinRun',
@@ -111,7 +111,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 10,
     defaultValue: 180,
     safetyCritical: true,
-    description: 'Protecție anti-short-cycling: durată minimă a unui ciclu de ardere (FR-4).',
+    description: 'Protecție împotriva pornirilor dese: durată minimă a unui ciclu de ardere.',
   },
   {
     key: 'burnerMinPause',
@@ -122,7 +122,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 10,
     defaultValue: 180,
     safetyCritical: true,
-    description: 'Pauză minimă obligatorie între oprirea și repornirea centralei (FR-4).',
+    description: 'Pauză minimă obligatorie între oprirea și repornirea centralei.',
   },
   {
     key: 'frostTemp',
@@ -133,18 +133,18 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.5,
     defaultValue: 12.0,
     safetyCritical: true,
-    description: 'Încălzire forțată în orice mod sub acest prag (+1.5 °C histerezis, FR-16.1).',
+    description: 'Încălzire forțată în orice mod sub acest prag (+1.5 °C histerezis).',
   },
   {
     key: 'sensorTimeout',
-    label: 'Timeout senzor BLE',
+    label: 'Timp maxim fără semnal senzor',
     unit: 's',
     min: 60,
     max: 3600,
     step: 60,
     defaultValue: 1200,
     safetyCritical: true,
-    description: 'Timp fără pachete BLE înainte de intrarea în regim fallback și DTC-101 (FR-51).',
+    description: 'Timp fără semnal de la senzor înainte de intrarea în regim de rezervă.',
   },
   {
     key: 'hysteresis',
@@ -166,7 +166,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.1,
     defaultValue: 1.2,
     safetyCritical: false,
-    description: 'Scădere bruscă de temperatură ce oprește temporar circuitul zonei (FR-40).',
+    description: 'Scădere bruscă de temperatură ce oprește temporar circuitul zonei.',
   },
   {
     key: 'hbInterval',
@@ -863,7 +863,7 @@ export function createInitialSystemState(): HeatingSystemState {
       id: 1,
       key: 'living',
       name: 'Living + Bucătărie',
-      shortName: 'Living',
+      shortName: 'Z1',
       relayLabel: 'CH1 · GPIO32',
       relayPin: 32,
       circuits: 3,
@@ -896,7 +896,7 @@ export function createInitialSystemState(): HeatingSystemState {
       id: 2,
       key: 'kids',
       name: 'Dormitor Copii',
-      shortName: 'Copii',
+      shortName: 'Z2',
       relayLabel: 'CH2 · GPIO33',
       relayPin: 33,
       circuits: 2,
@@ -929,7 +929,7 @@ export function createInitialSystemState(): HeatingSystemState {
       id: 3,
       key: 'adults',
       name: 'Dormitor Mare',
-      shortName: 'Dormitor',
+      shortName: 'Z3',
       relayLabel: 'CH3 · GPIO25',
       relayPin: 25,
       circuits: 2,
@@ -1157,7 +1157,7 @@ export function createInitialSystemState(): HeatingSystemState {
         severity: 'ok',
         active: true,
         at: 'Live',
-        message: 'Toate zonele, vanele și senzorii BLE răspund în parametri.',
+        message: 'Toate zonele, vanele și senzorii răspund în parametri.',
         count: 0,
       },
       {
@@ -1200,12 +1200,12 @@ export function rebuildDtcs(zones: ZoneState[], prevDtcs: DtcItem[]): DtcItem[] 
     if (!z.sensorOnline) {
       activeAlerts.push({
         code: 'DTC-101',
-        name: 'Senzor BLE fără semnal',
+        name: 'Senzor fără semnal',
         severity: 'danger',
         active: true,
         zoneId: z.id,
         at: nowStr,
-        message: `${z.name} — fără date de la senzor. Zona rulează în regim fallback (max 30%).`,
+        message: `${z.name} — fără date de la senzor. Zona rulează în regim de rezervă (max 30%).`,
         count: 1,
       });
     }
@@ -1232,7 +1232,7 @@ export function rebuildDtcs(zones: ZoneState[], prevDtcs: DtcItem[]): DtcItem[] 
         severity: 'ok',
         active: true,
         at: 'Live',
-        message: 'Toate zonele, vanele și senzorii BLE răspund în parametri.',
+        message: 'Toate zonele, vanele și senzorii răspund în parametri.',
         count: 0,
       },
       ...historical,
@@ -1755,12 +1755,7 @@ export function updateZoneConfig(
     }
 
     const nextName = patch.name !== undefined ? patch.name : z.name;
-    const derivedShort =
-      patch.shortName !== undefined
-        ? patch.shortName
-        : patch.name !== undefined
-          ? nextName.trim().split(/\s+/)[0]?.slice(0, 10) || z.shortName
-          : z.shortName;
+    const derivedShort = patch.shortName ?? `Z${zoneId}`;
 
     return {
       ...z,
@@ -1797,7 +1792,7 @@ export function recordGasMeterReading(
   if (!Number.isFinite(indexM3) || indexM3 < 0 || indexM3 > 999999.999) {
     return {
       ok: false,
-      error: 'Indexul contorului trebuie să fie între 0 și 999999 m³ (FR-35.1).',
+      error: 'Indexul contorului trebuie să fie între 0 și 999999 m³.',
       state,
     };
   }
@@ -1929,7 +1924,7 @@ export function applyConfigImport(
   if (obj.format !== 1) {
     return {
       ok: false,
-      error: 'Câmpul "format" lipsește sau nu este 1 (FR-65.1). Nimic nu a fost modificat.',
+      error: 'Câmpul "format" lipsește sau nu este 1. Nimic nu a fost modificat.',
       applied: [],
       skipped: [],
       state,

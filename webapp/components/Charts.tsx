@@ -51,7 +51,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
   const ph = H - T - B;
   const n = Math.max(1, data.length);
 
-  const { minRoom, maxRoom, minOut, maxOut } = useMemo(() => {
+  const { minRoom, maxRoom, minOut, maxOut, hasOutdoor } = useMemo(() => {
     const temps = data.flatMap((d) => [d.temp, d.target]).filter((v) => Number.isFinite(v) && v > 0);
     const outs = data.map((d) => d.outdoor).filter((v) => Number.isFinite(v) && v > -90);
     const tMin = temps.length > 0 ? Math.min(...temps) : 20;
@@ -65,6 +65,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
       maxRoom: rMax,
       minOut: oMin,
       maxOut: oMax,
+      hasOutdoor: outs.length > 0,
     };
   }, [data]);
 
@@ -80,15 +81,21 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
     () => buildStepPath(data.map((d, i) => [x(i), yRoom(d.target)])),
     [data, minRoom, maxRoom],
   );
-  const outPath = useMemo(
-    () => buildSmoothPath(data.map((d, i) => [x(i), yOut(d.outdoor)])),
-    [data, minOut, maxOut],
-  );
+  const outPath = useMemo(() => {
+    const pts: Array<[number, number]> = [];
+    data.forEach((d, i) => {
+      if (Number.isFinite(d.outdoor) && d.outdoor > -90) {
+        pts.push([x(i), yOut(d.outdoor)]);
+      }
+    });
+    return buildSmoothPath(pts);
+  }, [data, minOut, maxOut]);
 
   const roomTicks = [minRoom, Math.round(((minRoom + maxRoom) / 2) * 10) / 10, maxRoom];
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
-  const activePoint = hoverIdx !== null ? data[hoverIdx] : data[data.length - 1];
-  const isHovering = hoverIdx !== null;
+  const safeHoverIdx = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < data.length ? hoverIdx : null;
+  const activePoint = safeHoverIdx !== null ? data[safeHoverIdx] : data[data.length - 1];
+  const isHovering = safeHoverIdx !== null;
 
   return (
     <div className="relative w-full">
@@ -113,12 +120,14 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
               <span style={{ color: 'var(--muted)' }}>Ț </span>
               <strong style={{ color: 'var(--heat)' }}>{activePoint.target.toFixed(1)}°</strong>
             </span>
+            {Number.isFinite(activePoint.outdoor) && activePoint.outdoor > -90 && (
+              <span className="whitespace-nowrap">
+                <span style={{ color: 'var(--muted)' }}>Ext </span>
+                <strong style={{ color: 'var(--idle)' }}>{activePoint.outdoor.toFixed(1)}°</strong>
+              </span>
+            )}
             <span className="whitespace-nowrap">
-              <span style={{ color: 'var(--muted)' }}>Ext </span>
-              <strong style={{ color: 'var(--idle)' }}>{activePoint.outdoor.toFixed(1)}°</strong>
-            </span>
-            <span className="whitespace-nowrap">
-              <strong style={{ color: activePoint.valve > 0 ? '#f97316' : 'var(--muted)' }}>
+              <strong style={{ color: activePoint.valve > 0 ? 'var(--heat)' : 'var(--muted)' }}>
                 {Math.round(activePoint.valve * 100)}% ({Math.round(activePoint.valve * 60)}m/h)
               </strong>
             </span>
@@ -160,7 +169,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
             </g>
           );
         })}
-        {outTicks.map((v, idx) => (
+        {hasOutdoor && outTicks.map((v, idx) => (
           <text
             key={`ot-${idx}`}
             x={W - R + 5}
@@ -175,7 +184,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
           </text>
         ))}
 
-        {Array.from(new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), Math.max(0, n - 1)])).map((i) => (
+        {data.length > 0 && Array.from(new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), Math.max(0, n - 1)])).map((i) => (
           <text
             key={`xl-${i}`}
             x={x(i)}
@@ -201,21 +210,23 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
               width={8}
               height={bh}
               rx={2}
-              fill="#f97316"
-              opacity={hoverIdx === i ? 0.62 : 0.32}
+              fill="var(--heat)"
+              opacity={safeHoverIdx === i ? 0.62 : 0.32}
             />
           );
         })}
 
         {/* Outdoor curve */}
-        <path
-          d={outPath}
-          fill="none"
-          stroke="var(--idle)"
-          strokeWidth={1.5}
-          strokeDasharray="3 3"
-          opacity={0.8}
-        />
+        {outPath && (
+          <path
+            d={outPath}
+            fill="none"
+            stroke="var(--idle)"
+            strokeWidth={1.5}
+            strokeDasharray="3 3"
+            opacity={0.8}
+          />
+        )}
 
         {/* Target stepped dotted line */}
         <path
@@ -236,11 +247,11 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
             key={`zdot-${i}`}
             cx={x(i)}
             cy={yRoom(d.temp)}
-            r={hoverIdx === i ? 3.5 : 1.7}
+            r={safeHoverIdx === i ? 3.5 : 1.7}
             fill="var(--fg)"
             stroke="var(--surface)"
-            strokeWidth={hoverIdx === i ? 1.5 : 0.7}
-            opacity={hoverIdx === i ? 1 : 0.75}
+            strokeWidth={safeHoverIdx === i ? 1.5 : 0.7}
+            opacity={safeHoverIdx === i ? 1 : 0.75}
           />
         ))}
 
@@ -256,10 +267,10 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
             onMouseEnter={() => setHoverIdx(i)}
           />
         ))}
-        {hoverIdx !== null && (
+        {safeHoverIdx !== null && (
           <line
-            x1={x(hoverIdx)}
-            x2={x(hoverIdx)}
+            x1={x(safeHoverIdx)}
+            x2={x(safeHoverIdx)}
             y1={T}
             y2={T + ph}
             stroke="var(--fg)"
@@ -271,6 +282,138 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
     </div>
   );
 };
+
+function parseHourMinute(label: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(label);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return hh * 60 + mm;
+}
+
+/** Merge 24h zone label lists while preserving fast base order when labels already match. */
+export function mergeTelemetry24hLabels(baseLabels: string[], zoneLabelLists: string[][]): string[] {
+  const baseUnique: string[] = [];
+  const baseSet = new Set<string>();
+  for (const lbl of baseLabels) {
+    if (!baseSet.has(lbl)) {
+      baseSet.add(lbl);
+      baseUnique.push(lbl);
+    }
+  }
+  const hasNewLabels = zoneLabelLists.some((list) => list.some((lbl) => !baseSet.has(lbl)));
+  if (!hasNewLabels) return baseUnique;
+
+  const union: string[] = [...baseUnique];
+  const unionSet = new Set<string>(baseUnique);
+  for (const list of zoneLabelLists) {
+    for (const lbl of list) {
+      if (!unionSet.has(lbl)) {
+        unionSet.add(lbl);
+        union.push(lbl);
+      }
+    }
+  }
+
+  const parsed = new Map<string, number>();
+  let allClockLabels = union.length > 0;
+  for (const lbl of union) {
+    const mins = parseHourMinute(lbl);
+    if (mins === null) {
+      allClockLabels = false;
+      break;
+    }
+    parsed.set(lbl, mins);
+  }
+
+  if (allClockLabels && baseUnique.length > 0) {
+    const baseLastMod = parsed.get(baseUnique[baseUnique.length - 1])!;
+    let endMod = baseLastMod;
+    const anchored = new Set<string>(baseUnique);
+    const pending = zoneLabelLists.filter((list) => list.some((lbl) => !baseSet.has(lbl)));
+    let madeProgress = true;
+    while (madeProgress && pending.length > 0) {
+      madeProgress = false;
+      for (let idx = pending.length - 1; idx >= 0; idx -= 1) {
+        const list = pending[idx];
+        let lastSharedIdx = -1;
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          if (anchored.has(list[i])) {
+            lastSharedIdx = i;
+            break;
+          }
+        }
+        if (lastSharedIdx < 0) continue;
+        if (lastSharedIdx < list.length - 1) {
+          const anchorMod = parsed.get(list[lastSharedIdx])!;
+          const tailMod = parsed.get(list[list.length - 1])!;
+          const tailDist = (tailMod - anchorMod + 1440) % 1440;
+          const endDist = (endMod - anchorMod + 1440) % 1440;
+          if (tailDist > endDist) endMod = tailMod;
+        }
+        for (const lbl of list) anchored.add(lbl);
+        pending.splice(idx, 1);
+        madeProgress = true;
+      }
+    }
+
+    if (pending.length > 0) {
+      // Disjoint components: sort on the 24h circle and break at the largest gap (tie -> endMod last).
+      const asc = [...union].sort((a, b) => parsed.get(a)! - parsed.get(b)!);
+      let bestEndIdx = asc.length - 1;
+      let bestGap = -1;
+      for (let i = 0; i < asc.length; i += 1) {
+        const cur = parsed.get(asc[i])!;
+        const nxt = parsed.get(asc[(i + 1) % asc.length])!;
+        const gap = (nxt - cur + 1440) % 1440 || 1440;
+        if (gap > bestGap || (gap === bestGap && cur === endMod)) {
+          bestGap = gap;
+          bestEndIdx = i;
+        }
+      }
+      const startIdx = (bestEndIdx + 1) % asc.length;
+      return [...asc.slice(startIdx), ...asc.slice(0, startIdx)];
+    }
+
+    return [...union].sort(
+      (a, b) =>
+        ((parsed.get(a)! - endMod - 1 + 1440) % 1440) -
+        ((parsed.get(b)! - endMod - 1 + 1440) % 1440),
+    );
+  }
+
+  // Non-clock fallback: anchor-based insertion preserving existing order.
+  const labels = [...baseUnique];
+  const labelSet = new Set<string>(baseUnique);
+  for (const list of zoneLabelLists) {
+    if (list.every((lbl) => labelSet.has(lbl))) continue;
+    let lastAnchorIdx = -1;
+    for (let i = 0; i < list.length; i += 1) {
+      const lbl = list[i];
+      if (labelSet.has(lbl)) {
+        lastAnchorIdx = labels.indexOf(lbl);
+        continue;
+      }
+      let insertIdx = lastAnchorIdx >= 0 ? lastAnchorIdx + 1 : labels.length;
+      if (lastAnchorIdx < 0) {
+        for (let j = i + 1; j < list.length; j += 1) {
+          const nextIdx = labels.indexOf(list[j]);
+          if (nextIdx >= 0) {
+            insertIdx = nextIdx;
+            break;
+          }
+        }
+      }
+      labels.splice(insertIdx, 0, lbl);
+      labelSet.add(lbl);
+      lastAnchorIdx = insertIdx;
+    }
+  }
+  return labels;
+}
 
 interface GlobalTelemetryChartProps {
   range: '24h' | '5d';
@@ -302,20 +445,21 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
 
   const series: DynamicTelemetryPoint[] = useMemo(() => {
     if (range === '5d') {
-      const refBase = zones[0]?.currentTemp ?? 23.0;
       return history5d.map((p) => {
         const zoneTemps: Record<number, number> = {};
         zones.forEach((z, idx) => {
-          if (idx === 0) zoneTemps[z.id] = p.z1;
-          else if (idx === 1) zoneTemps[z.id] = p.z2;
-          else if (idx === 2) zoneTemps[z.id] = p.z3;
-          else {
-            const offset = z.currentTemp - refBase;
-            zoneTemps[z.id] = Math.round((p.z1 + offset) * 10) / 10;
+          const fromMap = p.zoneTemps?.[z.id];
+          if (typeof fromMap === 'number' && Number.isFinite(fromMap) && fromMap > 1) {
+            zoneTemps[z.id] = fromMap;
+          } else if (!p.zoneTemps) {
+            // Simulator fallback only when no zoneTemps map is present (Z1..Z3)
+            if (idx === 0 && Number.isFinite(p.z1) && p.z1 > 1) zoneTemps[z.id] = p.z1;
+            else if (idx === 1 && Number.isFinite(p.z2) && p.z2 > 1) zoneTemps[z.id] = p.z2;
+            else if (idx === 2 && Number.isFinite(p.z3) && p.z3 > 1) zoneTemps[z.id] = p.z3;
           }
         });
         const duty =
-          typeof p.boilerDuty === 'number'
+          typeof p.boilerDuty === 'number' && Number.isFinite(p.boilerDuty)
             ? Math.max(0, Math.min(1, p.boilerDuty))
             : p.boilerOn
               ? 1
@@ -329,27 +473,52 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
       });
     }
 
-    const baseHistory = zones[0]?.history24h ?? [];
-    return baseHistory.map((pt, i) => {
+    const baseHistory = zones.reduce<ZoneHistoryPoint[]>(
+      (best, z) => (z.history24h.length > best.length ? z.history24h : best),
+      [],
+    );
+    const byZoneLabel = zones.map((z) => {
+      const m = new Map<string, ZoneHistoryPoint>();
+      z.history24h.forEach((p) => m.set(p.hourLabel, p));
+      return { z, byLabel: m };
+    });
+    const baseOutdoorByLabel = new Map<string, number>();
+    for (const pt of baseHistory) {
+      if (!baseOutdoorByLabel.has(pt.hourLabel) && Number.isFinite(pt.outdoor) && pt.outdoor > -90) {
+        baseOutdoorByLabel.set(pt.hourLabel, pt.outdoor);
+      }
+    }
+    const labels = mergeTelemetry24hLabels(
+      baseHistory.map((pt) => pt.hourLabel),
+      zones.filter((z) => z.history24h !== baseHistory).map((z) => z.history24h.map((p) => p.hourLabel)),
+    );
+    return labels.map((label) => {
       const zoneTemps: Record<number, number> = {};
       let maxValveDuty = 0;
       let explicitBoilerDuty: number | undefined;
-      zones.forEach((z) => {
-        const zPt = z.history24h[i];
-        zoneTemps[z.id] = zPt ? zPt.temp : z.currentTemp;
-        if (typeof zPt?.boilerDuty === 'number') {
+      let outdoor = baseOutdoorByLabel.get(label) ?? Number.NaN;
+      byZoneLabel.forEach(({ z, byLabel }) => {
+        const zPt = byLabel.get(label);
+        if (!zPt) return;
+        if (Number.isFinite(zPt.temp) && zPt.temp > 1) {
+          zoneTemps[z.id] = zPt.temp;
+        }
+        if (!Number.isFinite(outdoor) && Number.isFinite(zPt.outdoor) && zPt.outdoor > -90) {
+          outdoor = zPt.outdoor;
+        }
+        if (typeof zPt.boilerDuty === 'number' && Number.isFinite(zPt.boilerDuty)) {
           explicitBoilerDuty = zPt.boilerDuty;
         }
-        if ((zPt?.valve ?? 0) > maxValveDuty) maxValveDuty = zPt?.valve ?? 0;
+        if ((zPt.valve ?? 0) > maxValveDuty) maxValveDuty = zPt.valve ?? 0;
       });
       const duty =
         typeof explicitBoilerDuty === 'number'
           ? Math.max(0, Math.min(1, explicitBoilerDuty))
           : Math.max(0, Math.min(1, maxValveDuty));
       return {
-        label: pt.hourLabel,
+        label,
         zoneTemps,
-        outdoor: pt.outdoor,
+        outdoor,
         boilerDuty: duty,
       };
     });
@@ -357,7 +526,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
 
   const n = Math.max(1, series.length);
 
-  const { minRoom, maxRoom, minOut, maxOut } = useMemo(() => {
+  const { minRoom, maxRoom, minOut, maxOut, hasOutdoor } = useMemo(() => {
     const rooms = series.flatMap((p) => Object.values(p.zoneTemps)).filter((v) => Number.isFinite(v) && v > 0);
     const outs = series.map((p) => p.outdoor).filter((v) => Number.isFinite(v) && v > -90);
     const tMin = rooms.length > 0 ? Math.min(...rooms) : 20;
@@ -371,6 +540,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
       maxRoom: rMax,
       minOut: oMin,
       maxOut: oMax,
+      hasOutdoor: outs.length > 0,
     };
   }, [series]);
 
@@ -380,19 +550,36 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
 
   const zonePaths = useMemo(
     () =>
-      zones.map((z, idx) => ({
-        zoneId: z.id,
-        color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length],
-        strokeWidth: idx === 0 ? 2.1 : 1.75,
-        d: buildSmoothPath(series.map((p, i) => [x(i), yRoom(p.zoneTemps[z.id] ?? z.currentTemp)])),
-      })),
+      zones
+        .map((z, idx) => {
+          const pts: Array<[number, number]> = [];
+          series.forEach((p, i) => {
+            const val = p.zoneTemps[z.id];
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              pts.push([x(i), yRoom(val)]);
+            }
+          });
+          if (pts.length < 1) return null;
+          return {
+            zoneId: z.id,
+            color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length],
+            strokeWidth: idx === 0 ? 2.1 : 1.75,
+            d: buildSmoothPath(pts),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null),
     [zones, series, minRoom, maxRoom],
   );
 
-  const pathOut = useMemo(
-    () => buildSmoothPath(series.map((p, i) => [x(i), yOut(p.outdoor)])),
-    [series, minOut, maxOut],
-  );
+  const pathOut = useMemo(() => {
+    const pts: Array<[number, number]> = [];
+    series.forEach((p, i) => {
+      if (Number.isFinite(p.outdoor) && p.outdoor > -90) {
+        pts.push([x(i), yOut(p.outdoor)]);
+      }
+    });
+    return buildSmoothPath(pts);
+  }, [series, minOut, maxOut]);
 
   const roomTicks = [minRoom, Math.round(((minRoom + maxRoom) / 2) * 10) / 10, maxRoom];
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
@@ -400,8 +587,9 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
     range === '24h'
       ? Array.from(new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), Math.max(0, n - 1)]))
       : Array.from(new Set([0, Math.floor(n / 3), Math.floor((2 * n) / 3), Math.max(0, n - 1)]));
-  const activePoint = hoverIdx !== null ? series[hoverIdx] : series[series.length - 1];
-  const isHovering = hoverIdx !== null;
+  const safeHoverIdx = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < series.length ? hoverIdx : null;
+  const activePoint = safeHoverIdx !== null ? series[safeHoverIdx] : series[series.length - 1];
+  const isHovering = safeHoverIdx !== null;
 
   return (
     <div className="relative w-full">
@@ -418,16 +606,22 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
             <span className="font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
               {activePoint.label}
             </span>
-            {zones.map((z, idx) => (
-              <span
-                key={z.id}
-                style={{ color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
-              >
-                {z.shortName}: {(activePoint.zoneTemps[z.id] ?? z.currentTemp).toFixed(1)}°
-              </span>
-            ))}
-            <span style={{ color: 'var(--idle)' }}>Ext: {activePoint.outdoor.toFixed(1)}°</span>
-            <span style={{ color: activePoint.boilerDuty > 0 ? '#f97316' : 'var(--muted)' }}>
+            {zones.map((z, idx) => {
+              const val = activePoint.zoneTemps[z.id];
+              if (typeof val !== 'number' || !Number.isFinite(val)) return null;
+              return (
+                <span
+                  key={z.id}
+                  style={{ color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
+                >
+                  {z.shortName}: {val.toFixed(1)}°
+                </span>
+              );
+            })}
+            {Number.isFinite(activePoint.outdoor) && activePoint.outdoor > -90 && (
+              <span style={{ color: 'var(--idle)' }}>Ext: {activePoint.outdoor.toFixed(1)}°</span>
+            )}
+            <span style={{ color: activePoint.boilerDuty > 0 ? 'var(--heat)' : 'var(--muted)' }}>
               Ardere: {Math.round(activePoint.boilerDuty * 100)}%
               {range === '24h' ? ` (${Math.round(activePoint.boilerDuty * 60)}m/h)` : ''}
             </span>
@@ -462,7 +656,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
             </g>
           );
         })}
-        {outTicks.map((v, idx) => (
+        {hasOutdoor && outTicks.map((v, idx) => (
           <text
             key={`go-${idx}`}
             x={W - R + 6}
@@ -510,23 +704,25 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
               width={segW}
               height={bh}
               rx={1.8}
-              fill="#f97316"
-              opacity={hoverIdx === i ? 0.58 : 0.28}
+              fill="var(--heat)"
+              opacity={safeHoverIdx === i ? 0.58 : 0.28}
             />
           );
         })}
 
         {/* Outdoor dashed curve */}
-        <path
-          d={pathOut}
-          fill="none"
-          stroke="var(--idle)"
-          strokeWidth={1.4}
-          strokeDasharray="3 3"
-          opacity={0.85}
-        />
+        {pathOut && (
+          <path
+            d={pathOut}
+            fill="none"
+            stroke="var(--idle)"
+            strokeWidth={1.4}
+            strokeDasharray="3 3"
+            opacity={0.85}
+          />
+        )}
 
-        {/* Dynamic zone curves (1–8 zones) */}
+        {/* Dynamic zone curves (1–8 zones; skip zones with no recorded history) */}
         {[...zonePaths].reverse().map((zp) => (
           <path
             key={zp.zoneId}
@@ -539,18 +735,22 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
 
         {/* Sampling dots for each zone curve */}
         {series.map((p, i) =>
-          zones.map((z, idx) => (
-            <circle
-              key={`gd-${z.id}-${i}`}
-              cx={x(i)}
-              cy={yRoom(p.zoneTemps[z.id] ?? z.currentTemp)}
-              r={hoverIdx === i ? 3.4 : 1.5}
-              fill={ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length]}
-              stroke="var(--surface)"
-              strokeWidth={hoverIdx === i ? 1.4 : 0.6}
-              opacity={hoverIdx === i ? 1 : 0.72}
-            />
-          )),
+          zones.map((z, idx) => {
+            const val = p.zoneTemps[z.id];
+            if (typeof val !== 'number' || !Number.isFinite(val)) return null;
+            return (
+              <circle
+                key={`gd-${z.id}-${i}`}
+                cx={x(i)}
+                cy={yRoom(val)}
+                r={safeHoverIdx === i ? 3.4 : 1.5}
+                fill={ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length]}
+                stroke="var(--surface)"
+                strokeWidth={safeHoverIdx === i ? 1.4 : 0.6}
+                opacity={safeHoverIdx === i ? 1 : 0.72}
+              />
+            );
+          }),
         )}
 
         {/* Hover overlay */}
@@ -565,10 +765,10 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
             onMouseEnter={() => setHoverIdx(i)}
           />
         ))}
-        {hoverIdx !== null && (
+        {safeHoverIdx !== null && (
           <line
-            x1={x(hoverIdx)}
-            x2={x(hoverIdx)}
+            x1={x(safeHoverIdx)}
+            x2={x(safeHoverIdx)}
             y1={T}
             y2={T + ph}
             stroke="var(--fg)"
@@ -644,10 +844,11 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
     T + ph - ((v - minIdxVal) / Math.max(0.1, maxIdxVal - minIdxVal)) * ph;
   const slotW = pw / n;
   const barW = Math.min(22, Math.max(10, slotW * 0.56));
-  const activePos = hoverIdx !== null ? hoverIdx : dailyHistory.length - 1;
+  const safeHoverIdx = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < dailyHistory.length ? hoverIdx : null;
+  const activePos = safeHoverIdx !== null ? safeHoverIdx : dailyHistory.length - 1;
   const activeDay = dailyHistory[activePos];
   const activeEstIdx = indexSeries ? indexSeries[activePos] : null;
-  const isHovering = hoverIdx !== null;
+  const isHovering = safeHoverIdx !== null;
   const ticks = [0, maxVal / 2, maxVal];
 
   const indexPath = useMemo(() => {
@@ -768,7 +969,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
           const cx = L + (i + 0.5) * slotW;
           const bx = cx - barW / 2;
           const by = T + ph - bh;
-          const active = hoverIdx === i;
+          const active = safeHoverIdx === i;
 
           return (
             <g
@@ -831,7 +1032,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
                   key={`idx-${i}`}
                   cx={cx}
                   cy={cy}
-                  r={hoverIdx === i ? 4 : 3}
+                  r={safeHoverIdx === i ? 4 : 3}
                   fill="var(--ok)"
                   stroke="var(--surface)"
                   strokeWidth="1.5"
