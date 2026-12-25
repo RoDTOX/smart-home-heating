@@ -2097,21 +2097,32 @@ export const App: React.FC = () => {
                         Se descarcă actualizarea v{otaStatus.latestVersion}… {otaStatus.progressPct}%
                       </span>
                     ) : (
-                      <span>
-                        <strong style={{ color: 'var(--tint)' }}>Actualizare disponibilă v{otaStatus.latestVersion}</strong>
-                        {otaStatus.releaseNotes ? ` · ${otaStatus.releaseNotes}` : ''}
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <strong style={{ color: 'var(--tint)' }}>
+                          Actualizare v{otaStatus.latestVersion}
+                        </strong>
+                        {otaStatus.releaseNotes && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveView('admin')}
+                            className="text-[11px] underline underline-offset-2 opacity-80 hover:opacity-100"
+                            style={{ color: 'var(--muted)' }}
+                          >
+                            Ce e nou?
+                          </button>
+                        )}
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     {otaStatus.state !== 'downloading' && otaStatus.state !== 'rebooting' && otaStatus.state !== 'waiting_boiler_off' && (
                       <button
                         type="button"
                         onClick={handleOtaPull}
-                        className="rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                        className="rounded-lg px-2.5 py-1 text-[11px] font-bold whitespace-nowrap"
                         style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                       >
-                        {otaStatus.canStartOta ? 'Instalează acum' : 'Oprește & Instalează'}
+                        Instalează
                       </button>
                     )}
                     <button
