@@ -2478,6 +2478,7 @@ export const App: React.FC = () => {
                               setExpandedZoneId((cur) => (cur === zone.id ? null : zone.id))
                             }
                             onSetTarget={(t) => handleSetZoneTarget(zone.id, t)}
+                            onToggleEnabled={() => handleUpdateZoneConfig(zone.id, { enabled: !zone.enabled })}
                             onClearBoost={() => handleClearZoneBoost(zone.id)}
                             onResumeWindow={() => handleResumeWindow(zone.id)}
                           />

@@ -5,6 +5,20 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [27.12.2026] - Complete UI/Control Parity Audit, My Account 2FA Modal & `/admin` Overhaul
+
+- **Web UI control persistence, Cloud/LAN parity & member role gating (`webapp/App.tsx`, `webapp/components/AdminView.tsx`, `webapp/components/LeftColumn.tsx`, `webapp/components/RightColumn.tsx`, `webapp/components/AssistantDrawer.tsx`, `webapp/components/Header.tsx`):**
+  - Persisted `gasBillingDay` (`POST /api/config/system`), `Valori implicite §6` (`handleResetSafetyParams`, preserving hardware link/pump topology), and `Import JSON` (`POST /api/config/import`) directly to ESP32 NVS in live mode instead of mutating local React state only.
+  - Switched live console calls from non-existent `api/console/send` + `api/console/logs` to `POST /api/console/tail` (supported on both LAN and Cloud); hid LAN-only `Configurare Wi-Fi` (`/wifi`) and duplicate LAN `Deconectare` in Cloud Settings; restricted demo weather presets and relay-board capacity selector to simulator mode (`!liveMode`).
+  - Added Cloud `member` role gating (`canManageDevice`) so invited members see theme preferences without hitting `HTTP 403` on owner/installer controls; exposed `Repornește placa` in `Dispozitiv, Backup & Acces`; added remote Wi-Fi loss warning on Cloud factory reset and 2-step inline confirmation on event log clearing; fixed `Voce Live` tab flash and unified `MySmartHome` branding.
+- **Cloud `Contul meu` (password + 2FA TOTP), non-colliding `Partajare` button & `ZoneCard` quick presets (`webapp/engine/cloudApi.ts`, `webapp/components/CloudShell.tsx`, `webapp/components/ZoneCard.tsx`):**
+  - Added `POST /api/auth/change-password` client integration, full user 2FA TOTP setup/enable/disable modal (`Contul meu`) + 2FA prompt support in `CloudAuthScreen`, `Admin` shortcut for `superadmin`, `Users` (`Partajare`) icon replacing the duplicate gear icon, and inline device-removal confirmation.
+  - Added `Eco 19°`, `Confort 22°`, `Boost +1°` quick presets and a `Zonă ON / Zonă oprită` switch (`POST /api/zones/toggle`) inside the expanded `ZoneCard`.
+- **`sh-hub` & `/admin` overhaul (`hub/db.py`, `hub/mailer.py`, `hub/server.py`, `hub/admin.html`, `tests/test_hub.py`):**
+  - Fixed `#mainTabs [data-tab]` selector collision with login mode tabs, undefined CSS variables, and post-login `loadAiSettings()` initialization.
+  - Added dedicated `AI & Cote` tab with live daily pool/per-user usage and `POST /api/admin/ai/test` Gemini connectivity check; enriched `/api/admin/overview` with live board telemetry (`boilerOn`, `freeHeap`, `rssi`, `uptimeSec`, `otaState`) and `serverHealth` (uptime, `hub.db` size, disk free, OTA history).
+  - Added admin device actions (`Verifică OTA`, `Instalează`, `Reboot`, `Redenumește`, `Audit`, filter pills, tabbed `Debug Snapshot` modal), client support actions (`Verifică manual`, 6-digit `Cod reset`, `Rol` with last-superadmin guard, `Șterge`), fleet OTA progress bar + `POST /api/admin/ota/check-all`, `POST /api/admin/smtp/test`, and Audit outcome/period/device/pagination filters (`24/24` Hub unit tests passing).
+
 ## [26.12.2026] - Critical Signed OTA Auto-Install (`criticalSig`), History Reset & Hub AI Proxy
 
 - **Consistent OTA install flow across UI, Hub & firmware (`hub/server.py`, `tests/test_hub.py`, `webapp/engine/esp32Api.ts`, `webapp/engine/esp32Api.test.ts`, `webapp/App.tsx`, `webapp/components/AdminView.tsx`, `include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/WebApi.cpp`):**

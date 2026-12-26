@@ -108,12 +108,54 @@ export async function cloudMe(): Promise<CloudUser | null> {
   }
 }
 
-export async function cloudLogin(email: string, password: string): Promise<CloudUser> {
+export async function cloudLogin(email: string, password: string, totpCode?: string): Promise<CloudUser> {
+  const payload: Record<string, string> = { email, password };
+  if (totpCode && totpCode.trim()) payload.totpCode = totpCode.trim();
   const j = await hubFetch<{ user: CloudUser }>('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify(payload),
   });
   return j.user;
+}
+
+export async function cloudChangePassword(oldPassword: string, newPassword: string): Promise<void> {
+  await hubFetch('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ oldPassword, newPassword }),
+  });
+}
+
+export interface CloudTotpStatus {
+  enabled: boolean;
+  recoveryRemaining?: number;
+}
+
+export interface CloudTotpSetup {
+  secret: string;
+  uri: string;
+  qrSvg: string;
+}
+
+export async function cloudTotpStatus(): Promise<CloudTotpStatus> {
+  return hubFetch<CloudTotpStatus>('/api/auth/totp/status');
+}
+
+export async function cloudTotpSetup(): Promise<CloudTotpSetup> {
+  return hubFetch<CloudTotpSetup>('/api/auth/totp/setup', { method: 'POST', body: '{}' });
+}
+
+export async function cloudTotpEnable(code: string): Promise<{ enabled: boolean; recoveryCodes: string[] }> {
+  return hubFetch<{ enabled: boolean; recoveryCodes: string[] }>('/api/auth/totp/enable', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+}
+
+export async function cloudTotpDisable(code: string): Promise<{ enabled: boolean }> {
+  return hubFetch<{ enabled: boolean }>('/api/auth/totp/disable', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
 }
 
 export async function cloudRegister(email: string, password: string, name: string): Promise<CloudUser> {

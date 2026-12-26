@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { HelpCircle, Layers, LogOut, Plus, RefreshCw, Settings, Trash2, WifiOff } from 'lucide-react';
+import { HelpCircle, Layers, LogOut, Plus, RefreshCw, Shield, Trash2, UserCog, Users, WifiOff } from 'lucide-react';
 import {
   cloudAddMember,
+  cloudChangePassword,
   cloudClaimDevice,
   cloudForgot,
   cloudListNearby,
@@ -12,7 +13,13 @@ import {
   cloudRenameDevice,
   cloudResendVerification,
   cloudReset,
+  cloudTotpDisable,
+  cloudTotpEnable,
+  cloudTotpSetup,
+  cloudTotpStatus,
   type CloudDevice,
+  type CloudTotpSetup,
+  type CloudTotpStatus,
   type CloudUser,
   type NearbyDevice,
 } from '../engine/cloudApi';
@@ -41,6 +48,9 @@ const ERR_LABELS: Record<string, string> = {
   user_not_found: 'Nu există un cont înregistrat cu acest email.',
   cannot_remove_last_owner: 'Dispozitivul trebuie să aibă cel puțin un proprietar.',
   forbidden: 'Doar proprietarul poate face această acțiune.',
+  invalid_old_password: 'Parola curentă este incorectă.',
+  totp_required: 'Introdu codul 2FA din Google Authenticator.',
+  invalid_totp: 'Cod 2FA incorect sau expirat.',
 };
 
 export function fmtErr(e: unknown): string {
@@ -52,6 +62,8 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totpNeeded, setTotpNeeded] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [resetSent, setResetSent] = useState(false);
@@ -66,7 +78,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
     setBusy(true);
     try {
       if (mode === 'login') {
-        const u = await cloudLogin(email, password);
+        const u = await cloudLogin(email, password, totpNeeded ? totpCode : undefined);
         onAuthed(u);
       } else if (mode === 'register') {
         const u = await cloudRegister(email, password, name);
@@ -84,7 +96,13 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
         setInfo('Parola a fost actualizată. Te poți autentifica.');
       }
     } catch (ex) {
-      setErr(fmtErr(ex));
+      const rawCode = ex instanceof Error ? ex.message : '';
+      if (mode === 'login' && rawCode === 'totp_required') {
+        setTotpNeeded(true);
+        setInfo('Introdu codul de 6 cifre din Google Authenticator.');
+      } else {
+        setErr(fmtErr(ex));
+      }
     } finally {
       setBusy(false);
     }
@@ -169,6 +187,19 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
               placeholder={mode === 'reset' ? 'Parolă nouă (min. 8 caractere)' : 'Parolă'}
               className="min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+            />
+          )}
+          {mode === 'login' && totpNeeded && (
+            <input
+              type="text"
+              required
+              autoComplete="one-time-code"
+              inputMode="text"
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value)}
+              placeholder="Cod 2FA (Google Authenticator / recovery)"
+              className="font-code min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none"
+              style={{ background: 'var(--elev)', borderColor: 'var(--tint)', color: 'var(--fg)' }}
             />
           )}
 
@@ -299,6 +330,8 @@ export const CloudTopBar: React.FC<{
 }> = ({ user, devices, selectedId, onSelectDevice, onDevicesChanged, onLogout, onToast }) => {
   const [claimOpen, setClaimOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [confirmRemoveDevice, setConfirmRemoveDevice] = useState(false);
   const [claimCode, setClaimCode] = useState('');
   const [claimName, setClaimName] = useState('');
   const [nearby, setNearby] = useState<NearbyDevice[]>([]);
@@ -308,6 +341,33 @@ export const CloudTopBar: React.FC<{
   const [renameDraft, setRenameDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [modalErr, setModalErr] = useState<string | null>(null);
+
+  // Account modal state (password + 2FA TOTP)
+  const [oldPw, setOldPw] = useState('');
+  const [newPw1, setNewPw1] = useState('');
+  const [newPw2, setNewPw2] = useState('');
+  const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [totpSt, setTotpSt] = useState<CloudTotpStatus | null>(null);
+  const [totpSetupData, setTotpSetupData] = useState<CloudTotpSetup | null>(null);
+  const [totpVerifyCode, setTotpVerifyCode] = useState('');
+  const [totpDisableOpen, setTotpDisableOpen] = useState(false);
+  const [totpDisableCode, setTotpDisableCode] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [totpMsg, setTotpMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const loadAccountTotp = useCallback(async () => {
+    try {
+      setTotpSt(await cloudTotpStatus());
+    } catch {
+      setTotpSt(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (accountOpen) {
+      void loadAccountTotp();
+    }
+  }, [accountOpen, loadAccountTotp]);
 
   const current = devices.find((d) => d.id === selectedId) ?? devices[0] ?? null;
 
@@ -410,20 +470,93 @@ export const CloudTopBar: React.FC<{
 
   const handleRemoveDevice = async () => {
     if (!current) return;
-    const ok = window.confirm(
-      `Elimini placa „${current.name}” (${current.serial}) din cont? Toți utilizatorii își pierd accesul Cloud. Placa funcționează în continuare local și poate fi asociată din nou.`,
-    );
-    if (!ok) return;
     setBusy(true);
     setModalErr(null);
     try {
       await cloudRemoveDevice(current.id);
       const rest = devices.filter((d) => d.id !== current.id);
+      setConfirmRemoveDevice(false);
       setShareOpen(false);
       onDevicesChanged(rest, rest[0]?.id);
       onToast('Placa a fost eliminată din cont.');
     } catch (ex) {
       setModalErr(fmtErr(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAccountPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwMsg(null);
+    if (newPw1.length < 8) {
+      setPwMsg({ ok: false, text: 'Parola nouă trebuie să aibă minim 8 caractere.' });
+      return;
+    }
+    if (newPw1 !== newPw2) {
+      setPwMsg({ ok: false, text: 'Confirmarea parolei nu coincide.' });
+      return;
+    }
+    setBusy(true);
+    try {
+      await cloudChangePassword(oldPw, newPw1);
+      setOldPw('');
+      setNewPw1('');
+      setNewPw2('');
+      setPwMsg({ ok: true, text: 'Parola contului a fost schimbată. Celelalte sesiuni au fost deconectate.' });
+    } catch (ex) {
+      setPwMsg({ ok: false, text: fmtErr(ex) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartTotp = async () => {
+    setBusy(true);
+    setTotpMsg(null);
+    setRecoveryCodes(null);
+    try {
+      const setup = await cloudTotpSetup();
+      setTotpSetupData(setup);
+      setTotpVerifyCode('');
+    } catch (ex) {
+      setTotpMsg({ ok: false, text: fmtErr(ex) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEnableTotp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setTotpMsg(null);
+    try {
+      const res = await cloudTotpEnable(totpVerifyCode.trim());
+      setRecoveryCodes(res.recoveryCodes || []);
+      setTotpSetupData(null);
+      setTotpVerifyCode('');
+      setTotpMsg({ ok: true, text: 'Autentificarea 2FA a fost activată!' });
+      await loadAccountTotp();
+    } catch (ex) {
+      setTotpMsg({ ok: false, text: fmtErr(ex) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDisableTotp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setTotpMsg(null);
+    try {
+      await cloudTotpDisable(totpDisableCode.trim());
+      setTotpDisableOpen(false);
+      setTotpDisableCode('');
+      setRecoveryCodes(null);
+      setTotpMsg({ ok: true, text: 'Autentificarea 2FA a fost dezactivată.' });
+      await loadAccountTotp();
+    } catch (ex) {
+      setTotpMsg({ ok: false, text: fmtErr(ex) });
     } finally {
       setBusy(false);
     }
@@ -484,19 +617,49 @@ export const CloudTopBar: React.FC<{
             {current && current.role === 'owner' && (
               <button
                 type="button"
-                aria-label="Setări placă / Partajare"
-                title="Setări placă / Partajare"
+                aria-label="Partajare și acces placă"
+                title="Partajare și acces placă"
                 onClick={() => {
                   setModalErr(null);
+                  setConfirmRemoveDevice(false);
                   setRenameDraft(current.name);
                   setShareOpen(true);
                 }}
                 className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
-                <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Setări</span>
+                <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Partajare</span>
               </button>
+            )}
+            <button
+              type="button"
+              aria-label="Contul meu și securitate 2FA"
+              title={`Contul meu (${user.email})`}
+              onClick={() => {
+                setPwMsg(null);
+                setTotpMsg(null);
+                setTotpSetupData(null);
+                setTotpDisableOpen(false);
+                setAccountOpen(true);
+              }}
+              className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
+              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+            >
+              <UserCog className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline">Contul meu</span>
+            </button>
+            {user.role === 'superadmin' && (
+              <a
+                href="/admin"
+                aria-label="Panou Server Admin"
+                title="Panou Server Admin"
+                className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
+                style={{ background: 'var(--elev)', borderColor: 'var(--tint)', color: 'var(--tint)' }}
+              >
+                <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden lg:inline">Admin</span>
+              </a>
             )}
             <a
               href="/guide"
@@ -508,7 +671,7 @@ export const CloudTopBar: React.FC<{
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
             >
               <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Ghid</span>
+              <span className="hidden xl:inline">Ghid</span>
             </a>
             <span className="hidden lg:inline" style={{ color: 'var(--muted)' }}>
               {user.email}
@@ -760,11 +923,42 @@ export const CloudTopBar: React.FC<{
 
             {modalErr && <p className="mt-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>{modalErr}</p>}
 
+            {confirmRemoveDevice && (
+              <div
+                className="mt-3 rounded-xl border p-3 text-xs"
+                style={{ background: 'rgba(239,68,68,0.08)', borderColor: 'var(--danger)' }}
+              >
+                <p className="font-semibold" style={{ color: 'var(--danger)' }}>
+                  Elimini placa „{current.name}” ({current.serial}) din cont? Toți utilizatorii își pierd accesul Cloud. Placa funcționează în continuare local și poate fi asociată din nou.
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRemoveDevice()}
+                    className="rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                    style={{ background: 'var(--danger)', color: '#fff' }}
+                  >
+                    {busy ? 'Elimin…' : 'Da, elimină din cont'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmRemoveDevice(false)}
+                    className="rounded-lg border px-3 py-1.5 text-xs font-semibold"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  >
+                    Anulează
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="mt-4 flex items-center justify-between gap-2">
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleRemoveDevice()}
+                onClick={() => setConfirmRemoveDevice((v) => !v)}
                 className="rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
                 style={{ background: 'var(--elev)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
               >
@@ -772,8 +966,220 @@ export const CloudTopBar: React.FC<{
               </button>
               <button
                 type="button"
-                onClick={() => setShareOpen(false)}
+                onClick={() => {
+                  setConfirmRemoveDevice(false);
+                  setShareOpen(false);
+                }}
                 className="rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                Închide
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {accountOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Contul meu"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setAccountOpen(false); }}
+        >
+          <div className="sh-card max-h-[88vh] w-full max-w-md overflow-y-auto p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold">Contul meu Cloud</h2>
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                  {user.name ? `${user.name} · ` : ''}{user.email}
+                </p>
+              </div>
+              <span
+                className="rounded-full border px-2 py-0.5 text-[10.5px] font-semibold"
+                style={{
+                  background: 'var(--elev)',
+                  borderColor: user.emailVerified ? 'var(--ok)' : 'var(--warn)',
+                  color: user.emailVerified ? 'var(--ok)' : 'var(--warn)',
+                }}
+              >
+                {user.emailVerified ? 'Email verificat' : 'Neverificat'}
+              </span>
+            </div>
+
+            <form onSubmit={(e) => void handleAccountPasswordSubmit(e)} className="mt-4 space-y-2 border-t pt-3.5" style={{ borderColor: 'var(--border)' }}>
+              <div className="text-xs font-bold">Schimbare parolă Cloud</div>
+              <input
+                type="password"
+                required
+                autoComplete="current-password"
+                value={oldPw}
+                onChange={(e) => setOldPw(e.target.value)}
+                placeholder="Parola curentă"
+                className="min-h-[38px] w-full rounded-xl border px-3 text-xs outline-none"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              />
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={newPw1}
+                  onChange={(e) => setNewPw1(e.target.value)}
+                  placeholder="Parolă nouă (min. 8)"
+                  className="min-h-[38px] w-full rounded-xl border px-3 text-xs outline-none"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={newPw2}
+                  onChange={(e) => setNewPw2(e.target.value)}
+                  placeholder="Confirmă parola"
+                  className="min-h-[38px] w-full rounded-xl border px-3 text-xs outline-none"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[36px] rounded-xl px-4 text-xs font-bold disabled:opacity-50"
+                style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+              >
+                {busy ? 'Se salvează…' : 'Actualizează parola'}
+              </button>
+              {pwMsg && (
+                <p className="text-xs font-semibold" style={{ color: pwMsg.ok ? 'var(--ok)' : 'var(--danger)' }}>
+                  {pwMsg.text}
+                </p>
+              )}
+            </form>
+
+            <div className="mt-4 space-y-2.5 border-t pt-3.5" style={{ borderColor: 'var(--border)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold">Autentificare în 2 pași (2FA)</div>
+                  <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    {totpSt?.enabled
+                      ? `Activă · ${totpSt.recoveryRemaining ?? 0} coduri de urgență rămase`
+                      : 'Opțională · Google Authenticator / Authy'}
+                  </div>
+                </div>
+                {totpSt && !totpSt.enabled && !totpSetupData && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleStartTotp()}
+                    className="rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  >
+                    Configurează 2FA
+                  </button>
+                )}
+                {totpSt?.enabled && !totpDisableOpen && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setTotpDisableOpen(true)}
+                    className="rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                  >
+                    Dezactivează
+                  </button>
+                )}
+              </div>
+
+              {totpSetupData && (
+                <form onSubmit={(e) => void handleEnableTotp(e)} className="space-y-2 rounded-xl border p-3 text-xs" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
+                  <div
+                    className="inline-block rounded-xl bg-white p-2.5"
+                    dangerouslySetInnerHTML={{ __html: totpSetupData.qrSvg }}
+                  />
+                  <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    Cheie manuală: <code className="font-code font-bold" style={{ color: 'var(--fg)' }}>{totpSetupData.secret}</code>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      required
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      value={totpVerifyCode}
+                      onChange={(e) => setTotpVerifyCode(e.target.value)}
+                      placeholder="Cod 6 cifre"
+                      className="font-code min-h-[36px] min-w-0 flex-1 rounded-lg border px-2.5 text-xs outline-none"
+                      style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                      style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                    >
+                      Activează
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {totpDisableOpen && (
+                <form onSubmit={(e) => void handleDisableTotp(e)} className="flex flex-wrap items-center gap-2 rounded-xl border p-2.5 text-xs" style={{ background: 'var(--elev)', borderColor: 'var(--danger)' }}>
+                  <input
+                    type="text"
+                    required
+                    inputMode="text"
+                    value={totpDisableCode}
+                    onChange={(e) => setTotpDisableCode(e.target.value)}
+                    placeholder="Cod 2FA sau recovery"
+                    className="font-code min-h-[34px] min-w-0 flex-1 rounded-lg border px-2.5 text-xs outline-none"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                    style={{ background: 'var(--danger)', color: '#fff' }}
+                  >
+                    Confirmă
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTotpDisableOpen(false)}
+                    className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold"
+                    style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+                  >
+                    Anulează
+                  </button>
+                </form>
+              )}
+
+              {recoveryCodes && recoveryCodes.length > 0 && (
+                <div className="rounded-xl border p-3 text-xs" style={{ background: 'var(--elev)', borderColor: 'var(--warn)' }}>
+                  <div className="font-bold" style={{ color: 'var(--warn)' }}>
+                    Salvează codurile de urgență (afișate o singură dată):
+                  </div>
+                  <pre className="font-code mt-1.5 rounded-lg p-2 text-[11px]" style={{ background: 'var(--surface)' }}>
+                    {recoveryCodes.join('\n')}
+                  </pre>
+                </div>
+              )}
+
+              {totpMsg && (
+                <p className="text-xs font-semibold" style={{ color: totpMsg.ok ? 'var(--ok)' : 'var(--danger)' }}>
+                  {totpMsg.text}
+                </p>
+              )}
+            </div>
+
+            <div className="mt-4 flex justify-end border-t pt-3" style={{ borderColor: 'var(--border)' }}>
+              <button
+                type="button"
+                onClick={() => setAccountOpen(false)}
+                className="rounded-xl border px-4 py-1.5 text-xs font-semibold"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
                 Închide

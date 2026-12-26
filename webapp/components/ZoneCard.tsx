@@ -8,6 +8,7 @@ import {
   Flame,
   Minus,
   Plus,
+  Power,
   RotateCcw,
   Snowflake,
   Wind,
@@ -28,15 +29,14 @@ interface ZoneCardProps {
   expanded: boolean;
   onToggleExpand: () => void;
   onSetTarget: (target: number) => void;
+  onToggleEnabled?: () => void;
   onClearBoost: () => void;
   onResumeWindow: () => void;
 }
 
-const PRESETS: Array<{ id: string; label: string; temp: number; frost?: boolean }> = [
-  { id: 'comfort', label: 'Confort', temp: 24.0 },
-  { id: 'sleep', label: 'Somn', temp: 21.5 },
-  { id: 'eco', label: 'Eco', temp: 20.0 },
-  { id: 'frost', label: 'Anti-îngheț', temp: 12.0, frost: true },
+const QUICK_PRESETS: Array<{ id: string; label: string; temp: number }> = [
+  { id: 'eco', label: 'Eco 19°', temp: 19.0 },
+  { id: 'comfort', label: 'Confort 22°', temp: 22.0 },
 ];
 
 
@@ -109,6 +109,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   expanded,
   onToggleExpand,
   onSetTarget,
+  onToggleEnabled,
   onClearBoost,
   onResumeWindow,
 }) => {
@@ -451,6 +452,57 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               >
                 <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
+            </div>
+
+            {/* Quick presets + room ON/OFF toggle */}
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t pt-2.5" style={{ borderColor: 'var(--border)' }}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {QUICK_PRESETS.map((p) => {
+                  const active = Math.abs(zone.targetTemp - p.temp) < 0.05;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={!zone.enabled}
+                      onClick={() => onSetTarget(p.temp)}
+                      className="sh-spring-tap rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45"
+                      style={
+                        active
+                          ? { background: 'var(--tint)', borderColor: 'transparent', color: 'var(--tint-fg)' }
+                          : { background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }
+                      }
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  disabled={!zone.enabled}
+                  onClick={() => onSetTarget(round1(Math.min(30, zone.targetTemp + 1.0)))}
+                  className="sh-spring-tap rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45"
+                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--heat)' }}
+                >
+                  Boost +1°
+                </button>
+              </div>
+              {onToggleEnabled && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={zone.enabled}
+                  onClick={onToggleEnabled}
+                  className="sh-spring-tap inline-flex items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold"
+                  style={
+                    zone.enabled
+                      ? { background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--ok)' }
+                      : { background: 'rgba(245,158,11,0.14)', borderColor: 'var(--warn)', color: 'var(--warn)' }
+                  }
+                >
+                  <Power className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                  <span>{zone.enabled ? 'Zonă ON' : 'Zonă oprită'}</span>
+                </button>
+              )}
             </div>
           </div>
 
