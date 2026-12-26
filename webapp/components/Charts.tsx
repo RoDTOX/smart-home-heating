@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
+import { useBoxSize, useChartScrub } from './chartHooks';
 import type {
   GasDailyPoint,
   GlobalHistoryPoint,
@@ -39,12 +40,12 @@ interface ZoneMiniChartProps {
   data: ZoneHistoryPoint[];
 }
 
-export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) => {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const W = 520;
-  const H = 124;
-  const L = 36;
-  const R = 34;
+// Memoised: the panel re-renders every second for the countdowns, the curves change only on a new sync
+export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneName, data }) => {
+  const [boxRef, W, H] = useBoxSize(480, 120);
+  const { hoverIdx: safeHoverIdx, overlayProps } = useChartScrub(data.length, 'slots');
+  const L = 38;
+  const R = 36;
   const T = 8;
   const B = 20;
   const pw = W - L - R;
@@ -70,16 +71,17 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
   }, [data]);
 
   const x = (i: number) => L + ((i + 0.5) / n) * pw;
+  const barW = Math.min(12, Math.max(3, (pw / n) * 0.6));
   const yRoom = (v: number) => T + ph - ((v - minRoom) / (maxRoom - minRoom)) * ph;
   const yOut = (v: number) => T + ph - ((v - minOut) / (maxOut - minOut)) * ph;
 
   const tempPath = useMemo(
     () => buildSmoothPath(data.map((d, i) => [x(i), yRoom(d.temp)])),
-    [data, minRoom, maxRoom],
+    [data, minRoom, maxRoom, W, H],
   );
   const targetPath = useMemo(
     () => buildStepPath(data.map((d, i) => [x(i), yRoom(d.target)])),
-    [data, minRoom, maxRoom],
+    [data, minRoom, maxRoom, W, H],
   );
   const outPath = useMemo(() => {
     const pts: Array<[number, number]> = [];
@@ -89,11 +91,10 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
       }
     });
     return buildSmoothPath(pts);
-  }, [data, minOut, maxOut]);
+  }, [data, minOut, maxOut, W, H]);
 
   const roomTicks = [minRoom, Math.round(((minRoom + maxRoom) / 2) * 10) / 10, maxRoom];
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
-  const safeHoverIdx = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < data.length ? hoverIdx : null;
   const activePoint = safeHoverIdx !== null ? data[safeHoverIdx] : data[data.length - 1];
   const isHovering = safeHoverIdx !== null;
 
@@ -137,12 +138,12 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
         )}
       </div>
 
+      <div ref={boxRef} className="sh-chart-zone w-full">
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="sh-chart-zone block w-full"
+        className="block h-full w-full"
         role="img"
         aria-label={`Istoric 24 de ore ${zoneName}`}
-        onMouseLeave={() => setHoverIdx(null)}
       >
         {roomTicks.map((v, idx) => {
           const yy = yRoom(v);
@@ -160,7 +161,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
                 x={L - 6}
                 y={yy + 3.5}
                 textAnchor="end"
-                fontSize="10"
+                fontSize="11"
                 fill="var(--muted)"
                 className="font-mono-tabular"
               >
@@ -175,7 +176,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
             x={W - R + 5}
             y={yOut(v) + 3.5}
             textAnchor="start"
-            fontSize="10"
+            fontSize="11"
             fill="var(--idle)"
             opacity={0.85}
             className="font-mono-tabular"
@@ -190,7 +191,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
             x={x(i)}
             y={H - 4}
             textAnchor={i === n - 1 ? 'end' : i === 0 ? 'start' : 'middle'}
-            fontSize="10"
+            fontSize="11"
             fill="var(--muted)"
             className="font-mono-tabular"
           >
@@ -205,9 +206,9 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
           return (
             <rect
               key={`bar-${i}`}
-              x={x(i) - 4}
+              x={x(i) - barW / 2}
               y={T + ph - bh}
-              width={8}
+              width={barW}
               height={bh}
               rx={2}
               fill="var(--heat)"
@@ -241,32 +242,16 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
         {/* Room temperature smooth line */}
         <path d={tempPath} fill="none" stroke="var(--fg)" strokeWidth={2.2} />
 
-        {/* Sample dots on room temperature */}
-        {data.map((d, i) => (
+        {safeHoverIdx !== null && data[safeHoverIdx] && (
           <circle
-            key={`zdot-${i}`}
-            cx={x(i)}
-            cy={yRoom(d.temp)}
-            r={safeHoverIdx === i ? 3.5 : 1.7}
+            cx={x(safeHoverIdx)}
+            cy={yRoom(data[safeHoverIdx].temp)}
+            r={4}
             fill="var(--fg)"
             stroke="var(--surface)"
-            strokeWidth={safeHoverIdx === i ? 1.5 : 0.7}
-            opacity={safeHoverIdx === i ? 1 : 0.75}
+            strokeWidth={1.5}
           />
-        ))}
-
-        {/* Interactive hover columns */}
-        {data.map((_, i) => (
-          <rect
-            key={`hit-${i}`}
-            x={L + (i / n) * pw}
-            y={T}
-            width={pw / n}
-            height={ph}
-            fill="transparent"
-            onMouseEnter={() => setHoverIdx(i)}
-          />
-        ))}
+        )}
         {safeHoverIdx !== null && (
           <line
             x1={x(safeHoverIdx)}
@@ -278,10 +263,13 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = ({ zoneName, data }) 
             strokeDasharray="2 2"
           />
         )}
+        <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
       </svg>
+      </div>
     </div>
   );
-};
+});
+ZoneMiniChart.displayName = 'ZoneMiniChart';
 
 function parseHourMinute(label: string): number | null {
   const m = /^(\d{1,2}):(\d{2})$/.exec(label);
@@ -428,16 +416,27 @@ interface DynamicTelemetryPoint {
   boilerDuty: number; // 0..1 proportion of interval with boiler firing
 }
 
-export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
+/** Zones get a new reference on every countdown tick; only the fields the chart draws matter. */
+function sameTelemetryProps(a: GlobalTelemetryChartProps, b: GlobalTelemetryChartProps): boolean {
+  return (
+    a.range === b.range &&
+    a.history5d === b.history5d &&
+    a.zones.length === b.zones.length &&
+    a.zones.every((z, i) => {
+      const o = b.zones[i];
+      return z.id === o.id && z.shortName === o.shortName && z.name === o.name && z.history24h === o.history24h;
+    })
+  );
+}
+
+export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.memo(({
   range,
   zones,
   history5d,
 }) => {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const W = 420;
-  const H = 168;
-  const L = 36;
-  const R = 34;
+  const [boxRef, W, H] = useBoxSize(400, 164);
+  const L = 38;
+  const R = 36;
   const T = 8;
   const B = 20;
   const pw = W - L - R;
@@ -525,6 +524,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
   }, [range, zones, history5d]);
 
   const n = Math.max(1, series.length);
+  const { hoverIdx: safeHoverIdx, overlayProps } = useChartScrub(series.length, 'edges');
 
   const { minRoom, maxRoom, minOut, maxOut, hasOutdoor } = useMemo(() => {
     const rooms = series.flatMap((p) => Object.values(p.zoneTemps)).filter((v) => Number.isFinite(v) && v > 0);
@@ -568,7 +568,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
           };
         })
         .filter((item): item is NonNullable<typeof item> => item !== null),
-    [zones, series, minRoom, maxRoom],
+    [zones, series, minRoom, maxRoom, W, H],
   );
 
   const pathOut = useMemo(() => {
@@ -579,7 +579,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
       }
     });
     return buildSmoothPath(pts);
-  }, [series, minOut, maxOut]);
+  }, [series, minOut, maxOut, W, H]);
 
   const roomTicks = [minRoom, Math.round(((minRoom + maxRoom) / 2) * 10) / 10, maxRoom];
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
@@ -587,7 +587,6 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
     range === '24h'
       ? Array.from(new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), Math.max(0, n - 1)]))
       : Array.from(new Set([0, Math.floor(n / 3), Math.floor((2 * n) / 3), Math.max(0, n - 1)]));
-  const safeHoverIdx = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < series.length ? hoverIdx : null;
   const activePoint = safeHoverIdx !== null ? series[safeHoverIdx] : series[series.length - 1];
   const isHovering = safeHoverIdx !== null;
 
@@ -631,12 +630,12 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
         )}
       </div>
 
+      <div ref={boxRef} className="sh-chart-global w-full">
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="sh-chart-global block w-full"
+        className="block h-full w-full"
         role="img"
         aria-label={`Telemetrie ${range === '24h' ? '24 de ore' : '5 zile'}, toate camerele`}
-        onMouseLeave={() => setHoverIdx(null)}
       >
         {roomTicks.map((v, idx) => {
           const yy = yRoom(v);
@@ -647,7 +646,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
                 x={L - 6}
                 y={yy + 3.5}
                 textAnchor="end"
-                fontSize="10"
+                fontSize="11"
                 fill="var(--muted)"
                 className="font-mono-tabular"
               >
@@ -662,7 +661,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
             x={W - R + 6}
             y={yOut(v) + 3.5}
             textAnchor="start"
-            fontSize="10"
+            fontSize="11"
             fill="var(--idle)"
             opacity={0.85}
             className="font-mono-tabular"
@@ -681,7 +680,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
               x={x(idx)}
               y={H - 4}
               textAnchor={anchor}
-              fontSize="10"
+              fontSize="11"
               fill="var(--muted)"
               className="font-mono-tabular"
             >
@@ -733,38 +732,22 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
           />
         ))}
 
-        {/* Sampling dots for each zone curve */}
-        {series.map((p, i) =>
+        {safeHoverIdx !== null &&
           zones.map((z, idx) => {
-            const val = p.zoneTemps[z.id];
+            const val = series[safeHoverIdx]?.zoneTemps[z.id];
             if (typeof val !== 'number' || !Number.isFinite(val)) return null;
             return (
               <circle
-                key={`gd-${z.id}-${i}`}
-                cx={x(i)}
+                key={`gd-${z.id}`}
+                cx={x(safeHoverIdx)}
                 cy={yRoom(val)}
-                r={safeHoverIdx === i ? 3.4 : 1.5}
+                r={3.8}
                 fill={ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length]}
                 stroke="var(--surface)"
-                strokeWidth={safeHoverIdx === i ? 1.4 : 0.6}
-                opacity={safeHoverIdx === i ? 1 : 0.72}
+                strokeWidth={1.4}
               />
             );
-          }),
-        )}
-
-        {/* Hover overlay */}
-        {series.map((_, i) => (
-          <rect
-            key={`gh-${i}`}
-            x={L + (i / n) * pw}
-            y={T}
-            width={pw / n}
-            height={ph}
-            fill="transparent"
-            onMouseEnter={() => setHoverIdx(i)}
-          />
-        ))}
+          })}
         {safeHoverIdx !== null && (
           <line
             x1={x(safeHoverIdx)}
@@ -776,10 +759,13 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = ({
             strokeDasharray="2 2"
           />
         )}
+        <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
       </svg>
+      </div>
     </div>
   );
-};
+}, sameTelemetryProps);
+GlobalTelemetryChart.displayName = 'GlobalTelemetryChart';
 
 interface GasConsumptionChartProps {
   dailyHistory: GasDailyPoint[];
@@ -788,17 +774,16 @@ interface GasConsumptionChartProps {
   estimatedIndex?: number | null;
 }
 
-export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
+export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = React.memo(({
   dailyHistory,
   pricePerM3,
   metric,
   estimatedIndex = null,
 }) => {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [boxRef, W, H] = useBoxSize(320, 108);
+  const { hoverIdx: safeHoverIdx, overlayProps } = useChartScrub(dailyHistory.length, 'slots');
   const hasIndexCurve = estimatedIndex !== null && estimatedIndex > 0 && dailyHistory.length > 0;
-  const W = 340;
-  const H = 108;
-  const L = hasIndexCurve ? 44 : 8;
+  const L = hasIndexCurve ? 46 : 8;
   const R = 42;
   const T = 10;
   const B = 20;
@@ -844,7 +829,6 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
     T + ph - ((v - minIdxVal) / Math.max(0.1, maxIdxVal - minIdxVal)) * ph;
   const slotW = pw / n;
   const barW = Math.min(22, Math.max(10, slotW * 0.56));
-  const safeHoverIdx = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < dailyHistory.length ? hoverIdx : null;
   const activePos = safeHoverIdx !== null ? safeHoverIdx : dailyHistory.length - 1;
   const activeDay = dailyHistory[activePos];
   const activeEstIdx = indexSeries ? indexSeries[activePos] : null;
@@ -856,7 +840,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
     return indexSeries
       .map((v, i) => `${i === 0 ? 'M' : 'L'} ${(L + (i + 0.5) * slotW).toFixed(1)} ${yIdx(v).toFixed(1)}`)
       .join(' ');
-  }, [indexSeries, slotW, minIdxVal, maxIdxVal]);
+  }, [indexSeries, slotW, minIdxVal, maxIdxVal, H]);
 
   return (
     <div className="relative w-full">
@@ -889,12 +873,12 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
         )}
       </div>
 
+      <div ref={boxRef} className="sh-chart-gas w-full">
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="sh-chart-gas block w-full"
+        className="block h-full w-full"
         role="img"
         aria-label={`Consum gaz ultimele ${dailyHistory.length} zile`}
-        onMouseLeave={() => setHoverIdx(null)}
       >
         {ticks.map((v, idx) => {
           const yy = y(v);
@@ -912,7 +896,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
                 x={W - R + 5}
                 y={yy + 3.5}
                 textAnchor="start"
-                fontSize="9"
+                fontSize="11"
                 fill="var(--muted)"
                 className="font-mono-tabular"
               >
@@ -934,7 +918,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
               x={L - 5}
               y={T + 6}
               textAnchor="end"
-              fontSize="8.5"
+              fontSize="11"
               fill="var(--ok)"
               className="font-mono-tabular"
             >
@@ -944,7 +928,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
               x={L - 5}
               y={T + ph / 2 + 3}
               textAnchor="end"
-              fontSize="8.5"
+              fontSize="11"
               fill="var(--ok)"
               className="font-mono-tabular"
             >
@@ -954,7 +938,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
               x={L - 5}
               y={T + ph + 2}
               textAnchor="end"
-              fontSize="8.5"
+              fontSize="11"
               fill="var(--ok)"
               className="font-mono-tabular"
             >
@@ -974,16 +958,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
           return (
             <g
               key={d.dayLabel}
-              onMouseEnter={() => setHoverIdx(i)}
-              className="cursor-default"
             >
-              <rect
-                x={L + i * slotW}
-                y={T}
-                width={slotW}
-                height={ph + B}
-                fill="transparent"
-              />
               <rect
                 x={bx}
                 y={by}
@@ -1002,7 +977,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
                   x={cx}
                   y={H - 5}
                   textAnchor="middle"
-                  fontSize="9"
+                  fontSize="11"
                   fontWeight={d.isToday || active ? 700 : 500}
                   fill={d.isToday || active ? 'var(--fg)' : 'var(--muted)'}
                   className="font-mono-tabular"
@@ -1041,7 +1016,9 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
             })}
           </g>
         )}
+        <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
       </svg>
+      </div>
 
       <div
         className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px]"
@@ -1066,4 +1043,5 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = ({
       </div>
     </div>
   );
-};
+});
+GasConsumptionChart.displayName = 'GasConsumptionChart';
