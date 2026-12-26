@@ -433,6 +433,9 @@ body {
     padding-top: 6px !important;
     padding-bottom: 6px !important;
   }
+  .sh-wall-zone-ctl {
+    padding-bottom: 8px !important;
+  }
   .sh-wall-zone-body {
     gap: 6px !important;
     padding-top: 6px !important;

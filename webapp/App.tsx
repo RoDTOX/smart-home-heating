@@ -175,7 +175,8 @@ export const App: React.FC = () => {
   const [expandedZoneId, setExpandedZoneId] = useState<number | null>(() => {
     try {
       const saved = localStorage.getItem('shh-ui-expanded-zone');
-      if (saved === null) return null;
+      // First visit: a large desktop screen has room for one open chart; phones and wall tablets stay compact
+      if (saved === null) return window.innerWidth >= 1024 && window.innerHeight > 860 ? 1 : null;
       if (saved === 'none') return null;
       const n = Number(saved);
       return Number.isFinite(n) && n > 0 ? n : null;
@@ -2118,6 +2119,12 @@ export const App: React.FC = () => {
     ? new Date(lastSyncAt).toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     : '';
 
+  const zoneTargetSource = system.schedule.away
+    ? 'Mod Plecat'
+    : system.schedule.enabled
+      ? 'Din program'
+      : 'Program oprit';
+
   const showDashboardChrome =
     liveReady &&
     (isSimForced() || liveMode) &&
@@ -2493,6 +2500,7 @@ export const App: React.FC = () => {
                             key={zone.id}
                             zone={zone}
                             outdoorTemp={system.weather.temp}
+                            targetSource={zoneTargetSource}
                             expanded={expandedZoneId === zone.id}
                             stale={dataStale}
                             historyLoading={!historyReady}

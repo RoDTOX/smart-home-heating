@@ -135,7 +135,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onViewChange(item.id)}
-                className="sh-spring-tap inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-[14px] px-3 py-1 text-xs font-semibold whitespace-nowrap"
+                className="sh-spring-tap inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-[14px] px-3.5 py-1 text-xs font-semibold whitespace-nowrap"
                 style={
                   active
                     ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
@@ -166,7 +166,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label={schedule.away ? 'Dezactivează Modul Plecat' : 'Activează Modul Plecat'}
             title={schedule.away ? 'Mod Plecat activ — apasă pentru Acasă' : 'Activează Mod Plecat'}
             onClick={onToggleAway}
-            className="sh-spring-tap inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center gap-1 rounded-[18px] px-2 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 min-[400px]:px-2.5 sm:px-3"
+            className="sh-spring-tap inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-[18px] px-2 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 min-[400px]:px-2.5 sm:px-3"
             style={
               schedule.away
                 ? { background: 'var(--frost)', color: 'var(--frost-fg)' }
@@ -200,7 +200,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="Deschide asistentul SmartHeat"
             title="Asistent SmartHeat"
             onClick={onToggleAssistant}
-            className="sh-spring-tap relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[18px] px-2 py-1 text-xs font-semibold tracking-tight whitespace-nowrap sm:px-3"
+            className="sh-spring-tap relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[18px] px-2 py-1 text-xs font-semibold tracking-tight whitespace-nowrap sm:px-3"
             style={
               assistantOpen
                 ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
