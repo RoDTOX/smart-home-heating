@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { CloudAuthScreen, CloudEmptyDevices, CloudTopBar, CloudVerifyBanner, fmtErr as fmtCloudErr } from './components/CloudShell';
+import { useDialog } from './components/controls';
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, MobileTabBar, type ActiveView } from './components/Header';
 import { BoilerIsland, GasIsland, WeatherIsland } from './components/LeftColumn';
@@ -968,6 +969,8 @@ export const App: React.FC = () => {
   const clockHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const clockSs = String(now.getSeconds()).padStart(2, '0');
   const dateRo = `${DAYS_RO[now.getDay()]}, ${now.getDate()} ${MONTHS_RO[now.getMonth()]} ${now.getFullYear()}`;
+
+  const awayDialogRef = useDialog(awayModalOpen, () => setAwayModalOpen(false));
 
   const loadWeather = () => {
     void refreshWeather(systemRef.current.weather.coords).then((changed) => {
@@ -2451,11 +2454,8 @@ export const App: React.FC = () => {
                       <div className="mb-3 md:hidden">
                         <button
                           type="button"
-                          onClick={() => {
-                            const el = document.getElementById('sh-system-state');
-                            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                          }}
-                          className="flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-left text-xs font-semibold"
+                          onClick={() => window.dispatchEvent(new Event('shh-open-system-state'))}
+                          className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-left text-xs font-semibold"
                           style={{
                             background: 'var(--surface)',
                             borderColor: topAlert.severity === 'danger' ? 'var(--danger)' : 'var(--warn)',
@@ -2696,6 +2696,7 @@ export const App: React.FC = () => {
 
         {awayModalOpen && (
           <div
+            ref={awayDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Configurare Mod Plecat"

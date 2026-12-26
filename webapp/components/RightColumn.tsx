@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, CheckCircle2, ChevronDown, Trash2, WifiOff } f
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
 import { GlobalTelemetryChart } from './Charts';
+import { HoldToConfirmButton } from './controls';
 import { getCollapsibleKey, isDesktopExpandedViewport } from './LeftColumn';
 
 interface RightColumnProps {
@@ -38,6 +39,17 @@ export const RightColumn: React.FC<RightColumnProps> = ({
     }
     return isDesktopExpandedViewport();
   });
+  // The phone alert banner jumps here: a collapsed card would show no details
+  useEffect(() => {
+    const onOpen = () => {
+      setSystemOpen(true);
+      window.requestAnimationFrame(() =>
+        document.getElementById('sh-system-state')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+      );
+    };
+    window.addEventListener('shh-open-system-state', onOpen);
+    return () => window.removeEventListener('shh-open-system-state', onOpen);
+  }, []);
   const handleToggleChart = () => {
     const next = !chartOpen;
     setChartOpen(next);
@@ -136,7 +148,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({
                     type="button"
                     aria-pressed={range === r}
                     onClick={() => setRange(r)}
-                    className="sh-spring-tap rounded-[8px] px-2.5 py-0.5 text-[11px] font-semibold"
+                    className="sh-spring-tap min-h-[28px] rounded-[8px] px-3 py-0.5 text-[11px] font-semibold"
                     style={
                       range === r
                         ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
@@ -302,17 +314,14 @@ export const RightColumn: React.FC<RightColumnProps> = ({
                 <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
                   Evenimente recente ({visibleEvents.length})
                 </span>
-                <button
-                  type="button"
-                  onClick={onClearEvents}
+                <HoldToConfirmButton
+                  onConfirm={onClearEvents}
                   disabled={stale}
-                  className="sh-spring-tap inline-flex items-center gap-1 rounded-[8px] px-2 py-1 text-[11px] font-semibold hover:opacity-80 disabled:opacity-50"
+                  label="Curăță jurnalul"
+                  icon={<Trash2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />}
+                  className="inline-flex min-h-[32px] items-center rounded-[10px] px-2.5 py-1 text-[11px] font-semibold hover:opacity-80 disabled:opacity-50"
                   style={{ color: 'var(--muted)', background: 'var(--elev)' }}
-                  aria-label="Curăță jurnalul de evenimente"
-                >
-                  <Trash2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                  <span>Curăță</span>
-                </button>
+                />
               </div>
               <ul
                 ref={eventsListRef}

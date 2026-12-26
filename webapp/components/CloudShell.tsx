@@ -16,6 +16,7 @@ import {
   type CloudUser,
   type NearbyDevice,
 } from '../engine/cloudApi';
+import { useDialog } from './controls';
 
 const ROLE_LABELS_RO: Record<string, string> = {
   owner: 'Proprietar',
@@ -94,7 +95,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
     <div className="mx-auto my-10 w-full max-w-sm px-3">
       <div className="sh-card sh-modal-in p-6">
         <div className="text-center">
-          <div className="text-[11px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--tint)' }}>
+          <div className="text-[11px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--tint-text)' }}>
             SmartHeat Cloud
           </div>
           <h1 className="mt-1.5 text-xl font-semibold tracking-[-0.02em]">
@@ -113,7 +114,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
           <button
             type="button"
             onClick={() => { setMode('login'); setErr(null); setInfo(null); }}
-            className="rounded-lg py-1.5 text-xs font-semibold"
+            className="min-h-[40px] rounded-lg py-1.5 text-xs font-semibold"
             style={mode === 'login' ? { background: 'var(--surface)', color: 'var(--fg)' } : { color: 'var(--muted)' }}
           >
             Autentificare
@@ -121,7 +122,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
           <button
             type="button"
             onClick={() => { setMode('register'); setErr(null); setInfo(null); }}
-            className="rounded-lg py-1.5 text-xs font-semibold"
+            className="min-h-[40px] rounded-lg py-1.5 text-xs font-semibold"
             style={mode === 'register' ? { background: 'var(--surface)', color: 'var(--fg)' } : { color: 'var(--muted)' }}
           >
             Creează cont
@@ -135,6 +136,8 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Nume (ex. Bogdan)"
+              aria-label="Nume"
+              autoComplete="name"
               className="min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
             />
@@ -145,6 +148,11 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="Email"
+            aria-label="Email"
+            autoComplete="username"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
             className="min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
           />
@@ -155,6 +163,8 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               placeholder="Cod 6 caractere"
+              aria-label="Cod de resetare din email"
+              autoComplete="one-time-code"
               className="font-code min-h-[42px] w-full rounded-xl border px-3 text-sm uppercase outline-none"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
             />
@@ -166,19 +176,21 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'reset' ? 'Parolă nouă (min. 8 caractere)' : 'Parolă'}
+              placeholder={mode === 'login' ? 'Parolă' : 'Parolă nouă (min. 8 caractere)'}
+              aria-label={mode === 'login' ? 'Parolă' : 'Parolă nouă, minimum 8 caractere'}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
               className="min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
             />
           )}
 
           {err && (
-            <div className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
+            <div role="alert" className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
               {err}
             </div>
           )}
           {info && (
-            <div className="text-xs font-semibold" style={{ color: 'var(--ok)' }}>
+            <div role="status" className="text-xs font-semibold" style={{ color: 'var(--ok)' }}>
               {info}
             </div>
           )}
@@ -186,7 +198,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
           <button
             type="submit"
             disabled={busy}
-            className="min-h-[42px] w-full rounded-xl px-4 text-xs font-bold disabled:opacity-50"
+            className="min-h-[46px] w-full rounded-xl px-4 text-sm font-bold disabled:opacity-50"
             style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
           >
             {busy
@@ -209,7 +221,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
             setErr(null);
             setInfo(null);
           }}
-          className="mt-3 w-full text-center text-[11px] font-medium underline opacity-75 hover:opacity-100"
+          className="mt-2 min-h-[40px] w-full text-center text-xs font-medium underline opacity-75 hover:opacity-100"
           style={{ color: 'var(--muted)' }}
         >
           {mode === 'reset' ? 'Înapoi la autentificare' : 'Ai uitat parola?'}
@@ -221,7 +233,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
             target="_blank"
             rel="noopener noreferrer"
             className="font-semibold underline opacity-85 hover:opacity-100"
-            style={{ color: 'var(--tint)' }}
+            style={{ color: 'var(--tint-text)' }}
           >
             Ghid de instalare &amp; Manual client
           </a>
@@ -299,6 +311,8 @@ export const CloudTopBar: React.FC<{
 }> = ({ user, devices, selectedId, onSelectDevice, onDevicesChanged, onLogout, onToast }) => {
   const [claimOpen, setClaimOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const claimDialogRef = useDialog(claimOpen, () => setClaimOpen(false));
+  const shareDialogRef = useDialog(shareOpen, () => setShareOpen(false));
   const [claimCode, setClaimCode] = useState('');
   const [claimName, setClaimName] = useState('');
   const [nearby, setNearby] = useState<NearbyDevice[]>([]);
@@ -438,7 +452,7 @@ export const CloudTopBar: React.FC<{
       >
         <div className="mx-auto flex max-w-[1440px] flex-nowrap items-center justify-between gap-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span className="hidden items-center gap-1 font-bold sm:inline-flex" style={{ color: 'var(--tint)' }}>
+            <span className="hidden items-center gap-1 font-bold sm:inline-flex" style={{ color: 'var(--tint-text)' }}>
               <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Cloud
             </span>
@@ -560,9 +574,11 @@ export const CloudTopBar: React.FC<{
 
       {claimOpen && (
         <div
+          ref={claimDialogRef}
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          aria-label="Adaugă placă SmartHeating"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 p-4"
           onClick={(e) => { if (e.target === e.currentTarget) setClaimOpen(false); }}
         >
           <form onSubmit={(e) => void handleClaim(e)} className="sh-card w-full max-w-sm p-5">
@@ -637,9 +653,11 @@ export const CloudTopBar: React.FC<{
 
       {shareOpen && current && (
         <div
+          ref={shareDialogRef}
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          aria-label={`Administrare și partajare ${current.name}`}
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 p-4"
           onClick={(e) => { if (e.target === e.currentTarget) setShareOpen(false); }}
         >
           <div className="sh-card w-full max-w-md p-5">
@@ -811,7 +829,7 @@ const NearbyBoardList: React.FC<{
       className="mt-3 space-y-2 rounded-xl border p-3 text-left"
       style={{ background: 'var(--elev)', borderColor: 'var(--tint)' }}
     >
-      <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--tint)' }}>
+      <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--tint-text)' }}>
         Plăci detectate în rețeaua ta ({nearby.length})
       </div>
       <input
@@ -927,7 +945,7 @@ export const CloudEmptyDevices: React.FC<{ onClaimed: (dev: CloudDevice) => void
         disabled={scanBusy}
         onClick={() => void refreshNearby()}
         className="mt-3 text-[11px] font-semibold underline opacity-80 hover:opacity-100"
-        style={{ color: 'var(--tint)' }}
+        style={{ color: 'var(--tint-text)' }}
       >
         {scanBusy ? 'Caut în rețea…' : 'Caută din nou în rețeaua mea'}
       </button>
@@ -996,7 +1014,7 @@ export const CloudEmptyDevices: React.FC<{ onClaimed: (dev: CloudDevice) => void
       )}
 
       <div className="mt-3 text-[11px]">
-        <a href="/guide" target="_blank" rel="noopener noreferrer" className="font-semibold underline" style={{ color: 'var(--tint)' }}>
+        <a href="/guide" target="_blank" rel="noopener noreferrer" className="font-semibold underline" style={{ color: 'var(--tint-text)' }}>
           Ghid de instalare pas cu pas
         </a>
       </div>
