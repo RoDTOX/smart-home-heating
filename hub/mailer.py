@@ -169,3 +169,18 @@ def send_activation_email(
         html_body,
         f"device activated for {to_email}: {device_name} serial={serial} ip={lan_ip}",
     )
+
+
+def send_test_email(to_email: str, base_url: str = "") -> dict:
+    root = base_url.rstrip("/") or "https://heating.mysmarthome.cc"
+    text = (
+        f"Acesta este un email de test trimis din panoul MySmartHome Server Admin ({root}/admin).\n"
+        f"Configuratia SMTP functioneaza corect.\n"
+    )
+    return _send_email(
+        to_email,
+        "MySmartHome - Test configurare SMTP",
+        text,
+        None,
+        f"SMTP test email requested for {to_email}",
+    )

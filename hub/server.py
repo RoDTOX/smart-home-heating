@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 from http.cookies import SimpleCookie
@@ -30,7 +31,7 @@ from crypto_v1 import (
     load_or_create_hub_key,
 )
 from db import HubDB, SNAPSHOT_KEYS, sanitize_audit_payload
-from mailer import is_smtp_configured, send_activation_email, send_reset_email, send_verification_email
+from mailer import is_smtp_configured, send_activation_email, send_reset_email, send_test_email, send_verification_email
 from ratelimit import RateLimiter
 from totp import (
     consume_recovery_code,
@@ -648,6 +649,22 @@ class HubHandler(BaseHTTPRequestHandler):
             ov["otaLatest"] = load_latest_manifest(self.ota_dir)
             ov["otaFiles"] = describe_ota_files(self.ota_dir)
             ov["smtpConfigured"] = is_smtp_configured()
+            db_file = self.ota_dir.parent / "hub.db"
+            try:
+                db_size = db_file.stat().st_size if db_file.exists() else 0
+            except OSError:
+                db_size = 0
+            try:
+                disk_free = shutil.disk_usage(self.ota_dir).free
+            except OSError:
+                disk_free = 0
+            started = int(getattr(self.server, "started_at", int(time.time())))
+            ov["serverHealth"] = {
+                "uptimeSec": max(0, int(time.time()) - started),
+                "dbSizeBytes": db_size,
+                "diskFreeBytes": disk_free,
+                "otaHistory": self.db.list_audit(category="ota", limit=8),
+            }
             self.send_json(200, ov)
             return
 
@@ -659,11 +676,28 @@ class HubHandler(BaseHTTPRequestHandler):
                 lim = int((qs.get("limit") or ["200"])[0])
             except ValueError:
                 lim = 200
+            try:
+                off = int((qs.get("offset") or ["0"])[0])
+            except ValueError:
+                off = 0
+            try:
+                since_val = int((qs.get("since") or ["0"])[0])
+            except ValueError:
+                since_val = 0
             cat = (qs.get("category") or [""])[0].strip() or None
             dev_filter = (qs.get("device_id") or [""])[0].strip() or None
+            out_filter = (qs.get("outcome") or [""])[0].strip() or None
             q_filter = (qs.get("q") or [""])[0].strip() or None
             fmt = ((qs.get("format") or ["json"])[0] or "json").strip().lower()
-            rows = self.db.list_audit(device_id=dev_filter, category=cat, q=q_filter, limit=lim)
+            rows = self.db.list_audit(
+                device_id=dev_filter,
+                category=cat,
+                q=q_filter,
+                limit=lim,
+                outcome=out_filter,
+                since_ts=(since_val if since_val > 0 else None),
+                offset=off,
+            )
             self._send_audit_response(rows, fmt, "audit-server.csv")
             return
 
@@ -671,6 +705,8 @@ class HubHandler(BaseHTTPRequestHandler):
             if not self.require_admin():
                 return
             st = self.db.get_ai_settings()
+            ov = self.db.admin_overview()
+            s = ov.get("summary") or {}
             masked = [f"...{k[-4:]}" if len(k) > 4 else "****" for k in st["apiKeys"]]
             self.send_json(
                 200,
@@ -684,6 +720,22 @@ class HubHandler(BaseHTTPRequestHandler):
                     "dailyPoolLimit": st["dailyPoolLimit"],
                     "userMinDaily": st["userMinDaily"],
                     "userMaxDaily": st["userMaxDaily"],
+                    "usageToday": {
+                        "poolUsed": s.get("aiPoolUsedToday", 0),
+                        "poolLimit": st["dailyPoolLimit"],
+                        "activeUsers": s.get("aiActiveUsers", 1),
+                        "computedUserLimit": s.get("aiUserLimit", st["userMinDaily"]),
+                        "users": [
+                            {
+                                "id": u["id"],
+                                "email": u["email"],
+                                "name": u["name"],
+                                "used": u.get("aiUsedToday", 0),
+                                "limit": u.get("aiLimitToday", st["userMinDaily"]),
+                            }
+                            for u in (ov.get("users") or [])
+                        ],
+                    },
                 },
             )
             return
@@ -967,6 +1019,113 @@ class HubHandler(BaseHTTPRequestHandler):
                     "userMaxDaily": st["userMaxDaily"],
                 },
             )
+            return
+
+        if path == "/api/admin/ai/test":
+            if not self.require_admin():
+                return
+            st = self.db.get_ai_settings()
+            keys = st["apiKeys"]
+            if not keys:
+                self.send_json(400, {"status": "error", "error": "no_api_keys_configured"})
+                return
+            test_payload = json.dumps(
+                {
+                    "contents": [{"role": "user", "parts": [{"text": "Răspunde strict cu cuvântul: OK"}]}],
+                    "generationConfig": {"maxOutputTokens": 12},
+                }
+            ).encode("utf-8")
+            candidates: list[str] = []
+            for m in [st["model"], *st["fallbackModels"]]:
+                if m and m not in candidates:
+                    candidates.append(m)
+            t0 = time.time()
+            last_err = "Eroare apel Gemini API."
+            last_code = 502
+            for m in candidates:
+                for api_key in keys:
+                    masked_k = f"...{api_key[-4:]}" if len(api_key) > 4 else "****"
+                    req = UrlRequest(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                        data=test_payload,
+                        method="POST",
+                        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                    )
+                    try:
+                        with urlopen(req, timeout=15) as r:
+                            raw = json.loads(r.read().decode("utf-8"))
+                        cands = raw.get("candidates") or []
+                        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                        txt = "".join(
+                            str(p.get("text") or "")
+                            for p in parts
+                            if isinstance(p, dict) and not p.get("thought")
+                        ).strip()
+                        ms = int(round((time.time() - t0) * 1000))
+                        self.send_json(
+                            200,
+                            {
+                                "status": "ok",
+                                "model": m,
+                                "keyMasked": masked_k,
+                                "latencyMs": ms,
+                                "reply": txt or "OK",
+                            },
+                        )
+                        return
+                    except HTTPError as he:
+                        last_code = he.code
+                        try:
+                            ej = json.loads(he.read().decode("utf-8", errors="replace"))
+                            last_err = f"{m} ({masked_k}): {(ej.get('error') or {}).get('message') or ('HTTP ' + str(he.code))}"
+                        except Exception:
+                            last_err = f"{m} ({masked_k}): HTTP {he.code}"
+                        if he.code in (429, 403):
+                            continue
+                        if he.code in (404, 503):
+                            break
+                    except (URLError, TimeoutError, OSError) as ue:
+                        last_code = 504
+                        last_err = f"{m} ({masked_k}): {ue}"
+                        continue
+            self.send_json(last_code, {"status": "error", "error": last_err})
+            return
+
+        if path == "/api/admin/smtp/test":
+            if not self.require_admin():
+                return
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            to_email = str(body.get("email") or "").strip()
+            if not to_email or "@" not in to_email:
+                self.send_json(400, {"status": "error", "error": "invalid_email"})
+                return
+            res = send_test_email(to_email, self.public_base_url())
+            self._audit("admin", "smtp_test", actor_role="admin", target=to_email, detail=f"sent={bool(res.get('sent'))}")
+            self.send_json(200, {"status": "ok", "sent": bool(res.get("sent")), "fallback": bool(res.get("fallback"))})
+            return
+
+        if path == "/api/admin/ota/check-all":
+            if not self.require_admin():
+                return
+            ov = self.db.admin_overview()
+            queued = 0
+            now_ts = int(time.time())
+            for d in ov.get("devices") or []:
+                if not d.get("online") or not d.get("supportsCommands"):
+                    continue
+                did = d["id"]
+                cid, qerr = self.db.enqueue_command(
+                    did, "admin", "/api/ota/check", "application/x-www-form-urlencoded", "", ttl_sec=CMD_TTL_SEC
+                )
+                if cid and not qerr:
+                    queued += 1
+                    hb_gen = int(self.server.ota_hb_gen.get(did, 0))  # type: ignore[attr-defined]
+                    self.server.ota_pending[did] = {"state": "checking", "expiresAt": now_ts + 35, "hbGen": hb_gen}  # type: ignore[attr-defined]
+            self._audit("ota", "ota_check_all", actor_role="admin", detail=f"queued={queued}")
+            self.send_json(200, {"status": "ok", "queued": queued})
             return
 
         if path == "/api/assistant/chat":
@@ -1298,6 +1457,142 @@ class HubHandler(BaseHTTPRequestHandler):
             self.send_json(200, {"status": "ok", "sent": bool(mail_res.get("sent")), "email": user["email"]})
             return
 
+        m_adm_vman = re.match(r"^/api/admin/users/([^/]+)/verify-email$", path)
+        if m_adm_vman:
+            if not self.require_admin():
+                return
+            uid = unquote(m_adm_vman.group(1))
+            ok, uerr = self.db.admin_verify_user_email(uid)
+            if not ok:
+                self.send_json(404, {"status": "error", "error": uerr or "user_not_found"})
+                return
+            self._audit("admin", "user_verify_manual", actor_role="admin", target=uid)
+            self.send_json(200, {"status": "ok", "userId": uid})
+            return
+
+        m_adm_rst = re.match(r"^/api/admin/users/([^/]+)/reset-code$", path)
+        if m_adm_rst:
+            if not self.require_admin():
+                return
+            uid = unquote(m_adm_rst.group(1))
+            user = self.db.admin_get_user(uid)
+            if not user:
+                self.send_json(404, {"status": "error", "error": "user_not_found"})
+                return
+            code, _ = self.db.create_reset_token(user["email"])
+            if not code:
+                self.send_json(500, {"status": "error", "error": "reset_token_failed"})
+                return
+            mail_res = send_reset_email(user["email"], code, self.public_base_url())
+            self._audit("admin", "user_reset_code", actor_role="admin", target=user["email"])
+            self.send_json(
+                200,
+                {
+                    "status": "ok",
+                    "email": user["email"],
+                    "code": code,
+                    "sent": bool(mail_res.get("sent")),
+                    "expiresInSec": 900,
+                },
+            )
+            return
+
+        m_adm_role = re.match(r"^/api/admin/users/([^/]+)/role$", path)
+        if m_adm_role:
+            if not self.require_admin():
+                return
+            uid = unquote(m_adm_role.group(1))
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            new_role = str(body.get("role") or "").strip()
+            ok, uerr = self.db.admin_set_user_role(uid, new_role)
+            if not ok:
+                code = 404 if uerr == "user_not_found" else 400
+                self.send_json(code, {"status": "error", "error": uerr or "role_change_failed"})
+                return
+            self._audit("admin", "user_role_change", actor_role="admin", target=uid, detail=f"role={new_role}")
+            self.send_json(200, {"status": "ok", "userId": uid, "role": new_role})
+            return
+
+        m_adm_del = re.match(r"^/api/admin/users/([^/]+)/delete$", path)
+        if m_adm_del:
+            if not self.require_admin():
+                return
+            uid = unquote(m_adm_del.group(1))
+            user = self.db.admin_get_user(uid)
+            ok, uerr = self.db.admin_delete_user(uid)
+            if not ok:
+                code = 404 if uerr == "user_not_found" else 400
+                self.send_json(code, {"status": "error", "error": uerr or "delete_failed"})
+                return
+            self._audit("admin", "user_delete", actor_role="admin", target=(user["email"] if user else uid))
+            self.send_json(200, {"status": "ok", "userId": uid})
+            return
+
+        m_adm_dren = re.match(r"^/api/admin/devices/([^/]+)/rename$", path)
+        if m_adm_dren:
+            if not self.require_admin():
+                return
+            dev_id = unquote(m_adm_dren.group(1))
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            new_name = str(body.get("name") or "").strip()
+            ok, derr = self.db.admin_rename_device(dev_id, new_name)
+            if not ok:
+                code = 404 if derr == "device_not_found" else 400
+                self.send_json(code, {"status": "error", "error": derr or "rename_failed"})
+                return
+            self._audit("device", "device_rename_admin", actor_role="admin", device_id=dev_id, detail=f"name={new_name[:48]}")
+            self.send_json(200, {"status": "ok", "deviceId": dev_id, "name": new_name[:48]})
+            return
+
+        m_adm_dact = re.match(r"^/api/admin/devices/([^/]+)/action$", path)
+        if m_adm_dact:
+            if not self.require_admin():
+                return
+            dev_id = unquote(m_adm_dact.group(1))
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            act = str(body.get("action") or "").strip()
+            act_map = {
+                "ota_check": "/api/ota/check",
+                "ota_pull": "/api/ota/pull",
+                "reboot": "/api/system/reboot",
+            }
+            cmd_path = act_map.get(act)
+            if not cmd_path:
+                self.send_json(400, {"status": "error", "error": "invalid_action"})
+                return
+            cid, qerr = self.db.enqueue_command(
+                dev_id, "admin", cmd_path, "application/x-www-form-urlencoded", "", ttl_sec=CMD_TTL_SEC
+            )
+            if not cid or qerr:
+                self.send_json(429, {"status": "error", "error": qerr or "command_queue_full"})
+                return
+            now_ts = int(time.time())
+            if act in ("ota_check", "ota_pull"):
+                hb_gen = int(self.server.ota_hb_gen.get(dev_id, 0))  # type: ignore[attr-defined]
+                self.server.ota_pending[dev_id] = {  # type: ignore[attr-defined]
+                    "state": "checking" if act == "ota_check" else "downloading",
+                    "expiresAt": now_ts + (35 if act == "ota_check" else 150),
+                    "hbGen": hb_gen,
+                }
+            self._audit(
+                "ota" if act.startswith("ota_") else "device",
+                f"admin_{act}",
+                actor_role="admin",
+                device_id=dev_id,
+                target=cmd_path,
+            )
+            self.send_json(200, {"status": "ok", "deviceId": dev_id, "action": act, "commandId": cid})
+            return
+
         if path == "/api/auth/register":
             body, err = self.read_json_body(4096)
             if err:
@@ -1450,6 +1745,33 @@ class HubHandler(BaseHTTPRequestHandler):
             if tok:
                 self.db.delete_session(tok)
             self.send_json(200, {"status": "ok"}, [self.session_cookie_header("", clear=True)])
+            return
+
+        if path == "/api/auth/change-password":
+            user = self.require_user()
+            if not user:
+                return
+            body, err = self.read_json_body(2048)
+            if err:
+                self.send_json(400, {"status": "error", "error": err})
+                return
+            ckey = f"{user['id']}|{self._client_wan_ip()}"
+            if self.limiter.blocked("chg_pw", ckey, 6, 900):
+                self._too_many(900)
+                return
+            ok, cerr = self.db.change_user_password(
+                user["id"],
+                str(body.get("oldPassword") or ""),
+                str(body.get("newPassword") or ""),
+                keep_session_token=self.get_session_token() or "",
+            )
+            if not ok:
+                self.limiter.hit("chg_pw", ckey, 900)
+                self.send_json(400, {"status": "error", "error": cerr or "password_change_failed"})
+                return
+            self.limiter.clear("chg_pw", ckey)
+            self._audit("security", "password_change", actor_user_id=user["id"], actor_email=user["email"], actor_role=user["role"])
+            self.send_json(200, {"status": "ok"})
             return
 
         if path == "/api/auth/forgot":
@@ -2124,6 +2446,7 @@ def make_server(host: str = "0.0.0.0", port: int = PORT, data_dir: Path = DATA_D
     srv.ota_pending = {}  # type: ignore[attr-defined]
     srv.ota_hb_gen = {}  # type: ignore[attr-defined]
     srv.active_viewers = {}  # type: ignore[attr-defined]
+    srv.started_at = int(time.time())  # type: ignore[attr-defined]
     return srv
 
 

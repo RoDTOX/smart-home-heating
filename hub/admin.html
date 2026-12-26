@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SmartHeat — Administrare server</title>
+<title>MySmartHome — Administrare server</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -18,42 +18,51 @@
   }
   *{box-sizing:border-box}
   body{margin:0;font-family:var(--ui);font-variant-numeric:tabular-nums;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
-  .wrap{max-width:1280px;margin:0 auto;padding:24px 20px 56px}
+  a{color:var(--info);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1320px;margin:0 auto;padding:22px 18px 56px}
   .login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-  .card{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
-  .login-card{width:100%;max-width:410px}
-  h1{margin:0 0 6px;font-size:21px;font-weight:600;letter-spacing:-0.02em;display:flex;align-items:center;gap:8px}
-  h2{margin:0 0 12px;font-size:16px;font-weight:600;letter-spacing:-0.015em}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:20px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
+  .login-card{width:100%;max-width:420px}
+  h1{margin:0 0 4px;font-size:20px;font-weight:600;letter-spacing:-0.02em;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  h2{margin:0 0 10px;font-size:15.5px;font-weight:600;letter-spacing:-0.015em}
   .muted{color:var(--muted);font-size:12.5px}
-  label{display:block;font-size:12px;font-weight:500;color:#cbd5e1;margin:12px 0 6px}
-  input,select{width:100%;font-family:var(--ui);padding:9px 12px;border-radius:10px;border:1px solid var(--border);background:#0B0D11;color:var(--text);font-size:13px}
-  input:focus,select:focus{outline:none;border-color:var(--accent)}
-  button{cursor:pointer;font-family:var(--ui);border-radius:10px;border:1px solid var(--border);background:var(--panel2);color:var(--text);padding:8px 14px;font-size:13px;font-weight:600;transition:.15s}
-  button:hover{border-color:#3b4b6b}
+  label{display:block;font-size:12px;font-weight:500;color:#cbd5e1;margin:11px 0 5px}
+  input,select,textarea{width:100%;font-family:var(--ui);padding:9px 11px;border-radius:10px;border:1px solid var(--border);background:#0B0D11;color:var(--text);font-size:13px}
+  textarea{font-family:var(--mono);resize:vertical}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
+  button,.btn-link{cursor:pointer;font-family:var(--ui);border-radius:10px;border:1px solid var(--border);background:var(--panel2);color:var(--text);padding:8px 13px;font-size:12.5px;font-weight:600;transition:.15s;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;white-space:nowrap}
+  button:hover,.btn-link:hover{border-color:#3b4b6b;text-decoration:none}
   button.pri{background:var(--accent);border-color:var(--accent);color:#111827}
   button.pri:hover{background:var(--accent2);color:#fff}
   button.danger{background:var(--err-bg);border-color:#7f1d1d;color:#fecaca}
   button.danger:hover{background:#521519}
-  button.sm{padding:5px 10px;font-size:12px}
+  button.sm,.btn-link.sm{padding:5px 9px;font-size:11.5px;border-radius:8px}
   button:disabled{opacity:.5;cursor:not-allowed}
-  .topbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:20px}
+  .topbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:18px}
   .topbar-right{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:14px;margin-bottom:18px}
-  .kpi{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px 18px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;margin-bottom:16px}
+  .kpi{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px 16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
   .kpi .lbl{font-size:11px;font-weight:500;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-  .kpi .val{font-size:26px;font-weight:700;letter-spacing:-0.025em;margin-top:4px;font-variant-numeric:tabular-nums}
+  .kpi .val{font-size:24px;font-weight:700;letter-spacing:-0.025em;margin-top:4px;font-variant-numeric:tabular-nums}
   .kpi .sub{font-size:12px;color:var(--muted);margin-top:2px}
-  .dists{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-bottom:18px}
+  .dists{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:16px}
   .pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-  .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11.5px;background:var(--panel2);border:1px solid var(--border);font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .pill{display:inline-flex;align-items:center;gap:5px;padding:2.5px 8.5px;border-radius:999px;font-size:11.5px;background:var(--panel2);border:1px solid var(--border);font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
   .pill.ok{background:var(--ok-bg);border-color:#14532d;color:#86efac}
   .pill.err{background:var(--err-bg);border-color:#7f1d1d;color:#fca5a5}
   .pill.warn{background:var(--warn-bg);border-color:#78350f;color:#fde68a}
-  .tabs{display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:14px}
-  .tab{background:transparent;border:none;border-bottom:2px solid transparent;border-radius:0;padding:10px 14px;color:var(--muted)}
+  .pill.info{background:rgba(96,165,250,.14);border-color:rgba(96,165,250,.4);color:#bfdbfe}
+  .filter-pills{display:flex;flex-wrap:wrap;gap:6px}
+  .fpill{padding:5px 11px;border-radius:999px;font-size:12px;font-weight:600;background:var(--panel);border:1px solid var(--border);color:var(--muted)}
+  .fpill.active{background:rgba(234,122,30,.16);border-color:var(--accent);color:var(--text)}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:14px;overflow-x:auto;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+  .tab{background:transparent;border:none;border-bottom:2px solid transparent;border-radius:0;padding:10px 13px;color:var(--muted);flex-shrink:0}
   .tab.active{color:var(--accent);border-bottom-color:var(--accent)}
-  .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
-  .toolbar input{max-width:340px}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .toolbar-left{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1;min-width:240px}
+  .toolbar input[type="search"]{max-width:300px}
+  .toolbar select{width:auto;min-width:140px}
   .tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
   table{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
   th,td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
@@ -66,22 +75,24 @@
   .dot.nev{background:#64748b}
   .mono{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12px}
   code,pre{font-family:var(--mono);font-variant-numeric:tabular-nums}
-  .actions{display:flex;flex-wrap:wrap;gap:6px}
+  .actions{display:flex;flex-wrap:wrap;gap:5px}
   .msg{margin-top:10px;padding:9px 12px;border-radius:9px;font-size:13px;display:none}
   .msg.show{display:block}
   .msg.ok{background:var(--ok-bg);border:1px solid #14532d;color:#bbf7d0}
   .msg.err{background:var(--err-bg);border:1px solid #7f1d1d;color:#fecaca}
   .msg.info{background:rgba(96,165,250,.12);border:1px solid rgba(96,165,250,.38);color:#bfdbfe}
-  .toast{position:fixed;right:18px;bottom:18px;z-index:200;max-width:360px;padding:10px 14px;border-radius:10px;font-size:13px;background:#1e293b;border:1px solid var(--border);box-shadow:0 10px 28px rgba(0,0,0,.45);display:none}
+  .toast{position:fixed;right:18px;bottom:18px;z-index:250;max-width:360px;padding:10px 14px;border-radius:10px;font-size:13px;background:#1e293b;border:1px solid var(--border);box-shadow:0 10px 28px rgba(0,0,0,.45);display:none}
   .toast.show{display:block}
   .toast.ok{border-color:#15803d;background:var(--ok-bg);color:#bbf7d0}
   .toast.err{border-color:#b91c1c;background:var(--err-bg);color:#fecaca}
-  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:100;display:none;align-items:center;justify-content:center;padding:16px}
+  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:150;display:none;align-items:center;justify-content:center;padding:16px}
   .modal-bg.open{display:flex}
-  .modal{background:var(--panel);border:1px solid var(--border);border-radius:14px;width:100%;max-width:920px;max-height:88vh;display:flex;flex-direction:column}
-  .modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border)}
+  .modal{background:var(--panel);border:1px solid var(--border);border-radius:14px;width:100%;max-width:940px;max-height:88vh;display:flex;flex-direction:column}
+  .modal.sm-modal{max-width:440px}
+  .modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 18px;border-bottom:1px solid var(--border)}
   .modal-body{padding:16px 18px;overflow:auto}
   pre{margin:8px 0 0;padding:12px;border-radius:10px;background:#0B0D11;border:1px solid var(--border);overflow:auto;font-size:12px;line-height:1.4;color:#cbd5e1}
+  .snap-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
   .snap-block{margin-bottom:16px}
   .snap-head{display:flex;align-items:center;justify-content:space-between}
   .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
@@ -94,16 +105,24 @@
   .ota-file-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:10px;background:#0B0D11;border:1px solid var(--border)}
   .ota-file-title{font-weight:600;font-size:13px}
   .ota-meta{display:flex;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:12px;font-family:var(--ui);font-variant-numeric:tabular-nums;margin-top:2px}
+  .prog-track{height:8px;border-radius:999px;background:#0B0D11;border:1px solid var(--border);overflow:hidden;margin-top:8px}
+  .prog-fill{height:100%;background:var(--ok);transition:width .25s}
   details.ota-raw{margin-top:10px}
   details.ota-raw summary{cursor:pointer;color:var(--info);font-size:12px;font-weight:600;user-select:none}
+  .code-box{font-family:var(--mono);font-size:22px;font-weight:700;letter-spacing:.16em;text-align:center;padding:12px;border-radius:10px;background:#0B0D11;border:1px solid var(--border);color:#fde68a;margin:10px 0}
   .hidden{display:none!important}
+  @media (max-width:640px){
+    .wrap{padding:14px 12px 44px}
+    .card{padding:15px}
+    .toolbar input[type="search"]{max-width:none;width:100%}
+  }
 </style>
 </head>
 <body>
 
 <div id="loginView" class="login-wrap">
   <div class="card login-card">
-    <h1>SmartHeat Admin</h1>
+    <h1>MySmartHome Admin</h1>
     <p class="muted">Autentificare cu contul tău superadmin (email + parolă + 2FA) sau cu Admin Token.</p>
     <div class="tabs" style="margin-bottom:10px">
       <button type="button" class="tab active" id="modeAccountBtn">Cont Superadmin</button>
@@ -129,38 +148,52 @@
       </div>
       <div id="loginMsg" class="msg err"></div>
     </form>
+    <div style="margin-top:14px;text-align:center">
+      <a href="/" class="muted">&larr; Înapoi la aplicația MySmartHome</a>
+    </div>
   </div>
 </div>
 
 <div id="appView" class="wrap hidden">
   <div class="topbar">
     <div>
-      <h1>SmartHeat · Server Admin <span id="smtpBadge" class="pill">SMTP —</span></h1>
+      <h1>MySmartHome &middot; Server Admin <span id="smtpBadge" class="pill">SMTP —</span></h1>
       <div class="muted" id="lastRefresh">Se încarcă datele...</div>
     </div>
     <div class="topbar-right">
+      <a href="/" class="btn-link sm">&larr; Aplicație</a>
       <label style="margin:0;display:flex;align-items:center;gap:6px;font-weight:500;cursor:pointer">
         <input id="autoRefresh" type="checkbox" checked style="width:auto"> Auto 30s
       </label>
-      <button id="refreshBtn">Reîncarcă</button>
-      <button id="logoutBtn" class="danger">Deconectare</button>
+      <button id="refreshBtn" class="sm">Reîncarcă</button>
+      <button id="logoutBtn" class="danger sm">Deconectare</button>
     </div>
   </div>
 
   <div class="kpis" id="kpiGrid"></div>
   <div class="dists" id="distGrid"></div>
 
-  <div class="tabs">
-    <button class="tab active" data-tab="devices">Plăci &amp; Debug</button>
-    <button class="tab" data-tab="users">Clienți</button>
-    <button class="tab" data-tab="ota">Update Site &amp; Plăci</button>
-    <button class="tab" data-tab="audit">Audit &amp; Loguri</button>
-    <button class="tab" data-tab="security">Securitate 2FA</button>
+  <div class="tabs" id="mainTabs">
+    <button type="button" class="tab active" data-tab="devices">Plăci &amp; Debug</button>
+    <button type="button" class="tab" data-tab="users">Clienți</button>
+    <button type="button" class="tab" data-tab="ota">Update Site &amp; Plăci</button>
+    <button type="button" class="tab" data-tab="ai">AI &amp; Cote</button>
+    <button type="button" class="tab" data-tab="audit">Audit &amp; Loguri</button>
+    <button type="button" class="tab" data-tab="security">Securitate &amp; Server</button>
   </div>
 
   <section id="tab-devices">
     <div class="toolbar">
-      <input id="devSearch" type="search" placeholder="Caută serial, MAC, email, IP, FW, UI, DTC...">
+      <div class="toolbar-left">
+        <div class="filter-pills" id="devFilterPills">
+          <button type="button" class="fpill active" data-dfilter="all">Toate</button>
+          <button type="button" class="fpill" data-dfilter="online">Online</button>
+          <button type="button" class="fpill" data-dfilter="offline">Offline</button>
+          <button type="button" class="fpill" data-dfilter="dtc">Cu DTC</button>
+          <button type="button" class="fpill" data-dfilter="outdated">FW vechi</button>
+        </div>
+        <input id="devSearch" type="search" placeholder="Caută serial, nume, MAC, email, IP, FW...">
+      </div>
       <div class="muted" id="devCount"></div>
     </div>
     <div class="tbl-wrap">
@@ -169,10 +202,11 @@
           <tr>
             <th>Stare</th>
             <th>Placă / Serial</th>
-            <th>FW / UI</th>
+            <th>FW / OTA</th>
+            <th>Telemetrie Live</th>
             <th>IP LAN &amp; Activitate</th>
             <th>Membri</th>
-            <th>DTC / Debug</th>
+            <th>DTC</th>
             <th>Acțiuni</th>
           </tr>
         </thead>
@@ -183,7 +217,9 @@
 
   <section id="tab-users" class="hidden">
     <div class="toolbar">
-      <input id="userSearch" type="search" placeholder="Caută email, nume, rol...">
+      <div class="toolbar-left">
+        <input id="userSearch" type="search" placeholder="Caută email, nume, rol...">
+      </div>
       <div class="muted" id="userCount"></div>
     </div>
     <div class="tbl-wrap">
@@ -193,8 +229,9 @@
             <th>Email</th>
             <th>Nume / Rol</th>
             <th>Verificat</th>
+            <th>AI azi</th>
             <th>Plăci</th>
-            <th>Sesiuni active</th>
+            <th>Sesiuni</th>
             <th>Creat la</th>
             <th>Acțiuni</th>
           </tr>
@@ -205,11 +242,22 @@
   </section>
 
   <section id="tab-ota" class="hidden">
+    <div class="card" style="margin-bottom:14px">
+      <div class="ota-card-head">
+        <div>
+          <h2 style="margin-bottom:2px">Stare Flotă Firmware</h2>
+          <div class="muted" id="fleetSummaryText">Se calculează distribuția versiunilor...</div>
+        </div>
+        <button type="button" id="otaCheckAllBtn" class="sm">Verifică OTA pe toate plăcile online</button>
+      </div>
+      <div class="prog-track"><div class="prog-fill" id="fleetProgFill" style="width:0%"></div></div>
+    </div>
+
     <div class="card ota-guide">
       <h2>Ce actualizezi de pe această pagină</h2>
       <ul>
         <li><strong>Interfața Web (<code>index.html.gz</code>)</strong> — actualizează <strong>imediat</strong> site-ul <code>heating.mysmarthome.cc</code> (la următorul refresh). Nu modifică firmware-ul plăcilor ESP32.</li>
-        <li><strong>Firmware ESP32 (<code>firmware.bin</code> + <code>latest.json</code>)</strong> — publică un pachet în Cloud (Pull-OTA). Versiunile normale se instalează manual de utilizator; cele marcate <code>critical: true</code> (semnate ECDSA cu <code>tools/sh_publish_ota.py --critical</code>) pornesc automat în siguranță prin oprire controlată (respectând <code>100% Local</code>).</li>
+        <li><strong>Firmware ESP32 (<code>firmware.bin</code> + <code>latest.json</code>)</strong> — publică un pachet în Cloud (Pull-OTA). Versiunile normale se instalează la cerere; cele marcate <code>critical: true</code> (semnate ECDSA cu <code>tools/sh_publish_ota.py --critical</code>) pornesc automat prin oprire controlată a centralei.</li>
       </ul>
     </div>
 
@@ -233,9 +281,9 @@
       <div class="card">
         <div class="ota-card-head">
           <h2>Publicare Firmware ESP32 (Pull-OTA)</h2>
-          <span class="pill warn">Manual pe plăci</span>
+          <span class="pill warn">Depozit OTA</span>
         </div>
-        <p class="muted">Mai întâi încarcă <code>firmware.bin</code> (binar curat, fără Wi-Fi/parole personale), apoi <code>latest.json</code> (manifestul semnat ECDSA care anunță versiunea nouă).</p>
+        <p class="muted">Mai întâi încarcă <code>firmware.bin</code> (binar curat, fără date personale), apoi <code>latest.json</code> (manifestul semnat ECDSA care anunță versiunea nouă).</p>
         <form id="otaForm">
           <label for="otaFileType">Tip fișier</label>
           <select id="otaFileType">
@@ -257,88 +305,108 @@
       <h2>Fișiere active acum pe server</h2>
       <div id="otaFilesBox" class="muted">Se încarcă...</div>
       <div id="otaManifestBox" style="margin-top:12px"></div>
+      <div id="otaHistoryBox" style="margin-top:14px"></div>
     </div>
   </section>
 
-  <section id="tab-security" class="hidden">
-    <div class="card" style="max-width:540px">
-      <h2>Autentificare în 2 pași (TOTP / Google Authenticator)</h2>
-      <p class="muted">Protejează panoul <code>/admin</code> cu un cod rotativ de 6 cifre, atât la login cu contul superadmin, cât și cu <code>SH_HUB_ADMIN_TOKEN</code>. Fără telefon nu intră nimeni.</p>
-      <div id="secStatus" class="msg show">Se verifică starea 2FA...</div>
-      <div id="secSetupBox" class="hidden" style="margin-top:14px">
-        <div id="secQr" style="background:#fff;padding:12px;border-radius:12px;display:inline-block"></div>
-        <div class="muted" style="margin-top:8px">Cheie manuală: <code id="secSecret" class="mono"></code></div>
-        <form id="secEnableForm" style="margin-top:12px">
-          <label for="secCodeInput">Introdu codul de 6 cifre din aplicație</label>
-          <input id="secCodeInput" type="text" autocomplete="one-time-code" inputmode="numeric" placeholder="123456" required>
-          <div style="margin-top:10px"><button type="submit" class="pri">Activează 2FA</button></div>
-        </form>
-      </div>
-      <div id="secRecoveryBox" class="hidden" style="margin-top:14px">
-        <div class="muted" style="margin-bottom:6px"><strong>Salvează aceste 8 coduri de urgență (se afișează o singură dată):</strong></div>
-        <pre id="secRecoveryList"></pre>
-      </div>
-      <div class="actions" style="margin-top:14px">
-        <button id="secStartBtn" class="pri hidden">Configurează Google Authenticator</button>
-        <button id="secDisableBtn" class="danger hidden">Dezactivează 2FA</button>
-      </div>
-      <div id="secMsg" class="msg"></div>
-    </div>
-
-    <div class="card" style="max-width:540px;margin-top:16px">
-      <h2>Asistent AI (Gemini)</h2>
-      <p class="muted">Cheile API sunt stocate exclusiv pe server (nu se trimit în browser). Alocarea zilnică per utilizator este calculată semi-dinamic între minim și maxim în funcție de utilizatorii activi.</p>
-      <div id="aiStatus" class="msg show">Se încarcă setările AI...</div>
-      <form id="aiForm" style="margin-top:12px">
-        <label for="aiKeysInput">Chei Gemini API (separate prin virgulă sau linie nouă — lasă gol pentru a păstra cheile actuale)</label>
-        <textarea id="aiKeysInput" rows="2" placeholder="AIza... , AIza..." style="width:100%;font-family:monospace;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--fg)"></textarea>
-        <label for="aiModelInput" style="margin-top:10px;display:block">Model principal</label>
-        <input id="aiModelInput" type="text" placeholder="gemini-3.5-flash-lite">
-        <label for="aiFallbackInput" style="margin-top:10px;display:block">Modele de rezervă (separate prin virgulă)</label>
-        <input id="aiFallbackInput" type="text" placeholder="gemini-3.8-flash,gemini-flash-lite-latest">
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px">
-          <div>
-            <label for="aiPoolInput">Pool/zi</label>
-            <input id="aiPoolInput" type="number" min="1" max="100000" value="500">
-          </div>
-          <div>
-            <label for="aiMinInput">Min/user</label>
-            <input id="aiMinInput" type="number" min="1" max="1000" value="20">
-          </div>
-          <div>
-            <label for="aiMaxInput">Max/user</label>
-            <input id="aiMaxInput" type="number" min="1" max="1000" value="30">
-          </div>
+  <section id="tab-ai" class="hidden">
+    <div class="kpis" id="aiKpiGrid"></div>
+    <div class="grid2">
+      <div class="card">
+        <div class="ota-card-head">
+          <h2>Configurare Pool Gemini &amp; Cote</h2>
+          <button type="button" id="aiTestBtn" class="sm">Testează Gemini acum</button>
         </div>
-        <div style="margin-top:12px"><button type="submit" id="aiSaveBtn" class="pri">Salvează setări AI</button></div>
-      </form>
-      <div id="aiMsg" class="msg"></div>
+        <p class="muted">Cheile API rămân exclusiv pe server. Alocarea zilnică per client este calculată semi-dinamic între minim și maxim, în funcție de clienții activi.</p>
+        <div id="aiStatus" class="msg show info">Se încarcă setările AI...</div>
+        <div id="aiTestMsg" class="msg"></div>
+        <form id="aiForm" style="margin-top:10px">
+          <label for="aiKeysInput">Chei Gemini API (separate prin virgulă sau linie nouă — lasă gol pentru a păstra cheile actuale)</label>
+          <textarea id="aiKeysInput" rows="2" placeholder="AIza... , AIza..."></textarea>
+          <label for="aiModelInput">Model principal</label>
+          <input id="aiModelInput" type="text" placeholder="gemini-3.5-flash-lite">
+          <label for="aiFallbackInput">Modele de rezervă (separate prin virgulă)</label>
+          <input id="aiFallbackInput" type="text" placeholder="gemini-3.8-flash,gemini-flash-lite-latest">
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:6px">
+            <div>
+              <label for="aiPoolInput">Pool/zi</label>
+              <input id="aiPoolInput" type="number" min="1" max="100000" value="500">
+            </div>
+            <div>
+              <label for="aiMinInput">Min/user</label>
+              <input id="aiMinInput" type="number" min="1" max="1000" value="20">
+            </div>
+            <div>
+              <label for="aiMaxInput">Max/user</label>
+              <input id="aiMaxInput" type="number" min="1" max="1000" value="30">
+            </div>
+          </div>
+          <div style="margin-top:14px"><button type="submit" id="aiSaveBtn" class="pri">Salvează setări AI</button></div>
+        </form>
+        <div id="aiMsg" class="msg"></div>
+      </div>
+
+      <div class="card">
+        <h2>Consum AI azi per client</h2>
+        <p class="muted"> Numărul de interogări trimise azi (UTC) către asistentul MySmartHome.</p>
+        <div class="tbl-wrap" style="margin-top:10px">
+          <table style="min-width:340px">
+            <thead>
+              <tr>
+                <th>Client</th>
+                <th>Utilizat azi</th>
+                <th>Stare cotă</th>
+              </tr>
+            </thead>
+            <tbody id="aiUsageBody"></tbody>
+          </table>
+        </div>
+      </div>
     </div>
   </section>
 
   <section id="tab-audit" class="hidden">
-    <div class="toolbar" style="flex-wrap:wrap;gap:8px">
-      <select id="auditCat" style="padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--fg)">
-        <option value="all">Toate categoriile</option>
-        <option value="command">Comenzi</option>
-        <option value="ota">OTA / SW</option>
-        <option value="firmware">Firmware</option>
-        <option value="device">Dispozitive</option>
-        <option value="auth">Auth</option>
-        <option value="security">Securitate</option>
-        <option value="admin">Admin</option>
-      </select>
-      <input id="auditSearch" type="search" placeholder="Caută email, IP, placă, acțiune, detalii...">
-      <button id="auditRefreshBtn" class="sm">Actualizează</button>
-      <a id="auditCsvBtn" class="sm" href="/api/admin/audit?format=csv" style="text-decoration:none;display:inline-flex;align-items:center;padding:6px 10px;border-radius:8px;border:1px solid var(--border);color:var(--fg)">Export CSV</a>
-      <a id="auditJsonBtn" class="sm" href="/api/admin/audit?format=json" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;padding:6px 10px;border-radius:8px;border:1px solid var(--border);color:var(--fg)">Export JSON</a>
-      <div class="muted" id="auditCount"></div>
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <select id="auditCat">
+          <option value="all">Toate categoriile</option>
+          <option value="command">Comenzi</option>
+          <option value="ota">OTA / SW</option>
+          <option value="firmware">Firmware</option>
+          <option value="device">Dispozitive</option>
+          <option value="auth">Auth</option>
+          <option value="security">Securitate</option>
+          <option value="admin">Admin</option>
+        </select>
+        <select id="auditDev">
+          <option value="">Toate plăcile</option>
+        </select>
+        <select id="auditOutcome">
+          <option value="all">Orice rezultat</option>
+          <option value="ok">Doar OK</option>
+          <option value="error">Doar Erori</option>
+          <option value="timeout">Timeout</option>
+        </select>
+        <select id="auditPeriod">
+          <option value="0">Tot istoricul</option>
+          <option value="86400">Ultimele 24h</option>
+          <option value="604800">Ultimele 7 zile</option>
+          <option value="2592000">Ultimele 30 zile</option>
+        </select>
+        <input id="auditSearch" type="search" placeholder="Caută email, IP, acțiune, detalii...">
+      </div>
+      <div class="actions">
+        <button type="button" id="auditRefreshBtn" class="sm">Actualizează</button>
+        <a id="auditCsvBtn" class="btn-link sm" href="/api/admin/audit?format=csv">Export CSV</a>
+        <a id="auditJsonBtn" class="btn-link sm" href="/api/admin/audit?format=json" target="_blank" rel="noopener">Export JSON</a>
+        <span class="muted" id="auditCount"></span>
+      </div>
     </div>
     <div class="tbl-wrap">
       <table>
         <thead>
           <tr>
-            <th>Data / Ora (UTC)</th>
+            <th>Data / Ora</th>
             <th>Categorie</th>
             <th>Acțiune</th>
             <th>Actor / IP</th>
@@ -349,6 +417,51 @@
         </thead>
         <tbody id="auditBody"></tbody>
       </table>
+    </div>
+    <div style="margin-top:12px;text-align:center">
+      <button type="button" id="auditMoreBtn" class="sm hidden">Încarcă mai multe (+200)</button>
+    </div>
+  </section>
+
+  <section id="tab-security" class="hidden">
+    <div class="grid2">
+      <div class="card">
+        <h2>Autentificare în 2 pași (TOTP / Google Authenticator)</h2>
+        <p class="muted">Protejează panoul <code>/admin</code> cu un cod rotativ de 6 cifre, atât la login cu contul superadmin, cât și cu <code>SH_HUB_ADMIN_TOKEN</code>.</p>
+        <div id="secStatus" class="msg show info">Se verifică starea 2FA...</div>
+        <div id="secSetupBox" class="hidden" style="margin-top:14px">
+          <div id="secQr" style="background:#fff;padding:12px;border-radius:12px;display:inline-block"></div>
+          <div class="muted" style="margin-top:8px">Cheie manuală: <code id="secSecret" class="mono"></code></div>
+          <form id="secEnableForm" style="margin-top:12px">
+            <label for="secCodeInput">Introdu codul de 6 cifre din aplicație</label>
+            <input id="secCodeInput" type="text" autocomplete="one-time-code" inputmode="numeric" placeholder="123456" required>
+            <div style="margin-top:10px"><button type="submit" class="pri">Activează 2FA</button></div>
+          </form>
+        </div>
+        <div id="secRecoveryBox" class="hidden" style="margin-top:14px">
+          <div class="muted" style="margin-bottom:6px"><strong>Salvează aceste 8 coduri de urgență (se afișează o singură dată):</strong></div>
+          <pre id="secRecoveryList"></pre>
+        </div>
+        <div class="actions" style="margin-top:14px">
+          <button type="button" id="secStartBtn" class="pri hidden">Configurează Google Authenticator</button>
+          <button type="button" id="secDisableBtn" class="danger hidden">Dezactivează 2FA</button>
+        </div>
+        <div id="secMsg" class="msg"></div>
+      </div>
+
+      <div class="card">
+        <h2>Sănătate Server &amp; Email SMTP</h2>
+        <p class="muted">Resurse curente ale containerului <code>sh-hub</code> și verificare livrare emailuri (activare cont, coduri resetare parolă).</p>
+        <div id="srvHealthBox" class="ota-file-list" style="margin-top:12px"></div>
+        <form id="smtpTestForm" style="margin-top:14px">
+          <label for="smtpTestEmail">Trimite email de test către</label>
+          <div style="display:flex;gap:8px">
+            <input id="smtpTestEmail" type="email" placeholder="email@exemplu.ro" required>
+            <button type="submit" id="smtpTestBtn">Trimite test</button>
+          </div>
+          <div id="smtpTestMsg" class="msg"></div>
+        </form>
+      </div>
     </div>
   </section>
 </div>
@@ -361,11 +474,36 @@
         <div class="muted mono" id="snapMeta"></div>
       </div>
       <div class="actions">
-        <button id="snapCopyBtn" class="sm">Copiază JSON</button>
-        <button id="snapCloseBtn" class="sm">Închide</button>
+        <button type="button" id="snapCopyBtn" class="sm">Copiază JSON</button>
+        <button type="button" id="snapCloseBtn" class="sm">Închide</button>
       </div>
     </div>
-    <div class="modal-body" id="snapBody"></div>
+    <div class="modal-body">
+      <div id="snapTabs" class="snap-tabs"></div>
+      <div id="snapBody"></div>
+    </div>
+  </div>
+</div>
+
+<div id="actModal" class="modal-bg">
+  <div class="modal sm-modal">
+    <div class="modal-head">
+      <strong id="actModalTitle">Confirmare</strong>
+      <button type="button" id="actModalClose" class="sm">Închide</button>
+    </div>
+    <div class="modal-body">
+      <div id="actModalDesc" class="muted" style="font-size:13px;color:var(--text)"></div>
+      <div id="actModalInputWrap" class="hidden" style="margin-top:10px">
+        <input id="actModalInput" type="text">
+      </div>
+      <div id="actModalCodeWrap" class="hidden">
+        <div id="actModalCode" class="code-box"></div>
+      </div>
+      <div class="actions" style="margin-top:16px;justify-content:flex-end">
+        <button type="button" id="actModalCancel">Anulează</button>
+        <button type="button" id="actModalConfirm" class="pri">Confirmă</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -373,7 +511,18 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let state = { overview: null, timer: null, activeTab: 'devices', lastSnapJson: '' };
+let state = {
+  overview: null,
+  ai: null,
+  timer: null,
+  activeTab: 'devices',
+  devFilter: 'all',
+  lastSnapJson: '',
+  snapData: {},
+  snapFilter: 'all',
+  auditRows: [],
+  auditOffset: 0
+};
 
 function esc(s){
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -384,7 +533,7 @@ function toast(msg, kind='ok'){
   el.textContent = msg;
   el.className = 'toast show ' + kind;
   clearTimeout(el._t);
-  el._t = setTimeout(() => { el.className = 'toast'; }, 3500);
+  el._t = setTimeout(() => { el.className = 'toast'; }, 3800);
 }
 
 function relTime(epochSec, serverNow){
@@ -396,9 +545,86 @@ function relTime(epochSec, serverNow){
   return `acum ${Math.floor(diff/86400)}z`;
 }
 
+function fmtDuration(sec){
+  const s = Math.max(0, Number(sec || 0));
+  if(!s) return '—';
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if(d > 0) return `${d}z ${h}h`;
+  if(h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
 function fmtDate(epochSec){
   if(!epochSec) return '—';
   return new Date(epochSec * 1000).toLocaleString('ro-RO');
+}
+
+function fmtBytes(n){
+  const v = Number(n || 0);
+  if(v >= 1073741824) return `${(v/1073741824).toFixed(2)} GB`;
+  if(v >= 1048576) return `${(v/1048576).toFixed(2)} MB`;
+  if(v >= 1024) return `${(v/1024).toFixed(1)} KB`;
+  return `${v} B`;
+}
+
+function openActionModal({ title, desc, inputVal = null, inputPlaceholder = '', codeDisplay = null, confirmLabel = 'Confirmă', danger = false, hideCancel = false }){
+  return new Promise(resolve => {
+    $('actModalTitle').textContent = title || 'Confirmare';
+    $('actModalDesc').textContent = desc || '';
+    const iw = $('actModalInputWrap');
+    const inp = $('actModalInput');
+    if(inputVal !== null){
+      iw.classList.remove('hidden');
+      inp.value = inputVal;
+      inp.placeholder = inputPlaceholder;
+    } else {
+      iw.classList.add('hidden');
+    }
+    const cw = $('actModalCodeWrap');
+    if(codeDisplay){
+      cw.classList.remove('hidden');
+      $('actModalCode').textContent = codeDisplay;
+    } else {
+      cw.classList.add('hidden');
+    }
+    const cBtn = $('actModalConfirm');
+    cBtn.textContent = confirmLabel;
+    cBtn.className = danger ? 'danger' : 'pri';
+    $('actModalCancel').classList.toggle('hidden', Boolean(hideCancel));
+    $('actModal').classList.add('open');
+    if(inputVal !== null) setTimeout(() => inp.focus(), 30);
+
+    const cleanup = val => {
+      $('actModal').classList.remove('open');
+      cBtn.onclick = null;
+      $('actModalCancel').onclick = null;
+      $('actModalClose').onclick = null;
+      inp.onkeydown = null;
+      resolve(val);
+    };
+    cBtn.onclick = () => cleanup(inputVal !== null ? inp.value.trim() : true);
+    $('actModalCancel').onclick = () => cleanup(null);
+    $('actModalClose').onclick = () => cleanup(null);
+    inp.onkeydown = ev => {
+      if(ev.key === 'Enter'){ ev.preventDefault(); cBtn.click(); }
+      if(ev.key === 'Escape'){ ev.preventDefault(); cleanup(null); }
+    };
+  });
+}
+
+function switchTab(t){
+  if(!t) return;
+  state.activeTab = t;
+  document.querySelectorAll('#mainTabs [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  ['devices','users','ota','ai','audit','security'].forEach(id => {
+    const el = $('tab-' + id);
+    if(el) el.classList.toggle('hidden', id !== t);
+  });
+  if(t === 'security') loadTotpStatus();
+  if(t === 'ai') loadAiSettings();
+  if(t === 'audit') loadAudit(true);
 }
 
 function showLogin(msgText='', kind='err'){
@@ -424,7 +650,10 @@ function showApp(){
 function scheduleRefresh(){
   if(state.timer){ clearInterval(state.timer); state.timer = null; }
   if($('autoRefresh').checked){
-    state.timer = setInterval(() => loadOverview(true), 30000);
+    state.timer = setInterval(() => {
+      loadOverview(true);
+      if(state.activeTab === 'audit') loadAudit(true);
+    }, 30000);
   }
 }
 
@@ -442,9 +671,11 @@ async function loadOverview(silent=false){
     if(!silent) toast('Eroare la încărcare: ' + (r.data.error || r.status), 'err');
     return;
   }
+  const firstLoad = !state.overview;
   state.overview = r.data;
   showApp();
   renderAll();
+  if(firstLoad || state.activeTab === 'ai') loadAiSettings();
   $('lastRefresh').textContent = 'Actualizat: ' + new Date().toLocaleTimeString('ro-RO');
 }
 
@@ -453,7 +684,38 @@ function renderDist(title, obj){
   const pills = entries.length
     ? entries.map(([k,v]) => `<span class="pill"><span>${esc(k)}</span><strong>${v}</strong></span>`).join('')
     : '<span class="muted">—</span>';
-  return `<div class="card"><div class="muted">${esc(title)}</div><div class="pills">${pills}</div></div>`;
+  return `<div class="card" style="padding:14px 16px"><div class="muted">${esc(title)}</div><div class="pills">${pills}</div></div>`;
+}
+
+function syncAuditDeviceSelect(){
+  const sel = $('auditDev');
+  if(!sel || !state.overview) return;
+  const cur = sel.value;
+  const devs = state.overview.devices || [];
+  sel.innerHTML = '<option value="">Toate plăcile</option>' +
+    devs.map(d => `<option value="${esc(d.id)}">${esc(d.name || d.serial)} (${esc(d.serial)})</option>`).join('');
+  if(cur && devs.some(d => d.id === cur)) sel.value = cur;
+}
+
+function renderServerHealth(){
+  const ov = state.overview;
+  const box = $('srvHealthBox');
+  if(!ov || !box) return;
+  const h = ov.serverHealth || {};
+  const s = ov.summary || {};
+  const rows = [
+    ['Uptime proces sh-hub', fmtDuration(h.uptimeSec || 0)],
+    ['Dimensiune bază SQLite (hub.db)', fmtBytes(h.dbSizeBytes || 0)],
+    ['Spațiu liber pe disc (/data)', fmtBytes(h.diskFreeBytes || 0)],
+    ['Sesiuni clienți active acum', String(s.activeSessionsTotal ?? 0)],
+    ['Livrare Email SMTP', ov.smtpConfigured ? 'Configurat (activ)' : 'Neconfigurat (fallback în loguri)']
+  ];
+  box.innerHTML = rows.map(([k,v]) => `
+    <div class="ota-file-row">
+      <span class="muted">${esc(k)}</span>
+      <strong class="mono">${esc(v)}</strong>
+    </div>
+  `).join('');
 }
 
 function renderAll(){
@@ -467,27 +729,35 @@ function renderAll(){
 
   const totalDtcs = (ov.devices || []).reduce((acc, d) => acc + (d.dtcCount || 0), 0);
   $('kpiGrid').innerHTML = `
-    <div class="kpi"><div class="lbl">Clienți</div><div class="val">${s.usersTotal ?? 0}</div><div class="sub">${s.usersVerified ?? 0} emailuri verificate</div></div>
+    <div class="kpi"><div class="lbl">Clienți</div><div class="val">${s.usersTotal ?? 0}</div><div class="sub">${s.usersVerified ?? 0} verificate &middot; ${s.activeSessionsTotal ?? 0} sesiuni</div></div>
     <div class="kpi"><div class="lbl">Plăci Online</div><div class="val" style="color:var(--ok)">${s.devicesOnline ?? 0}</div><div class="sub">din ${s.devicesTotal ?? 0} înregistrate</div></div>
     <div class="kpi"><div class="lbl">Plăci Offline</div><div class="val" style="color:${(s.devicesOffline||0)>0?'var(--err)':'var(--text)'}">${s.devicesOffline ?? 0}</div><div class="sub">${s.devicesNeverSeen ?? 0} fără heartbeat</div></div>
     <div class="kpi"><div class="lbl">Erori DTC active</div><div class="val" style="color:${totalDtcs>0?'var(--warn)':'var(--text)'}">${totalDtcs}</div><div class="sub">fereastră online: ${s.onlineWindowSec ?? 180}s</div></div>
+    <div class="kpi"><div class="lbl">Cereri AI azi</div><div class="val">${s.aiPoolUsedToday ?? 0}</div><div class="sub">din ${s.aiPoolLimit ?? 500} &middot; ${s.aiUserLimit ?? 20}/client</div></div>
   `;
 
   $('distGrid').innerHTML =
     renderDist('Distribuție Firmware (FW)', s.fwDistribution) +
     renderDist('Distribuție Interfață (UI)', s.uiDistribution);
 
+  syncAuditDeviceSelect();
   renderDevices();
   renderUsers();
   renderOta();
+  renderServerHealth();
 }
 
 function renderDevices(){
   const ov = state.overview;
   if(!ov) return;
   const q = ($('devSearch').value || '').trim().toLowerCase();
+  const latestFw = String(ov.otaLatest?.version || '').trim();
   const sNow = ov.summary?.serverTime || 0;
   const rows = (ov.devices || []).filter(d => {
+    if(state.devFilter === 'online' && !d.online) return false;
+    if(state.devFilter === 'offline' && d.online) return false;
+    if(state.devFilter === 'dtc' && !(d.dtcCount > 0)) return false;
+    if(state.devFilter === 'outdated' && (!latestFw || d.fwVersion === latestFw)) return false;
     if(!q) return true;
     const hay = [
       d.id, d.serial, d.mac, d.name, d.fwVersion, d.uiVersion, d.lanIp,
@@ -506,21 +776,40 @@ function renderDevices(){
     const dtcs = (d.activeDtcs && d.activeDtcs.length)
       ? d.activeDtcs.map(x => `<span class="pill err">${esc(x)}</span>`).join(' ')
       : '<span class="pill ok">0</span>';
+    const isCurrentFw = !latestFw || d.fwVersion === latestFw;
+    const fwBadge = isCurrentFw
+      ? `<span class="pill ok">${esc(d.fwVersion)}</span>`
+      : `<span class="pill warn" title="Ultima versiune: ${esc(latestFw)}">${esc(d.fwVersion)} &rarr; ${esc(latestFw)}</span>`;
+    const otaNote = d.otaError
+      ? `<div class="muted" style="color:var(--err);font-size:11px" title="${esc(d.otaError)}">OTA err: ${esc(d.otaError.slice(0,26))}</div>`
+      : (d.otaState && d.otaState !== 'idle' ? `<div class="muted mono" style="font-size:11px">OTA: ${esc(d.otaState)}</div>` : '');
+    const heapKb = d.freeHeap ? Math.round(d.freeHeap / 1024) : 0;
+    const heapCls = !heapKb ? '' : (d.freeHeap >= 75000 ? 'ok' : d.freeHeap >= 60000 ? 'warn' : 'err');
+    const boilerPill = d.boilerOn ? '<span class="pill warn">Centrală ON</span>' : '<span class="pill">Centrală OFF</span>';
+    const ramPill = heapKb ? `<span class="pill ${heapCls}">${heapKb} KB</span>` : '';
+    const rssiTxt = d.rssi ? `${d.rssi} dBm` : '—';
+    const upTxt = fmtDuration(d.uptimeSec);
     return `<tr>
       <td><span class="dot ${dotCls}"></span>${statusTxt}<div class="muted mono">seq ${d.lastSeq||0}</div></td>
-      <td><strong>${esc(d.serial)}</strong> · ${esc(d.name)}<div class="muted mono">${esc(d.mac)}</div><div class="muted mono">${esc(d.id)}</div></td>
-      <td class="mono"><div>FW: <strong>${esc(d.fwVersion)}</strong></div><div>UI: ${esc(d.uiVersion)}</div></td>
+      <td><strong>${esc(d.name || d.serial)}</strong><div class="muted mono">${esc(d.serial)} &middot; ${esc(d.mac)}</div><div class="muted mono">${esc(d.id)}</div></td>
+      <td class="mono">${fwBadge}<div class="muted" style="margin-top:3px">UI: ${esc(d.uiVersion)}</div>${otaNote}</td>
+      <td><div class="pills" style="margin:0">${boilerPill}${ramPill}</div><div class="muted mono" style="margin-top:4px">Wi-Fi ${esc(rssiTxt)} &middot; up ${esc(upTxt)}</div></td>
       <td class="mono"><div>${esc(d.lanIp || '—')}</div><div>${relTime(d.lastSeenAt, sNow)}</div><div class="muted">${fmtDate(d.lastSeenAt)}</div></td>
       <td>${members}</td>
       <td><div class="pills" style="margin:0">${dtcs}</div></td>
       <td>
         <div class="actions">
-          <button class="sm" data-snap="${esc(d.id)}">Debug</button>
-          <button class="sm danger" data-rel="${esc(d.id)}" data-ser="${esc(d.serial)}">Eliberează</button>
+          <button type="button" class="sm" data-snap="${esc(d.id)}">Debug</button>
+          <button type="button" class="sm" data-dact="ota_check" data-did="${esc(d.id)}" data-ser="${esc(d.serial)}" ${d.online?'':'disabled'}>Verifică OTA</button>
+          ${(!isCurrentFw && latestFw) ? `<button type="button" class="sm pri" data-dact="ota_pull" data-did="${esc(d.id)}" data-ser="${esc(d.serial)}" ${d.online?'':'disabled'}>Instalează</button>` : ''}
+          <button type="button" class="sm" data-dren="${esc(d.id)}" data-dname="${esc(d.name || '')}">Nume</button>
+          <button type="button" class="sm" data-daudit="${esc(d.id)}">Audit</button>
+          <button type="button" class="sm" data-dact="reboot" data-did="${esc(d.id)}" data-ser="${esc(d.serial)}" ${d.online?'':'disabled'}>Reboot</button>
+          <button type="button" class="sm danger" data-rel="${esc(d.id)}" data-ser="${esc(d.serial)}">Eliberează</button>
         </div>
       </td>
     </tr>`;
-  }).join('') : '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">Nicio placă găsită.</td></tr>';
+  }).join('') : '<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">Nicio placă găsită pentru filtrul curent.</td></tr>';
 }
 
 function renderUsers(){
@@ -532,32 +821,49 @@ function renderUsers(){
     return [u.id, u.email, u.name, u.role].join(' ').toLowerCase().includes(q);
   });
   $('userCount').textContent = `${rows.length} / ${(ov.users||[]).length} clienți`;
-  $('userBody').innerHTML = rows.length ? rows.map(u => `<tr>
-    <td><strong>${esc(u.email)}</strong><div class="muted mono">${esc(u.id)}</div></td>
-    <td>${esc(u.name || '—')}<div class="muted">${esc(u.role)}</div></td>
-    <td>${u.emailVerified ? '<span class="pill ok">Da</span>' : '<span class="pill warn">Nu</span>'}</td>
-    <td class="mono">${u.deviceCount}</td>
-    <td class="mono">${u.activeSessions}</td>
-    <td class="mono">${esc(u.createdAt)}</td>
-    <td>
-      <div class="actions">
-        <button class="sm" data-rev="${esc(u.id)}" data-email="${esc(u.email)}">Revocă sesiuni</button>
-        ${u.emailVerified ? '' : `<button class="sm" data-ver="${esc(u.id)}" data-email="${esc(u.email)}">Retrimite mail</button>`}
-      </div>
-    </td>
-  </tr>`).join('') : '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">Niciun client găsit.</td></tr>';
-}
-
-function fmtBytes(n){
-  const v = Number(n || 0);
-  if(v >= 1048576) return `${(v/1048576).toFixed(2)} MB (${v} B)`;
-  if(v >= 1024) return `${(v/1024).toFixed(1)} KB (${v} B)`;
-  return `${v} B`;
+  $('userBody').innerHTML = rows.length ? rows.map(u => {
+    const isSuper = u.role === 'superadmin';
+    const nextRole = isSuper ? 'user' : 'superadmin';
+    const aiUsed = u.aiUsedToday ?? 0;
+    const aiLim = u.aiLimitToday ?? 20;
+    return `<tr>
+      <td><strong>${esc(u.email)}</strong><div class="muted mono">${esc(u.id)}</div></td>
+      <td>${esc(u.name || '—')}<div><span class="pill ${isSuper?'info':''}" style="margin-top:3px">${esc(u.role)}</span></div></td>
+      <td>${u.emailVerified ? '<span class="pill ok">Da</span>' : '<span class="pill warn">Nu</span>'}</td>
+      <td class="mono">${aiUsed} / ${aiLim}</td>
+      <td class="mono">${u.deviceCount > 0 ? `<button type="button" class="sm" data-ufilter="${esc(u.email)}" title="Vezi plăcile acestui client">${u.deviceCount} plăci</button>` : '0'}</td>
+      <td class="mono">${u.activeSessions}</td>
+      <td class="mono">${esc(String(u.createdAt||'').replace('T',' ').replace('Z',''))}</td>
+      <td>
+        <div class="actions">
+          ${u.emailVerified ? '' : `<button type="button" class="sm pri" data-vman="${esc(u.id)}" data-email="${esc(u.email)}">Verifică manual</button>`}
+          ${u.emailVerified ? '' : `<button type="button" class="sm" data-ver="${esc(u.id)}" data-email="${esc(u.email)}">Retrimite mail</button>`}
+          <button type="button" class="sm" data-rst="${esc(u.id)}" data-email="${esc(u.email)}">Cod reset</button>
+          <button type="button" class="sm" data-urole="${esc(u.id)}" data-nextrole="${nextRole}" data-email="${esc(u.email)}">${isSuper ? 'Fă user' : 'Fă admin'}</button>
+          <button type="button" class="sm" data-rev="${esc(u.id)}" data-email="${esc(u.email)}">Revocă sesiuni</button>
+          ${u.deviceCount === 0 && !isSuper ? `<button type="button" class="sm danger" data-udel="${esc(u.id)}" data-email="${esc(u.email)}">Șterge</button>` : ''}
+        </div>
+      </td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">Niciun client găsit.</td></tr>';
 }
 
 function renderOta(){
-  const files = state.overview?.otaFiles || null;
-  const m = state.overview?.otaLatest;
+  const ov = state.overview;
+  const files = ov?.otaFiles || null;
+  const m = ov?.otaLatest;
+  const devs = ov?.devices || [];
+  const latestVer = String(m?.version || '').trim();
+  if(latestVer && devs.length){
+    const upToDate = devs.filter(d => d.fwVersion === latestVer).length;
+    const pct = Math.round((upToDate / devs.length) * 100);
+    $('fleetSummaryText').textContent = `${upToDate} din ${devs.length} plăci (${pct}%) rulează ultima versiune publicată v${latestVer}.`;
+    $('fleetProgFill').style.width = `${pct}%`;
+  } else {
+    $('fleetSummaryText').textContent = devs.length ? `${devs.length} plăci înregistrate.` : 'Nicio placă înregistrată.';
+    $('fleetProgFill').style.width = '0%';
+  }
+
   const defs = [
     { key: 'index.html.gz', label: 'Interfață Web (live pe heating.mysmarthome.cc)' },
     { key: 'firmware.bin', label: 'Firmware ESP32 (depozit Pull-OTA)' },
@@ -578,7 +884,7 @@ function renderOta(){
           </div>
         </div>
         <div class="actions">
-          ${isUiIndependent ? '<span class="pill warn">Actualizat independent de latest.json</span>' : ''}
+          ${isUiIndependent ? '<span class="pill warn">UI diferit de latest.json (va pica SHA-256 la OTA!)</span>' : ''}
           <span class="pill ${f.exists ? 'ok' : 'err'}">${f.exists ? 'Activ' : 'Lipsă'}</span>
         </div>
       </div>`;
@@ -589,50 +895,81 @@ function renderOta(){
 
   if(!m){
     $('otaManifestBox').innerHTML = '<div class="muted">Niciun <code>latest.json</code> publicat încă.</div>';
+  } else {
+    const notes = m.notes ? ` &middot; Note: <span>${esc(m.notes)}</span>` : '';
+    const critPill = m.critical ? ' <span class="pill warn">Critic (auto-instalare)</span>' : ' <span class="pill info">Opțional</span>';
+    $('otaManifestBox').innerHTML = `
+      <div class="muted">Versiune publicată în manifest: <strong style="color:var(--text)">${esc(m.version || '—')}</strong>${critPill} &middot; Publicat: <span class="mono">${esc(m.publishedAt || '—')}</span>${notes}</div>
+      <details class="ota-raw">
+        <summary>Vezi JSON brut (latest.json)</summary>
+        <pre>${esc(JSON.stringify(m, null, 2))}</pre>
+      </details>`;
+  }
+
+  const hist = ov?.serverHealth?.otaHistory || [];
+  if($('otaHistoryBox')){
+    $('otaHistoryBox').innerHTML = hist.length ? `
+      <details class="ota-raw">
+        <summary>Ultimele evenimente OTA (${hist.length})</summary>
+        <div class="ota-file-list" style="margin-top:8px">
+          ${hist.map(ev => `<div class="ota-file-row"><span class="mono">${esc(fmtDate(ev.createdAt))} &middot; <strong>${esc(ev.action)}</strong></span><span class="muted mono">${esc([ev.deviceName, ev.target, ev.detail].filter(Boolean).join(' · '))}</span></div>`).join('')}
+        </div>
+      </details>
+    ` : '';
+  }
+}
+
+function renderSnapModalContent(){
+  const snaps = state.snapData || {};
+  const keys = Object.keys(snaps).sort();
+  if(!keys.length){
+    $('snapTabs').innerHTML = '';
+    $('snapBody').innerHTML = '<div class="muted">Nu există snapshot-uri salvate pentru această placă.</div>';
     return;
   }
-  const notes = m.notes ? ` · Note: <span>${esc(m.notes)}</span>` : '';
-  const critPill = m.critical ? ' <span class="pill warn">Critic (auto-instalare)</span>' : '';
-  $('otaManifestBox').innerHTML = `
-    <div class="muted">Versiune publicată în manifest: <strong style="color:var(--text)">${esc(m.version || '—')}</strong>${critPill} · Publicat: <span class="mono">${esc(m.publishedAt || '—')}</span>${notes}</div>
-    <details class="ota-raw">
-      <summary>Vezi JSON brut (latest.json)</summary>
-      <pre>${esc(JSON.stringify(m, null, 2))}</pre>
-    </details>`;
+  $('snapTabs').innerHTML = ['all', ...keys].map(k =>
+    `<button type="button" class="fpill ${state.snapFilter === k ? 'active' : ''}" data-snaptab="${esc(k)}">${k === 'all' ? 'Toate (' + keys.length + ')' : esc(k)}</button>`
+  ).join('');
+  const showKeys = state.snapFilter === 'all' ? keys : keys.filter(k => k === state.snapFilter);
+  $('snapBody').innerHTML = showKeys.map(k => `
+    <div class="snap-block">
+      <div class="snap-head"><strong>${esc(k)}</strong><span class="muted mono">${esc(fmtDate(snaps[k].updatedAt) || '')}</span></div>
+      <pre>${esc(JSON.stringify(snaps[k].data, null, 2))}</pre>
+    </div>
+  `).join('');
 }
 
 async function openSnapshots(devId){
   const r = await api(`/api/admin/devices/${encodeURIComponent(devId)}/snapshots`);
   if(!r.ok){ toast('Eroare snapshot: ' + (r.data.error || r.status), 'err'); return; }
   const d = r.data.device || {};
-  const snaps = r.data.snapshots || {};
+  state.snapData = r.data.snapshots || {};
+  state.snapFilter = 'all';
   state.lastSnapJson = JSON.stringify(r.data, null, 2);
   $('snapTitle').textContent = `${d.serial || devId} · ${d.name || ''}`;
   $('snapMeta').textContent = `${d.id} | ${d.mac || ''} | FW ${d.fwVersion || '—'} | LAN ${d.lanIp || '—'}`;
-  const keys = Object.keys(snaps).sort();
-  $('snapBody').innerHTML = keys.length ? keys.map(k => `
-    <div class="snap-block">
-      <div class="snap-head"><strong>${esc(k)}</strong><span class="muted mono">${esc(snaps[k].updatedAt || '')}</span></div>
-      <pre>${esc(JSON.stringify(snaps[k].data, null, 2))}</pre>
-    </div>
-  `).join('') : '<div class="muted">Nu există snapshot-uri salvate pentru această placă.</div>';
+  renderSnapModalContent();
   $('snapModal').classList.add('open');
 }
+
+$('snapTabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-snaptab]');
+  if(!b) return;
+  state.snapFilter = b.dataset.snaptab;
+  renderSnapModalContent();
+});
 
 let loginMode = 'account';
 
 function setLoginMode(mode){
   loginMode = mode === 'token' ? 'token' : 'account';
-  const isAcc = loginMode === 'account';
-  $('modeAccountBtn').classList.toggle('active', isAcc);
-  $('modeTokenBtn').classList.toggle('active', !isAcc);
-  $('accountLoginFields').classList.toggle('hidden', !isAcc);
-  $('tokenLoginFields').classList.toggle('hidden', isAcc);
-  $('emailInput').required = isAcc;
-  $('passInput').required = isAcc;
-  $('tokInput').required = !isAcc;
-  $('totpWrap').classList.add('hidden');
-  $('totpInput').value = '';
+  $('modeAccountBtn').classList.toggle('active', loginMode === 'account');
+  $('modeTokenBtn').classList.toggle('active', loginMode === 'token');
+  $('accountLoginFields').classList.toggle('hidden', loginMode !== 'account');
+  $('tokenLoginFields').classList.toggle('hidden', loginMode !== 'token');
+  $('emailInput').required = (loginMode === 'account');
+  $('passInput').required = (loginMode === 'account');
+  $('tokInput').required = (loginMode === 'token');
   $('loginMsg').className = 'msg';
   $('loginMsg').textContent = '';
 }
@@ -642,63 +979,61 @@ $('modeTokenBtn').addEventListener('click', () => setLoginMode('token'));
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
   $('loginBtn').disabled = true;
-  const tc = $('totpInput').value.trim();
+  const totpCode = $('totpInput').value.trim();
   const payload = loginMode === 'account'
     ? { email: $('emailInput').value.trim(), password: $('passInput').value }
-    : { token: $('tokInput').value };
-  if(tc) payload.totpCode = tc;
+    : { token: $('tokInput').value.trim() };
+  if(totpCode) payload.totpCode = totpCode;
   const r = await api('/api/admin/login', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: {'Content-Type':'application/json'},
     body: JSON.stringify(payload)
   });
   $('loginBtn').disabled = false;
-  if(!r.ok){
-    if(r.data.error === 'totp_required'){
-      $('totpWrap').classList.remove('hidden');
-      $('totpInput').focus();
-      showLogin('Introdu codul 2FA din Google Authenticator.', 'info');
-      return;
-    }
-    const errMap = {
-      invalid_totp: 'Cod 2FA invalid.',
-      superadmin_required: 'Acest cont nu are rol de superadmin.',
-      invalid_credentials: 'Email sau parolă incorectă.',
-      invalid_admin_token: 'Token admin invalid.'
-    };
-    showLogin(errMap[r.data.error] || r.data.error || 'Autentificare eșuată');
-    return;
+  if(r.ok){
+    $('tokInput').value = '';
+    $('passInput').value = '';
+    $('totpInput').value = '';
+    $('totpWrap').classList.add('hidden');
+    await loadOverview();
+  } else if(r.data.error === 'totp_required'){
+    $('totpWrap').classList.remove('hidden');
+    $('totpInput').focus();
+    showLogin('Introdu codul 2FA din Google Authenticator.', 'info');
+  } else if(r.data.error === 'invalid_totp'){
+    $('totpWrap').classList.remove('hidden');
+    $('totpInput').select();
+    showLogin('Cod 2FA incorect sau expirat.');
+  } else if(r.data.error === 'superadmin_required'){
+    showLogin('Acest cont nu are rol superadmin.');
+  } else if(r.status === 429){
+    showLogin('Prea multe încercări. Așteaptă 15 minute.');
+  } else {
+    showLogin(loginMode === 'account' ? 'Email sau parolă incorectă.' : 'Admin Token invalid.');
   }
-  $('passInput').value = '';
-  $('tokInput').value = '';
-  $('totpInput').value = '';
-  $('totpWrap').classList.add('hidden');
-  loadOverview();
 });
 
 async function loadTotpStatus(){
   const r = await api('/api/admin/totp/status');
   if(!r.ok) return;
+  const on = !!r.data.enabled;
   const st = $('secStatus');
-  if(r.data.enabled){
-    st.className = 'msg show ok';
-    st.textContent = `2FA ACTIV (${r.data.recoveryRemaining} coduri de urgență rămase).`;
-    $('secStartBtn').classList.add('hidden');
-    $('secDisableBtn').classList.remove('hidden');
-    $('secSetupBox').classList.add('hidden');
-  } else {
-    st.className = 'msg show err';
-    st.textContent = '2FA nu este activat încă.';
-    $('secStartBtn').classList.remove('hidden');
-    $('secDisableBtn').classList.add('hidden');
-  }
+  st.textContent = on
+    ? `2FA ACTIV · ${r.data.recoveryRemaining ?? 0} coduri de urgență rămase`
+    : '2FA INACTIV · Recomandat să activezi Google Authenticator';
+  st.className = 'msg show ' + (on ? 'ok' : 'info');
+  $('secStartBtn').classList.toggle('hidden', on);
+  $('secDisableBtn').classList.toggle('hidden', !on);
+  $('secSetupBox').classList.add('hidden');
 }
 
 $('secStartBtn').addEventListener('click', async () => {
+  $('secMsg').className = 'msg';
   const r = await api('/api/admin/totp/setup', { method: 'POST' });
-  if(!r.ok){ toast('Eroare setup 2FA', 'err'); return; }
-  $('secSecret').textContent = r.data.secret;
-  $('secQr').innerHTML = r.data.qrSvg || '<span class="muted" style="color:#111">QR indisponibil — folosește cheia manuală</span>';
+  if(!r.ok){ toast('Eroare setup 2FA: ' + (r.data.error || r.status), 'err'); return; }
+  $('secQr').innerHTML = r.data.qrSvg || '';
+  $('secSecret').textContent = r.data.secret || '';
+  $('secCodeInput').value = '';
   $('secSetupBox').classList.remove('hidden');
   $('secRecoveryBox').classList.add('hidden');
   $('secCodeInput').focus();
@@ -706,60 +1041,173 @@ $('secStartBtn').addEventListener('click', async () => {
 
 $('secEnableForm').addEventListener('submit', async e => {
   e.preventDefault();
+  const code = $('secCodeInput').value.trim();
   const r = await api('/api/admin/totp/enable', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ code: $('secCodeInput').value.trim() })
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ code })
   });
-  const msg = $('secMsg');
-  if(!r.ok){ msg.className = 'msg show err'; msg.textContent = 'Cod invalid. Reîncearcă.'; return; }
-  msg.className = 'msg show ok'; msg.textContent = '2FA activat cu succes!';
-  $('secCodeInput').value = '';
-  $('secRecoveryList').textContent = (r.data.recoveryCodes || []).join('\n');
-  $('secRecoveryBox').classList.remove('hidden');
-  loadTotpStatus();
+  if(r.ok){
+    $('secRecoveryList').textContent = (r.data.recoveryCodes || []).join('\n');
+    $('secRecoveryBox').classList.remove('hidden');
+    $('secSetupBox').classList.add('hidden');
+    toast('2FA activat cu succes!');
+    loadTotpStatus();
+  } else {
+    $('secMsg').textContent = 'Cod invalid. Verifică ora telefonului și încearcă din nou.';
+    $('secMsg').className = 'msg show err';
+  }
 });
 
 $('secDisableBtn').addEventListener('click', async () => {
-  const code = prompt('Introdu codul 2FA (6 cifre) sau un cod de urgență pentru dezactivare:');
+  const code = await openActionModal({
+    title: 'Dezactivează 2FA /admin',
+    desc: 'Introdu un cod valid din Google Authenticator (sau un cod recovery) pentru confirmare:',
+    inputVal: '',
+    inputPlaceholder: '123456',
+    confirmLabel: 'Dezactivează 2FA',
+    danger: true
+  });
   if(!code) return;
   const r = await api('/api/admin/totp/disable', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ code: code.trim() })
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ code })
   });
-  if(r.ok){ toast('2FA dezactivat.'); $('secRecoveryBox').classList.add('hidden'); loadTotpStatus(); }
-  else toast('Cod invalid.', 'err');
+  if(r.ok){
+    $('secRecoveryBox').classList.add('hidden');
+    toast('2FA a fost dezactivat.');
+    loadTotpStatus();
+  } else toast('Cod 2FA invalid: ' + (r.data.error || r.status), 'err');
+});
+
+$('smtpTestForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const email = $('smtpTestEmail').value.trim();
+  if(!email) return;
+  const btn = $('smtpTestBtn');
+  const msg = $('smtpTestMsg');
+  btn.disabled = true;
+  msg.className = 'msg show info';
+  msg.textContent = 'Se trimite...';
+  const r = await api('/api/admin/smtp/test', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ email })
+  });
+  btn.disabled = false;
+  if(r.ok && r.data.sent){
+    msg.className = 'msg show ok';
+    msg.textContent = `Email de test trimis cu succes către ${email}.`;
+  } else if(r.ok && r.data.fallback){
+    msg.className = 'msg show info';
+    msg.textContent = 'SMTP nu este configurat în variabilele containerului (mesaj scris în logurile Docker).';
+  } else {
+    msg.className = 'msg show err';
+    msg.textContent = 'Eroare SMTP: ' + (r.data.error || r.status);
+  }
 });
 
 $('logoutBtn').addEventListener('click', async () => {
   await api('/api/admin/logout', { method: 'POST' });
+  state.overview = null;
   showLogin();
 });
 
-$('refreshBtn').addEventListener('click', () => loadOverview());
+$('refreshBtn').addEventListener('click', () => {
+  loadOverview();
+  if(state.activeTab === 'ai') loadAiSettings();
+  if(state.activeTab === 'audit') loadAudit(true);
+});
 $('autoRefresh').addEventListener('change', scheduleRefresh);
 $('devSearch').addEventListener('input', renderDevices);
 $('userSearch').addEventListener('input', renderUsers);
 
-document.querySelectorAll('.tab').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const t = btn.dataset.tab;
-    ['devices','users','ota','audit','security'].forEach(id => $('tab-' + id).classList.toggle('hidden', id !== t));
-    if(t === 'security') loadTotpStatus();
-    if(t === 'audit') loadAudit();
-  });
+$('devFilterPills').addEventListener('click', e => {
+  const b = e.target.closest('[data-dfilter]');
+  if(!b) return;
+  state.devFilter = b.dataset.dfilter;
+  document.querySelectorAll('#devFilterPills [data-dfilter]').forEach(x => x.classList.toggle('active', x === b));
+  renderDevices();
+});
+
+// Scoped strictly to #mainTabs [data-tab] so login tabs never collide!
+document.querySelectorAll('#mainTabs [data-tab]').forEach(btn => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
 $('devBody').addEventListener('click', async e => {
   const snapBtn = e.target.closest('[data-snap]');
   if(snapBtn){ openSnapshots(snapBtn.dataset.snap); return; }
+
+  const audBtn = e.target.closest('[data-daudit]');
+  if(audBtn){
+    syncAuditDeviceSelect();
+    $('auditDev').value = audBtn.dataset.daudit;
+    switchTab('audit');
+    return;
+  }
+
+  const renBtn = e.target.closest('[data-dren]');
+  if(renBtn){
+    const nextName = await openActionModal({
+      title: 'Redenumește placa în Cloud',
+      desc: 'Noul nume afișat pentru această placă:',
+      inputVal: renBtn.dataset.dname || '',
+      inputPlaceholder: 'Ex: Casa Părinți',
+      confirmLabel: 'Salvează'
+    });
+    if(!nextName) return;
+    const r = await api(`/api/admin/devices/${encodeURIComponent(renBtn.dataset.dren)}/rename`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ name: nextName })
+    });
+    if(r.ok){ toast('Nume placă actualizat.'); loadOverview(true); }
+    else toast('Eroare redenumire: ' + (r.data.error || r.status), 'err');
+    return;
+  }
+
+  const actBtn = e.target.closest('[data-dact]');
+  if(actBtn){
+    const act = actBtn.dataset.dact;
+    const ser = actBtn.dataset.ser;
+    const did = actBtn.dataset.did;
+    if(act === 'ota_pull' || act === 'reboot'){
+      const ok = await openActionModal({
+        title: act === 'ota_pull' ? `Instalează OTA pe ${ser}` : `Repornește placa ${ser}`,
+        desc: act === 'ota_pull'
+          ? 'Trimite comanda de verificare și instalare Pull-OTA? Dacă centrala arde, placa o va opri întâi controlat.'
+          : 'Trimite comanda de restart către placă? (Refuzată automat de placă dacă centrala este în ardere.)',
+        confirmLabel: act === 'ota_pull' ? 'Pornește OTA' : 'Trimite Reboot',
+        danger: act === 'reboot'
+      });
+      if(!ok) return;
+    }
+    actBtn.disabled = true;
+    const r = await api(`/api/admin/devices/${encodeURIComponent(did)}/action`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ action: act })
+    });
+    actBtn.disabled = false;
+    if(r.ok){
+      toast(`Comandă ${act} pusă în coadă pentru ${ser}.`);
+      loadOverview(true);
+    } else toast('Eroare comandă: ' + (r.data.error || r.status), 'err');
+    return;
+  }
+
   const relBtn = e.target.closest('[data-rel]');
   if(relBtn){
     const ser = relBtn.dataset.ser;
-    if(!confirm(`Eliberezi complet placa ${ser}? Tokenul, membrii și snapshot-urile vor fi șterse din hub.`)) return;
+    const ok = await openActionModal({
+      title: `Eliberează placa ${ser}`,
+      desc: `Sigur eliberezi complet placa ${ser} din Cloud? Tokenul, membrii asociați și snapshot-urile din hub vor fi șterse.`,
+      confirmLabel: 'Eliberează definitiv',
+      danger: true
+    });
+    if(!ok) return;
     const r = await api(`/api/admin/devices/${encodeURIComponent(relBtn.dataset.rel)}/release`, { method: 'POST' });
     if(r.ok){ toast(`Placa ${ser} a fost eliberată.`); loadOverview(true); }
     else toast('Eroare release: ' + (r.data.error || r.status), 'err');
@@ -767,28 +1215,116 @@ $('devBody').addEventListener('click', async e => {
 });
 
 $('userBody').addEventListener('click', async e => {
+  const ufBtn = e.target.closest('[data-ufilter]');
+  if(ufBtn){
+    $('devSearch').value = ufBtn.dataset.ufilter || '';
+    state.devFilter = 'all';
+    document.querySelectorAll('#devFilterPills [data-dfilter]').forEach(x => x.classList.toggle('active', x.dataset.dfilter === 'all'));
+    switchTab('devices');
+    renderDevices();
+    return;
+  }
+
+  const vmanBtn = e.target.closest('[data-vman]');
+  if(vmanBtn){
+    const r = await api(`/api/admin/users/${encodeURIComponent(vmanBtn.dataset.vman)}/verify-email`, { method: 'POST' });
+    if(r.ok){ toast(`Email marcat verificat pentru ${vmanBtn.dataset.email}.`); loadOverview(true); }
+    else toast('Eroare: ' + (r.data.error || r.status), 'err');
+    return;
+  }
+
+  const rstBtn = e.target.closest('[data-rst]');
+  if(rstBtn){
+    const r = await api(`/api/admin/users/${encodeURIComponent(rstBtn.dataset.rst)}/reset-code`, { method: 'POST' });
+    if(!r.ok){ toast('Eroare generare cod: ' + (r.data.error || r.status), 'err'); return; }
+    const copyChoice = await openActionModal({
+      title: 'Cod resetare parolă (valabil 15 min)',
+      desc: `Client: ${r.data.email} · ${r.data.sent ? 'Trimis și pe email.' : 'SMTP oprit — transmite codul direct clientului:'}`,
+      codeDisplay: r.data.code,
+      confirmLabel: 'Copiază codul',
+      hideCancel: false
+    });
+    if(copyChoice){
+      try { await navigator.clipboard.writeText(r.data.code); toast('Cod copiat în clipboard.'); }
+      catch(_) {}
+    }
+    return;
+  }
+
+  const roleBtn = e.target.closest('[data-urole]');
+  if(roleBtn){
+    const nextRole = roleBtn.dataset.nextrole;
+    const email = roleBtn.dataset.email;
+    const ok = await openActionModal({
+      title: 'Schimbare rol cont',
+      desc: `Schimbi rolul contului ${email} în "${nextRole}"?`,
+      confirmLabel: 'Schimbă rolul',
+      danger: nextRole === 'superadmin'
+    });
+    if(!ok) return;
+    const r = await api(`/api/admin/users/${encodeURIComponent(roleBtn.dataset.urole)}/role`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ role: nextRole })
+    });
+    if(r.ok){ toast(`Rol actualizat la ${nextRole}.`); loadOverview(true); }
+    else toast('Eroare rol: ' + (r.data.error || r.status), 'err');
+    return;
+  }
+
   const revBtn = e.target.closest('[data-rev]');
   if(revBtn){
-    if(!confirm(`Revoci toate sesiunile pentru ${revBtn.dataset.email}?`)) return;
+    const ok = await openActionModal({
+      title: 'Revocare sesiuni',
+      desc: `Deconectezi toate dispozitivele autentificate pe contul ${revBtn.dataset.email}?`,
+      confirmLabel: 'Revocă sesiunile'
+    });
+    if(!ok) return;
     const r = await api(`/api/admin/users/${encodeURIComponent(revBtn.dataset.rev)}/revoke-sessions`, { method: 'POST' });
     if(r.ok){ toast(`Sesiuni revocate: ${r.data.revoked}`); loadOverview(true); }
     else toast('Eroare: ' + (r.data.error || r.status), 'err');
     return;
   }
+
+  const delBtn = e.target.closest('[data-udel]');
+  if(delBtn){
+    const ok = await openActionModal({
+      title: 'Ștergere cont client',
+      desc: `Ștergi definitiv contul ${delBtn.dataset.email} (fără plăci deținute)? Acțiunea este ireversibilă.`,
+      confirmLabel: 'Șterge contul',
+      danger: true
+    });
+    if(!ok) return;
+    const r = await api(`/api/admin/users/${encodeURIComponent(delBtn.dataset.udel)}/delete`, { method: 'POST' });
+    if(r.ok){ toast(`Contul ${delBtn.dataset.email} a fost șters.`); loadOverview(true); }
+    else toast('Eroare ștergere: ' + (r.data.error || r.status), 'err');
+    return;
+  }
+
   const verBtn = e.target.closest('[data-ver]');
   if(verBtn){
     const r = await api(`/api/admin/users/${encodeURIComponent(verBtn.dataset.ver)}/resend-verification`, { method: 'POST' });
     if(r.ok){
-      toast(r.data.sent ? `Email trimis către ${verBtn.dataset.email}` : 'Nu s-a trimis (SMTP oprit sau deja verificat)', r.data.sent ? 'ok' : 'err');
+      toast(r.data.sent ? `Email trimis către ${verBtn.dataset.email}` : 'Nu s-a trimis (SMTP oprit sau deja verificat — folosește Verifică manual)', r.data.sent ? 'ok' : 'err');
     } else toast('Eroare: ' + (r.data.error || r.status), 'err');
   }
+});
+
+$('otaCheckAllBtn').addEventListener('click', async () => {
+  $('otaCheckAllBtn').disabled = true;
+  const r = await api('/api/admin/ota/check-all', { method: 'POST' });
+  $('otaCheckAllBtn').disabled = false;
+  if(r.ok){
+    toast(`Verificare OTA trimisă către ${r.data.queued} plăci online.`);
+    loadOverview(true);
+  } else toast('Eroare: ' + (r.data.error || r.status), 'err');
 });
 
 const OTA_TYPE_INFO = {
   'firmware.bin': {
     accept: '.bin',
     ext: '.bin',
-    hint: 'Pasul 1: încarcă binarul curat compilat fără include/secrets.h (ex: firmware_clean_client.bin).'
+    hint: 'Pasul 1: încarcă binarul curat compilat fără include/secrets.h.'
   },
   'latest.json': {
     accept: '.json',
@@ -862,6 +1398,21 @@ $('otaForm').addEventListener('submit', async e => {
     msg.className = 'msg show err';
     return;
   }
+  if(target === 'latest.json'){
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt);
+      if(!parsed.version || !parsed.fwSha256 || !parsed.signature){
+        msg.textContent = 'Manifest latest.json incomplet: lipsesc câmpurile obligatorii (version, fwSha256, signature).';
+        msg.className = 'msg show err';
+        return;
+      }
+    } catch(_){
+      msg.textContent = 'Fișierul latest.json nu conține JSON valid.';
+      msg.className = 'msg show err';
+      return;
+    }
+  }
   const ok = await uploadOtaFile(
     target,
     file,
@@ -874,6 +1425,7 @@ $('otaForm').addEventListener('submit', async e => {
 
 $('snapCloseBtn').addEventListener('click', () => $('snapModal').classList.remove('open'));
 $('snapModal').addEventListener('click', e => { if(e.target === $('snapModal')) $('snapModal').classList.remove('open'); });
+$('actModal').addEventListener('click', e => { if(e.target === $('actModal')) $('actModalCancel').click(); });
 $('snapCopyBtn').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(state.lastSnapJson); toast('JSON copiat.'); }
   catch(_) { toast('Nu s-a putut copia.', 'err'); }
@@ -884,10 +1436,13 @@ async function loadAiSettings(){
   if(!box) return;
   const r = await api('/api/admin/ai/settings');
   if(!r.ok){
+    box.className = 'msg show err';
     box.textContent = 'Nu s-au putut încărca setările AI.';
     return;
   }
   const d = r.data || {};
+  state.ai = d;
+  box.className = 'msg show ' + (d.configured ? 'ok' : 'info');
   box.textContent = d.configured
     ? `Activ · ${d.keyCount} chei (${(d.keysMasked||[]).join(', ')}) · model ${d.model}`
     : 'Neconfigurat · adaugă cel puțin o cheie Gemini API.';
@@ -896,97 +1451,148 @@ async function loadAiSettings(){
   if($('aiPoolInput')) $('aiPoolInput').value = d.dailyPoolLimit ?? 500;
   if($('aiMinInput')) $('aiMinInput').value = d.userMinDaily ?? 20;
   if($('aiMaxInput')) $('aiMaxInput').value = d.userMaxDaily ?? 30;
+
+  const u = d.usageToday || {};
+  if($('aiKpiGrid')){
+    $('aiKpiGrid').innerHTML = `
+      <div class="kpi"><div class="lbl">Consum Pool Azi</div><div class="val">${u.poolUsed ?? 0}</div><div class="sub">din ${u.poolLimit ?? d.dailyPoolLimit ?? 500} cereri/zi</div></div>
+      <div class="kpi"><div class="lbl">Cotă Alocată / Client</div><div class="val">${u.computedUserLimit ?? d.userMinDaily ?? 20}</div><div class="sub">interval ${d.userMinDaily ?? 20}–${d.userMaxDaily ?? 30} cereri/zi</div></div>
+      <div class="kpi"><div class="lbl">Clienți cu Plăci</div><div class="val">${u.activeUsers ?? 1}</div><div class="sub">împărțire semi-dinamică</div></div>
+      <div class="kpi"><div class="lbl">Chei în Rotație</div><div class="val" style="color:${d.configured?'var(--ok)':'var(--warn)'}">${d.keyCount ?? 0}</div><div class="sub">${esc(d.model || '—')}</div></div>
+    `;
+  }
+  if($('aiUsageBody')){
+    const urows = Array.isArray(u.users) ? u.users : [];
+    $('aiUsageBody').innerHTML = urows.length ? urows.map(x => {
+      const rem = Math.max(0, (x.limit || 0) - (x.used || 0));
+      const pill = rem === 0 ? '<span class="pill err">Epuizat</span>' : (x.used > 0 ? '<span class="pill ok">Activ azi</span>' : '<span class="pill">0 azi</span>');
+      return `<tr>
+        <td><strong>${esc(x.email)}</strong><div class="muted">${esc(x.name || '')}</div></td>
+        <td class="mono">${x.used || 0} / ${x.limit || 0}</td>
+        <td>${pill}</td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="3" class="muted">Niciun client înregistrat.</td></tr>';
+  }
 }
 
-const aiForm = $('aiForm');
-if(aiForm){
-  aiForm.addEventListener('submit', async e => {
-    e.preventDefault();
-    const msg = $('aiMsg');
-    const btn = $('aiSaveBtn');
-    const payload = {
-      model: $('aiModelInput').value.trim(),
-      fallbackModels: $('aiFallbackInput').value.trim(),
-      dailyPoolLimit: Number($('aiPoolInput').value) || 500,
-      userMinDaily: Number($('aiMinInput').value) || 20,
-      userMaxDaily: Number($('aiMaxInput').value) || 30,
-    };
-    const keysRaw = $('aiKeysInput').value.trim();
-    if(keysRaw) payload.apiKeys = keysRaw;
-    btn.disabled = true;
-    msg.className = 'msg show';
-    msg.textContent = 'Se salvează...';
-    const r = await api('/api/admin/ai/settings', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify(payload),
-    });
-    btn.disabled = false;
-    if(r.ok){
-      $('aiKeysInput').value = '';
-      msg.className = 'msg show ok';
-      msg.textContent = `Salvat! ${r.data.keyCount} chei (${(r.data.keysMasked||[]).join(', ')}).`;
-      await loadAiSettings();
-    } else {
-      msg.className = 'msg show err';
-      msg.textContent = (r.data && r.data.error) || 'Eroare la salvare.';
-    }
+$('aiTestBtn').addEventListener('click', async () => {
+  const btn = $('aiTestBtn');
+  const msg = $('aiTestMsg');
+  btn.disabled = true;
+  msg.className = 'msg show info';
+  msg.textContent = 'Se testează conexiunea cu Google Gemini...';
+  const r = await api('/api/admin/ai/test', { method: 'POST' });
+  btn.disabled = false;
+  if(r.ok){
+    msg.className = 'msg show ok';
+    msg.textContent = `Conexiune OK (${r.data.latencyMs} ms) · model ${r.data.model} · cheie ${r.data.keyMasked} · răspuns: "${r.data.reply}"`;
+  } else {
+    msg.className = 'msg show err';
+    msg.textContent = 'Test Gemini eșuat: ' + (r.data.error || r.status);
+  }
+});
+
+$('aiForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = $('aiMsg');
+  const btn = $('aiSaveBtn');
+  const payload = {
+    model: $('aiModelInput').value.trim(),
+    fallbackModels: $('aiFallbackInput').value.trim(),
+    dailyPoolLimit: Number($('aiPoolInput').value) || 500,
+    userMinDaily: Number($('aiMinInput').value) || 20,
+    userMaxDaily: Number($('aiMaxInput').value) || 30,
+  };
+  const keysRaw = $('aiKeysInput').value.trim();
+  if(keysRaw) payload.apiKeys = keysRaw;
+  btn.disabled = true;
+  msg.className = 'msg show info';
+  msg.textContent = 'Se salvează...';
+  const r = await api('/api/admin/ai/settings', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(payload),
   });
-}
+  btn.disabled = false;
+  if(r.ok){
+    $('aiKeysInput').value = '';
+    msg.className = 'msg show ok';
+    msg.textContent = `Salvat! ${r.data.keyCount} chei (${(r.data.keysMasked||[]).join(', ')}).`;
+    await loadAiSettings();
+    await loadOverview(true);
+  } else {
+    msg.className = 'msg show err';
+    msg.textContent = (r.data && r.data.error) || 'Eroare la salvare.';
+  }
+});
 
-loadOverview(true);
-loadAiSettings();
-
-async function loadAudit(){
-  const cat = $('auditCat').value || 'all';
-  const q = ($('auditSearch').value || '').trim();
-  const params = new URLSearchParams({ limit: '200' });
-  if(cat !== 'all') params.set('category', cat);
-  if(q) params.set('q', q);
-  $('auditCsvBtn').href = '/api/admin/audit?' + new URLSearchParams({ ...Object.fromEntries(params), format: 'csv' }).toString();
-  $('auditJsonBtn').href = '/api/admin/audit?' + new URLSearchParams({ ...Object.fromEntries(params), format: 'json' }).toString();
-  const r = await api('/api/admin/audit?' + params.toString());
-  if(!r.ok){ toast('Eroare audit: ' + (r.data.error || r.status), 'err'); return; }
-  const rows = Array.isArray(r.data.events) ? r.data.events : [];
+function renderAuditRows(){
+  const rows = state.auditRows || [];
   $('auditCount').textContent = `${rows.length} înregistrări`;
   const tbody = $('auditBody');
   tbody.innerHTML = '';
   if(!rows.length){
-    const tr = document.createElement('tr');
-    const td = document.createElement('td');
-    td.colSpan = 7;
-    td.className = 'muted';
-    td.textContent = 'Niciun eveniment înregistrat.';
-    tr.appendChild(td);
-    tbody.appendChild(tr);
+    tbody.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">Niciun eveniment înregistrat pentru filtrele alese.</td></tr>';
     return;
   }
   for(const ev of rows){
     const tr = document.createElement('tr');
-    const cells = [
-      String(ev.createdAtIso || '').replace('T',' ').replace('Z',''),
-      String(ev.category || ''),
-      String(ev.action || ''),
-      [ev.actorEmail || ev.actorRole || '', ev.actorIp || ''].filter(Boolean).join(' · '),
-      ev.deviceName || ev.deviceId || '—',
-      String(ev.outcome || ''),
-      [ev.target || '', ev.detail || ''].filter(Boolean).join(' | '),
-    ];
-    cells.forEach((txt, idx) => {
-      const td = document.createElement('td');
-      if(idx === 0 || idx === 2 || idx === 6) td.className = 'mono';
-      td.textContent = txt;
-      tr.appendChild(td);
-    });
+    const out = String(ev.outcome || 'ok');
+    const outCls = out === 'ok' ? 'ok' : (out === 'timeout' ? 'warn' : 'err');
+    tr.innerHTML = `
+      <td class="mono">${esc(ev.createdAt ? fmtDate(ev.createdAt) : String(ev.createdAtIso || ''))}</td>
+      <td><span class="pill">${esc(ev.category || '')}</span></td>
+      <td class="mono"><strong>${esc(ev.action || '')}</strong></td>
+      <td>${esc([ev.actorEmail || ev.actorRole || '', ev.actorIp || ''].filter(Boolean).join(' · ') || '—')}</td>
+      <td>${esc(ev.deviceName || ev.deviceId || '—')}</td>
+      <td><span class="pill ${outCls}">${esc(out)}</span></td>
+      <td class="mono">${esc([ev.target || '', ev.detail || ''].filter(Boolean).join(' | '))}</td>
+    `;
     tbody.appendChild(tr);
   }
 }
-$('auditRefreshBtn').addEventListener('click', loadAudit);
-$('auditCat').addEventListener('change', loadAudit);
+
+async function loadAudit(reset=true){
+  if(reset){ state.auditOffset = 0; state.auditRows = []; }
+  const cat = $('auditCat').value || 'all';
+  const dev = $('auditDev').value || '';
+  const out = $('auditOutcome').value || 'all';
+  const per = Number($('auditPeriod').value || '0');
+  const q = ($('auditSearch').value || '').trim();
+  const limit = 200;
+  const params = new URLSearchParams({ limit: String(limit), offset: String(state.auditOffset) });
+  if(cat !== 'all') params.set('category', cat);
+  if(dev) params.set('device_id', dev);
+  if(out !== 'all') params.set('outcome', out);
+  if(per > 0) params.set('since', String(Math.floor(Date.now()/1000) - per));
+  if(q) params.set('q', q);
+
+  const exportParams = new URLSearchParams(params);
+  exportParams.delete('offset');
+  exportParams.set('limit', '500');
+  $('auditCsvBtn').href = '/api/admin/audit?' + new URLSearchParams({ ...Object.fromEntries(exportParams), format: 'csv' }).toString();
+  $('auditJsonBtn').href = '/api/admin/audit?' + new URLSearchParams({ ...Object.fromEntries(exportParams), format: 'json' }).toString();
+
+  const r = await api('/api/admin/audit?' + params.toString());
+  if(!r.ok){ toast('Eroare audit: ' + (r.data.error || r.status), 'err'); return; }
+  const batch = Array.isArray(r.data.events) ? r.data.events : [];
+  state.auditRows = reset ? batch : [...state.auditRows, ...batch];
+  renderAuditRows();
+  $('auditMoreBtn').classList.toggle('hidden', batch.length < limit);
+}
+
+$('auditRefreshBtn').addEventListener('click', () => loadAudit(true));
+$('auditMoreBtn').addEventListener('click', () => { state.auditOffset += 200; loadAudit(false); });
+$('auditCat').addEventListener('change', () => loadAudit(true));
+$('auditDev').addEventListener('change', () => loadAudit(true));
+$('auditOutcome').addEventListener('change', () => loadAudit(true));
+$('auditPeriod').addEventListener('change', () => loadAudit(true));
 $('auditSearch').addEventListener('input', () => {
   clearTimeout(window._auditTimer);
-  window._auditTimer = setTimeout(loadAudit, 250);
+  window._auditTimer = setTimeout(() => loadAudit(true), 250);
 });
+
+loadOverview(true);
 </script>
 </body>
 </html>

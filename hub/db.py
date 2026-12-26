@@ -493,6 +493,38 @@ class HubDB:
             self._conn.commit()
         return True, None
 
+    def change_user_password(
+        self,
+        user_id: str,
+        old_password: str,
+        new_password: str,
+        keep_session_token: str = "",
+    ) -> tuple[bool, str | None]:
+        if not new_password or len(new_password) < 8:
+            return False, "password_too_short"
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, pass_hash FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+            if not row:
+                return False, "user_not_found"
+            if not verify_password(old_password or "", row["pass_hash"]):
+                return False, "invalid_old_password"
+            self._conn.execute(
+                "UPDATE users SET pass_hash = ? WHERE id = ?",
+                (hash_password(new_password), user_id),
+            )
+            if keep_session_token:
+                self._conn.execute(
+                    "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                    (user_id, sha256_hex(keep_session_token)),
+                )
+            else:
+                self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            self._conn.commit()
+        return True, None
+
     # ---------------- Pairing & Devices ----------------
     def start_pair(
         self,
@@ -1182,6 +1214,80 @@ class HubDB:
             self._conn.commit()
             return cur.rowcount, None
 
+    def admin_verify_user_email(self, user_id: str) -> tuple[bool, str | None]:
+        with self._lock:
+            row = self._conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                return False, "user_not_found"
+            self._conn.execute(
+                "UPDATE users SET email_verified = 1, verified_at = ? WHERE id = ?",
+                (utc_iso(), user_id),
+            )
+            self._conn.commit()
+            return True, None
+
+    def admin_set_user_role(self, user_id: str, role: str) -> tuple[bool, str | None]:
+        if role not in ("user", "superadmin"):
+            return False, "invalid_role"
+        with self._lock:
+            row = self._conn.execute("SELECT id, role FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                return False, "user_not_found"
+            if row["role"] == "superadmin" and role != "superadmin":
+                cnt = int(
+                    self._conn.execute(
+                        "SELECT COUNT(*) AS c FROM users WHERE role = 'superadmin'"
+                    ).fetchone()["c"]
+                )
+                if cnt <= 1:
+                    return False, "cannot_demote_last_superadmin"
+            self._conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+            self._conn.commit()
+            return True, None
+
+    def admin_delete_user(self, user_id: str) -> tuple[bool, str | None]:
+        with self._lock:
+            row = self._conn.execute("SELECT id, role FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                return False, "user_not_found"
+            if row["role"] == "superadmin":
+                cnt = int(
+                    self._conn.execute(
+                        "SELECT COUNT(*) AS c FROM users WHERE role = 'superadmin'"
+                    ).fetchone()["c"]
+                )
+                if cnt <= 1:
+                    return False, "cannot_delete_last_superadmin"
+            owned = int(
+                self._conn.execute(
+                    "SELECT COUNT(*) AS c FROM device_members WHERE user_id = ? AND role = 'owner'",
+                    (user_id,),
+                ).fetchone()["c"]
+            )
+            if owned > 0:
+                return False, "user_owns_devices"
+            self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            self._conn.execute("DELETE FROM totp_secrets WHERE subject = ?", (f"user:{user_id}",))
+            self._conn.execute("DELETE FROM device_members WHERE user_id = ?", (user_id,))
+            self._conn.execute("DELETE FROM email_verify_tokens WHERE user_id = ?", (user_id,))
+            self._conn.execute("DELETE FROM reset_tokens WHERE user_id = ?", (user_id,))
+            self._conn.execute("DELETE FROM ai_usage_daily WHERE user_id = ?", (user_id,))
+            self._conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            self._conn.commit()
+            return True, None
+
+    def admin_rename_device(self, device_id: str, name: str) -> tuple[bool, str | None]:
+        clean = (name or "").strip()[:48]
+        if not clean:
+            return False, "invalid_name"
+        with self._lock:
+            row = self._conn.execute("SELECT id FROM devices WHERE id = ?", (device_id,)).fetchone()
+            if not row:
+                return False, "device_not_found"
+            self._conn.execute("UPDATE devices SET name = ? WHERE id = ?", (clean, device_id))
+            self._conn.commit()
+            return True, None
+
     def admin_get_device_snapshots(self, device_id: str) -> dict | None:
         with self._lock:
             dev = self._conn.execute(
@@ -1219,7 +1325,24 @@ class HubDB:
 
     def admin_overview(self, online_window_sec: int = 180) -> dict:
         now = int(time.time())
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        ai_st = self.get_ai_settings()
         with self._lock:
+            ai_rows = self._conn.execute(
+                "SELECT user_id, count FROM ai_usage_daily WHERE day = ?",
+                (day,),
+            ).fetchall()
+            ai_by_user = {str(r["user_id"]): int(r["count"]) for r in ai_rows}
+            ai_pool_used = sum(ai_by_user.values())
+            act_row = self._conn.execute(
+                "SELECT COUNT(DISTINCT user_id) AS n FROM device_members"
+            ).fetchone()
+            ai_active_users = max(1, int(act_row["n"]) if act_row else 1)
+            ai_user_limit = max(
+                ai_st["userMinDaily"],
+                min(ai_st["userMaxDaily"], ai_st["dailyPoolLimit"] // ai_active_users),
+            )
+
             user_rows = self._conn.execute(
                 """
                 SELECT u.*,
@@ -1233,10 +1356,13 @@ class HubDB:
 
             users = []
             users_verified = 0
+            sessions_total = 0
             for u in user_rows:
                 verified = bool(u["email_verified"])
                 if verified:
                     users_verified += 1
+                sess_cnt = int(u["active_sessions"])
+                sessions_total += sess_cnt
                 users.append(
                     {
                         "id": u["id"],
@@ -1247,7 +1373,9 @@ class HubDB:
                         "verifiedAt": u["verified_at"] or "",
                         "createdAt": u["created_at"],
                         "deviceCount": int(u["device_count"]),
-                        "activeSessions": int(u["active_sessions"]),
+                        "activeSessions": sess_cnt,
+                        "aiUsedToday": ai_by_user.get(u["id"], 0),
+                        "aiLimitToday": ai_user_limit,
                     }
                 )
 
@@ -1276,7 +1404,7 @@ class HubDB:
                 )
 
             snap_rows = self._conn.execute(
-                "SELECT device_id, key, payload FROM device_snapshots WHERE key IN ('ota', 'diag')"
+                "SELECT device_id, key, payload FROM device_snapshots WHERE key IN ('ota', 'diag', 'boilerStatus')"
             ).fetchall()
             snaps_by_dev: dict[str, dict[str, dict]] = {}
             for s in snap_rows:
@@ -1308,6 +1436,7 @@ class HubDB:
                 dsnaps = snaps_by_dev.get(did, {})
                 ota_snap = dsnaps.get("ota", {})
                 diag_snap = dsnaps.get("diag", {})
+                bs_snap = dsnaps.get("boilerStatus", {})
                 fw_ver = (d["fw_version"] or str(ota_snap.get("fwVersion") or "")).strip() or "unknown"
                 ui_ver = str(ota_snap.get("uiVersion") or ota_snap.get("uiVer") or "").strip() or "unknown"
                 fw_dist[fw_ver] = fw_dist.get(fw_ver, 0) + 1
@@ -1315,6 +1444,21 @@ class HubDB:
 
                 raw_dtcs = diag_snap.get("activeDtcs") or diag_snap.get("dtcs") or []
                 active_dtcs = raw_dtcs if isinstance(raw_dtcs, list) else []
+
+                def _safe_int(v: object) -> int:
+                    try:
+                        return int(float(str(v)))
+                    except (TypeError, ValueError):
+                        return 0
+
+                boiler_on = bool(
+                    _is_truthy(bs_snap.get("boilerOn"))
+                    or _is_truthy(bs_snap.get("heatingOn"))
+                    or _is_truthy(bs_snap.get("lastCommandOn"))
+                )
+                free_heap = _safe_int(bs_snap.get("freeHeap") or diag_snap.get("freeHeap") or 0)
+                rssi = _safe_int(bs_snap.get("wifiRssi") or bs_snap.get("rssi") or diag_snap.get("rssi") or 0)
+                uptime_sec = _safe_int(bs_snap.get("uptimeSec") or diag_snap.get("uptimeSec") or 0)
 
                 devices.append(
                     {
@@ -1333,6 +1477,12 @@ class HubDB:
                         "supportsCommands": ("cmd-v1" in [c.strip() for c in str(d["cmd_caps"] or "").split(",") if c.strip()]),
                         "activeDtcs": active_dtcs,
                         "dtcCount": len(active_dtcs),
+                        "boilerOn": boiler_on,
+                        "freeHeap": free_heap,
+                        "rssi": rssi,
+                        "uptimeSec": uptime_sec,
+                        "otaState": str(ota_snap.get("state") or ""),
+                        "otaError": str(ota_snap.get("lastError") or ""),
                         "members": members_by_dev.get(did, []),
                     }
                 )
@@ -1341,6 +1491,7 @@ class HubDB:
                 "summary": {
                     "usersTotal": len(users),
                     "usersVerified": users_verified,
+                    "activeSessionsTotal": sessions_total,
                     "devicesTotal": len(devices),
                     "devicesOnline": online_cnt,
                     "devicesOffline": offline_cnt,
@@ -1349,6 +1500,12 @@ class HubDB:
                     "uiDistribution": ui_dist,
                     "onlineWindowSec": online_window_sec,
                     "serverTime": now,
+                    "aiPoolUsedToday": ai_pool_used,
+                    "aiPoolLimit": ai_st["dailyPoolLimit"],
+                    "aiUserLimit": ai_user_limit,
+                    "aiActiveUsers": ai_active_users,
+                    "aiModel": ai_st["model"],
+                    "aiConfigured": len(ai_st["apiKeys"]) > 0,
                 },
                 "devices": devices,
                 "users": users,
@@ -1796,8 +1953,12 @@ class HubDB:
         category: str | None = None,
         q: str | None = None,
         limit: int = 150,
+        outcome: str | None = None,
+        since_ts: int | None = None,
+        offset: int = 0,
     ) -> list[dict]:
         lim = max(1, min(500, int(limit)))
+        off = max(0, int(offset))
         where: list[str] = []
         params: list = []
         if device_id:
@@ -1806,6 +1967,12 @@ class HubDB:
         if category and category != "all":
             where.append("category = ?")
             params.append(str(category))
+        if outcome and outcome != "all":
+            where.append("outcome = ?")
+            params.append(str(outcome))
+        if since_ts is not None and int(since_ts) > 0:
+            where.append("created_at >= ?")
+            params.append(int(since_ts))
         if q and q.strip():
             like = f"%{q.strip().lower()}%"
             where.append(
@@ -1818,8 +1985,8 @@ class HubDB:
         sql = "SELECT * FROM audit_events"
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
-        params.append(lim)
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+        params.extend([lim, off])
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [

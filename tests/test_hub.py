@@ -1877,6 +1877,136 @@ class HubHistoryUnitTest(unittest.TestCase):
                 srv.server_close()
                 srv.hub_db.close()
 
+    def test_admin_overhaul_and_change_password(self):
+        import os
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        with tempfile.TemporaryDirectory() as tmp:
+            srv = hub_server.make_server("127.0.0.1", 0, Path(tmp), admin_token="adm-overhaul-tok")
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                # 1. Verify /admin HTML has scoped tab selector and new AI & Cote tab
+                with urllib.request.urlopen(f"{base}/admin", timeout=5) as resp:
+                    html_body = resp.read().decode("utf-8")
+                self.assertIn("#mainTabs [data-tab]", html_body)
+                self.assertIn('data-tab="ai"', html_body)
+                self.assertIn("MySmartHome Admin", html_body)
+
+                boss = HttpClient(base)
+                client2 = HttpClient(base)
+                adm = HttpClient(base)
+                esp = HttpClient(base)
+
+                st, r1 = boss.request("POST", "/api/auth/register", {"email": "boss@test.local", "password": "OldPassword1!", "name": "Boss"})
+                self.assertEqual(st, 201)
+                boss_id = r1["user"]["id"]
+                self.assertEqual(r1["user"]["role"], "superadmin")
+
+                st, r2 = client2.request("POST", "/api/auth/register", {"email": "u2@test.local", "password": "UserPass123!", "name": "User2"})
+                self.assertEqual(st, 201)
+                u2_id = r2["user"]["id"]
+
+                # 2. User change-password validates old password, keeps current session, rejects old password on new login
+                st, bad_pw = client2.request("POST", "/api/auth/change-password", {"oldPassword": "Wrong", "newPassword": "NewUserPass1!"})
+                self.assertEqual(st, 400)
+                self.assertEqual(bad_pw["error"], "invalid_old_password")
+
+                st, short_pw = client2.request("POST", "/api/auth/change-password", {"oldPassword": "UserPass123!", "newPassword": "short"})
+                self.assertEqual(st, 400)
+                self.assertEqual(short_pw["error"], "password_too_short")
+
+                st, ok_pw = client2.request("POST", "/api/auth/change-password", {"oldPassword": "UserPass123!", "newPassword": "NewUserPass1!"})
+                self.assertEqual(st, 200)
+                st, me2 = client2.request("GET", "/api/auth/me")
+                self.assertEqual(st, 200)
+                self.assertEqual(me2["user"]["email"], "u2@test.local")
+
+                probe = HttpClient(base)
+                st, _ = probe.request("POST", "/api/auth/login", {"email": "u2@test.local", "password": "UserPass123!"})
+                self.assertEqual(st, 401)
+                st, _ = probe.request("POST", "/api/auth/login", {"email": "u2@test.local", "password": "NewUserPass1!"})
+                self.assertEqual(st, 200)
+
+                # 3. Admin actions: manual verify, reset code, role guard, delete user
+                st, _ = adm.request("POST", "/api/admin/login", {"token": "adm-overhaul-tok"})
+                self.assertEqual(st, 200)
+
+                # Cannot demote or delete last superadmin
+                st, dem_err = adm.request("POST", f"/api/admin/users/{boss_id}/role", {"role": "user"})
+                self.assertEqual(st, 400)
+                self.assertEqual(dem_err["error"], "cannot_demote_last_superadmin")
+                st, del_err = adm.request("POST", f"/api/admin/users/{boss_id}/delete")
+                self.assertEqual(st, 400)
+                self.assertEqual(del_err["error"], "cannot_delete_last_superadmin")
+
+                # Manual verify & reset code for u2
+                st, _ = adm.request("POST", f"/api/admin/users/{u2_id}/verify-email")
+                self.assertEqual(st, 200)
+                st, rst = adm.request("POST", f"/api/admin/users/{u2_id}/reset-code")
+                self.assertEqual(st, 200)
+                self.assertEqual(len(rst["code"]), 6)
+
+                # Pair a device for boss & send heartbeat with boilerStatus + cmd-v1
+                st, ps = esp.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:77:88:99", "name": "TestPlacă", "fwVersion": "1.12.26.06"})
+                st, cl = boss.request("POST", "/api/devices/claim", {"code": ps["code"], "name": "TestPlacă"})
+                dev_id = cl["device"]["id"]
+                st, pp = esp.request("POST", "/api/device/pair/poll", {"code": ps["code"], "claimSecret": ps["claimSecret"]})
+                hb_key = bytes.fromhex(crypto_v1.derive_hb_key_hex(pp["deviceToken"]))
+                nonce = os.urandom(12)
+                hb_body = {
+                    "fwVersion": "1.12.26.06",
+                    "boilerStatus": {"boilerOn": True, "freeHeap": 81920, "wifiRssi": -58, "uptimeSec": 7200},
+                }
+                ct = AESGCM(hb_key).encrypt(nonce, json.dumps(hb_body).encode("utf-8"), f"hb:{dev_id}:1".encode("utf-8"))
+                hb_req = urllib.request.Request(
+                    f"{base}/api/device/heartbeat",
+                    data=nonce + ct,
+                    method="POST",
+                    headers={
+                        "Content-Type": "application/octet-stream",
+                        "X-SH-Enc": "aes256gcm-v1",
+                        "X-SH-Device": dev_id,
+                        "X-SH-Seq": "1",
+                        "X-SH-Caps": "cmd-v1",
+                    },
+                )
+                with urllib.request.urlopen(hb_req, timeout=5) as hb_resp:
+                    self.assertEqual(hb_resp.status, 200)
+
+                # Admin overview returns live board health & serverHealth
+                st, ov = adm.request("GET", "/api/admin/overview")
+                self.assertEqual(st, 200)
+                self.assertIn("serverHealth", ov)
+                dev_row = ov["devices"][0]
+                self.assertTrue(dev_row["boilerOn"])
+                self.assertEqual(dev_row["freeHeap"], 81920)
+                self.assertEqual(dev_row["rssi"], -58)
+
+                # Admin rename, device action, check-all, audit outcome filter, and delete u2
+                st, ren = adm.request("POST", f"/api/admin/devices/{dev_id}/rename", {"name": "OlariRenamed"})
+                self.assertEqual(st, 200)
+                self.assertEqual(ren["name"], "OlariRenamed")
+
+                st, act = adm.request("POST", f"/api/admin/devices/{dev_id}/action", {"action": "ota_check"})
+                self.assertEqual(st, 200)
+                st, ca = adm.request("POST", "/api/admin/ota/check-all")
+                self.assertEqual(st, 200)
+                self.assertEqual(ca["queued"], 1)
+
+                st, aud = adm.request("GET", "/api/admin/audit?outcome=ok&limit=10&offset=0")
+                self.assertEqual(st, 200)
+                self.assertTrue(len(aud["events"]) > 0)
+
+                st, _ = adm.request("POST", f"/api/admin/users/{u2_id}/delete")
+                self.assertEqual(st, 200)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                srv.hub_db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
