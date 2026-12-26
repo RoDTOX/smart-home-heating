@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
-import { useBoxSize, useChartScrub } from './chartHooks';
+import { labelTicks, useBoxSize, useChartScrub } from './chartHooks';
 import type {
   GasDailyPoint,
   GlobalHistoryPoint,
@@ -185,7 +185,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
           </text>
         ))}
 
-        {data.length > 0 && Array.from(new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), Math.max(0, n - 1)])).map((i) => (
+        {labelTicks(data.length, pw).map((i) => (
           <text
             key={`xl-${i}`}
             x={x(i)}
@@ -583,10 +583,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
 
   const roomTicks = [minRoom, Math.round(((minRoom + maxRoom) / 2) * 10) / 10, maxRoom];
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
-  const labelIndices =
-    range === '24h'
-      ? Array.from(new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), Math.max(0, n - 1)]))
-      : Array.from(new Set([0, Math.floor(n / 3), Math.floor((2 * n) / 3), Math.max(0, n - 1)]));
+  const labelIndices = labelTicks(series.length, pw, range === '24h' ? 5 : 4);
   const activePoint = safeHoverIdx !== null ? series[safeHoverIdx] : series[series.length - 1];
   const isHovering = safeHoverIdx !== null;
 

@@ -32,6 +32,13 @@ export function scrubIndex(frac: number, n: number, layout: 'slots' | 'edges'): 
   return Math.max(0, Math.min(n - 1, raw));
 }
 
+/** Evenly spaced sample indexes for x labels, first and last included, never closer than the label width. */
+export function labelTicks(n: number, plotWidth: number, maxLabels = 5): number[] {
+  if (n <= 1) return n === 1 ? [0] : [];
+  const count = Math.max(2, Math.min(maxLabels, n, Math.floor(plotWidth / 58) + 1));
+  return Array.from({ length: count }, (_, k) => Math.round((k * (n - 1)) / (count - 1)));
+}
+
 const TOUCH_HOLD_MS = 3000;
 
 /** Mouse hover and finger scrubbing with one overlay; vertical page scroll keeps working on touch. */
