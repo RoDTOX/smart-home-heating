@@ -229,6 +229,11 @@ export function authHeaders(): Record<string, string> {
 const GET_TIMEOUT_LOCAL_MS = 10000;
 const GET_TIMEOUT_CLOUD_MS = 20000;
 
+/** Old WebViews on wall tablets have no AbortSignal.timeout: there the request simply has no limit, as before. */
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined;
+}
+
 // Limit concurrent HTTP sockets to ESP32 (PB-134): prevents lwIP TCP burst dips below 60 KB heap
 const MAX_CONCURRENT_ESP32_REQ = 2;
 let esp32ActiveReq = 0;
@@ -297,7 +302,7 @@ export async function apiGet<T = unknown>(path: string): Promise<T> {
       const res = await fetch(target, {
         headers: authHeaders(),
         credentials: 'same-origin',
-        signal: AbortSignal.timeout(activeCloudDeviceId ? GET_TIMEOUT_CLOUD_MS : GET_TIMEOUT_LOCAL_MS),
+        signal: timeoutSignal(activeCloudDeviceId ? GET_TIMEOUT_CLOUD_MS : GET_TIMEOUT_LOCAL_MS),
       });
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
       recordApiTrace({ method: 'GET', path: target, status: res.status, ms, ok: res.ok });

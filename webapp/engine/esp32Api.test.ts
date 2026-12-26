@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  applyWeatherCache,
   buildAuditCsv,
+  fetchLiveSystemState,
   formatHardwareLogEntry,
   friendlyOtaError,
   mapRawDiagnosticEvents,
@@ -12,6 +14,7 @@ import {
   VALVE_BIT_BY_ZONE,
   type OtaPullStatus,
 } from './esp32Api';
+import { createLiveSeedState } from './heatingEngine';
 
 test('readPointZoneTemp handles 6-element ESP32 and 12-element sh-hub rows', () => {
   const row6 = [0, 21.1, 22.2, 23.3, 5.0, 0x81];
@@ -293,4 +296,46 @@ test('friendlyOtaError maps firmware error messages to clear Romanian text', () 
   assert.ok(friendlyOtaError('Firmware HTTP 502').includes('Conexiunea cu serverul'));
   assert.equal(friendlyOtaError('Eroare custom'), 'Eroare custom');
   assert.equal(friendlyOtaError(''), 'Actualizarea a eșuat. Reîncearcă.');
+});
+
+test('live seed state holds no invented readings and an unknown forecast', () => {
+  const seed = createLiveSeedState();
+  assert.equal(seed.zones.length, 0);
+  assert.equal(seed.dtcs.length, 0);
+  assert.equal(seed.events.length, 0);
+  assert.equal(seed.history5d.length, 0);
+  assert.equal(seed.gas.readings.length, 0);
+  assert.equal(seed.weather.valid, false);
+  assert.equal(seed.weather.detailsValid, false);
+  assert.equal(seed.weather.forecast.length, 0);
+  assert.equal(applyWeatherCache(seed), seed);
+});
+
+test('first light fetch needs one request and its snapshot is reused by the next one', async () => {
+  const urls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    urls.push(String(input));
+    const body = {
+      zones: { zones: [{ id: 1, name: 'Living', currentTemp: 21.4, targetTemp: 22, online: true }], outdoorTemp: 3.5 },
+      boilerStatus: { boilerOn: false },
+      diag: {},
+      ble: {},
+      schedule: {},
+    };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const first = await fetchLiveSystemState(createLiveSeedState(), { selectedZoneId: 1, fetchHeavy: false });
+    assert.equal(urls.length, 1);
+    assert.ok(urls[0].endsWith('api/snapshot'));
+    assert.equal(first.state.zones.length, 1);
+    assert.equal(first.state.weather.valid, true);
+    assert.equal(first.state.weather.temp, 3.5);
+    assert.equal(first.state.weather.detailsValid, false);
+    await fetchLiveSystemState(first.state, { selectedZoneId: 1, fetchHeavy: false, snapshot: first.snapshot });
+    assert.equal(urls.length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
