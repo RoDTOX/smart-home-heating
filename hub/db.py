@@ -13,6 +13,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qs
 
 PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 SNAPSHOT_KEYS = ("zones", "boilerStatus", "diag", "ble", "schedule", "ota", "gasReadings", "events", "configSystem", "bindkeys")
@@ -1267,6 +1268,28 @@ class HubDB:
             }
 
     # ---------------- Remote Commands (Etapa 3B-2) ----------------
+    @staticmethod
+    def _command_coalesce_key(path: str, body: str) -> str | None:
+        base_path = path.split("?", 1)[0].rstrip("/")
+        if not (base_path == "/api/zones/setpoint" or base_path.endswith("/zones/setpoint")):
+            return None
+        zone_id: str | None = None
+        if body:
+            stripped = body.strip()
+            if stripped.startswith("{"):
+                try:
+                    parsed_json = json.loads(stripped)
+                    if isinstance(parsed_json, dict) and parsed_json.get("id") is not None:
+                        zone_id = str(parsed_json["id"]).strip()
+                except Exception:
+                    zone_id = None
+            else:
+                qs = parse_qs(stripped, keep_blank_values=False)
+                vals = qs.get("id")
+                if vals and vals[0].strip():
+                    zone_id = vals[0].strip()
+        return f"setpoint:{zone_id}" if zone_id else None
+
     def enqueue_command(
         self,
         device_id: str,
@@ -1277,13 +1300,39 @@ class HubDB:
         cmd_id: str | None = None,
         ttl_sec: int = 60,
         max_pending: int = 8,
+        superseded_out: list[str] | None = None,
     ) -> tuple[str | None, str | None]:
         now = int(time.time())
+        ckey = self._command_coalesce_key(path, body)
         with self._lock:
             self._conn.execute(
                 "UPDATE device_commands SET status = 'expired' WHERE device_id = ? AND status IN ('pending', 'sent') AND expires_at < ?",
                 (device_id, now),
             )
+            if ckey is not None:
+                pend_rows = self._conn.execute(
+                    "SELECT id, path, body FROM device_commands WHERE device_id = ? AND status = 'pending'",
+                    (device_id,),
+                ).fetchall()
+                superseded_ids = [
+                    r["id"]
+                    for r in pend_rows
+                    if self._command_coalesce_key(r["path"], r["body"]) == ckey
+                ]
+                for old_id in superseded_ids:
+                    self._conn.execute(
+                        """
+                        UPDATE device_commands
+                        SET status = 'done', http_status = 200,
+                            resp_content_type = 'application/json; charset=utf-8',
+                            resp_body = '{"status":"ok","superseded":true}',
+                            completed_at = ?
+                        WHERE id = ? AND status = 'pending'
+                        """,
+                        (now, old_id),
+                    )
+                    if superseded_out is not None:
+                        superseded_out.append(old_id)
             cnt = self._conn.execute(
                 "SELECT COUNT(*) AS c FROM device_commands WHERE device_id = ? AND status IN ('pending', 'sent')",
                 (device_id,),

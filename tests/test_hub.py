@@ -1545,6 +1545,60 @@ class HubHistoryUnitTest(unittest.TestCase):
             finally:
                 database._conn.close()
 
+    def test_setpoint_command_coalescing_prevents_queue_full(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = hub_db.HubDB(Path(tmp))
+            try:
+                dev_id = "dev-coal-1"
+                uid = "usr-coal-1"
+                with database._lock:
+                    database._conn.execute(
+                        "INSERT INTO devices(id, mac, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (dev_id, "AA:BB:CC:DD:EE:02", "CoalBoard", "hash", "2026-01-01T00:00:00Z"),
+                    )
+                    database._conn.commit()
+
+                # Rapidly enqueue 20 setpoint updates for zone 1 (> max_pending=8):
+                # each new pending setpoint supersedes the previous one so queue never fills.
+                last_cid = None
+                all_superseded: list[str] = []
+                for step in range(20):
+                    tgt = f"{23.0 - step * 0.1:.1f}"
+                    sup: list[str] = []
+                    cid, err = database.enqueue_command(
+                        dev_id,
+                        uid,
+                        "/api/zones/setpoint",
+                        "application/x-www-form-urlencoded",
+                        f"id=1&target={tgt}",
+                        max_pending=8,
+                        superseded_out=sup,
+                    )
+                    self.assertIsNone(err)
+                    self.assertIsNotNone(cid)
+                    all_superseded.extend(sup)
+                    last_cid = cid
+
+                # Zone 2 setpoint stays independent (not superseded by zone 1)
+                z2_cid, z2_err = database.enqueue_command(
+                    dev_id,
+                    uid,
+                    "/api/zones/setpoint",
+                    "application/x-www-form-urlencoded",
+                    "id=2&target=20.5",
+                    max_pending=8,
+                )
+                self.assertIsNone(z2_err)
+                self.assertEqual(len(all_superseded), 19)
+
+                claimed = database.claim_pending_commands(dev_id, limit=10)
+                self.assertEqual(len(claimed), 2)
+                by_id = {c["id"]: c["body"] for c in claimed}
+                self.assertEqual(by_id[last_cid], "id=1&target=21.1")
+                self.assertEqual(by_id[z2_cid], "id=2&target=20.5")
+            finally:
+                database._conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

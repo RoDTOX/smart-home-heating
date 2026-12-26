@@ -1635,6 +1635,7 @@ class HubHandler(BaseHTTPRequestHandler):
             ev = threading.Event()
             with self.server.cmd_lock:  # type: ignore[attr-defined]
                 self.server.cmd_waiters[cmd_id] = ev  # type: ignore[attr-defined]
+            superseded: list[str] = []
             cid, qerr = self.db.enqueue_command(
                 dev_id,
                 user["id"],
@@ -1644,7 +1645,14 @@ class HubHandler(BaseHTTPRequestHandler):
                 cmd_id=cmd_id,
                 ttl_sec=CMD_TTL_SEC,
                 max_pending=CMD_MAX_PENDING_PER_DEVICE,
+                superseded_out=superseded,
             )
+            if superseded:
+                with self.server.cmd_lock:  # type: ignore[attr-defined]
+                    for old_id in superseded:
+                        old_ev = self.server.cmd_waiters.get(old_id)  # type: ignore[attr-defined]
+                        if old_ev:
+                            old_ev.set()
             if qerr or not cid:
                 with self.server.cmd_lock:  # type: ignore[attr-defined]
                     self.server.cmd_waiters.pop(cmd_id, None)  # type: ignore[attr-defined]

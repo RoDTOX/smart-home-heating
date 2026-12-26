@@ -395,6 +395,7 @@ export const App: React.FC = () => {
     Partial<Record<'enabled' | 'preheat' | 'windowGuard', { value: boolean; holdUntil: number }>>
   >({});
   const setpointTimerRef = React.useRef<Record<number, number>>({});
+  const setpointSeqRef = React.useRef<Record<number, number>>({});
 
   const applyPendingLocks = (nextState: HeatingSystemState): HeatingSystemState => {
     const nowMs = Date.now();
@@ -832,7 +833,11 @@ export const App: React.FC = () => {
       return;
     }
     writeEpochRef.current++;
-    pendingTargetsRef.current[zoneId] = { target: clamped, holdUntil: Date.now() + 5000 };
+    const seq = (setpointSeqRef.current[zoneId] ?? 0) + 1;
+    setpointSeqRef.current[zoneId] = seq;
+    const holdMs = isCloudMode ? 12000 : 5000;
+    const debounceMs = isCloudMode ? 900 : 600;
+    pendingTargetsRef.current[zoneId] = { target: clamped, holdUntil: Date.now() + holdMs };
     // Optimistic UI update ONLY on targetTemp & isBoost (never simulate fake duty/valveOpen)
     setSystem((prev) => ({
       ...prev,
@@ -850,17 +855,21 @@ export const App: React.FC = () => {
     if (prevTimer) window.clearTimeout(prevTimer);
     setpointTimerRef.current[zoneId] = window.setTimeout(() => {
       delete setpointTimerRef.current[zoneId];
+      if (setpointSeqRef.current[zoneId] !== seq) return;
+      pendingTargetsRef.current[zoneId] = { target: clamped, holdUntil: Date.now() + holdMs };
       void apiPost('api/zones/setpoint', { id: zoneId, target: clamped.toFixed(1) })
         .then(() => {
-          pendingTargetsRef.current[zoneId] = { target: clamped, holdUntil: Date.now() + 1000 };
+          if (setpointSeqRef.current[zoneId] !== seq) return;
+          pendingTargetsRef.current[zoneId] = { target: clamped, holdUntil: Date.now() + (isCloudMode ? 2500 : 1000) };
           triggerLiveRefresh();
         })
         .catch((e) => {
+          if (setpointSeqRef.current[zoneId] !== seq) return;
           delete pendingTargetsRef.current[zoneId];
           showToast(`Eroare setpoint: ${e instanceof Error ? e.message : String(e)}`);
           triggerLiveRefresh();
         });
-    }, 350);
+    }, debounceMs);
   };
 
   const handleClearZoneBoost = (zoneId: number) => {
@@ -868,6 +877,7 @@ export const App: React.FC = () => {
       setSystem((prev) => clearZoneBoost(prev, zoneId));
     } else {
       writeEpochRef.current++;
+      setpointSeqRef.current[zoneId] = (setpointSeqRef.current[zoneId] ?? 0) + 1;
       delete pendingTargetsRef.current[zoneId];
       const prevTimer = setpointTimerRef.current[zoneId];
       if (prevTimer) {

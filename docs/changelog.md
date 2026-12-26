@@ -7,6 +7,9 @@ Entries before 29.10.2026 (the system before the lean clean-up):
 
 ## [26.12.2026] - Critical Signed OTA Auto-Install (`criticalSig`), History Reset & Hub AI Proxy
 
+- **Setpoint command coalescing & UI latest-wins debounce (`hub/db.py`, `hub/server.py`, `tests/test_hub.py`, `webapp/App.tsx`):**
+  - Added per-zone `/api/zones/setpoint` coalescing in `HubDB.enqueue_command()` so rapid setpoint updates supersede earlier `pending` entries for the same zone (waking any waiting HTTP thread immediately) instead of hitting `CMD_MAX_PENDING_PER_DEVICE = 8` (`command_queue_full`).
+  - Increased setpoint debounce in `webapp/App.tsx` (`900 ms` Cloud / `600 ms` local), added per-zone sequence guard (`setpointSeqRef`) so stale responses/errors never overwrite newer targets, and extended optimistic hold during Cloud round-trips.
 - **Sliding-window DTC-202 (`PlantMonitor`) & Settings Open-Window Toggle (`src/PlantMonitor.cpp`, `test/test_plant_monitor/test_plant_monitor.cpp`, `webapp/App.tsx`, `webapp/components/AdminView.tsx`):**
   - Fixed `PlantMonitor::evaluateZone()` so `highDutySinceMs` and `highDutyStartTemp` advance when `rise >= noEffectRiseMin` after `effectiveNoEffectTimeMs` (and clear active DTC-202 when recovery occurs under sustained demand), preventing missed DTC-202 faults when a zone rises initially and later stagnates continuously.
   - Added TDD unit test `test_fr57_no_effect_sliding_window_after_initial_rise` (6/6 `test_plant_monitor` passing).
