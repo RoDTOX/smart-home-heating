@@ -88,6 +88,13 @@ PlantMonitor::ZoneEvalResult PlantMonitor::evaluateZone(
                 }
                 res.zoneStagnant = true;
             } else {
+                // Healthy rise confirmed: advance sliding window so later stagnation is still detected
+                tr.highDutySinceMs = now;
+                tr.highDutyStartTemp = curTemp;
+                if (tr.noEffectDetectedMs != 0) {
+                    tr.noEffectDetectedMs = 0;
+                    res.clearNoEffect = true;
+                }
                 res.zoneStagnant = false;
             }
         } else {

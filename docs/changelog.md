@@ -7,6 +7,10 @@ Entries before 29.10.2026 (the system before the lean clean-up):
 
 ## [26.12.2026] - Critical Signed OTA Auto-Install (`criticalSig`), History Reset & Hub AI Proxy
 
+- **Sliding-window DTC-202 (`PlantMonitor`) & Settings Open-Window Toggle (`src/PlantMonitor.cpp`, `test/test_plant_monitor/test_plant_monitor.cpp`, `webapp/App.tsx`, `webapp/components/AdminView.tsx`):**
+  - Fixed `PlantMonitor::evaluateZone()` so `highDutySinceMs` and `highDutyStartTemp` advance when `rise >= noEffectRiseMin` after `effectiveNoEffectTimeMs` (and clear active DTC-202 when recovery occurs under sustained demand), preventing missed DTC-202 faults when a zone rises initially and later stagnates continuously.
+  - Added TDD unit test `test_fr57_no_effect_sliding_window_after_initial_rise` (6/6 `test_plant_monitor` passing).
+  - Exposed `Detecție geam deschis` switch directly in Settings (`AdminView.tsx`), synced with the existing Schedule `windowGuard` toggle (`POST /api/schedule/enable`).
 - **Backward-compatible signed critical OTA (`hub/crypto_v1.py`, `tools/sh_publish_ota.py`, `include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/WebApi.cpp`, `webapp/`, `hub/admin.html`, `tests/test_hub.py`):**
   - Preserved existing `sh-ota-v1` manifest signature (`sig`) unchanged so `v1.12.24.08` / `v1.12.26.01` boards keep verifying `latest.json` cleanly.
   - Added optional `--critical` flag in `tools/sh_publish_ota.py` that sets `critical: true` and signs `sh-ota-crit-v1\n<version>\n<fwSha256>\n1` into `criticalSig` using the same ECDSA P-256 private key.

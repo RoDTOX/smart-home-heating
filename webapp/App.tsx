@@ -2304,6 +2304,7 @@ export const App: React.FC = () => {
                   onRunConsoleCommand={handleRunConsoleCommand}
                   onClearConsole={() => setConsoleLog(['[CLI] Ecran curățat.'])}
                   onUpdateParam={handleUpdateParam}
+                  onToggleWindowGuard={() => handleScheduleFlag('windowGuard')}
                   onResetSafetyParams={handleResetSafetyParams}
                   onSetLocation={(coords) => {
                     const trimmed = coords.trim();

@@ -128,6 +128,7 @@ interface AdminViewProps {
   onRunConsoleCommand: (cmd: string) => void;
   onClearConsole: () => void;
   onUpdateParam: (key: keyof SystemParams, value: number | boolean) => { ok: boolean; error?: string };
+  onToggleWindowGuard?: () => void;
   onResetSafetyParams: () => void;
   onSetLocation?: (coords: string) => void;
   onImportConfig: (json: string) => {
@@ -228,6 +229,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onRunConsoleCommand,
   onClearConsole,
   onUpdateParam,
+  onToggleWindowGuard,
   onResetSafetyParams,
   onSetLocation,
   onImportConfig,
@@ -1767,6 +1769,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </p>
             )}
           </div>
+
+          {onToggleWindowGuard && (
+            <div className="mb-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={state.schedule.windowGuard}
+                onClick={onToggleWindowGuard}
+                className="flex w-full items-center justify-between gap-2 rounded-xl border p-3 text-left text-xs font-semibold"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                <span className="flex flex-col">
+                  <span>Detecție geam deschis</span>
+                  <span className="mt-0.5 text-[10.5px] font-normal" style={{ color: 'var(--muted)' }}>
+                    Pune automat camera în pauză 30 min când temperatura scade brusc.
+                  </span>
+                </span>
+                <span
+                  className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
+                  style={{ background: state.schedule.windowGuard ? 'var(--ok)' : 'var(--border)' }}
+                >
+                  <span
+                    className="inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform"
+                    style={{ transform: state.schedule.windowGuard ? 'translateX(18px)' : 'translateX(3px)' }}
+                  />
+                </span>
+              </button>
+            </div>
+          )}
 
           {renderParamGrid(
             techMode
