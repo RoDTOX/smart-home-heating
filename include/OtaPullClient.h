@@ -78,7 +78,7 @@ public:
 
   bool setConfig(bool checkEnabled, const char* serverUrl);
   bool preflightCheck(char* errBuf = nullptr, size_t errCap = 0, bool ignoreCloudBusy = false) const;
-  bool preflightPull(char* errBuf = nullptr, size_t errCap = 0, bool ignoreCloudBusy = false) const;
+  bool preflightPull(char* errBuf = nullptr, size_t errCap = 0, bool ignoreCloudBusy = false, bool allowQuiesce = false) const;
   bool triggerCheck(char* errBuf = nullptr, size_t errCap = 0);
   bool triggerPull(char* errBuf = nullptr, size_t errCap = 0);
   void getStatus(OtaPullStatus& out) const;
@@ -118,6 +118,7 @@ private:
 
   void loadConfig();
   void saveConfig();
+  bool fetchAndVerifyManifest();
   bool resolveUrl(const char* urlOrPath, char* out, size_t cap) const;
   void setError(const char* msg);
 };

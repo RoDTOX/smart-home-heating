@@ -3,11 +3,14 @@ import test from 'node:test';
 import {
   buildAuditCsv,
   formatHardwareLogEntry,
+  friendlyOtaError,
   mapRawDiagnosticEvents,
   parseHist24Points,
   parseHist5dPoints,
   readPointZoneTemp,
+  resolveOtaDisplay,
   VALVE_BIT_BY_ZONE,
+  type OtaPullStatus,
 } from './esp32Api';
 
 test('readPointZoneTemp handles 6-element ESP32 and 12-element sh-hub rows', () => {
@@ -207,4 +210,87 @@ test('formatHardwareLogEntry translates EventLog types and buildAuditCsv quotes 
   );
   assert.ok(csv.startsWith('\uFEFFtimestamp,summary,note\r\n'));
   assert.ok(csv.includes('"A, ""quoted""\nline"'));
+});
+
+test('resolveOtaDisplay prefers newer Hub manifest and flags refresh when stale or errored', () => {
+  const base: OtaPullStatus = {
+    currentVersion: '1.12.26.02',
+    checkEnabled: true,
+    serverUrl: 'http://heating.mysmarthome.cc',
+    state: 'idle',
+    progressPct: 0,
+    updateAvailable: true,
+    critical: false,
+    latestVersion: '1.12.26.03',
+    fwSize: 100,
+    uiSize: 50,
+    releaseNotes: 'Old notes',
+    hasChecked: true,
+    lastCheckSecAgo: 30,
+    lastError: '',
+    canStartOta: true,
+    quietReason: '',
+  };
+
+  // Stale board manifest vs newer Hub
+  const stale = resolveOtaDisplay({
+    ...base,
+    state: 'error',
+    lastError: 'UI SHA-256 invalid sau descarcare incompleta',
+    hubLatestVersion: '1.12.26.06',
+    hubReleaseNotes: 'New notes',
+    hubCritical: false,
+    hubUpdateAvailable: true,
+    manifestStale: true,
+  });
+  assert.equal(stale.hasUpdate, true);
+  assert.equal(stale.targetVersion, '1.12.26.06');
+  assert.equal(stale.releaseNotes, 'New notes');
+  assert.equal(stale.needsRefreshBeforePull, true);
+
+  // Fresh board manifest matching Hub
+  const fresh = resolveOtaDisplay({
+    ...base,
+    latestVersion: '1.12.26.06',
+    hubLatestVersion: '1.12.26.06',
+    hubUpdateAvailable: true,
+    manifestStale: false,
+  });
+  assert.equal(fresh.hasUpdate, true);
+  assert.equal(fresh.targetVersion, '1.12.26.06');
+  assert.equal(fresh.needsRefreshBeforePull, false);
+
+  // Error on matching manifest still forces refresh before pull
+  const errored = resolveOtaDisplay({
+    ...base,
+    latestVersion: '1.12.26.06',
+    state: 'error',
+    lastError: 'Memorie RAM insuficienta',
+    hubLatestVersion: '1.12.26.06',
+    hubUpdateAvailable: true,
+    manifestStale: false,
+  });
+  assert.equal(errored.needsRefreshBeforePull, true);
+
+  // Up-to-date board
+  const upToDate = resolveOtaDisplay({
+    ...base,
+    currentVersion: '1.12.26.06',
+    latestVersion: '1.12.26.06',
+    updateAvailable: false,
+    hubLatestVersion: '1.12.26.06',
+    hubUpdateAvailable: false,
+    manifestStale: false,
+  });
+  assert.equal(upToDate.hasUpdate, false);
+  assert.equal(upToDate.needsRefreshBeforePull, false);
+});
+
+test('friendlyOtaError maps firmware error messages to clear Romanian text', () => {
+  assert.ok(friendlyOtaError('UI SHA-256 invalid sau descarcare incompleta').includes('Pachetul de actualizare'));
+  assert.ok(friendlyOtaError('Memorie RAM insuficienta pentru OTA').includes('Memorie temporar'));
+  assert.ok(friendlyOtaError('Timeout oprire centrala pentru OTA').includes('anti-îngheț'));
+  assert.ok(friendlyOtaError('Firmware HTTP 502').includes('Conexiunea cu serverul'));
+  assert.equal(friendlyOtaError('Eroare custom'), 'Eroare custom');
+  assert.equal(friendlyOtaError(''), 'Actualizarea a eșuat. Reîncearcă.');
 });

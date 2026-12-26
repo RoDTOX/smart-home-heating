@@ -1376,6 +1376,66 @@ export interface OtaPullStatus {
   lastError: string;
   canStartOta: boolean;
   quietReason: string;
+  hubLatestVersion?: string;
+  hubReleaseNotes?: string;
+  hubCritical?: boolean;
+  hubUpdateAvailable?: boolean;
+  manifestStale?: boolean;
+}
+
+export interface ResolvedOtaDisplay {
+  hasUpdate: boolean;
+  targetVersion: string;
+  releaseNotes: string;
+  critical: boolean;
+  needsRefreshBeforePull: boolean;
+}
+
+export function resolveOtaDisplay(status: OtaPullStatus | null): ResolvedOtaDisplay {
+  if (!status) {
+    return {
+      hasUpdate: false,
+      targetVersion: '',
+      releaseNotes: '',
+      critical: false,
+      needsRefreshBeforePull: false,
+    };
+  }
+  const useHub = Boolean(
+    status.hubUpdateAvailable &&
+      status.hubLatestVersion &&
+      (status.manifestStale || !status.updateAvailable || status.hubLatestVersion !== status.latestVersion),
+  );
+  const hasUpdate = Boolean(status.updateAvailable || status.hubUpdateAvailable);
+  const targetVersion = useHub
+    ? status.hubLatestVersion || status.latestVersion
+    : status.latestVersion || '';
+  const releaseNotes = useHub
+    ? status.hubReleaseNotes || status.releaseNotes
+    : status.releaseNotes || '';
+  const critical = useHub ? Boolean(status.hubCritical) : Boolean(status.critical);
+  const needsRefreshBeforePull = Boolean(
+    useHub || status.state === 'error' || !status.hasChecked,
+  );
+  return { hasUpdate, targetVersion, releaseNotes, critical, needsRefreshBeforePull };
+}
+
+export function friendlyOtaError(raw: string): string {
+  const txt = (raw || '').trim();
+  if (!txt) return 'Actualizarea a eșuat. Reîncearcă.';
+  if (/SHA-256|descarcare incompleta/i.test(txt)) {
+    return 'Pachetul de actualizare s-a schimbat sau descărcarea a fost întreruptă. Apasă Reîncearcă pentru reverificare și instalare.';
+  }
+  if (/Memorie RAM/i.test(txt)) {
+    return 'Memorie temporar insuficientă pe placă. Reîncearcă peste câteva secunde.';
+  }
+  if (/Timeout oprire centrala/i.test(txt)) {
+    return 'Centrala nu s-a putut opri în siguranță (posibil protecție anti-îngheț activă).';
+  }
+  if (/HTTP |conexiune/i.test(txt)) {
+    return 'Conexiunea cu serverul de actualizări a eșuat. Reîncearcă.';
+  }
+  return txt;
 }
 
 export async function fetchOtaStatus(): Promise<OtaPullStatus> {

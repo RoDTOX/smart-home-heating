@@ -3108,19 +3108,11 @@ void handleApiOtaCheck() {
 void handleApiOtaPull() {
   if (!requireAuth()) return;
   sendCorsHeaders();
-  const char* reason = nullptr;
-  if (!maintenance.canStartOta(&reason)) {
-    char esc[128];
-    jsonEscapeInto(reason ? reason : "Centrala activa sau overrun", esc, sizeof(esc));
-    char resp[192];
-    snprintf(resp, sizeof(resp), "{\"status\":\"error\",\"error\":\"%s\"}", esc);
-    server.send(409, "application/json", resp);
-    return;
-  }
-  // Pull-OTA no longer uses TLS; real heap/fragmentation gate lives in OtaPullClient::preflightPull().
+  // Pull-OTA uses controlled quiesce (respects FR-3 overrun, FR-4 burnerMinRun, FR-16.1 frost)
+  // and heap/fragmentation gating lives in OtaPullClient::preflightPull().
   char err[128] = "";
   if (isCloudLocalRequest()) {
-    if (!otaPull.preflightPull(err, sizeof(err), true)) {
+    if (!otaPull.preflightPull(err, sizeof(err), true, true)) {
       char esc[192];
       jsonEscapeInto(err, esc, sizeof(esc));
       char resp[256];
@@ -3128,8 +3120,11 @@ void handleApiOtaPull() {
       server.send(400, "application/json", resp);
       return;
     }
+    const bool waitBoiler = !maintenance.canStartOta(nullptr);
     cloudClient.deferOtaPull();
-    server.send(200, "application/json", F("{\"status\":\"ok\",\"state\":\"downloading\"}"));
+    server.send(200, "application/json",
+                waitBoiler ? F("{\"status\":\"ok\",\"state\":\"waiting_boiler_off\"}")
+                           : F("{\"status\":\"ok\",\"state\":\"downloading\"}"));
     return;
   }
   if (!otaPull.triggerPull(err, sizeof(err))) {
@@ -3140,7 +3135,12 @@ void handleApiOtaPull() {
     server.send(400, "application/json", resp);
     return;
   }
-  server.send(200, "application/json", F("{\"status\":\"ok\",\"state\":\"downloading\"}"));
+  OtaPullStatus st;
+  otaPull.getStatus(st);
+  server.send(200, "application/json",
+              (st.state == OtaPullState::WaitingBoilerOff)
+                  ? F("{\"status\":\"ok\",\"state\":\"waiting_boiler_off\"}")
+                  : F("{\"status\":\"ok\",\"state\":\"downloading\"}"));
 }
 
 void handleApiCloudStatus() {

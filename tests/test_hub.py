@@ -1700,6 +1700,183 @@ class HubHistoryUnitTest(unittest.TestCase):
                 srv.server_close()
                 srv.hub_db.close()
 
+    def test_ota_status_pending_overlay_and_stale_manifest(self):
+        import os
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from crypto_v1 import decrypt_heartbeat_response, encrypt_cmd_ack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            srv = hub_server.make_server("127.0.0.1", 0, Path(tmp), admin_token="adm-ota-tok-456")
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                owner = HttpClient(base)
+                esp = HttpClient(base)
+                st, _ = owner.request("POST", "/api/auth/register", {"email": "ota@test.local", "password": "StrongPassword1!", "name": "Owner"})
+                self.assertEqual(st, 201)
+
+                # Seed Hub latest.json at 1.12.26.06
+                st, _ = esp.request(
+                    "POST",
+                    "/api/admin/ota/upload?file=latest.json",
+                    {"version": "1.12.26.06", "notes": "Fix OTA UI", "critical": False},
+                    headers={"Authorization": "Bearer adm-ota-tok-456"},
+                )
+                self.assertEqual(st, 200)
+
+                # Pair & claim board
+                st, ps = esp.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:44:55:66", "name": "OtaBoard", "fwVersion": "1.12.26.02"})
+                self.assertEqual(st, 200)
+                st, cl = owner.request("POST", "/api/devices/claim", {"code": ps["code"], "name": "OtaBoard"})
+                self.assertEqual(st, 200)
+                dev_id = cl["device"]["id"]
+                st, pp = esp.request("POST", "/api/device/pair/poll", {"code": ps["code"], "claimSecret": ps["claimSecret"]})
+                self.assertEqual(st, 200)
+                dev_tok = pp["deviceToken"]
+                hb_key_hex = crypto_v1.derive_hb_key_hex(dev_tok)
+                hb_key = bytes.fromhex(hb_key_hex)
+
+                def send_hb(seq: int, ota_snap: dict, fw_ver: str = "1.12.26.02"):
+                    nonce = os.urandom(12)
+                    aad = f"hb:{dev_id}:{seq}".encode("utf-8")
+                    body = {"fwVersion": fw_ver, "zones": {"zones": []}, "ota": ota_snap}
+                    ct = AESGCM(hb_key).encrypt(nonce, json.dumps(body).encode("utf-8"), aad)
+                    req = urllib.request.Request(
+                        f"{base}/api/device/heartbeat",
+                        data=nonce + ct,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "X-SH-Enc": "aes256gcm-v1",
+                            "X-SH-Device": dev_id,
+                            "X-SH-Seq": str(seq),
+                            "X-SH-Caps": "cmd-v1",
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        return decrypt_heartbeat_response(hb_key_hex, dev_id, seq, resp.read())
+
+                def send_ack(seq: int, payload: dict):
+                    wire = encrypt_cmd_ack(hb_key_hex, dev_id, seq, payload)
+                    req = urllib.request.Request(
+                        f"{base}/api/device/cmd-ack",
+                        data=wire,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "X-SH-Enc": "aes256gcm-v1",
+                            "X-SH-Device": dev_id,
+                            "X-SH-Seq": str(seq),
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        return resp.status
+
+                def dispatch_and_ack(subpath: str, ack_seq: int, hb_seq: int, resp_obj: dict):
+                    res_box: dict = {}
+
+                    def caller():
+                        res_box["res"] = owner.request("POST", f"/api/devices/{dev_id}/api/{subpath}", {})
+
+                    th = threading.Thread(target=caller)
+                    th.start()
+                    cmds = []
+                    for _ in range(40):
+                        time.sleep(0.05)
+                        with srv.hub_db._lock:
+                            cnt = srv.hub_db._conn.execute(
+                                "SELECT COUNT(*) FROM device_commands WHERE device_id = ? AND status = 'pending'",
+                                (dev_id,),
+                            ).fetchone()[0]
+                        if cnt > 0:
+                            hb = send_hb(hb_seq, stale_ota)
+                            cmds = hb.get("commands", [])
+                            break
+                    self.assertEqual(len(cmds), 1)
+                    st_ack = send_ack(
+                        ack_seq,
+                        {
+                            "results": [
+                                {
+                                    "id": cmds[0]["id"],
+                                    "status": 200,
+                                    "contentType": "application/json",
+                                    "body": json.dumps(resp_obj),
+                                }
+                            ],
+                        },
+                    )
+                    self.assertEqual(st_ack, 200)
+                    th.join(timeout=5)
+                    self.assertEqual(res_box["res"][0], 200)
+
+                stale_ota = {
+                    "currentVersion": "1.12.26.02",
+                    "latestVersion": "1.12.26.03",
+                    "updateAvailable": True,
+                    "state": "error",
+                    "progressPct": 15,
+                    "lastError": "UI SHA-256 invalid sau descarcare incompleta",
+                }
+                send_hb(1, stale_ota)
+
+                # 1. Stale manifest detected
+                st, ota = owner.request("GET", f"/api/devices/{dev_id}/api/ota/status")
+                self.assertEqual(st, 200)
+                self.assertEqual(ota["hubLatestVersion"], "1.12.26.06")
+                self.assertIs(ota["hubUpdateAvailable"], True)
+                self.assertIs(ota["manifestStale"], True)
+                self.assertEqual(ota["state"], "error")
+
+                # 2. ota/pull -> downloading overlay (no snap-back to error)
+                dispatch_and_ack("ota/pull", ack_seq=3, hb_seq=2, resp_obj={"status": "ok", "state": "downloading"})
+                st, ota = owner.request("GET", f"/api/devices/{dev_id}/api/ota/status")
+                self.assertEqual(st, 200)
+                self.assertEqual(ota["state"], "downloading")
+                self.assertEqual(ota["lastError"], "")
+                self.assertEqual(ota["progressPct"], 0)
+
+                # 3. Next heartbeat clears overlay and updates state to up-to-date
+                send_hb(
+                    4,
+                    {
+                        "currentVersion": "1.12.26.06",
+                        "latestVersion": "1.12.26.06",
+                        "updateAvailable": False,
+                        "state": "idle",
+                        "progressPct": 100,
+                        "lastError": "",
+                    },
+                    fw_ver="1.12.26.06",
+                )
+                st, ota = owner.request("GET", f"/api/devices/{dev_id}/api/ota/status")
+                self.assertEqual(st, 200)
+                self.assertEqual(ota["state"], "idle")
+                self.assertIs(ota["hubUpdateAvailable"], False)
+                self.assertIs(ota["manifestStale"], False)
+
+                # 4. ota/check -> checking overlay cleared on next heartbeat
+                stale_ota["state"] = "error"
+                dispatch_and_ack("ota/check", ack_seq=6, hb_seq=5, resp_obj={"status": "ok", "state": "checking"})
+                st, ota = owner.request("GET", f"/api/devices/{dev_id}/api/ota/status")
+                self.assertEqual(ota["state"], "checking")
+                self.assertEqual(ota["lastError"], "")
+                send_hb(7, {"currentVersion": "1.12.26.06", "latestVersion": "1.12.26.06", "updateAvailable": False, "state": "idle", "lastError": ""}, fw_ver="1.12.26.06")
+                st, ota = owner.request("GET", f"/api/devices/{dev_id}/api/ota/status")
+                self.assertEqual(ota["state"], "idle")
+
+                # 5. ota/pull with waiting_boiler_off overlay
+                dispatch_and_ack("ota/pull", ack_seq=9, hb_seq=8, resp_obj={"status": "ok", "state": "waiting_boiler_off"})
+                st, ota = owner.request("GET", f"/api/devices/{dev_id}/api/ota/status")
+                self.assertEqual(ota["state"], "waiting_boiler_off")
+                self.assertEqual(ota["lastError"], "")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                srv.hub_db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

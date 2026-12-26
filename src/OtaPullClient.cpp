@@ -323,7 +323,7 @@ bool OtaPullClient::preflightCheck(char* errBuf, size_t errCap, bool ignoreCloud
   return true;
 }
 
-bool OtaPullClient::preflightPull(char* errBuf, size_t errCap, bool ignoreCloudBusy) const {
+bool OtaPullClient::preflightPull(char* errBuf, size_t errCap, bool ignoreCloudBusy, bool allowQuiesce) const {
   if (_busy) {
     if (errBuf) strlcpy(errBuf, "OTA deja in desfasurare", errCap);
     return false;
@@ -336,10 +336,12 @@ bool OtaPullClient::preflightPull(char* errBuf, size_t errCap, bool ignoreCloudB
     if (errBuf) strlcpy(errBuf, "Actualizare meteo in desfasurare, reincearca in 2s", errCap);
     return false;
   }
-  const char* reason = nullptr;
-  if (!maintenance.canStartOta(&reason)) {
-    if (errBuf) strlcpy(errBuf, reason ? reason : "Centrala activa sau overrun", errCap);
-    return false;
+  if (!allowQuiesce) {
+    const char* reason = nullptr;
+    if (!maintenance.canStartOta(&reason)) {
+      if (errBuf) strlcpy(errBuf, reason ? reason : "Centrala activa sau overrun", errCap);
+      return false;
+    }
   }
   if (WiFi.status() != WL_CONNECTED) {
     if (errBuf) strlcpy(errBuf, "Wi-Fi neconectat", errCap);
@@ -349,12 +351,8 @@ bool OtaPullClient::preflightPull(char* errBuf, size_t errCap, bool ignoreCloudB
     if (errBuf) strlcpy(errBuf, "Memorie RAM insuficienta pentru OTA", errCap);
     return false;
   }
-  if (!_fwUrl[0] || !isHex64(_fwSha256)) {
-    if (errBuf) strlcpy(errBuf, "Manifest OTA invalid sau neverificat (apasa Verifica acum)", errCap);
-    return false;
-  }
-  if (!_updateAvailable || !shIsNewerVersion(_latestVersion, APP_VERSION)) {
-    if (errBuf) strlcpy(errBuf, "Niciun update mai nou disponibil (downgrade blocat)", errCap);
+  if (!_serverUrl[0]) {
+    if (errBuf) strlcpy(errBuf, "URL server OTA neconfigurat", errCap);
     return false;
   }
   return true;
@@ -384,14 +382,7 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
   }
   if (!maintenance.canStartOta(nullptr)) {
     // Request controlled boiler shutdown (respects FR-3 overrun & FR-4 burnerMinRun; FR-16.1 frost still wins)
-    if (WiFi.status() != WL_CONNECTED) {
-      if (errBuf) strlcpy(errBuf, "Wi-Fi neconectat", errCap);
-      return false;
-    }
-    if (!_fwUrl[0] || !isHex64(_fwSha256) || !_updateAvailable || !shIsNewerVersion(_latestVersion, APP_VERSION)) {
-      if (errBuf) strlcpy(errBuf, "Manifest OTA invalid sau niciun update mai nou", errCap);
-      return false;
-    }
+    if (!preflightPull(errBuf, errCap, false, true)) return false;
     _quiescePending = true;
     _quiesceStartMs = millis();
     _state = OtaPullState::WaitingBoilerOff;
@@ -400,7 +391,7 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
     thermalZones.setOtaQuiesce(true);
     return true;
   }
-  if (!preflightPull(errBuf, errCap, false)) return false;
+  if (!preflightPull(errBuf, errCap, false, false)) return false;
   _busy = true;
   _state = OtaPullState::Downloading;
   _progressPct = 0;
@@ -415,7 +406,7 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
   return true;
 }
 
-void OtaPullClient::runCheckTask() {
+bool OtaPullClient::fetchAndVerifyManifest() {
   char url[160];
   snprintf(url, sizeof(url), "%s/ota/latest.json", _serverUrl);
 
@@ -424,8 +415,7 @@ void OtaPullClient::runCheckTask() {
     HttpSession sess;
     if (!sess.begin(url)) {
       setError("Nu pot initializa client HTTP");
-      _busy = false;
-      return;
+      return false;
     }
 
     int code = sess.http.GET();
@@ -436,8 +426,7 @@ void OtaPullClient::runCheckTask() {
       setError(msg);
       _lastCheckMs = millis();
       _hasChecked = true;
-      _busy = false;
-      return;
+      return false;
     }
 
     body = sess.http.getString();
@@ -450,8 +439,7 @@ void OtaPullClient::runCheckTask() {
     setError("Manifest JSON invalid");
     _lastCheckMs = millis();
     _hasChecked = true;
-    _busy = false;
-    return;
+    return false;
   }
 
   const char* ver = doc["version"] | "";
@@ -470,8 +458,7 @@ void OtaPullClient::runCheckTask() {
     setError("Manifest incomplet (lipseste version/fwSha256)");
     _lastCheckMs = millis();
     _hasChecked = true;
-    _busy = false;
-    return;
+    return false;
   }
 
   char canonical[512];
@@ -484,8 +471,7 @@ void OtaPullClient::runCheckTask() {
     setError("Semnatura ECDSA manifest OTA invalida");
     _lastCheckMs = millis();
     _hasChecked = true;
-    _busy = false;
-    return;
+    return false;
   }
 
   if (isCrit) {
@@ -496,8 +482,7 @@ void OtaPullClient::runCheckTask() {
       setError("Semnatura ECDSA critical OTA invalida");
       _lastCheckMs = millis();
       _hasChecked = true;
-      _busy = false;
-      return;
+      return false;
     }
   }
 
@@ -514,12 +499,30 @@ void OtaPullClient::runCheckTask() {
   _updateAvailable = shIsNewerVersion(_latestVersion, APP_VERSION);
   _lastCheckMs = millis();
   _hasChecked = true;
-  _lastError[0] = '\0';
-  _state = OtaPullState::Idle;
+  return true;
+}
+
+void OtaPullClient::runCheckTask() {
+  if (fetchAndVerifyManifest()) {
+    _lastError[0] = '\0';
+    _state = OtaPullState::Idle;
+  }
   _busy = false;
 }
 
 void OtaPullClient::runPullTask() {
+  // Always re-fetch and ECDSA-verify latest.json so a newer Hub release never triggers stale SHA-256 errors
+  if (!fetchAndVerifyManifest()) {
+    _busy = false;
+    return;
+  }
+  if (!_updateAvailable || !shIsNewerVersion(_latestVersion, APP_VERSION)) {
+    setError("Niciun update mai nou disponibil (versiune deja instalata)");
+    _busy = false;
+    return;
+  }
+  _progressPct = 5;
+
   std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[OTA_BUF_SIZE]);
   if (!buf) {
     setError("Memorie RAM insuficienta (buf OTA)");

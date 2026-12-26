@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { CloudAuthScreen, CloudEmptyDevices, CloudTopBar, CloudVerifyBanner, fmtErr as fmtCloudErr } from './components/CloudShell';
@@ -39,9 +39,11 @@ import {
   clearAdminPassword,
   fetchLiveSystemState,
   fetchOtaStatus,
+  friendlyOtaError,
   getPendingWritesCount,
   hasAdminPassword,
   invalidateWeatherCache,
+  resolveOtaDisplay,
   subscribePendingWrites,
   setAdminPassword,
   setAuthRequiredHandler,
@@ -334,6 +336,8 @@ export const App: React.FC = () => {
   const [otaStatus, setOtaStatus] = useState<OtaPullStatus | null>(null);
   const [otaDismissedVer, setOtaDismissedVer] = useState<string | null>(null);
   const [otaNotesOpen, setOtaNotesOpen] = useState<boolean>(false);
+  const otaAutoPullRef = useRef<{ active: boolean; targetVer: string; startedAt: number } | null>(null);
+  const otaWasInstallingRef = useRef<string | null>(null);
   const [hubModeChecked, setHubModeChecked] = useState<boolean>(() => isSimForced());
   const [isCloudMode, setIsCloudMode] = useState(false);
   const [cloudSmtpConfigured, setCloudSmtpConfigured] = useState(true);
@@ -687,18 +691,69 @@ export const App: React.FC = () => {
     };
   }, [hubModeChecked, isCloudMode, cloudUser?.id, cloudSelectedId]);
 
-  // Poll Pull-OTA status on live mode (fast 2s while checking/downloading/rebooting)
+  // Reset OTA UI state when switching Cloud board or mode
+  useEffect(() => {
+    setOtaStatus(null);
+    setOtaDismissedVer(null);
+    setOtaNotesOpen(false);
+    otaAutoPullRef.current = null;
+    otaWasInstallingRef.current = null;
+  }, [isCloudMode, cloudSelectedId]);
+
+  // Poll Pull-OTA status on live mode (fast 2s while checking/downloading/waiting/rebooting)
   const otaBusy =
     otaStatus?.state === 'checking' ||
     otaStatus?.state === 'downloading' ||
-    otaStatus?.state === 'rebooting';
+    otaStatus?.state === 'waiting_boiler_off' ||
+    otaStatus?.state === 'rebooting' ||
+    Boolean(otaAutoPullRef.current?.active);
   useEffect(() => {
     if (!liveMode) return;
     let cancelled = false;
     const loadOta = async () => {
       try {
         const st = await fetchOtaStatus();
-        if (!cancelled) setOtaStatus(st);
+        if (cancelled) return;
+        setOtaStatus(st);
+        if (otaAutoPullRef.current?.active) {
+          if (Date.now() - otaAutoPullRef.current.startedAt > 35000) {
+            otaAutoPullRef.current = null;
+            showToast('Verificarea actualizării a expirat. Reîncearcă.');
+          } else if (st.state !== 'checking') {
+            otaAutoPullRef.current = null;
+            if (st.state === 'error') {
+              showToast(friendlyOtaError(st.lastError));
+            } else if (st.updateAvailable) {
+              void triggerOtaPull()
+                .then((res) => {
+                  const nextState =
+                    res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
+                  otaWasInstallingRef.current = st.latestVersion || 'nouă';
+                  setOtaStatus((prev) =>
+                    prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
+                  );
+                  showToast(
+                    nextState === 'waiting_boiler_off'
+                      ? 'Se oprește centrala în siguranță înainte de instalare…'
+                      : 'Descărcare și instalare actualizare pornite…',
+                  );
+                })
+                .catch((err) =>
+                  showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.'),
+                );
+            } else {
+              showToast('Placa este deja la ultima versiune.');
+            }
+          }
+        } else if (otaWasInstallingRef.current) {
+          if (st.state === 'error') {
+            otaWasInstallingRef.current = null;
+            showToast(friendlyOtaError(st.lastError));
+          } else if (st.state === 'idle' && !resolveOtaDisplay(st).hasUpdate) {
+            otaWasInstallingRef.current = null;
+            showToast(`Actualizare v${st.currentVersion} instalată cu succes!`);
+          }
+        }
       } catch {
         // ignore transient network errors during reboot/offline
       }
@@ -712,7 +767,7 @@ export const App: React.FC = () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, [liveMode, otaBusy]);
+  }, [liveMode, otaBusy, isCloudMode, cloudSelectedId]);
 
   const handleOtaCheck = () => {
     if (!liveMode) return;
@@ -726,11 +781,37 @@ export const App: React.FC = () => {
 
   const handleOtaPull = () => {
     if (!liveMode) return;
+    const disp = resolveOtaDisplay(otaStatus);
+    if (disp.needsRefreshBeforePull) {
+      void triggerOtaCheck()
+        .then(() => {
+          otaAutoPullRef.current = {
+            active: true,
+            targetVer: disp.targetVersion,
+            startedAt: Date.now(),
+          };
+          setOtaStatus((prev) =>
+            prev ? { ...prev, state: 'checking', progressPct: 0, lastError: '' } : prev,
+          );
+          showToast('Reverific ultima versiune și pornesc instalarea…');
+        })
+        .catch((err) => {
+          otaAutoPullRef.current = null;
+          showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.');
+        });
+      return;
+    }
     void triggerOtaPull()
-      .then(() => {
-        showToast('Descărcare și instalare actualizare pornite...');
+      .then((res) => {
+        const nextState = res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
+        otaWasInstallingRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
         setOtaStatus((prev) =>
-          prev ? { ...prev, state: 'downloading', progressPct: 0, lastError: '' } : prev
+          prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
+        );
+        showToast(
+          nextState === 'waiting_boiler_off'
+            ? 'Se oprește centrala în siguranță înainte de instalare…'
+            : 'Descărcare și instalare actualizare pornite…',
         );
       })
       .catch((err) => showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.'));
@@ -2031,34 +2112,36 @@ export const App: React.FC = () => {
                 className="sh-sync-bar pointer-events-none fixed inset-x-0 top-0 z-50 h-[2px]"
               />
             )}
-            <div
-              role="status"
-              aria-live="polite"
-              className="pointer-events-none fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold shadow-sm backdrop-blur-md md:bottom-5"
-              style={{
-                background: 'var(--glass-bg)',
-                borderColor: syncPhase === 'saved' ? 'var(--ok)' : 'var(--glass-border)',
-                color: syncPhase === 'saved' ? 'var(--ok)' : 'var(--fg)',
-              }}
-            >
-              {syncPhase === 'saving' ? (
-                <>
-                  <span
-                    className="sh-sync-dot inline-block h-1.5 w-1.5 rounded-full"
-                    style={{ background: 'var(--tint)' }}
-                    aria-hidden="true"
-                  />
-                  <span className="font-mono-tabular">
-                    {pendingWrites > 1 ? `Salvez · ${pendingWrites}` : 'Salvez…'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span style={{ color: 'var(--ok)' }} aria-hidden="true">✓</span>
-                  <span>Salvat</span>
-                </>
-              )}
-            </div>
+            {!(Boolean(toast) && syncPhase === 'saved') && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="pointer-events-none fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold shadow-sm backdrop-blur-md md:bottom-5"
+                style={{
+                  background: 'var(--glass-bg)',
+                  borderColor: syncPhase === 'saved' ? 'var(--ok)' : 'var(--glass-border)',
+                  color: syncPhase === 'saved' ? 'var(--ok)' : 'var(--fg)',
+                }}
+              >
+                {syncPhase === 'saving' ? (
+                  <>
+                    <span
+                      className="sh-sync-dot inline-block h-1.5 w-1.5 rounded-full"
+                      style={{ background: 'var(--tint)' }}
+                      aria-hidden="true"
+                    />
+                    <span className="font-mono-tabular">
+                      {pendingWrites > 1 ? `Salvez · ${pendingWrites}` : 'Salvez…'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span style={{ color: 'var(--ok)' }} aria-hidden="true">✓</span>
+                    <span>Salvat</span>
+                  </>
+                )}
+              </div>
+            )}
           </>
         )}
 
@@ -2139,85 +2222,143 @@ export const App: React.FC = () => {
             </div>
           ) : (
             <>
-              {liveMode && otaStatus && (otaStatus.updateAvailable || otaStatus.state === 'waiting_boiler_off' || otaStatus.state === 'downloading' || otaStatus.state === 'rebooting') && otaDismissedVer !== otaStatus.latestVersion && (
-                <div
-                  className="mb-3 rounded-xl border px-3 py-2 text-xs"
-                  style={{ background: 'var(--elev)', borderColor: otaStatus.critical ? 'var(--warn)' : 'var(--tint)' }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    {otaStatus.state === 'rebooting' ? (
-                      <span className="font-bold" style={{ color: 'var(--ok)' }}>
-                        Actualizare v{otaStatus.latestVersion} instalată! Sistemul repornește (~10s)…
-                      </span>
-                    ) : otaStatus.state === 'waiting_boiler_off' ? (
-                      <span className="font-bold" style={{ color: 'var(--warn)' }}>
-                        Se oprește centrala în siguranță înainte de instalare…
-                      </span>
-                    ) : otaStatus.state === 'downloading' ? (
-                      <span className="font-bold">
-                        Se descarcă actualizarea v{otaStatus.latestVersion}… {otaStatus.progressPct}%
-                      </span>
-                    ) : (
-                      <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <strong style={{ color: otaStatus.critical ? 'var(--warn)' : 'var(--tint)' }}>
-                          {otaStatus.critical ? 'Actualizare critică' : 'Actualizare'} v{otaStatus.latestVersion}
-                        </strong>
-                        {otaStatus.critical && (
-                          <span className="text-[10.5px] opacity-80" style={{ color: 'var(--muted)' }}>
-                            Se instalează automat
+              {liveMode && otaStatus && (() => {
+                const otaDisp = resolveOtaDisplay(otaStatus);
+                const otaTargetVer = otaDisp.targetVersion || otaStatus.latestVersion;
+                const showBanner =
+                  (otaDisp.hasUpdate ||
+                    otaStatus.state === 'checking' ||
+                    otaStatus.state === 'waiting_boiler_off' ||
+                    otaStatus.state === 'downloading' ||
+                    otaStatus.state === 'rebooting' ||
+                    (otaStatus.state === 'error' && Boolean(otaStatus.lastError))) &&
+                  otaDismissedVer !== otaTargetVer;
+                if (!showBanner) return null;
+                const borderCol =
+                  otaStatus.state === 'error'
+                    ? 'var(--danger)'
+                    : otaDisp.critical
+                      ? 'var(--warn)'
+                      : 'var(--tint)';
+                const isCloudIndeterminate =
+                  isCloudMode && otaStatus.state === 'downloading' && otaStatus.progressPct === 0;
+                return (
+                  <div
+                    className="mb-3 rounded-xl border px-3 py-2 text-xs"
+                    style={{ background: 'var(--elev)', borderColor: borderCol }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        {otaStatus.state === 'rebooting' ? (
+                          <span className="font-bold" style={{ color: 'var(--ok)' }}>
+                            Actualizare v{otaTargetVer} instalată! Sistemul repornește (~10s)…
+                          </span>
+                        ) : otaStatus.state === 'checking' ? (
+                          <span className="font-bold">Se verifică ultima versiune…</span>
+                        ) : otaStatus.state === 'waiting_boiler_off' ? (
+                          <span className="font-bold" style={{ color: 'var(--warn)' }}>
+                            Se oprește centrala în siguranță înainte de instalare…
+                          </span>
+                        ) : otaStatus.state === 'downloading' ? (
+                          <div className="w-full">
+                            <span className="font-bold">
+                              {isCloudIndeterminate
+                                ? `Se instalează actualizarea v${otaTargetVer} (~30–45s)…`
+                                : `Se descarcă actualizarea v${otaTargetVer}… ${otaStatus.progressPct}%`}
+                            </span>
+                            <div
+                              className="mt-1.5 h-1 w-full overflow-hidden rounded-full"
+                              style={{ background: 'var(--surface)' }}
+                            >
+                              {isCloudIndeterminate ? (
+                                <div className="sh-sync-bar h-full w-full" />
+                              ) : (
+                                <div
+                                  className="h-full transition-all"
+                                  style={{
+                                    width: `${otaStatus.progressPct}%`,
+                                    background: 'var(--tint)',
+                                  }}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        ) : otaStatus.state === 'error' ? (
+                          <div className="flex flex-col gap-0.5">
+                            <strong style={{ color: 'var(--danger)' }}>
+                              Instalarea v{otaTargetVer} a eșuat
+                            </strong>
+                            <span className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                              {friendlyOtaError(otaStatus.lastError)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <strong style={{ color: otaDisp.critical ? 'var(--warn)' : 'var(--tint)' }}>
+                              {otaDisp.critical ? 'Actualizare critică' : 'Actualizare'} v{otaTargetVer}
+                            </strong>
+                            {otaDisp.critical && (
+                              <span className="text-[10.5px] opacity-80" style={{ color: 'var(--muted)' }}>
+                                Se instalează automat
+                              </span>
+                            )}
+                            {otaDisp.releaseNotes && (
+                              <button
+                                type="button"
+                                aria-expanded={otaNotesOpen}
+                                onClick={() => setOtaNotesOpen((v) => !v)}
+                                className="text-[11px] underline underline-offset-2 opacity-80 hover:opacity-100"
+                                style={{ color: 'var(--muted)' }}
+                              >
+                                {otaNotesOpen ? 'Ascunde' : 'Ce e nou?'}
+                              </button>
+                            )}
                           </span>
                         )}
-                        {otaStatus.releaseNotes && (
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {otaStatus.state !== 'checking' &&
+                          otaStatus.state !== 'downloading' &&
+                          otaStatus.state !== 'rebooting' &&
+                          otaStatus.state !== 'waiting_boiler_off' && (
+                            <button
+                              type="button"
+                              onClick={handleOtaPull}
+                              className="rounded-lg px-2.5 py-1 text-[11px] font-bold whitespace-nowrap"
+                              style={{
+                                background: otaStatus.state === 'error' ? 'var(--danger)' : 'var(--tint)',
+                                color: otaStatus.state === 'error' ? '#fff' : 'var(--tint-fg)',
+                              }}
+                            >
+                              {otaStatus.state === 'error' ? 'Reîncearcă' : 'Instalează'}
+                            </button>
+                          )}
+                        {!otaDisp.critical && (
                           <button
                             type="button"
-                            aria-expanded={otaNotesOpen}
-                            onClick={() => setOtaNotesOpen((v) => !v)}
-                            className="text-[11px] underline underline-offset-2 opacity-80 hover:opacity-100"
-                            style={{ color: 'var(--muted)' }}
+                            onClick={() => {
+                              setOtaNotesOpen(false);
+                              setOtaDismissedVer(otaTargetVer);
+                            }}
+                            aria-label="Ascunde notificare actualizare"
+                            className="rounded-lg px-1.5 py-0.5 text-sm font-bold opacity-70 hover:opacity-100"
                           >
-                            {otaNotesOpen ? 'Ascunde' : 'Ce e nou?'}
+                            ×
                           </button>
                         )}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {otaStatus.state !== 'downloading' && otaStatus.state !== 'rebooting' && otaStatus.state !== 'waiting_boiler_off' && (
-                      <button
-                        type="button"
-                        onClick={handleOtaPull}
-                        className="rounded-lg px-2.5 py-1 text-[11px] font-bold whitespace-nowrap"
-                        style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
+                      </div>
+                    </div>
+                    {otaNotesOpen && otaDisp.releaseNotes && otaStatus.state !== 'error' && (
+                      <p
+                        className="mt-2 border-t pt-2 text-[11px] leading-relaxed"
+                        style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
                       >
-                        Instalează
-                      </button>
-                    )}
-                    {!otaStatus.critical && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOtaNotesOpen(false);
-                          setOtaDismissedVer(otaStatus.latestVersion);
-                        }}
-                        aria-label="Ascunde notificare actualizare"
-                        className="rounded-lg px-1.5 py-0.5 text-sm font-bold opacity-70 hover:opacity-100"
-                      >
-                        ×
-                      </button>
+                        {otaDisp.releaseNotes}
+                      </p>
                     )}
                   </div>
-                  </div>
-                  {otaNotesOpen && otaStatus.releaseNotes && (
-                    <p
-                      className="mt-2 border-t pt-2 text-[11px] leading-relaxed"
-                      style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
-                    >
-                      {otaStatus.releaseNotes}
-                    </p>
-                  )}
-                </div>
-              )}
+                );
+              })()}
               {activeView === 'dashboard' && (() => {
                 const topAlert = system.dtcs.find(
                   (d) =>
@@ -2743,7 +2884,11 @@ export const App: React.FC = () => {
           <div
             role="status"
             aria-live="polite"
-            className="sh-glass-pill sh-modal-in fixed right-4 bottom-20 z-50 px-4 py-2.5 text-xs font-semibold md:bottom-4"
+            className={`sh-glass-pill sh-modal-in fixed right-4 z-50 px-4 py-2.5 text-xs font-semibold ${
+              liveMode && syncPhase === 'saving'
+                ? 'bottom-32 md:bottom-14'
+                : 'bottom-20 md:bottom-4'
+            }`}
             style={{ color: 'var(--fg)' }}
           >
             {toast}

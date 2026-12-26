@@ -167,6 +167,36 @@ def validate_cloud_command(subpath: str, query: str, role: str) -> tuple[str | N
     return None, 403, "command_not_allowed_in_cloud"
 
 
+def _parse_version_quad(s: str) -> tuple[int, int, int, int] | None:
+    if not s:
+        return None
+    raw = str(s).strip()
+    if raw.startswith(("v", "V")):
+        raw = raw[1:]
+    if not raw:
+        return None
+    parts = raw.split(".")
+    if not (1 <= len(parts) <= 4):
+        return None
+    vals: list[int] = [0, 0, 0, 0]
+    for i, p in enumerate(parts):
+        if not p or not p.isascii() or not p.isdigit():
+            return None
+        v = int(p)
+        if v > 99999:
+            return None
+        vals[i] = v
+    return (vals[0], vals[1], vals[2], vals[3])
+
+
+def _is_newer_version(candidate: str, current: str) -> bool:
+    a = _parse_version_quad(candidate)
+    b = _parse_version_quad(current)
+    if a is None or b is None:
+        return False
+    return a > b
+
+
 def load_latest_manifest(ota_dir: Path):
     p = ota_dir / "latest.json"
     if not p.is_file():
@@ -858,6 +888,40 @@ class HubHandler(BaseHTTPRequestHandler):
             raw_payload = self.db.get_device_snapshot(dev_id, snap_key)
             if not raw_payload:
                 self.send_json(503, {"status": "error", "error": "waiting_first_heartbeat"})
+                return
+            if subpath == "ota/status":
+                try:
+                    data = json.loads(raw_payload)
+                except Exception:
+                    self.send_raw_json(200, raw_payload)
+                    return
+                if not isinstance(data, dict):
+                    self.send_raw_json(200, raw_payload)
+                    return
+                with self.server.cmd_lock:  # type: ignore[attr-defined]
+                    pend = self.server.ota_pending.get(dev_id)  # type: ignore[attr-defined]
+                    cur_gen = self.server.ota_hb_gen.get(dev_id, 0)  # type: ignore[attr-defined]
+                    if pend and (cur_gen > pend["hb_gen"] or time.time() >= pend["expires_at"]):
+                        self.server.ota_pending.pop(dev_id, None)  # type: ignore[attr-defined]
+                        pend = None
+                if pend:
+                    data["state"] = pend["state"]
+                    data["lastError"] = ""
+                    if pend["state"] == "downloading":
+                        data["progressPct"] = 0
+                manifest = load_latest_manifest(self.ota_dir)
+                if isinstance(manifest, dict) and manifest.get("version"):
+                    hub_ver = str(manifest.get("version") or "")
+                    cur_ver = str(data.get("currentVersion") or "")
+                    hub_newer = _is_newer_version(hub_ver, cur_ver)
+                    data["hubLatestVersion"] = hub_ver
+                    data["hubReleaseNotes"] = str(manifest.get("notes") or "")
+                    data["hubCritical"] = bool(manifest.get("critical", False))
+                    data["hubUpdateAvailable"] = hub_newer
+                    data["manifestStale"] = bool(
+                        hub_newer and str(data.get("latestVersion") or "") != hub_ver
+                    )
+                self.send_json(200, data)
                 return
             self.send_raw_json(200, raw_payload)
             return
@@ -1572,6 +1636,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 ):
                     self.send_json(409, {"status": "error", "error": "replay_rejected"})
                     return
+                with self.server.cmd_lock:  # type: ignore[attr-defined]
+                    self.server.ota_hb_gen[dev["id"]] = self.server.ota_hb_gen.get(dev["id"], 0) + 1  # type: ignore[attr-defined]
                 if supports_cmd:
                     poll_sec = self._poll_sec_for(dev["id"])
                     cmds = self.db.claim_pending_commands(dev["id"], limit=4)
@@ -1599,6 +1665,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 lan_ip = str(body["boilerStatus"].get("ip", "")).strip()
             snapshots = {k: body[k] for k in SNAPSHOT_KEYS if k in body}
             self.db.save_heartbeat(dev["id"], fw, snapshots, lan_ip=lan_ip)
+            with self.server.cmd_lock:  # type: ignore[attr-defined]
+                self.server.ota_hb_gen[dev["id"]] = self.server.ota_hb_gen.get(dev["id"], 0) + 1  # type: ignore[attr-defined]
             self.send_json(200, {"status": "ok", "pollSec": IDLE_POLL_SEC})
             return
 
@@ -1858,6 +1926,29 @@ class HubHandler(BaseHTTPRequestHandler):
                 st = max(200, min(599, int(cmd["http_status"] or 200)))
                 if 200 <= st < 300 and subpath == "history/clear" and "scope=all" in parsed.query:
                     self.db.clear_device_history(dev_id)
+                if 200 <= st < 300 and subpath in ("ota/check", "ota/pull"):
+                    resp_state = ""
+                    try:
+                        resp_obj = json.loads(cmd.get("resp_body") or "{}")
+                        if isinstance(resp_obj, dict):
+                            resp_state = str(resp_obj.get("state") or "")
+                    except Exception:
+                        resp_state = ""
+                    if subpath == "ota/check":
+                        pending_state = "checking"
+                        ttl = 35
+                    elif resp_state == "waiting_boiler_off":
+                        pending_state = "waiting_boiler_off"
+                        ttl = 120
+                    else:
+                        pending_state = "downloading"
+                        ttl = 120
+                    with self.server.cmd_lock:  # type: ignore[attr-defined]
+                        self.server.ota_pending[dev_id] = {  # type: ignore[attr-defined]
+                            "state": pending_state,
+                            "hb_gen": self.server.ota_hb_gen.get(dev_id, 0),  # type: ignore[attr-defined]
+                            "expires_at": time.time() + ttl,
+                        }
                 if subpath not in ("console/tail", "diag/log"):
                     is_sup = '"superseded":true' in str(cmd.get("resp_body") or "")
                     self._audit(
@@ -2030,6 +2121,8 @@ def make_server(host: str = "0.0.0.0", port: int = PORT, data_dir: Path = DATA_D
     srv.hub_priv_key, srv.hub_pub_bytes = load_or_create_hub_key(Path(data_dir))  # type: ignore[attr-defined]
     srv.cmd_lock = threading.Lock()  # type: ignore[attr-defined]
     srv.cmd_waiters = {}  # type: ignore[attr-defined]
+    srv.ota_pending = {}  # type: ignore[attr-defined]
+    srv.ota_hb_gen = {}  # type: ignore[attr-defined]
     srv.active_viewers = {}  # type: ignore[attr-defined]
     return srv
 
