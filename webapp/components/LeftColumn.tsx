@@ -24,6 +24,7 @@ import { GasConsumptionChart } from './Charts';
 
 interface WeatherIslandProps {
   state: HeatingSystemState;
+  liveMode?: boolean;
   clockHm: string;
   clockSs: string;
   dateRo: string;
@@ -111,6 +112,7 @@ export function getCollapsibleKey(baseKey: string): string {
 
 export const WeatherIsland: React.FC<WeatherIslandProps> = ({
   state,
+  liveMode = false,
   clockHm,
   clockSs,
   dateRo,
@@ -259,7 +261,7 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
               </div>
             )}
 
-            {isMeteoLive && (
+            {isMeteoLive && !liveMode && (
               <div className="sh-wall-mt mt-3 flex flex-wrap items-center gap-1.5">
                 {METEO_PRESETS.map((p) => {
                   const active = weather.code === p.code;

@@ -95,7 +95,7 @@ export const CloudAuthScreen: React.FC<{ onAuthed: (u: CloudUser) => void }> = (
       <div className="sh-card sh-modal-in p-6">
         <div className="text-center">
           <div className="text-[11px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--tint)' }}>
-            SmartHeat Cloud
+            MySmartHome Cloud
           </div>
           <h1 className="mt-1.5 text-xl font-semibold tracking-[-0.02em]">
             {mode === 'login' ? 'Autentificare' : mode === 'register' ? 'Creează cont' : 'Resetare parolă'}
@@ -567,7 +567,7 @@ export const CloudTopBar: React.FC<{
         >
           <form onSubmit={(e) => void handleClaim(e)} className="sh-card w-full max-w-sm p-5">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold">Adaugă placă SmartHeating</h2>
+              <h2 className="text-base font-bold">Adaugă controler MySmartHome</h2>
               <button
                 type="button"
                 disabled={scanBusy}
@@ -800,7 +800,7 @@ const NearbyBoardList: React.FC<{
         className="mt-3 rounded-xl border px-3 py-2 text-xs"
         style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
       >
-        Caut plăci SmartHeating în rețeaua ta…
+        Caut controlere în rețeaua ta…
       </div>
     );
   }
@@ -829,7 +829,7 @@ const NearbyBoardList: React.FC<{
           style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
         >
           <div className="min-w-0">
-            <div className="truncate text-xs font-bold">{d.name || 'SmartHeating'}</div>
+            <div className="truncate text-xs font-bold">{d.name || 'MySmartHome'}</div>
             <div className="font-code truncate text-[11px]" style={{ color: 'var(--muted)' }}>
               {d.serial}
               {d.lanIp ? ` • ${d.lanIp}` : ''}
@@ -908,7 +908,7 @@ export const CloudEmptyDevices: React.FC<{ onClaimed: (dev: CloudDevice) => void
       <RefreshCw className={`mx-auto h-6 w-6 opacity-70 ${scanBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
       <h2 className="mt-2.5 text-base font-semibold tracking-[-0.015em]">Asociază primul controler</h2>
       <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-        Conectează unitatea la contul tău SmartHeat Cloud.
+        Conectează unitatea la contul tău MySmartHome Cloud.
       </p>
 
       <NearbyBoardList

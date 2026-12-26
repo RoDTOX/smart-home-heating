@@ -12,6 +12,7 @@ interface RightColumnProps {
 
 export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }) => {
   const [range, setRange] = useState<'24h' | '5d'>('24h');
+  const [confirmClear, setConfirmClear] = useState(false);
   const [chartOpen, setChartOpen] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(getCollapsibleKey('shh-ui-chart-open'));
@@ -259,20 +260,46 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
 
             {/* Persistent Event Log (plain language, no internal codes) */}
             <div className="sh-wall-mt sh-wall-pt mt-3 border-t pt-3" style={{ borderColor: 'var(--border)' }}>
-              <div className="mb-2 flex items-center justify-between">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
                   Evenimente recente ({visibleEvents.length})
                 </span>
-                <button
-                  type="button"
-                  onClick={onClearEvents}
-                  className="sh-spring-tap inline-flex items-center gap-1 rounded-[8px] px-2 py-1 text-[11px] font-semibold hover:opacity-80"
-                  style={{ color: 'var(--muted)', background: 'var(--elev)' }}
-                  aria-label="Curăță jurnalul de evenimente"
-                >
-                  <Trash2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                  <span>Curăță</span>
-                </button>
+                {visibleEvents.length > 0 && (
+                  !confirmClear ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClear(true)}
+                      className="sh-spring-tap inline-flex items-center gap-1 rounded-[8px] px-2 py-1 text-[11px] font-semibold hover:opacity-80"
+                      style={{ color: 'var(--muted)', background: 'var(--elev)' }}
+                      aria-label="Curăță jurnalul de evenimente"
+                    >
+                      <Trash2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Curăță</span>
+                    </button>
+                  ) : (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmClear(false);
+                          onClearEvents();
+                        }}
+                        className="rounded-[8px] px-2 py-1 text-[11px] font-bold"
+                        style={{ background: 'var(--danger)', color: '#fff' }}
+                      >
+                        Șterge
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClear(false)}
+                        className="rounded-[8px] px-2 py-1 text-[11px] font-semibold"
+                        style={{ background: 'var(--elev)', color: 'var(--muted)' }}
+                      >
+                        Anulează
+                      </button>
+                    </div>
+                  )
+                )}
               </div>
               <ul
                 ref={eventsListRef}

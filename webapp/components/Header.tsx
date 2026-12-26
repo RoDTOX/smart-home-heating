@@ -191,8 +191,8 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             aria-expanded={assistantOpen}
-            aria-label="Deschide asistentul SmartHeat"
-            title="Asistent SmartHeat"
+            aria-label="Deschide asistentul MySmartHome"
+            title="Asistent MySmartHome"
             onClick={onToggleAssistant}
             className="sh-spring-tap relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[18px] px-2 py-1 text-xs font-semibold tracking-tight whitespace-nowrap sm:px-3"
             style={

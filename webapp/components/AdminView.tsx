@@ -164,6 +164,7 @@ interface AdminViewProps {
   onOtaPull?: () => void;
   onOtaToggleEnabled?: (enabled: boolean) => void;
   isCloudMode?: boolean;
+  canManageDevice?: boolean;
   cloudDeviceId?: string | null;
   cloudOffline?: boolean;
   localCloudStatus?: LocalCloudStatus | null;
@@ -258,6 +259,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onOtaPull,
   onOtaToggleEnabled,
   isCloudMode = false,
+  canManageDevice = true,
   cloudDeviceId = null,
   cloudOffline = false,
   localCloudStatus,
@@ -1146,6 +1148,72 @@ export const AdminView: React.FC<AdminViewProps> = ({
     );
   };
 
+  if (!canManageDevice) {
+    return (
+      <div className="space-y-4">
+        <div className="sh-card p-4">
+          <h1 className="text-base font-semibold tracking-tight sm:text-lg">Preferințe Aplicație</h1>
+          <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+            Acces invitat (Membru) · temperaturile și orarul se pot modifica din <strong>Panou</strong> și <strong>Program</strong>.
+          </p>
+        </div>
+        {themeId && onThemeChange && (
+          <section className="sh-card p-3.5" aria-label="Aspect și temă vizuală">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="truncate text-sm font-bold">Aspect &amp; Temă</h2>
+              <span className="shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Salvat pe dispozitiv
+              </span>
+            </div>
+            <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+              {THEME_ORDER.map((id) => {
+                const t = THEMES[id];
+                const selected = id === themeId;
+                const shortLabel = id === 'smartiva-dark' ? 'OLED' : t.label;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={selected}
+                    title={t.label}
+                    onClick={() => onThemeChange(id)}
+                    className="sh-spring-tap flex min-h-[38px] min-w-0 items-center justify-center gap-1.5 rounded-xl border-2 px-2 py-1.5 text-[11px] sm:justify-start sm:text-xs"
+                    style={{
+                      background: selected ? 'color-mix(in srgb, var(--tint) 14%, var(--elev))' : 'var(--elev)',
+                      borderColor: selected ? 'var(--tint)' : 'var(--border)',
+                      color: 'var(--fg)',
+                      fontWeight: selected ? 700 : 600,
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                      style={{
+                        background: `linear-gradient(135deg, ${t.bg} 50%, ${t.surface} 50%)`,
+                        borderColor: t.mode === 'light' ? 'rgba(15, 23, 42, 0.24)' : 'rgba(255, 255, 255, 0.24)',
+                      }}
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ background: id === 'meteo-live' ? t.tint : t.heat }}
+                      />
+                    </span>
+                    <span className="truncate whitespace-nowrap">{shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+        <section className="sh-card p-4" aria-label="Permisiuni administrare">
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+            Configurarea senzorilor, a releelor, actualizările software și resetarea datelor sunt rezervate proprietarului sau instalatorului acestui controler.
+          </p>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {/* Sub-navigation bar */}
@@ -1309,8 +1377,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {renderBleScanBanner()}
 
-          {/* Relay board capacity selector (installer/tech mode only) */}
-          {techMode && (
+          {/* Relay board capacity selector (simulator only; real board topology is fixed in firmware) */}
+          {techMode && !liveMode && (
           <div
             className="mt-4 flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
@@ -1872,17 +1940,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </p>
           </div>
 
-          <div className={`mt-3 grid gap-2 ${onLogout ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
-            <a
-              href="wifi"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="sh-spring-tap inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-center text-[11px] font-semibold leading-tight sm:text-xs"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-            >
-              <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Configurare Wi-Fi</span>
-            </a>
+          <div
+            className={`mt-3 grid gap-2 ${
+              !isCloudMode && onLogout
+                ? 'grid-cols-2 sm:grid-cols-4'
+                : !isCloudMode || onLogout
+                  ? 'grid-cols-3'
+                  : 'grid-cols-2'
+            }`}
+          >
+            {!isCloudMode && (
+              <a
+                href="wifi"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="sh-spring-tap inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-center text-[11px] font-semibold leading-tight sm:text-xs"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+              >
+                <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Configurare Wi-Fi</span>
+              </a>
+            )}
             <button
               type="button"
               onClick={handleExportDownload}
@@ -1912,6 +1990,56 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </button>
             )}
           </div>
+
+          {liveMode && onRebootBoard && (
+            <div
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 sm:flex-nowrap sm:gap-3"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              <span className="min-w-0 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Repornire controler (permisă doar cu centrala oprită)
+              </span>
+              {!rebootConfirm ? (
+                <button
+                  type="button"
+                  disabled={rebootBusy}
+                  onClick={() => setRebootConfirm(true)}
+                  className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-semibold whitespace-nowrap disabled:opacity-50"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <Power className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Repornește placa</span>
+                </button>
+              ) : (
+                <div className="inline-flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={rebootBusy}
+                    onClick={() => {
+                      setRebootBusy(true);
+                      void Promise.resolve(onRebootBoard()).finally(() => {
+                        setRebootBusy(false);
+                        setRebootConfirm(false);
+                      });
+                    }}
+                    className="min-h-[32px] rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-50"
+                    style={{ background: 'var(--warn)', color: '#111' }}
+                  >
+                    {rebootBusy ? 'Repornesc…' : 'Da, repornește'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={rebootBusy}
+                    onClick={() => setRebootConfirm(false)}
+                    className="min-h-[32px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                    style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                  >
+                    Anulează
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {liveMode && (
             <div
@@ -2036,7 +2164,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
             >
               <p className="font-semibold" style={{ color: 'var(--danger)' }}>
                 {factoryStep === 1
-                  ? 'Atenție: șterge definitiv Wi-Fi, Cloud, zone, senzori, cheile senzorilor și istoricul. Pagina locală rămâne intactă.'
+                  ? isCloudMode
+                    ? 'ATENȚIE (Acces Cloud): șterge definitiv Wi-Fi-ul și deconectează placa din Cloud! Vei avea nevoie de acces fizic lângă placă (rețeaua Wi-Fi SmartHeating-Setup) pentru reconectare.'
+                    : 'Atenție: șterge definitiv Wi-Fi, Cloud, zone, senzori, cheile senzorilor și istoricul. Pagina locală rămâne intactă.'
                   : 'Confirmare finală: placa va intra în modul SmartHeating-Setup după restart.'}
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2">

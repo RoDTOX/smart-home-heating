@@ -199,7 +199,7 @@ function formatGeminiError(
 
 function buildDirectSystemPrompt(snapshot: unknown): string {
   return (
-    'Ești asistentul integrat chiar ÎN aplicația web SmartHeat (utilizatorul este DEJA în aplicație — nu îi spune niciodată "deschide browserul" sau "introdu IP-ul").\n' +
+    'Ești asistentul integrat chiar ÎN aplicația web MySmartHome (utilizatorul este DEJA în aplicație — nu îi spune niciodată "deschide browserul" sau "introdu IP-ul").\n' +
     'REGULI STRICTE DE RĂSPUNS:\n' +
     '1. Fără introduceri ("Iată starea...") și fără formule de încheiere. Începe direct cu răspunsul.\n' +
     '2. Fii ultra-concis: max 6–8 linii pentru status general, 1–2 linii pentru comenzi (ex: "Gata, camera selectată este setată la **22.5°C**.").\n' +
@@ -1066,7 +1066,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       className="fixed inset-0 z-50 flex justify-end bg-black/55"
       role="dialog"
       aria-modal="true"
-      aria-label="Asistent SmartHeat"
+      aria-label="Asistent MySmartHome"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -1087,7 +1087,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
               <Activity className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--tint)' }} aria-hidden="true" />
-              <span>Asistent SmartHeat</span>
+              <span>Asistent MySmartHome</span>
             </h2>
             <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
               Control rapid și consum
@@ -1132,7 +1132,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         </div>
 
         {/* Mode selector: Chat Text / Voce Live (only when voice is supported) */}
-        {assistantHealth?.voiceSupported !== false && (
+        {Boolean(assistantHealth?.voiceSupported) && (
         <div className="border-b px-4 py-2.5" style={{ borderColor: 'var(--border)' }}>
           <div
             role="tablist"

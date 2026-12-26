@@ -1648,6 +1648,7 @@ export const App: React.FC = () => {
         pumpControlEnabled: 'pumpControlEnabled',
         boilerRelayWired: 'boilerLinkType',
         gasPrice: 'gasPrice',
+        gasBillingDay: 'gasBillingDay',
         gasFlameRate: 'gasFlameRate',
       };
       const apiKey = apiKeyMap[key];
@@ -1665,19 +1666,55 @@ export const App: React.FC = () => {
   const handleResetSafetyParams = () => {
     setSystem((prev) => ({
       ...prev,
-      params: { ...DEFAULT_PARAMS },
-      gas: { ...prev.gas, pricePerM3: DEFAULT_PARAMS.gasPrice },
+      params: {
+        ...prev.params,
+        interlockDelay: DEFAULT_PARAMS.interlockDelay,
+        overrun: DEFAULT_PARAMS.overrun,
+        burnerMinRun: DEFAULT_PARAMS.burnerMinRun,
+        burnerMinPause: DEFAULT_PARAMS.burnerMinPause,
+        frostTemp: DEFAULT_PARAMS.frostTemp,
+        sensorTimeout: DEFAULT_PARAMS.sensorTimeout,
+        hysteresis: DEFAULT_PARAMS.hysteresis,
+        windowThreshold: DEFAULT_PARAMS.windowThreshold,
+        hbInterval: DEFAULT_PARAMS.hbInterval,
+        boilerLinkHeartbeat: DEFAULT_PARAMS.boilerLinkHeartbeat,
+        openLoopBypass: DEFAULT_PARAMS.openLoopBypass,
+      },
     }));
+    if (liveMode) {
+      writeEpochRef.current++;
+      void apiPost('api/config/system', {
+        actuatorDelaySec: DEFAULT_PARAMS.interlockDelay,
+        pumpOverrunSec: DEFAULT_PARAMS.overrun,
+        burnerMinRunSec: DEFAULT_PARAMS.burnerMinRun,
+        burnerMinPauseSec: DEFAULT_PARAMS.burnerMinPause,
+        freezeProtectionTemp: DEFAULT_PARAMS.frostTemp,
+        sensorTimeoutSec: DEFAULT_PARAMS.sensorTimeout,
+        hysteresis: DEFAULT_PARAMS.hysteresis,
+        windowThreshold: DEFAULT_PARAMS.windowThreshold,
+        rfSafetyHeartbeatSec: DEFAULT_PARAMS.hbInterval,
+        boilerLinkHeartbeat: DEFAULT_PARAMS.boilerLinkHeartbeat ? 1 : 0,
+      })
+        .then(() => {
+          showToast('Parametrii de protecție §6 au fost resetați pe controler.');
+          triggerLiveRefresh(true);
+        })
+        .catch((e) => showToast(`Eroare reset parametri: ${e instanceof Error ? e.message : String(e)}`));
+      return;
+    }
     showToast('Parametrii au fost resetați la valorile implicite.');
   };
 
   const handleRunConsoleCommand = (cmd: string) => {
     if (liveMode) {
-      void apiPost('api/console/send', { cmd })
-        .then(() => fetch('api/console/logs?since=0').then((r) => r.text()))
-        .then((txt) => {
-          const lines = txt.split(/\r?\n/).filter(Boolean).slice(-40);
-          setConsoleLog([`> ${cmd}`, ...lines]);
+      void apiPost<{ status?: string; logs?: string }>('api/console/tail')
+        .then((res) => {
+          const lines = (res?.logs ?? '').split(/\r?\n/).filter(Boolean).slice(-40);
+          const note =
+            cmd.trim().toUpperCase() !== 'TAIL' && cmd.trim().toUpperCase() !== 'LOGS'
+              ? ['[INFO] În modul live HTTP este disponibil jurnalul consolei (comenzile directe necesită Telnet LAN).']
+              : [];
+          setConsoleLog([`> ${cmd}`, ...note, ...lines]);
         })
         .catch((e) =>
           setConsoleLog((logs) => [
@@ -1697,7 +1734,25 @@ export const App: React.FC = () => {
     const res = applyConfigImport(system, json);
     if (res.ok) {
       setSystem(res.state);
-      showToast(`Import aplicat (${res.applied.length} setări).`);
+      if (liveMode) {
+        try {
+          const parsed = JSON.parse(json) as unknown;
+          writeEpochRef.current++;
+          void apiPost<{ status?: string; applied?: string[]; message?: string }>('api/config/import', parsed, true)
+            .then((r) => {
+              const count = Array.isArray(r?.applied) ? r.applied.length : res.applied.length;
+              showToast(`Import salvat pe controler (${count} setări).`);
+              triggerLiveRefresh(true);
+            })
+            .catch((e) =>
+              showToast(`Eroare salvare import pe controler: ${e instanceof Error ? e.message : String(e)}`),
+            );
+        } catch {
+          // already validated by applyConfigImport
+        }
+      } else {
+        showToast(`Import aplicat (${res.applied.length} setări).`);
+      }
     }
     return { ok: res.ok, error: res.error, applied: res.applied, skipped: res.skipped };
   };
@@ -2013,9 +2068,8 @@ export const App: React.FC = () => {
 
   const handleRunConsoleCommandForAssistant = async (cmd: string): Promise<string[]> => {
     if (liveMode) {
-      await apiPost('api/console/send', { cmd });
-      const txt = await fetch('api/console/logs?since=0').then((r) => r.text());
-      const lines = txt.split(/\r?\n/).filter(Boolean).slice(-30);
+      const res = await apiPost<{ status?: string; logs?: string }>('api/console/tail');
+      const lines = (res?.logs ?? '').split(/\r?\n/).filter(Boolean).slice(-30);
       setConsoleLog([`> ${cmd}`, ...lines]);
       return lines;
     }
@@ -2223,6 +2277,10 @@ export const App: React.FC = () => {
           ) : (
             <>
               {liveMode && otaStatus && (() => {
+                const cloudRole = isCloudMode
+                  ? (cloudDevices.find((d) => d.id === cloudSelectedId)?.role ?? 'member')
+                  : 'owner';
+                if (isCloudMode && cloudRole !== 'owner' && cloudRole !== 'installer') return null;
                 const otaDisp = resolveOtaDisplay(otaStatus);
                 const otaTargetVer = otaDisp.targetVersion || otaStatus.latestVersion;
                 const showBanner =
@@ -2392,6 +2450,7 @@ export const App: React.FC = () => {
                       <div className="sh-left-col sh-wall-gap gap-3 md:gap-4">
                         <WeatherIsland
                           state={system}
+                          liveMode={liveMode}
                           clockHm={clockHm}
                           clockSs={clockSs}
                           dateRo={dateRo}
@@ -2542,13 +2601,19 @@ export const App: React.FC = () => {
                   onSelectAlgoZone={(zid) => {
                     if (liveMode) triggerLiveRefresh(false, zid, true);
                   }}
-                  onLogout={handleLogout}
+                  onLogout={!isCloudMode ? handleLogout : undefined}
                   onChangeAdminPassword={handleChangeAdminPassword}
                   otaStatus={otaStatus}
                   onOtaCheck={handleOtaCheck}
                   onOtaPull={handleOtaPull}
                   onOtaToggleEnabled={handleOtaToggleEnabled}
                   isCloudMode={isCloudMode}
+                  canManageDevice={
+                    !isCloudMode ||
+                    ['owner', 'installer'].includes(
+                      cloudDevices.find((d) => d.id === cloudSelectedId)?.role ?? 'member',
+                    )
+                  }
                   cloudDeviceId={isCloudMode ? cloudSelectedId : null}
                   cloudOffline={Boolean(isCloudMode && cloudDevices.find((d) => d.id === cloudSelectedId)?.online === false)}
                   localCloudStatus={localCloudStatus}
