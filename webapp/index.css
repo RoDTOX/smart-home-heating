@@ -643,6 +643,10 @@ body {
   .sh-sync-dot {
     animation: none !important;
   }
+  .sh-hold-fill,
+  .sh-hold-fill-on {
+    transition: none !important;
+  }
   .sh-spring-tap,
   .sh-spring-tap:active:not(:disabled) {
     transition: none !important;

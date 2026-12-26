@@ -226,8 +226,11 @@ export function authHeaders(): Record<string, string> {
 }
 
 // A socket that never answers (Wi-Fi drop, board restarting) must not block polling forever
-const GET_TIMEOUT_LOCAL_MS = 10000;
-const GET_TIMEOUT_CLOUD_MS = 20000;
+const GET_TIMEOUT_LOCAL_MS = 20000;
+/** Longer than the 32 s the hub waits for a command relayed to the board (CMD_WAIT_TIMEOUT_SEC). */
+const GET_TIMEOUT_CLOUD_MS = 40000;
+/** The polled snapshot answers fast (hub: from its database), so a dead link shows up quickly. */
+const SNAPSHOT_TIMEOUT_MS = 8000;
 
 /** Old WebViews on wall tablets have no AbortSignal.timeout: there the request simply has no limit, as before. */
 function timeoutSignal(ms: number): AbortSignal | undefined {
@@ -294,7 +297,7 @@ export function subscribeApiTrace(fn: () => void): () => void {
   return () => apiTraceListeners.delete(fn);
 }
 
-export async function apiGet<T = unknown>(path: string): Promise<T> {
+export async function apiGet<T = unknown>(path: string, timeoutMs?: number): Promise<T> {
   const target = resolveEspPath(path);
   return withEsp32Slot(async () => {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -302,7 +305,7 @@ export async function apiGet<T = unknown>(path: string): Promise<T> {
       const res = await fetch(target, {
         headers: authHeaders(),
         credentials: 'same-origin',
-        signal: timeoutSignal(activeCloudDeviceId ? GET_TIMEOUT_CLOUD_MS : GET_TIMEOUT_LOCAL_MS),
+        signal: timeoutSignal(timeoutMs ?? (activeCloudDeviceId ? GET_TIMEOUT_CLOUD_MS : GET_TIMEOUT_LOCAL_MS)),
       });
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
       recordApiTrace({ method: 'GET', path: target, status: res.status, ms, ok: res.ok });
@@ -315,6 +318,7 @@ export async function apiGet<T = unknown>(path: string): Promise<T> {
       if (!(err instanceof Error && err.message.startsWith(`${path} HTTP `))) {
         recordApiTrace({ method: 'GET', path: target, status: 0, ms, ok: false });
       }
+      if (err instanceof Error && err.name === 'TimeoutError') throw new Error('Controlerul nu a răspuns la timp.');
       throw err;
     }
   });
@@ -817,7 +821,7 @@ export async function fetchLiveSystemState(
   let bleJson: Record<string, unknown>;
   let sJson: Record<string, unknown>;
   try {
-    const snap: LiveSnapshot = opts.snapshot ?? (await apiGet<LiveSnapshot>('api/snapshot'));
+    const snap: LiveSnapshot = opts.snapshot ?? (await apiGet<LiveSnapshot>('api/snapshot', SNAPSHOT_TIMEOUT_MS));
     zJson = (snap.zones as Record<string, unknown>) ?? {};
     bJson = (snap.boilerStatus as Record<string, unknown>) ?? {};
     dJson = (snap.diag as Record<string, unknown>) ?? {};

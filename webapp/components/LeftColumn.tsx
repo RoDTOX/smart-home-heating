@@ -44,6 +44,7 @@ interface BoilerIslandProps {
 
 interface GasIslandProps {
   state: HeatingSystemState;
+  stale?: boolean;
   onOpenGasModal: () => void;
   className?: string;
 }
@@ -508,7 +509,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
   );
 };
 
-export const GasIsland: React.FC<GasIslandProps> = ({ state, onOpenGasModal, className = '' }) => {
+export const GasIsland: React.FC<GasIslandProps> = ({ state, stale = false, onOpenGasModal, className = '' }) => {
   const [gasMetric, setGasMetric] = useState<'cost' | 'm3'>('cost');
   const [gasRange, setGasRange] = useState<'days' | 'months'>('days');
   const [billingDay, setBillingDay] = useState<number>(() => {
@@ -790,7 +791,8 @@ export const GasIsland: React.FC<GasIslandProps> = ({ state, onOpenGasModal, cla
             <button
               type="button"
               onClick={onOpenGasModal}
-              className="sh-spring-tap inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-[11.5px] font-semibold hover:opacity-90"
+              disabled={stale}
+              className="sh-spring-tap inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-[11.5px] font-semibold hover:opacity-90 disabled:opacity-50"
               style={{ background: 'var(--elev)', color: 'var(--fg)' }}
             >
               <Gauge className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />

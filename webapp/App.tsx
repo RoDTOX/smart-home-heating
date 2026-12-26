@@ -111,6 +111,7 @@ function loadSavedTheme(): ThemeId {
 }
 
 const LIVE_CACHE_KEY = 'shh-live-cache-v2';
+const SYNC_MAX_AGE_MS = 45 * 1000;
 const LIVE_CACHE_TTL_MS = 2 * 60 * 1000; // Ignore cached snapshot older than 2 min so stale charts never flash
 
 const isSimForced = (): boolean =>
@@ -440,6 +441,7 @@ export const App: React.FC = () => {
   }, [liveMode]);
 
   const linkStaleRef = React.useRef(false);
+  const visibleSinceRef = React.useRef(0);
   const systemRef = React.useRef(system);
   systemRef.current = system;
   const expandedZoneRef = React.useRef(expandedZoneId);
@@ -729,7 +731,9 @@ export const App: React.FC = () => {
       if (!document.hidden) void pull(false);
     }, intervalMs);
     const onVisible = () => {
-      if (!document.hidden) void pull(false);
+      if (document.hidden) return;
+      visibleSinceRef.current = Date.now();
+      void pull(false);
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -2112,7 +2116,10 @@ export const App: React.FC = () => {
   const cloudDevice = isCloudMode ? cloudDevices.find((d) => d.id === cloudSelectedId) : undefined;
   const cloudBoardOffline = cloudDevice?.online === false;
   // One lost packet is normal on Wi-Fi; two failed polls in a row are not
-  const linkLost = liveMode && pollFailures >= 2 && otaStatus?.state !== 'rebooting';
+  // A request can also hang without an error, so an old last sync counts too (time spent in a hidden tab does not)
+  const syncTooOld =
+    lastSyncAt > 0 && now.getTime() - Math.max(lastSyncAt, visibleSinceRef.current) > SYNC_MAX_AGE_MS;
+  const linkLost = liveMode && (pollFailures >= 2 || syncTooOld) && otaStatus?.state !== 'rebooting';
   const dataStale = linkLost || (liveMode && cloudBoardOffline);
   linkStaleRef.current = dataStale;
   const lastSyncHm = lastSyncAt
@@ -2489,6 +2496,7 @@ export const App: React.FC = () => {
                         <BoilerIsland state={system} stale={dataStale} className="order-2" />
                         <GasIsland
                           state={system}
+                          stale={dataStale}
                           onOpenGasModal={() => setGasModalOpen(true)}
                           className="order-4"
                         />
