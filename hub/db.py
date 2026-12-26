@@ -15,6 +15,58 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs
 
+_AUDIT_REDACT_PARTS = (
+    "pass",
+    "token",
+    "secret",
+    "key",
+    "totp",
+    "code",
+    "auth",
+    "cookie",
+    "credential",
+)
+
+
+def _is_sensitive_audit_key(k: str) -> bool:
+    low = str(k).lower()
+    return any(p in low for p in _AUDIT_REDACT_PARTS)
+
+
+def _redact_audit_obj(val):
+    if isinstance(val, dict):
+        return {k: ("[REDACTED]" if _is_sensitive_audit_key(k) else _redact_audit_obj(v)) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_redact_audit_obj(x) for x in val]
+    return val
+
+
+def sanitize_audit_payload(path: str, body: str) -> str:
+    if not body:
+        return ""
+    stripped = body.strip()
+    low_path = (path or "").lower()
+    if any(tok in low_path for tok in ("bindkey", "credential", "totp", "password", "auth/")):
+        if not stripped:
+            return ""
+    try:
+        if stripped.startswith("{") or stripped.startswith("["):
+            redacted = _redact_audit_obj(json.loads(stripped))
+            out = json.dumps(redacted, ensure_ascii=False, separators=(",", ":"))
+            return out[:240]
+        if "=" in stripped:
+            qs = parse_qs(stripped, keep_blank_values=True)
+            parts: list[str] = []
+            for k, vals in qs.items():
+                if _is_sensitive_audit_key(k):
+                    parts.append(f"{k}=[REDACTED]")
+                else:
+                    parts.append(f"{k}={','.join(vals)}")
+            return "&".join(parts)[:240]
+    except Exception:
+        pass
+    return stripped[:120]
+
 PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 SNAPSHOT_KEYS = ("zones", "boilerStatus", "diag", "ble", "schedule", "ota", "gasReadings", "events", "configSystem", "bindkeys")
 DEVICE_ROLES = ("owner", "installer", "member")
@@ -204,6 +256,24 @@ class HubDB:
                 count INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (user_id, day)
             );
+            CREATE TABLE IF NOT EXISTS audit_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at INTEGER NOT NULL,
+                category TEXT NOT NULL,
+                action TEXT NOT NULL,
+                actor_user_id TEXT NOT NULL DEFAULT '',
+                actor_email TEXT NOT NULL DEFAULT '',
+                actor_role TEXT NOT NULL DEFAULT '',
+                actor_ip TEXT NOT NULL DEFAULT '',
+                device_id TEXT NOT NULL DEFAULT '',
+                device_name TEXT NOT NULL DEFAULT '',
+                target TEXT NOT NULL DEFAULT '',
+                outcome TEXT NOT NULL DEFAULT 'ok',
+                detail TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_audit_dev_created ON audit_events(device_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_audit_cat_created ON audit_events(category, created_at DESC);
             """
         )
         self._ensure_columns(
@@ -660,16 +730,22 @@ class HubDB:
         now = int(time.time())
         clean_ip = (lan_ip or "").strip()[:45]
         with self._lock:
+            cur = self._conn.execute(
+                "SELECT last_seq, fw_version, name FROM devices WHERE id = ?",
+                (device_id,),
+            ).fetchone()
             if seq is not None:
-                cur = self._conn.execute("SELECT last_seq FROM devices WHERE id = ?", (device_id,)).fetchone()
                 if not cur or int(seq) <= int(cur["last_seq"] or 0):
                     return False
+            prev_fw = str(cur["fw_version"] or "").strip() if cur else ""
+            dev_name = str(cur["name"] or "").strip() if cur else ""
+            new_fw = fw_version[:32].strip() if fw_version else ""
 
             sets = ["last_seen_at = ?"]
             params: list = [now]
-            if fw_version:
+            if new_fw:
                 sets.append("fw_version = ?")
-                params.append(fw_version[:32])
+                params.append(new_fw)
             if clean_ip:
                 sets.append("lan_ip = ?")
                 params.append(clean_ip)
@@ -681,6 +757,17 @@ class HubDB:
                 params.append(str(cmd_caps)[:64])
             params.append(device_id)
             self._conn.execute(f"UPDATE devices SET {', '.join(sets)} WHERE id = ?", params)
+
+            if new_fw and prev_fw and prev_fw != new_fw:
+                self._conn.execute(
+                    """
+                    INSERT INTO audit_events(
+                        created_at, category, action, actor_user_id, actor_email, actor_role,
+                        actor_ip, device_id, device_name, target, outcome, detail
+                    ) VALUES (?, 'firmware', 'fw_changed', '', '', 'device', ?, ?, ?, ?, 'ok', ?)
+                    """,
+                    (now, clean_ip[:64], device_id, dev_name, new_fw, f"{prev_fw} -> {new_fw}"[:300]),
+                )
 
             for key in SNAPSHOT_KEYS:
                 if key in snapshots and snapshots[key] is not None:
@@ -1350,7 +1437,7 @@ class HubDB:
             )
             self._conn.execute(
                 "DELETE FROM device_commands WHERE device_id = ? AND status IN ('done', 'expired', 'timeout') AND created_at < ?",
-                (device_id, now - 3600),
+                (device_id, now - 90 * 86400),
             )
             self._conn.commit()
             return cid, None
@@ -1651,3 +1738,106 @@ class HubDB:
             )
             self._conn.commit()
         return self.get_ai_quota_status(user_id)
+
+    # ---------------- Audit Trail ----------------
+    def record_audit(
+        self,
+        category: str,
+        action: str,
+        actor_user_id: str = "",
+        actor_email: str = "",
+        actor_role: str = "",
+        actor_ip: str = "",
+        device_id: str = "",
+        device_name: str = "",
+        target: str = "",
+        outcome: str = "ok",
+        detail: str = "",
+    ) -> int:
+        now = int(time.time())
+        cat = str(category or "system")[:32]
+        act = str(action or "")[:64]
+        uid = str(actor_user_id or "")[:64]
+        email = str(actor_email or "")[:160]
+        role = str(actor_role or "")[:32]
+        ip = str(actor_ip or "")[:64]
+        did = str(device_id or "")[:64]
+        dname = str(device_name or "")[:120]
+        tgt = str(target or "")[:180]
+        out = str(outcome or "ok")[:32]
+        det = str(detail or "")[:300]
+        with self._lock:
+            if did and not dname:
+                r = self._conn.execute("SELECT name FROM devices WHERE id = ?", (did,)).fetchone()
+                if r:
+                    dname = str(r["name"] or "")[:120]
+            if uid and not email:
+                r = self._conn.execute("SELECT email FROM users WHERE id = ?", (uid,)).fetchone()
+                if r:
+                    email = str(r["email"] or "")[:160]
+            cur = self._conn.execute(
+                """
+                INSERT INTO audit_events(
+                    created_at, category, action, actor_user_id, actor_email, actor_role,
+                    actor_ip, device_id, device_name, target, outcome, detail
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (now, cat, act, uid, email, role, ip, did, dname, tgt, out, det),
+            )
+            rowid = int(cur.lastrowid or 0)
+            if rowid % 200 == 0:
+                self._conn.execute("DELETE FROM audit_events WHERE created_at < ?", (now - 365 * 86400,))
+            self._conn.commit()
+            return rowid
+
+    def list_audit(
+        self,
+        device_id: str | None = None,
+        category: str | None = None,
+        q: str | None = None,
+        limit: int = 150,
+    ) -> list[dict]:
+        lim = max(1, min(500, int(limit)))
+        where: list[str] = []
+        params: list = []
+        if device_id:
+            where.append("device_id = ?")
+            params.append(str(device_id))
+        if category and category != "all":
+            where.append("category = ?")
+            params.append(str(category))
+        if q and q.strip():
+            like = f"%{q.strip().lower()}%"
+            where.append(
+                "("
+                "LOWER(action) LIKE ? OR LOWER(actor_email) LIKE ? OR LOWER(actor_ip) LIKE ? "
+                "OR LOWER(device_name) LIKE ? OR LOWER(target) LIKE ? OR LOWER(detail) LIKE ?"
+                ")"
+            )
+            params.extend([like, like, like, like, like, like])
+        sql = "SELECT * FROM audit_events"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
+        params.append(lim)
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "createdAt": int(r["created_at"]),
+                "createdAtIso": utc_iso(int(r["created_at"])),
+                "category": r["category"],
+                "action": r["action"],
+                "actorUserId": r["actor_user_id"],
+                "actorEmail": r["actor_email"],
+                "actorRole": r["actor_role"],
+                "actorIp": r["actor_ip"],
+                "deviceId": r["device_id"],
+                "deviceName": r["device_name"],
+                "target": r["target"],
+                "outcome": r["outcome"],
+                "detail": r["detail"],
+            }
+            for r in rows
+        ]

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """SmartHeating Cloud Hub (Etapa 3A + 3B-1 + 3B-2: Pull-OTA + Multi-Tenant SaaS + Remote Control)."""
 
+import csv
 import gzip
 import hashlib
 import hmac
 import html
+import io
 import ipaddress
 import json
 import os
@@ -27,7 +29,7 @@ from crypto_v1 import (
     encrypt_pair_response,
     load_or_create_hub_key,
 )
-from db import HubDB, SNAPSHOT_KEYS
+from db import HubDB, SNAPSHOT_KEYS, sanitize_audit_payload
 from mailer import is_smtp_configured, send_activation_email, send_reset_email, send_verification_email
 from ratelimit import RateLimiter
 from totp import (
@@ -120,6 +122,7 @@ CLOUD_CMD_OWNER_SUBPATHS = frozenset({
     "config/import",
     "diag/clear",
     "diag/events/clear",
+    "diag/log",
     "diag/exercise",
     "maint/selftest",
     "maint/exercise",
@@ -328,6 +331,76 @@ class HubHandler(BaseHTTPRequestHandler):
             self.send_json(401, {"status": "error", "error": "unauthorized"})
             return False
         return True
+
+    def _audit(
+        self,
+        category: str,
+        action: str,
+        *,
+        actor_user_id: str = "",
+        actor_email: str = "",
+        actor_role: str = "",
+        device_id: str = "",
+        device_name: str = "",
+        target: str = "",
+        outcome: str = "ok",
+        detail: str = "",
+    ) -> None:
+        try:
+            self.db.record_audit(
+                category=category,
+                action=action,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                actor_role=actor_role,
+                actor_ip=self._client_wan_ip(),
+                device_id=device_id,
+                device_name=device_name,
+                target=target,
+                outcome=outcome,
+                detail=detail,
+            )
+        except Exception as exc:
+            print(f"[sh-hub][audit][WARN] {exc}", flush=True)
+
+    @staticmethod
+    def _format_audit_csv(rows: list[dict]) -> bytes:
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "id", "timestamp_utc", "category", "action", "outcome",
+            "actor_email", "actor_role", "actor_ip",
+            "device_id", "device_name", "target", "detail",
+        ])
+        for r in rows:
+            writer.writerow([
+                r.get("id", ""),
+                r.get("createdAtIso", ""),
+                r.get("category", ""),
+                r.get("action", ""),
+                r.get("outcome", ""),
+                r.get("actorEmail", ""),
+                r.get("actorRole", ""),
+                r.get("actorIp", ""),
+                r.get("deviceId", ""),
+                r.get("deviceName", ""),
+                r.get("target", ""),
+                r.get("detail", ""),
+            ])
+        return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+    def _send_audit_response(self, rows: list[dict], fmt: str, filename: str) -> None:
+        if fmt == "csv":
+            data = self._format_audit_csv(rows)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_json(200, {"status": "ok", "count": len(rows), "events": rows})
 
     @property
     def hub_priv_key(self):
@@ -548,6 +621,22 @@ class HubHandler(BaseHTTPRequestHandler):
             self.send_json(200, ov)
             return
 
+        if path == "/api/admin/audit":
+            if not self.require_admin():
+                return
+            qs = parse_qs(parsed.query)
+            try:
+                lim = int((qs.get("limit") or ["200"])[0])
+            except ValueError:
+                lim = 200
+            cat = (qs.get("category") or [""])[0].strip() or None
+            dev_filter = (qs.get("device_id") or [""])[0].strip() or None
+            q_filter = (qs.get("q") or [""])[0].strip() or None
+            fmt = ((qs.get("format") or ["json"])[0] or "json").strip().lower()
+            rows = self.db.list_audit(device_id=dev_filter, category=cat, q=q_filter, limit=lim)
+            self._send_audit_response(rows, fmt, "audit-server.csv")
+            return
+
         if path == "/api/admin/ai/settings":
             if not self.require_admin():
                 return
@@ -707,6 +796,29 @@ class HubHandler(BaseHTTPRequestHandler):
             self.send_json(200, {"status": "ok", "nearby": nearby})
             return
 
+        m_dev_audit = re.match(r"^/api/devices/([^/]+)/audit$", path)
+        if m_dev_audit:
+            user = self.require_user()
+            if not user:
+                return
+            dev_id = unquote(m_dev_audit.group(1))
+            role = self.db.get_user_device_role(user["id"], dev_id)
+            if role not in ("owner", "installer"):
+                self.send_json(403, {"status": "error", "error": "forbidden"})
+                return
+            qs = parse_qs(parsed.query)
+            try:
+                lim = int((qs.get("limit") or ["150"])[0])
+            except ValueError:
+                lim = 150
+            cat = (qs.get("category") or [""])[0].strip() or None
+            q_filter = (qs.get("q") or [""])[0].strip() or None
+            fmt = ((qs.get("format") or ["json"])[0] or "json").strip().lower()
+            rows = self.db.list_audit(device_id=dev_id, category=cat, q=q_filter, limit=lim)
+            safe_id = re.sub(r"[^A-Za-z0-9_-]", "", dev_id) or "device"
+            self._send_audit_response(rows, fmt, f"audit-{safe_id}.csv")
+            return
+
         m_snap = re.match(r"^/api/devices/([^/]+)/api/(.+)$", path)
         if m_snap:
             user = self.require_user()
@@ -769,6 +881,13 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.send_json(400, {"status": "error", "error": err})
                 return
             st = self.db.set_ai_settings(body)
+            self._audit(
+                "admin",
+                "ai_settings_update",
+                actor_role="admin",
+                target=st["model"],
+                detail=f"keys={len(st['apiKeys'])} pool={st['dailyPoolLimit']} range={st['userMinDaily']}-{st['userMaxDaily']}",
+            )
             masked = [f"...{k[-4:]}" if len(k) > 4 else "****" for k in st["apiKeys"]]
             self.send_json(
                 200,
@@ -926,11 +1045,13 @@ class HubHandler(BaseHTTPRequestHandler):
                 if not user:
                     self.limiter.hit("admin_login_ip", ip, 900)
                     self.limiter.hit("admin_login_email", ekey, 900)
+                    self._audit("admin", "admin_login_fail", actor_email=email, actor_role="superadmin", outcome="denied", detail="invalid_credentials")
                     self.send_json(401, {"status": "error", "error": "invalid_credentials"})
                     return
                 if user.get("role") != "superadmin":
                     self.limiter.hit("admin_login_ip", ip, 900)
                     self.limiter.hit("admin_login_email", ekey, 900)
+                    self._audit("admin", "admin_login_fail", actor_user_id=user["id"], actor_email=email, actor_role=user.get("role", ""), outcome="denied", detail="superadmin_required")
                     self.send_json(403, {"status": "error", "error": "superadmin_required"})
                     return
                 u_totp = self.db.get_totp(user["id"])
@@ -966,6 +1087,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     del self.admin_sessions[k]
                 sid = secrets.token_urlsafe(32)
                 self.admin_sessions[sid] = now + ADMIN_SESSION_TTL_SEC
+                self._audit("admin", "admin_login_ok", actor_user_id=user["id"], actor_email=user["email"], actor_role="superadmin", detail="mode=superadmin")
                 self.send_json(
                     200,
                     {"status": "ok", "authMode": "superadmin", "email": user["email"]},
@@ -978,6 +1100,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 return
             if not tok or not hmac.compare_digest(tok.encode("utf-8"), self.admin_token.encode("utf-8")):
                 self.limiter.hit("admin_login_ip", ip, 900)
+                self._audit("admin", "admin_login_fail", actor_role="admin", outcome="denied", detail="invalid_admin_token")
                 self.send_json(401, {"status": "error", "error": "invalid_admin_token"})
                 return
             adm_totp = self.db.get_totp("admin")
@@ -1002,6 +1125,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 del self.admin_sessions[k]
             sid = secrets.token_urlsafe(32)
             self.admin_sessions[sid] = now + ADMIN_SESSION_TTL_SEC
+            self._audit("admin", "admin_login_ok", actor_role="admin", detail="mode=token")
             self.send_json(
                 200,
                 {"status": "ok", "authMode": "token"},
@@ -1042,6 +1166,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 return
             plain_codes, hashed_codes = generate_recovery_codes(8)
             self.db.enable_totp("admin", pending, hashed_codes)
+            self._audit("admin", "admin_totp_enable", actor_role="admin")
             self.send_json(200, {"status": "ok", "enabled": True, "recoveryCodes": plain_codes})
             return
 
@@ -1063,6 +1188,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     self.send_json(401, {"status": "error", "error": "invalid_totp"})
                     return
             self.db.disable_totp("admin")
+            self._audit("admin", "admin_totp_disable", actor_role="admin")
             self.send_json(200, {"status": "ok", "enabled": False})
             return
 
@@ -1074,6 +1200,7 @@ class HubHandler(BaseHTTPRequestHandler):
             if not self.db.release_device(dev_id):
                 self.send_json(404, {"status": "error", "error": "device_not_found"})
                 return
+            self._audit("device", "device_release", actor_role="admin", device_id=dev_id)
             self.send_json(200, {"status": "ok", "deviceId": dev_id})
             return
 
@@ -1086,6 +1213,7 @@ class HubHandler(BaseHTTPRequestHandler):
             if uerr:
                 self.send_json(404, {"status": "error", "error": uerr})
                 return
+            self._audit("admin", "session_revoke", actor_role="admin", target=uid, detail=f"revoked={revoked}")
             self.send_json(200, {"status": "ok", "userId": uid, "revoked": revoked})
             return
 
@@ -1125,6 +1253,7 @@ class HubHandler(BaseHTTPRequestHandler):
             vtok = self.db.create_verify_token(user["id"])
             mail_res = send_verification_email(user["email"], user["name"], vtok, self.public_base_url())
             sess = self.db.create_session(user["id"], SESSION_TTL_SEC)
+            self._audit("auth", "register", actor_user_id=user["id"], actor_email=user["email"], actor_role=user.get("role", "user"))
             self.send_json(
                 201,
                 {"status": "ok", "user": user, "verificationSent": bool(mail_res["sent"])},
@@ -1171,6 +1300,7 @@ class HubHandler(BaseHTTPRequestHandler):
             if not user:
                 self.limiter.hit("login", lkey, 900)
                 self.limiter.hit("login_ip", ip, 900)
+                self._audit("auth", "login_fail", actor_email=str(body.get("email", "")).strip().lower(), outcome="denied", detail="invalid_credentials")
                 self.send_json(401, {"status": "error", "error": "invalid_credentials"})
                 return
             u_totp = self.db.get_totp(user["id"])
@@ -1192,6 +1322,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     return
             self.limiter.clear("login", lkey)
             sess = self.db.create_session(user["id"], SESSION_TTL_SEC)
+            self._audit("auth", "login_ok", actor_user_id=user["id"], actor_email=user["email"], actor_role=user.get("role", "user"))
             self.send_json(200, {"status": "ok", "user": user}, [self.session_cookie_header(sess)])
             return
 
@@ -1223,6 +1354,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 return
             plain_codes, hashed_codes = generate_recovery_codes(8)
             self.db.enable_totp(user["id"], pending, hashed_codes)
+            self._audit("security", "totp_enable", actor_user_id=user["id"], actor_email=user["email"], actor_role=user.get("role", "user"))
             self.send_json(200, {"status": "ok", "enabled": True, "recoveryCodes": plain_codes})
             return
 
@@ -1245,6 +1377,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     self.send_json(401, {"status": "error", "error": "invalid_totp"})
                     return
             self.db.disable_totp(user["id"])
+            self._audit("security", "totp_disable", actor_user_id=user["id"], actor_email=user["email"], actor_role=user.get("role", "user"))
             self.send_json(200, {"status": "ok", "enabled": False})
             return
 
@@ -1297,6 +1430,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.send_json(400, {"status": "error", "error": rerr})
                 return
             self.limiter.clear("reset", rkey)
+            self._audit("security", "password_reset", actor_email=str(body.get("email", "")).strip().lower())
             self.send_json(200, {"status": "ok"})
             return
 
@@ -1390,6 +1524,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     return
                 dev_id = dev["id"]
             self.db.release_device(dev_id)
+            self._audit("device", "device_release", actor_role="device", device_id=dev_id)
             self.send_json(200, {"status": "ok"})
             return
 
@@ -1532,6 +1667,16 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.send_json(code, {"status": "error", "error": cerr})
                 return
             if dev:
+                self._audit(
+                    "device",
+                    "device_claim",
+                    actor_user_id=user["id"],
+                    actor_email=user["email"],
+                    actor_role="owner",
+                    device_id=dev["id"],
+                    device_name=dev.get("name", ""),
+                    target=dev.get("serial", ""),
+                )
                 send_activation_email(
                     user["email"],
                     user["name"],
@@ -1557,6 +1702,15 @@ class HubHandler(BaseHTTPRequestHandler):
             if rerr:
                 self.send_json(403 if rerr == "forbidden" else 400, {"status": "error", "error": rerr})
                 return
+            self._audit(
+                "device",
+                "device_rename",
+                actor_user_id=user["id"],
+                actor_email=user["email"],
+                device_id=dev_id,
+                device_name=dev.get("name", "") if dev else "",
+                target=dev.get("name", "") if dev else "",
+            )
             self.send_json(200, {"status": "ok", "device": dev})
             return
 
@@ -1580,6 +1734,17 @@ class HubHandler(BaseHTTPRequestHandler):
                 code = 403 if merr == "forbidden" else 404 if merr == "user_not_found" else 400
                 self.send_json(code, {"status": "error", "error": merr})
                 return
+            self._audit(
+                "security",
+                "member_add",
+                actor_user_id=user["id"],
+                actor_email=user["email"],
+                actor_role="owner",
+                device_id=dev_id,
+                device_name=dev.get("name", "") if dev else "",
+                target=str(body.get("email", "")).strip().lower(),
+                detail=f"role={str(body.get('role', 'member')).strip()}",
+            )
             self.send_json(200, {"status": "ok", "device": dev})
             return
 
@@ -1596,6 +1761,17 @@ class HubHandler(BaseHTTPRequestHandler):
             subpath = m_cmd.group(2).strip("/")
             full_path, err_status, err_code = validate_cloud_command(subpath, parsed.query, role)
             if err_code or not full_path:
+                self._audit(
+                    "command",
+                    f"cmd:{subpath}"[:64],
+                    actor_user_id=user["id"],
+                    actor_email=user["email"],
+                    actor_role=role,
+                    device_id=dev_id,
+                    target=subpath,
+                    outcome="denied",
+                    detail=str(err_code or "invalid_command_path"),
+                )
                 self.send_json(err_status, {"status": "error", "error": err_code or "invalid_command_path"})
                 return
             self._touch_active_viewer(dev_id)
@@ -1656,6 +1832,18 @@ class HubHandler(BaseHTTPRequestHandler):
             if qerr or not cid:
                 with self.server.cmd_lock:  # type: ignore[attr-defined]
                     self.server.cmd_waiters.pop(cmd_id, None)  # type: ignore[attr-defined]
+                if subpath not in ("console/tail", "diag/log"):
+                    self._audit(
+                        "ota" if subpath.startswith("ota/") else ("device" if subpath.startswith("system/") else "command"),
+                        subpath,
+                        actor_user_id=user["id"],
+                        actor_email=user["email"],
+                        actor_role=role,
+                        device_id=dev_id,
+                        target=full_path,
+                        outcome="error",
+                        detail=f"{qerr or 'command_queue_full'}; {sanitize_audit_payload(full_path, body_str)}",
+                    )
                 self.send_json(429, {"status": "error", "error": qerr or "command_queue_full"})
                 return
             try:
@@ -1664,10 +1852,25 @@ class HubHandler(BaseHTTPRequestHandler):
                 with self.server.cmd_lock:  # type: ignore[attr-defined]
                     self.server.cmd_waiters.pop(cmd_id, None)  # type: ignore[attr-defined]
             cmd = self.db.get_command(cmd_id)
+            cmd_cat = "ota" if subpath.startswith("ota/") else ("device" if subpath.startswith("system/") else "command")
+            sanitized = sanitize_audit_payload(full_path, body_str)
             if cmd and cmd["status"] == "done":
                 st = max(200, min(599, int(cmd["http_status"] or 200)))
                 if 200 <= st < 300 and subpath == "history/clear" and "scope=all" in parsed.query:
                     self.db.clear_device_history(dev_id)
+                if subpath not in ("console/tail", "diag/log"):
+                    is_sup = '"superseded":true' in str(cmd.get("resp_body") or "")
+                    self._audit(
+                        cmd_cat,
+                        subpath,
+                        actor_user_id=user["id"],
+                        actor_email=user["email"],
+                        actor_role=role,
+                        device_id=dev_id,
+                        target=full_path,
+                        outcome="superseded" if is_sup else ("ok" if 200 <= st < 400 else "error"),
+                        detail=f"HTTP {st}" + (f"; {sanitized}" if sanitized else ""),
+                    )
                 rct = cmd["resp_content_type"] or "application/json; charset=utf-8"
                 payload = (cmd["resp_body"] or "").encode("utf-8")[:CMD_MAX_RESP_BYTES]
                 self.send_response(st)
@@ -1678,6 +1881,18 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.wfile.write(payload)
                 return
             self.db.mark_command_timeout(cmd_id)
+            if subpath not in ("console/tail", "diag/log"):
+                self._audit(
+                    cmd_cat,
+                    subpath,
+                    actor_user_id=user["id"],
+                    actor_email=user["email"],
+                    actor_role=role,
+                    device_id=dev_id,
+                    target=full_path,
+                    outcome="timeout",
+                    detail=sanitized,
+                )
             self.send_json(
                 504,
                 {"status": "error", "error": "Placa nu a raspuns la timp (timeout comanda remote)."},
@@ -1694,10 +1909,12 @@ class HubHandler(BaseHTTPRequestHandler):
             user = self.require_user()
             if not user:
                 return
-            derr = self.db.remove_device(unquote(m_dev.group(1)), user["id"])
+            dev_id = unquote(m_dev.group(1))
+            derr = self.db.remove_device(dev_id, user["id"])
             if derr:
                 self.send_json(403, {"status": "error", "error": derr})
                 return
+            self._audit("device", "device_remove", actor_user_id=user["id"], actor_email=user["email"], actor_role="owner", device_id=dev_id)
             self.send_json(200, {"status": "ok"})
             return
         m_del = re.match(r"^/api/devices/([^/]+)/members/([^/]+)$", parsed.path)
@@ -1714,6 +1931,16 @@ class HubHandler(BaseHTTPRequestHandler):
             code = 403 if derr == "forbidden" else 404 if derr == "member_not_found" else 400
             self.send_json(code, {"status": "error", "error": derr})
             return
+        self._audit(
+            "security",
+            "member_remove",
+            actor_user_id=user["id"],
+            actor_email=user["email"],
+            actor_role="owner",
+            device_id=dev_id,
+            device_name=dev.get("name", "") if dev else "",
+            target=target_uid,
+        )
         self.send_json(200, {"status": "ok", "device": dev})
 
     def _handle_admin_ota_upload(self, parsed):
@@ -1772,9 +1999,22 @@ class HubHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"status": "error", "error": str(exc)})
             return
 
+        sha_hex = hasher.hexdigest()
+        detail_parts = [f"size={length}", f"sha256={sha_hex[:16]}"]
+        if fname == "latest.json":
+            try:
+                man = json.loads(dst_path.read_text(encoding="utf-8"))
+                if isinstance(man, dict):
+                    if man.get("version"):
+                        detail_parts.append(f"ver={man['version']}")
+                    if man.get("critical"):
+                        detail_parts.append("critical=true")
+            except Exception:
+                pass
+        self._audit("ota", "ota_publish", actor_role="admin", target=fname, detail=" ".join(detail_parts))
         self.send_json(
             200,
-            {"status": "ok", "file": fname, "size": length, "sha256": hasher.hexdigest()},
+            {"status": "ok", "file": fname, "size": length, "sha256": sha_hex},
         )
 
 

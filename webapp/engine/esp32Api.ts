@@ -1396,12 +1396,190 @@ export async function triggerOtaPull(): Promise<{ status: string; state: string 
   return apiPost<{ status: string; state: string }>('api/ota/pull');
 }
 
-export async function fetchConsoleTail(): Promise<{
-  status: string;
-  truncated: boolean;
-  logs: string;
-}> {
-  return apiPost('api/console/tail', {});
+export interface HardwareLogEntry {
+  time: string;
+  timeValid: boolean;
+  type: string;
+  subject: number;
+  zone: number;
+  reason: string;
+  old: number;
+  new: number;
+  boiler: boolean;
+  overrun: boolean;
+  pending: string;
+  code?: string;
+}
+
+export interface HardwareLogResponse {
+  count: number;
+  stored: number;
+  queued: number;
+  events: HardwareLogEntry[];
+}
+
+export async function fetchHardwareEventLog(n?: number): Promise<HardwareLogResponse> {
+  if (activeCloudDeviceId) {
+    const cap = Math.min(40, Math.max(1, n ?? 40));
+    return apiPost<HardwareLogResponse>(`api/diag/log?n=${cap}`, {});
+  }
+  const cap = Math.min(4096, Math.max(1, n ?? 300));
+  return apiGet<HardwareLogResponse>(`api/diag/log?n=${cap}`);
+}
+
+const EV_REASON_RO: Record<string, string> = {
+  none: '',
+  boot: 'pornire',
+  demand: 'cerere căldură',
+  'no-demand': 'fără cerere',
+  manual: 'manual',
+  frost: 'protecție îngheț',
+  'sensor-loss': 'pierdere senzor',
+  'overrun-end': 'sfârșit overrun',
+  exercise: 'exercițiu pompă/valve',
+  config: 'configurare',
+  safety: 'siguranță',
+  user: 'utilizator',
+  queue: 'coadă comenzi',
+  heartbeat: 'menținere conexiune',
+  'guard-run': 'timp minim pornire',
+  'guard-pause': 'pauză minimă oprire',
+  'guard-cooldown': 'protecție anti-spam',
+  interlock: 'așteptare deschidere valve',
+  'demand-lost': 'cerere oprită',
+  'pump-guard': 'protecție pompă',
+  wifi: 'Wi-Fi',
+  arrival: 'pre-încălzire sosire',
+};
+
+function formatCompactEvTime(raw: string, timeValid: boolean): string {
+  if (!timeValid || raw.length !== 12 || !/^\d{12}$/.test(raw)) {
+    const sec = Number(raw);
+    return Number.isFinite(sec) && sec > 0 ? `boot +${sec}s` : raw || '--';
+  }
+  const yy = raw.slice(0, 2);
+  const mm = raw.slice(2, 4);
+  const dd = raw.slice(4, 6);
+  const hh = raw.slice(6, 8);
+  const mi = raw.slice(8, 10);
+  const ss = raw.slice(10, 12);
+  return `${dd}.${mm}.20${yy} ${hh}:${mi}:${ss}`;
+}
+
+export function formatHardwareLogEntry(
+  e: HardwareLogEntry,
+  zones: Array<{ id: number; name: string }>,
+): { timeLabel: string; category: 'boiler' | 'safety' | 'system'; summary: string; detail: string } {
+  const timeLabel = formatCompactEvTime(String(e.time ?? ''), Boolean(e.timeValid));
+  const zObj = e.zone > 0 ? zones.find((z) => z.id === e.zone) : undefined;
+  const zLabel = e.zone > 0 ? `Z${e.zone}${zObj && zObj.name !== `Zona ${e.zone}` ? ` (${zObj.name})` : ''}` : '';
+  const rLabel = EV_REASON_RO[e.reason] ?? (e.reason && e.reason !== 'none' ? e.reason : '');
+  const stateBits: string[] = [];
+  if (e.boiler) stateBits.push('centrală ON');
+  if (e.overrun) stateBits.push('overrun');
+  if (e.pending && e.pending !== 'none') stateBits.push(`în așteptare ${e.pending.toUpperCase()}`);
+  const tail = [rLabel, stateBits.join(', ')].filter(Boolean).join(' · ');
+
+  let category: 'boiler' | 'safety' | 'system' = 'system';
+  let summary = `${e.type}`;
+
+  switch (e.type) {
+    case 'out':
+      category = 'boiler';
+      summary = `Ieșire GPIO${e.subject}${zLabel ? ` · ${zLabel}` : ''}: ${e.new ? 'ON' : 'OFF'}`;
+      break;
+    case 'rf':
+      category = 'boiler';
+      summary = `Comandă centrală: ${e.new ? 'PORNIRE' : 'OPRIRE'}`;
+      break;
+    case 'refused':
+      category = 'safety';
+      summary = `Comandă centrală amânată (${e.new ? 'ON' : 'OFF'}, așteptare ${e.old}s)`;
+      break;
+    case 'pending':
+      category = 'boiler';
+      summary =
+        e.new === 1
+          ? 'Oprire centrală în așteptare'
+          : e.new === 2
+            ? 'Pornire centrală în așteptare'
+            : 'Stare centrală în așteptare anulată';
+      break;
+    case 'interlock':
+      category = 'safety';
+      summary = e.new === 1 ? `Interlock valve pornit (${e.old}s)` : `Interlock valve finalizat (${e.old}s)`;
+      break;
+    case 'overrun':
+      category = 'safety';
+      summary =
+        e.new === 1
+          ? `Overrun pompă pornit (${e.old}s)`
+          : e.new === 2
+            ? 'Overrun pompă finalizat'
+            : 'Ultima valvă menținută închisă';
+      break;
+    case 'frost':
+      category = 'safety';
+      summary = `Protecție îngheț${zLabel ? ` ${zLabel}` : ''}: ${e.new ? 'ACTIVĂ' : 'oprită'}`;
+      break;
+    case 'sensor':
+      category = 'safety';
+      summary = `Senzor${zLabel ? ` ${zLabel}` : ''}: ${e.new ? 'pierdut' : 'revenit'}`;
+      break;
+    case 'mode':
+      category = 'system';
+      summary = `Mod sistem: ${e.new ? 'AUTOMAT' : 'MANUAL'}`;
+      break;
+    case 'boot':
+      category = 'system';
+      summary = `Repornire controler (cod ${e.new})`;
+      break;
+    case 'warmup':
+      category = 'system';
+      summary = `Warm-up finalizat (${e.old}/${e.new} senzori)`;
+      break;
+    case 'time-sync':
+      category = 'system';
+      summary = 'Ceas sincronizat NTP';
+      break;
+    case 'dtc':
+      category = 'safety';
+      summary = `${e.code ? dtcLabel(e.code) : 'Cod eroare'}${e.code ? ` (${e.code})` : ''}${zLabel ? ` · ${zLabel}` : ''}: ${e.new ? 'ACTIV' : 'rezolvat'}`;
+      break;
+    case 'dropped':
+      category = 'system';
+      summary = `Evenimente pierdute din coadă: ${e.new}`;
+      break;
+    case 'away':
+      category = 'system';
+      summary = e.new
+        ? 'Mod Plecat activat'
+        : e.reason === 'arrival'
+          ? `Mod Plecat încheiat — pre-încălzire (${e.subject} min înainte)`
+          : 'Mod Plecat dezactivat manual';
+      break;
+    default:
+      summary = `Eveniment ${e.type}${zLabel ? ` · ${zLabel}` : ''}`;
+  }
+
+  return { timeLabel, category, summary, detail: tail };
+}
+
+function csvEscapeCell(val: unknown): string {
+  const s = val === null || val === undefined ? '' : String(val);
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function buildAuditCsv(
+  rows: Array<Record<string, string | number | boolean | undefined>>,
+  columns: string[],
+): string {
+  const header = columns.map(csvEscapeCell).join(',');
+  const lines = rows.map((row) => columns.map((c) => csvEscapeCell(row[c])).join(','));
+  return `\uFEFF${[header, ...lines].join('\r\n')}\r\n`;
 }
 
 export async function triggerSystemReboot(): Promise<{

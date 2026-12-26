@@ -65,6 +65,7 @@ inline bool shIsCloudCommandPathAllowed(const char* pathWithQuery) {
       "/api/config/import",
       "/api/diag/clear",
       "/api/diag/events/clear",
+      "/api/diag/log",
       "/api/diag/exercise",
       "/api/maint/selftest",
       "/api/maint/exercise",

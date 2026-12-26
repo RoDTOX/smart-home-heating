@@ -28,6 +28,7 @@ void test_cloud_cmd_allowlist_accepts_valid_paths(void) {
         "/api/ota/check",
         "/api/ota/pull",
         "/api/ota/config",
+        "/api/diag/log?n=40",
         "/api/console/tail",
         "/api/system/reboot",
     };

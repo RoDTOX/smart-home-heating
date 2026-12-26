@@ -153,6 +153,7 @@
     <button class="tab active" data-tab="devices">Plăci &amp; Debug</button>
     <button class="tab" data-tab="users">Clienți</button>
     <button class="tab" data-tab="ota">Update Site &amp; Plăci</button>
+    <button class="tab" data-tab="audit">Audit &amp; Loguri</button>
     <button class="tab" data-tab="security">Securitate 2FA</button>
   </div>
 
@@ -311,6 +312,42 @@
         <div style="margin-top:12px"><button type="submit" id="aiSaveBtn" class="pri">Salvează setări AI</button></div>
       </form>
       <div id="aiMsg" class="msg"></div>
+    </div>
+  </section>
+
+  <section id="tab-audit" class="hidden">
+    <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+      <select id="auditCat" style="padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--fg)">
+        <option value="all">Toate categoriile</option>
+        <option value="command">Comenzi</option>
+        <option value="ota">OTA / SW</option>
+        <option value="firmware">Firmware</option>
+        <option value="device">Dispozitive</option>
+        <option value="auth">Auth</option>
+        <option value="security">Securitate</option>
+        <option value="admin">Admin</option>
+      </select>
+      <input id="auditSearch" type="search" placeholder="Caută email, IP, placă, acțiune, detalii...">
+      <button id="auditRefreshBtn" class="sm">Actualizează</button>
+      <a id="auditCsvBtn" class="sm" href="/api/admin/audit?format=csv" style="text-decoration:none;display:inline-flex;align-items:center;padding:6px 10px;border-radius:8px;border:1px solid var(--border);color:var(--fg)">Export CSV</a>
+      <a id="auditJsonBtn" class="sm" href="/api/admin/audit?format=json" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;padding:6px 10px;border-radius:8px;border:1px solid var(--border);color:var(--fg)">Export JSON</a>
+      <div class="muted" id="auditCount"></div>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Data / Ora (UTC)</th>
+            <th>Categorie</th>
+            <th>Acțiune</th>
+            <th>Actor / IP</th>
+            <th>Placă</th>
+            <th>Rezultat</th>
+            <th>Detalii</th>
+          </tr>
+        </thead>
+        <tbody id="auditBody"></tbody>
+      </table>
     </div>
   </section>
 </div>
@@ -704,8 +741,9 @@ document.querySelectorAll('.tab').forEach(btn => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     const t = btn.dataset.tab;
-    ['devices','users','ota','security'].forEach(id => $('tab-' + id).classList.toggle('hidden', id !== t));
+    ['devices','users','ota','audit','security'].forEach(id => $('tab-' + id).classList.toggle('hidden', id !== t));
     if(t === 'security') loadTotpStatus();
+    if(t === 'audit') loadAudit();
   });
 });
 
@@ -892,6 +930,57 @@ if(aiForm){
 
 loadOverview(true);
 loadAiSettings();
+
+async function loadAudit(){
+  const cat = $('auditCat').value || 'all';
+  const q = ($('auditSearch').value || '').trim();
+  const params = new URLSearchParams({ limit: '200' });
+  if(cat !== 'all') params.set('category', cat);
+  if(q) params.set('q', q);
+  $('auditCsvBtn').href = '/api/admin/audit?' + new URLSearchParams({ ...Object.fromEntries(params), format: 'csv' }).toString();
+  $('auditJsonBtn').href = '/api/admin/audit?' + new URLSearchParams({ ...Object.fromEntries(params), format: 'json' }).toString();
+  const r = await api('/api/admin/audit?' + params.toString());
+  if(!r.ok){ toast('Eroare audit: ' + (r.data.error || r.status), 'err'); return; }
+  const rows = Array.isArray(r.data.events) ? r.data.events : [];
+  $('auditCount').textContent = `${rows.length} înregistrări`;
+  const tbody = $('auditBody');
+  tbody.innerHTML = '';
+  if(!rows.length){
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 7;
+    td.className = 'muted';
+    td.textContent = 'Niciun eveniment înregistrat.';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+  for(const ev of rows){
+    const tr = document.createElement('tr');
+    const cells = [
+      String(ev.createdAtIso || '').replace('T',' ').replace('Z',''),
+      String(ev.category || ''),
+      String(ev.action || ''),
+      [ev.actorEmail || ev.actorRole || '', ev.actorIp || ''].filter(Boolean).join(' · '),
+      ev.deviceName || ev.deviceId || '—',
+      String(ev.outcome || ''),
+      [ev.target || '', ev.detail || ''].filter(Boolean).join(' | '),
+    ];
+    cells.forEach((txt, idx) => {
+      const td = document.createElement('td');
+      if(idx === 0 || idx === 2 || idx === 6) td.className = 'mono';
+      td.textContent = txt;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  }
+}
+$('auditRefreshBtn').addEventListener('click', loadAudit);
+$('auditCat').addEventListener('change', loadAudit);
+$('auditSearch').addEventListener('input', () => {
+  clearTimeout(window._auditTimer);
+  window._auditTimer = setTimeout(loadAudit, 250);
+});
 </script>
 </body>
 </html>

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildAuditCsv,
+  formatHardwareLogEntry,
   mapRawDiagnosticEvents,
   parseHist24Points,
   parseHist5dPoints,
@@ -165,4 +167,44 @@ test('mapRawDiagnosticEvents formats away-preheat, away-on, away-off and preserv
   assert.equal(mapped[5].message, 'Repornire sistem finalizată.');
   assert.equal(mapped[6].code, 'DTC-101');
   assert.ok(mapped[6].message.includes('activ (Z1 · Living)'));
+});
+
+test('formatHardwareLogEntry translates EventLog types and buildAuditCsv quotes RFC-4180 values with BOM', () => {
+  const zones = [{ id: 1, name: 'Living' }];
+  const out = formatHardwareLogEntry(
+    { time: '261226143015', timeValid: true, type: 'out', subject: 32, zone: 1, reason: 'demand', old: 0, new: 1, boiler: true, overrun: false, pending: 'none' },
+    zones,
+  );
+  assert.equal(out.timeLabel, '26.12.2026 14:30:15');
+  assert.equal(out.category, 'boiler');
+  assert.equal(out.summary, 'Ieșire GPIO32 · Z1 (Living): ON');
+  assert.ok(out.detail.includes('cerere căldură'));
+  assert.ok(out.detail.includes('centrală ON'));
+
+  const rf = formatHardwareLogEntry(
+    { time: '42', timeValid: false, type: 'rf', subject: 0, zone: 0, reason: 'guard-run', old: 0, new: 0, boiler: false, overrun: false, pending: 'off' },
+    zones,
+  );
+  assert.equal(rf.timeLabel, 'boot +42s');
+  assert.equal(rf.summary, 'Comandă centrală: OPRIRE');
+
+  const away = formatHardwareLogEntry(
+    { time: '261226120000', timeValid: true, type: 'away', subject: 95, zone: 0, reason: 'arrival', old: 1, new: 0, boiler: false, overrun: false, pending: 'none' },
+    zones,
+  );
+  assert.equal(away.summary, 'Mod Plecat încheiat — pre-încălzire (95 min înainte)');
+
+  const dtc = formatHardwareLogEntry(
+    { time: '261226120500', timeValid: true, type: 'dtc', subject: 0, zone: 1, reason: 'none', old: 0, new: 1, boiler: false, overrun: false, pending: 'none', code: 'DTC-101' },
+    zones,
+  );
+  assert.equal(dtc.category, 'safety');
+  assert.ok(dtc.summary.includes('DTC-101'));
+
+  const csv = buildAuditCsv(
+    [{ timestamp: '26.12.2026 14:30:15', summary: 'A, "quoted"\nline', note: 'ok' }],
+    ['timestamp', 'summary', 'note'],
+  );
+  assert.ok(csv.startsWith('\uFEFFtimestamp,summary,note\r\n'));
+  assert.ok(csv.includes('"A, ""quoted""\nline"'));
 });

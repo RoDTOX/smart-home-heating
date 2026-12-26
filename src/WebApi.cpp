@@ -3260,6 +3260,7 @@ void registerWebRoutes() {
   server.on("/api/diag/events", HTTP_GET, handleApiDiagEvents);
   server.on("/api/diag/events/clear", HTTP_POST, handleApiDiagEventsClear);
   server.on("/api/diag/log", HTTP_GET, handleApiDiagLog);
+  server.on("/api/diag/log", HTTP_POST, handleApiDiagLog);
   server.on("/api/diag/mem", HTTP_GET, handleApiDiagMem);
   server.on("/api/web/update", HTTP_POST, handleWebUpdateDone, handleWebUpdateUpload);
   server.on("/api/web/remove", HTTP_POST, handleWebRemove);

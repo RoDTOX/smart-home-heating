@@ -6,6 +6,7 @@ import {
   Cpu,
   Download,
   FileJson,
+  FileText,
   Flame,
   KeyRound,
   Layers,
@@ -17,7 +18,6 @@ import {
   RefreshCw,
   RotateCcw,
   Snowflake,
-  Terminal,
   Trash2,
   Upload,
   Wifi,
@@ -26,20 +26,24 @@ import {
 import { AlgoAnalyticsView } from './AlgoAnalyticsView';
 import { SystemResourcesCard } from './SystemResourcesCard';
 import {
+  buildAuditCsv,
   clearAllHistoryData,
-  clearApiTrace,
   fetchBleBatteryHistory,
   fetchBleBindkeys,
-  fetchConsoleTail,
-  getApiTrace,
+  fetchHardwareEventLog,
+  formatHardwareLogEntry,
   importBleBindkeysJson,
   saveBleBindkey,
-  subscribeApiTrace,
   triggerFactoryReset,
-  type ApiTraceEntry,
+  type HardwareLogEntry,
   type OtaPullStatus,
 } from '../engine/esp32Api';
-import type { LocalCloudStatus } from '../engine/cloudApi';
+import {
+  cloudDeviceAuditExportUrl,
+  cloudFetchDeviceAudit,
+  type CloudAuditEvent,
+  type LocalCloudStatus,
+} from '../engine/cloudApi';
 import { THEME_ORDER, THEMES, type ThemeId } from '../engine/themes';
 import {
   buildConfigExport,
@@ -119,14 +123,11 @@ function formatSensorKeyStatus(s: BleSensorInfo, hasSavedKey?: boolean): { label
   return { label: 'Decriptat OK', color: 'var(--ok)' };
 }
 
-type AdminTab = 'zones' | 'algo' | 'ble' | 'console' | 'sim';
+type AdminTab = 'zones' | 'algo' | 'ble' | 'audit' | 'sim';
 
 interface AdminViewProps {
   state: HeatingSystemState;
   liveMode?: boolean;
-  consoleLog: string[];
-  onRunConsoleCommand: (cmd: string) => void;
-  onClearConsole: () => void;
   onUpdateParam: (key: keyof SystemParams, value: number | boolean) => { ok: boolean; error?: string };
   onToggleWindowGuard?: () => void;
   onResetSafetyParams: () => void;
@@ -161,6 +162,7 @@ interface AdminViewProps {
   onOtaPull?: () => void;
   onOtaToggleEnabled?: (enabled: boolean) => void;
   isCloudMode?: boolean;
+  cloudDeviceId?: string | null;
   cloudOffline?: boolean;
   localCloudStatus?: LocalCloudStatus | null;
   themeId?: ThemeId;
@@ -225,9 +227,6 @@ const ZoneNameInput: React.FC<{
 export const AdminView: React.FC<AdminViewProps> = ({
   state,
   liveMode = false,
-  consoleLog,
-  onRunConsoleCommand,
-  onClearConsole,
   onUpdateParam,
   onToggleWindowGuard,
   onResetSafetyParams,
@@ -257,6 +256,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onOtaPull,
   onOtaToggleEnabled,
   isCloudMode = false,
+  cloudDeviceId = null,
   cloudOffline = false,
   localCloudStatus,
   themeId,
@@ -278,7 +278,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     } catch {
       // ignore
     }
-    if (!techMode && (tab === 'algo' || tab === 'console' || tab === 'sim')) {
+    if (!techMode && (tab === 'algo' || tab === 'sim')) {
       setTab('zones');
     }
   }, [techMode, tab]);
@@ -346,9 +346,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
     applied: string[];
     skipped: Array<{ name: string; reason: string }>;
   } | null>(null);
-  const [cmdInput, setCmdInput] = useState('');
-  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
-  const [histIdx, setHistIdx] = useState<number>(-1);
   const [scanningBle, setScanningBle] = useState(false);
   const [bleTypeFilter, setBleTypeFilter] = useState<'all' | 'open' | 'mi3mini' | 'mi_other'>('all');
   const [bindkeyMacs, setBindkeyMacs] = useState<string[]>([]);
@@ -360,7 +357,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [bkBatch, setBkBatch] = useState('');
   const [bkBusy, setBkBusy] = useState(false);
   const [bkMsg, setBkMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [consoleMode, setConsoleMode] = useState<'both' | 'cli' | 'api'>('both');
+  const [auditSource, setAuditSource] = useState<'server' | 'hardware'>(() =>
+    isCloudMode ? 'server' : 'hardware',
+  );
+  const [auditCat, setAuditCat] = useState<string>('all');
+  const [auditBusy, setAuditBusy] = useState(false);
+  const [auditErr, setAuditErr] = useState<string | null>(null);
+  const [serverAuditRows, setServerAuditRows] = useState<CloudAuditEvent[]>([]);
+  const [hwLogRows, setHwLogRows] = useState<HardwareLogEntry[]>([]);
+  const [hwStoredCount, setHwStoredCount] = useState<number>(0);
+  const [hwFallbackMsg, setHwFallbackMsg] = useState<string | null>(null);
   const [oldPass, setOldPass] = useState('');
   const [newPass1, setNewPass1] = useState('');
   const [newPass2, setNewPass2] = useState('');
@@ -371,9 +377,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [showLanPassForm, setShowLanPassForm] = useState(false);
   const [lanNewPass, setLanNewPass] = useState('');
   const [showJsonImport, setShowJsonImport] = useState(false);
-  const [apiTrace, setApiTrace] = useState<ApiTraceEntry[]>(() => getApiTrace());
-  const [liveEspLogs, setLiveEspLogs] = useState<string[]>([]);
-  const [logsBusy, setLogsBusy] = useState(false);
   const [rebootConfirm, setRebootConfirm] = useState(false);
   const [rebootBusy, setRebootBusy] = useState(false);
   const [factoryStep, setFactoryStep] = useState<0 | 1 | 2>(0);
@@ -383,7 +386,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [dataResetBusy, setDataResetBusy] = useState(false);
   const [dataResetMsg, setDataResetMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => subscribeApiTrace(() => setApiTrace(getApiTrace())), []);
+  useEffect(() => {
+    if (!isCloudMode) setAuditSource('hardware');
+  }, [isCloudMode]);
 
   useEffect(() => {
     if (!liveMode || isCloudMode) return;
@@ -408,41 +413,47 @@ export const AdminView: React.FC<AdminViewProps> = ({
     };
   }, [liveMode, isCloudMode]);
 
-  const fetchRemoteConsoleLogs = async () => {
-    if (!liveMode) return;
-    setLogsBusy(true);
+  const loadAuditData = async (srcOverride?: 'server' | 'hardware', catOverride?: string) => {
+    const src = srcOverride ?? auditSource;
+    const cat = catOverride ?? auditCat;
+    setAuditBusy(true);
+    setAuditErr(null);
+    setHwFallbackMsg(null);
     try {
-      if (isCloudMode) {
-        const res = await fetchConsoleTail();
-        const txt = res.logs ?? '';
-        setLiveEspLogs(txt.split(/\r?\n/).filter(Boolean).slice(-60));
+      if (src === 'server') {
+        if (!isCloudMode || !cloudDeviceId) {
+          setServerAuditRows([]);
+          return;
+        }
+        const rows = await cloudFetchDeviceAudit(cloudDeviceId, { limit: 200, category: cat });
+        setServerAuditRows(rows);
       } else {
-        const res = await fetch('api/console/logs?since=0');
-        if (!res.ok) return;
-        const txt = await res.text();
-        setLiveEspLogs(txt.split(/\r?\n/).filter(Boolean).slice(-60));
+        if (!liveMode) {
+          setHwLogRows([]);
+          setHwStoredCount(0);
+          return;
+        }
+        const res = await fetchHardwareEventLog(isCloudMode ? 40 : 300);
+        setHwLogRows(Array.isArray(res.events) ? res.events : []);
+        setHwStoredCount(Number(res.stored ?? 0) + Number(res.queued ?? 0));
       }
-    } catch {
-      // ignore transient console poll errors
+    } catch (err) {
+      if (src === 'hardware' && isCloudMode) {
+        setHwLogRows([]);
+        setHwFallbackMsg('Jurnalul hardware complet necesită actualizarea plăcii. Mai jos apar evenimentele recente.');
+      } else {
+        setAuditErr(err instanceof Error ? err.message : 'Nu am putut încărca jurnalul.');
+      }
     } finally {
-      setLogsBusy(false);
+      setAuditBusy(false);
     }
   };
 
   useEffect(() => {
-    if (tab !== 'console' || !liveMode) return;
-    let cancelled = false;
-    const pollLogs = async () => {
-      if (cancelled) return;
-      await fetchRemoteConsoleLogs();
-    };
-    void pollLogs();
-    const id = setInterval(() => void pollLogs(), isCloudMode ? 12000 : 3000);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, [tab, liveMode, isCloudMode]);
+    if (tab !== 'audit') return;
+    void loadAuditData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, auditSource, auditCat, isCloudMode, cloudDeviceId, liveMode]);
 
   const handleParamSave = (key: keyof SystemParams) => {
     const raw = paramDraft[key];
@@ -488,36 +499,45 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setImportReport(report);
   };
 
-  const handleConsoleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = cmdInput.trim();
-    if (!trimmed) return;
-    if (trimmed.toUpperCase() === 'CLEAR') {
-      onClearConsole();
-    } else {
-      onRunConsoleCommand(trimmed);
-    }
-    setCmdHistory((prev) => [trimmed, ...prev].slice(0, 30));
-    setHistIdx(-1);
-    setCmdInput('');
+  const downloadBlobFile = (content: string, filename: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
-  const handleConsoleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowUp' && cmdHistory.length > 0) {
-      e.preventDefault();
-      const nextIdx = Math.min(cmdHistory.length - 1, histIdx + 1);
-      setHistIdx(nextIdx);
-      setCmdInput(cmdHistory[nextIdx] ?? '');
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      if (histIdx <= 0) {
-        setHistIdx(-1);
-        setCmdInput('');
-      } else {
-        const nextIdx = histIdx - 1;
-        setHistIdx(nextIdx);
-        setCmdInput(cmdHistory[nextIdx] ?? '');
-      }
+  const handleExportAudit = (fmt: 'csv' | 'json') => {
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+    if (auditSource === 'server' && isCloudMode && cloudDeviceId) {
+      const url = cloudDeviceAuditExportUrl(cloudDeviceId, fmt, auditCat);
+      window.open(url, fmt === 'json' ? '_blank' : '_self', 'noopener');
+      return;
+    }
+    const formatted = hwLogRows.map((e) => {
+      const f = formatHardwareLogEntry(e, state.zones);
+      return {
+        timestamp: f.timeLabel,
+        category: f.category,
+        type: e.type,
+        zone: e.zone > 0 ? `Z${e.zone}` : '',
+        summary: f.summary,
+        detail: f.detail,
+        reason: e.reason,
+        boiler: e.boiler ? 'ON' : 'OFF',
+      };
+    });
+    if (fmt === 'json') {
+      downloadBlobFile(
+        JSON.stringify({ exportedAt: new Date().toISOString(), stored: hwStoredCount, events: formatted }, null, 2),
+        `jurnal-hardware-${stamp}.json`,
+        'application/json;charset=utf-8',
+      );
+    } else {
+      const csv = buildAuditCsv(formatted, ['timestamp', 'category', 'type', 'zone', 'summary', 'detail', 'reason', 'boiler']);
+      downloadBlobFile(csv, `jurnal-hardware-${stamp}.csv`, 'text/csv;charset=utf-8');
     }
   };
 
@@ -756,7 +776,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     { id: 'algo', label: 'Algoritmi & Calibrare', icon: <LineChart className="h-3.5 w-3.5" />, techOnly: true },
     { id: 'ble', label: techMode ? 'Senzori BLE & Relee' : 'Senzori Wireless', icon: <Bluetooth className="h-3.5 w-3.5" /> },
     { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" />, simOnly: true, techOnly: true },
-    { id: 'console', label: 'Sistem & CLI', icon: <Terminal className="h-3.5 w-3.5" />, techOnly: true },
+    { id: 'audit', label: 'Jurnal & Audit', icon: <FileText className="h-3.5 w-3.5" /> },
   ];
   const tabs = allTabs.filter((t) => (!t.simOnly || !liveMode) && (!t.techOnly || techMode));
 
@@ -2443,7 +2463,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <div className="text-xs font-semibold">Verificare automată zilnică</div>
                 <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
                   {techMode
-                    ? `ECDSA + SHA-256 · ${otaStatus.serverUrl ?? 'http://heating.mysmarthome.cc'}`
+                    ? 'Semnat ECDSA · centrala oprită la instalare'
                     : 'Instalarea pornește doar cu centrala oprită'}
                 </div>
               </div>
@@ -3235,211 +3255,267 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </section>
       )}
 
-      {/* TAB 4: System Resources & Virtual Firmware Console CLI */}
-      {tab === 'console' && (
+      {/* TAB 4: Jurnal & Audit (Server Audit Trail + ESP32 Hardware EventLog) */}
+      {tab === 'audit' && (
         <div className="space-y-4">
-          <SystemResourcesCard liveMode={liveMode} isCloudMode={isCloudMode} />
-          <section className="sh-card p-4 sm:p-5" aria-label="Terminal virtual consolă firmware">
-          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-            <h2 className="flex items-center gap-2 text-sm font-bold">
-              <Terminal className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-              <span>Consolă Virtuală ESP32 (CLI)</span>
-            </h2>
-            <div className="grid w-full grid-cols-4 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
-              {['HELP', 'STATUS', 'ZONES', 'DIAG', 'BLE', 'CONFIG', 'EVENTS'].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => onRunConsoleCommand(c)}
-                  className="font-mono-tabular min-h-[32px] rounded-lg border px-2 py-1 text-center text-[11px] font-semibold"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-                >
-                  {c}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => {
-                  onClearConsole();
-                  clearApiTrace();
-                  setLiveEspLogs([]);
-                }}
-                className="font-mono-tabular min-h-[32px] rounded-lg border px-2 py-1 text-center text-[11px] font-semibold"
-                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
-              >
-                CLEAR
-              </button>
-            </div>
-          </div>
+          {techMode && <SystemResourcesCard liveMode={liveMode} isCloudMode={isCloudMode} />}
 
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1 rounded-lg border p-0.5 text-[11px]" style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}>
-              {(
-                [
-                  { id: 'both', label: 'Ambele' },
-                  { id: 'api', label: `Traffic API (${apiTrace.length})` },
-                  { id: 'cli', label: 'CLI & Log ESP32' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setConsoleMode(m.id)}
-                  className="rounded-md px-2.5 py-1 font-semibold transition-colors"
-                  style={
-                    consoleMode === m.id
-                      ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
-                      : { color: 'var(--muted)' }
-                  }
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                {liveMode ? (isCloudMode ? 'Remote tail · sync 12s' : 'Live ESP32 · sync 3s') : 'Mod simulator'}
-              </span>
-              {liveMode && (
+          <section className="sh-card p-4 sm:p-5" aria-label="Jurnal evenimente și audit">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <FileText className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                  <span>Jurnal &amp; Audit</span>
+                </h2>
+                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {auditSource === 'server'
+                    ? 'Istoric comenzi, actualizări software și securitate (reținut 365 zile).'
+                    : `Jurnal persistent controler (${hwStoredCount > 0 ? `${hwStoredCount} intrări stocate` : 'ESP32 LittleFS'}).`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={logsBusy}
-                  onClick={() => void fetchRemoteConsoleLogs()}
-                  className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold disabled:opacity-50"
+                  disabled={auditBusy}
+                  onClick={() => void loadAuditData()}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
-                  <RefreshCw className={`h-3 w-3 ${logsBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
-                  <span>Actualizează loguri</span>
+                  <RefreshCw className={`h-3 w-3 ${auditBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>Actualizează</span>
                 </button>
-              )}
-              {onRebootBoard && (
-                !rebootConfirm ? (
-                  <button
-                    type="button"
-                    disabled={rebootBusy}
-                    onClick={() => setRebootConfirm(true)}
-                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--warn)', color: 'var(--warn)' }}
-                  >
-                    <Power className="h-3 w-3" aria-hidden="true" />
-                    <span>Restart placă</span>
-                  </button>
-                ) : (
-                  <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleExportAudit('csv')}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <Download className="h-3 w-3" aria-hidden="true" />
+                  <span>CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportAudit('json')}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <FileJson className="h-3 w-3" aria-hidden="true" />
+                  <span>JSON</span>
+                </button>
+                {techMode && onRebootBoard && (
+                  !rebootConfirm ? (
                     <button
                       type="button"
                       disabled={rebootBusy}
-                      onClick={() => {
-                        setRebootBusy(true);
-                        void Promise.resolve(onRebootBoard()).finally(() => {
-                          setRebootBusy(false);
-                          setRebootConfirm(false);
-                        });
-                      }}
-                      className="min-h-[28px] rounded-lg px-2 py-1 text-[11px] font-bold"
-                      style={{ background: 'var(--danger)', color: '#fff' }}
+                      onClick={() => setRebootConfirm(true)}
+                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                      style={{ background: 'var(--elev)', borderColor: 'var(--warn)', color: 'var(--warn)' }}
                     >
-                      Sigur? Restart
+                      <Power className="h-3 w-3" aria-hidden="true" />
+                      <span>Restart placă</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setRebootConfirm(false)}
-                      className="min-h-[28px] rounded-lg border px-2 py-1 text-[11px] font-semibold"
-                      style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-                    >
-                      Nu
-                    </button>
-                  </div>
-                )
-              )}
-            </div>
-          </div>
-
-          <div
-            className="sh-terminal font-code mt-2.5 h-80 overflow-y-auto rounded-xl border p-3.5 text-xs leading-relaxed"
-            style={{
-              borderColor: 'var(--border)',
-            }}
-            aria-live="polite"
-          >
-            {(consoleMode === 'api' || consoleMode === 'both') && (
-              <div className={consoleMode === 'both' ? 'mb-3 border-b border-white/10 pb-2.5' : ''}>
-                <div className="mb-1 text-[10px] font-bold tracking-wider text-sky-400 uppercase">
-                  Traffic API live ({apiTrace.length} ultimele cereri)
-                </div>
-                {apiTrace.length === 0 ? (
-                  <div className="text-[11px] text-slate-400">Nicio cerere API înregistrată încă.</div>
-                ) : (
-                  [...apiTrace].reverse().map((tr) => (
-                    <div key={tr.id} className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
-                      <span className="text-slate-400">[{tr.time}]</span>
-                      <span className="font-bold" style={{ color: tr.method === 'POST' ? '#fbbf24' : '#38bdf8' }}>
-                        {tr.method}
-                      </span>
-                      <span className="break-all text-slate-200">{tr.path}</span>
-                      {tr.payload && <span className="break-all text-amber-200/80">{tr.payload}</span>}
-                      <span className="font-semibold" style={{ color: tr.ok ? 'var(--ok)' : 'var(--danger)' }}>
-                        → {tr.status || 'ERR'} ({tr.ms}ms)
-                      </span>
+                  ) : (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={rebootBusy}
+                        onClick={() => {
+                          setRebootBusy(true);
+                          void Promise.resolve(onRebootBoard()).finally(() => {
+                            setRebootBusy(false);
+                            setRebootConfirm(false);
+                          });
+                        }}
+                        className="min-h-[30px] rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                        style={{ background: 'var(--danger)', color: '#fff' }}
+                      >
+                        Sigur?
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRebootConfirm(false)}
+                        className="min-h-[30px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                        style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                      >
+                        Nu
+                      </button>
                     </div>
-                  ))
+                  )
                 )}
               </div>
-            )}
+            </div>
 
-            {(consoleMode === 'cli' || consoleMode === 'both') && (
-              <div>
-                <div className="mb-1 text-[10px] font-bold tracking-wider text-amber-400 uppercase">
-                  Consolă & Log ESP32
+            {isCloudMode && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <div
+                  className="inline-flex items-center gap-1 rounded-lg border p-0.5 text-[11px]"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  {(
+                    [
+                      { id: 'server', label: 'Audit Server (Comenzi & SW)' },
+                      { id: 'hardware', label: 'Jurnal Hardware (ESP32)' },
+                    ] as const
+                  ).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setAuditSource(s.id);
+                        setAuditCat('all');
+                      }}
+                      className="rounded-md px-2.5 py-1 font-semibold transition-colors"
+                      style={
+                        auditSource === s.id
+                          ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                          : { color: 'var(--muted)' }
+                      }
+                    >
+                      {s.label}
+                    </button>
+                  ))}
                 </div>
-                {(liveMode && liveEspLogs.length > 0 ? liveEspLogs : consoleLog).map((line, i) => (
-                  <div
-                    key={i}
-                    className="break-words text-[11px]"
-                    style={{
-                      color: line.startsWith('>')
-                        ? 'var(--heat)'
-                        : line.startsWith('[ERR]')
-                          ? 'var(--danger)'
-                          : line.startsWith('[OK]')
-                            ? 'var(--ok)'
-                            : undefined,
-                    }}
-                  >
-                    {line}
-                  </div>
-                ))}
               </div>
             )}
-          </div>
 
-          <form onSubmit={handleConsoleSubmit} className="mt-3 flex gap-2">
-            <label htmlFor="cli-input" className="sr-only">
-              Comandă consolă
-            </label>
-            <input
-              id="cli-input"
-              type="text"
-              value={cmdInput}
-              onChange={(e) => setCmdInput(e.target.value)}
-              onKeyDown={handleConsoleKeyDown}
-              placeholder="Comandă CLI (ex: STATUS, DIAG)..."
-              className="font-code min-w-0 flex-1 rounded-xl border px-3 py-2.5 text-xs font-medium"
-              style={{
-                background: 'var(--elev)',
-                borderColor: 'var(--border)',
-                color: 'var(--fg)',
-              }}
-            />
-            <button
-              type="submit"
-              className="min-h-[40px] shrink-0 rounded-xl px-4 py-2 text-xs font-bold"
-              style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-            >
-              Trimite
-            </button>
-          </form>
-        </section>
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {(auditSource === 'server'
+                ? [
+                    { id: 'all', label: 'Toate' },
+                    { id: 'command', label: 'Comenzi' },
+                    { id: 'ota', label: 'OTA / SW' },
+                    { id: 'firmware', label: 'Firmware' },
+                    { id: 'device', label: 'Dispozitiv' },
+                    { id: 'security', label: 'Securitate' },
+                  ]
+                : [
+                    { id: 'all', label: 'Toate' },
+                    { id: 'boiler', label: 'Centrală & Relee' },
+                    { id: 'safety', label: 'Siguranță' },
+                    { id: 'system', label: 'Sistem' },
+                  ]
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setAuditCat(c.id)}
+                  className="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors"
+                  style={
+                    auditCat === c.id
+                      ? { background: 'var(--tint)', borderColor: 'var(--tint)', color: 'var(--tint-fg)' }
+                      : { background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }
+                  }
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+
+            {auditErr && (
+              <p className="mt-3 rounded-lg border p-2.5 text-xs" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>
+                {auditErr}
+              </p>
+            )}
+            {hwFallbackMsg && (
+              <p className="mt-3 rounded-lg border p-2.5 text-[11px]" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                {hwFallbackMsg}
+              </p>
+            )}
+
+            <div className="mt-3 max-h-[420px] overflow-y-auto rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+              {auditSource === 'server' ? (
+                serverAuditRows.length === 0 ? (
+                  <div className="p-4 text-center text-xs" style={{ color: 'var(--muted)' }}>
+                    {auditBusy ? 'Se încarcă…' : 'Nicio înregistrare de audit pentru acest filtru.'}
+                  </div>
+                ) : (
+                  <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+                    {serverAuditRows.map((ev) => {
+                      const ts = (ev.createdAtIso || '').replace('T', ' ').replace('Z', '');
+                      const outcomeColor =
+                        ev.outcome === 'ok' || ev.outcome === 'superseded'
+                          ? 'var(--ok)'
+                          : ev.outcome === 'denied' || ev.outcome === 'error' || ev.outcome === 'timeout'
+                            ? 'var(--danger)'
+                            : 'var(--muted)';
+                      return (
+                        <div key={ev.id} className="grid grid-cols-1 gap-1 px-3 py-2 text-xs sm:grid-cols-[135px_90px_1fr_auto] sm:items-start sm:gap-2">
+                          <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+                            {ts}
+                          </span>
+                          <span className="text-[10.5px] font-bold uppercase tracking-wide" style={{ color: 'var(--heat)' }}>
+                            {ev.category}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-semibold break-words">
+                              {ev.action}
+                              {ev.target ? <span className="font-normal" style={{ color: 'var(--muted)' }}> · {ev.target}</span> : null}
+                            </div>
+                            <div className="mt-0.5 text-[10.5px] break-words" style={{ color: 'var(--muted)' }}>
+                              {[ev.actorEmail || ev.actorRole, ev.actorIp, ev.detail].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                          <span className="font-mono-tabular text-[10.5px] font-bold uppercase" style={{ color: outcomeColor }}>
+                            {ev.outcome}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
+              ) : (() => {
+                const items = hwLogRows
+                  .map((e, i) => ({ key: i, ...formatHardwareLogEntry(e, state.zones) }))
+                  .filter((it) => auditCat === 'all' || it.category === auditCat);
+                if (items.length > 0) {
+                  return (
+                    <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+                      {items.map((it) => (
+                        <div key={it.key} className="grid grid-cols-1 gap-1 px-3 py-2 text-xs sm:grid-cols-[145px_75px_1fr] sm:items-start sm:gap-2">
+                          <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+                            {it.timeLabel}
+                          </span>
+                          <span
+                            className="text-[10.5px] font-bold uppercase tracking-wide"
+                            style={{ color: it.category === 'safety' ? 'var(--warn)' : it.category === 'boiler' ? 'var(--heat)' : 'var(--muted)' }}
+                          >
+                            {it.category === 'safety' ? 'siguranță' : it.category === 'boiler' ? 'centrală' : 'sistem'}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-semibold break-words">{it.summary}</div>
+                            {it.detail && (
+                              <div className="mt-0.5 text-[10.5px] break-words" style={{ color: 'var(--muted)' }}>
+                                {it.detail}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                }
+                if (hwFallbackMsg && state.events.length > 0) {
+                  return (
+                    <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+                      {state.events.map((ev) => (
+                        <div key={ev.id} className="flex items-start justify-between gap-2 px-3 py-2 text-xs">
+                          <span className="min-w-0 break-words font-medium">{ev.message}</span>
+                          <span className="font-mono-tabular shrink-0 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                            {ev.time}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                }
+                return (
+                  <div className="p-4 text-center text-xs" style={{ color: 'var(--muted)' }}>
+                    {auditBusy ? 'Se încarcă…' : 'Nicio intrare în jurnalul hardware.'}
+                  </div>
+                );
+              })()}
+            </div>
+          </section>
         </div>
       )}
     </div>

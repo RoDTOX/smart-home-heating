@@ -7,6 +7,13 @@ Entries before 29.10.2026 (the system before the lean clean-up):
 
 ## [26.12.2026] - Critical Signed OTA Auto-Install (`criticalSig`), History Reset & Hub AI Proxy
 
+- **Server-side audit trail, minimalist sync indicator & Admin `Jurnal & Audit` tab (`src/WebApi.cpp`, `include/CloudCommandPolicy.h`, `test/test_cloud_cmd_policy/`, `hub/db.py`, `hub/server.py`, `hub/admin.html`, `tests/test_hub.py`, `webapp/`):**
+  - Enabled on-demand `POST /api/diag/log` in `WebApi.cpp` and `CloudCommandPolicy.h` (keeps `NetworkConsole` / `/api/console/*` intact for `tools/sh_test_system.py`).
+  - Added `audit_events` table (365-day retention), `sanitize_audit_payload()` secret redaction, automatic `fw_changed` detection in `save_heartbeat()`, and 90-day `device_commands` retention in `hub/db.py`.
+  - Wired audit logging across remote commands, OTA publishes, pairing/claim/release/rename/member changes, auth/2FA/password resets, and admin actions in `hub/server.py`, plus `GET /api/devices/<id>/audit` (`owner`/`installer`), `GET /api/admin/audit` (with UTF-8 BOM CSV + JSON export), and a new **Audit & Loguri** tab in `hub/admin.html`.
+  - Replaced the bulky top sync pill/spinner with a 200 ms anti-flicker top `2px` progress bar + bottom micro-pill (`Salvez…` / `Salvez · N` -> `✓ Salvat`) in `webapp/App.tsx` and `webapp/index.css`.
+  - Replaced the Admin Virtual Console CLI tab with a consumer-accessible **Jurnal & Audit** tab (server audit trail + ESP32 hardware `EventLog` with CSV/JSON export), keeping AI assistant console tool support intact.
+  - Added unit tests in `tests/test_hub.py`, `test/test_cloud_cmd_policy/test_cloud_cmd_policy.cpp`, and `webapp/engine/esp32Api.test.ts`.
 - **Away mode & automatic arrival pre-heat event logging (`include/EventLog.h`, `src/EventLog.cpp`, `include/DiagnosticEngine.h`, `src/DiagnosticEngine.cpp`, `include/ThermalZoneManager.h`, `src/ThermalZoneManager.cpp`, `webapp/engine/types.ts`, `webapp/engine/esp32Api.ts`, `webapp/engine/esp32Api.test.ts`):**
   - Appended `EV_AWAY` and `RS_ARRIVAL` to `EventLog` (preserving 16 B binary compatibility with existing `/evlog_*.bin`).
   - Extended `DiagnosticEngine::EventType` with `EVT_AWAY_ON`, `EVT_AWAY_OFF`, and `EVT_AWAY_PREHEAT` (preserving 16 B `EventRecord` layout), narrowed DTC logging/rate-limiting guards to `EVT_DTC_RAISED || EVT_DTC_CLEARED`, and formatted `value` as `%lu` in `eventsJson()`.

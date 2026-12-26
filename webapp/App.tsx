@@ -187,8 +187,43 @@ export const App: React.FC = () => {
   const [awayModalOpen, setAwayModalOpen] = useState(false);
   const [awayBusy, setAwayBusy] = useState(false);
   const [pendingWrites, setPendingWrites] = useState(() => getPendingWritesCount());
+  const [syncPhase, setSyncPhase] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const syncShowTimerRef = React.useRef<number | null>(null);
+  const syncHideTimerRef = React.useRef<number | null>(null);
 
   useEffect(() => subscribePendingWrites(setPendingWrites), []);
+
+  useEffect(() => {
+    if (syncShowTimerRef.current) {
+      window.clearTimeout(syncShowTimerRef.current);
+      syncShowTimerRef.current = null;
+    }
+    if (syncHideTimerRef.current) {
+      window.clearTimeout(syncHideTimerRef.current);
+      syncHideTimerRef.current = null;
+    }
+    if (pendingWrites > 0) {
+      if (syncPhase === 'idle' || syncPhase === 'saved') {
+        syncShowTimerRef.current = window.setTimeout(() => {
+          syncShowTimerRef.current = null;
+          setSyncPhase('saving');
+        }, 200);
+      }
+    } else if (syncPhase === 'saving') {
+      setSyncPhase('saved');
+      syncHideTimerRef.current = window.setTimeout(() => {
+        syncHideTimerRef.current = null;
+        setSyncPhase('idle');
+      }, 750);
+    }
+  }, [pendingWrites, syncPhase]);
+
+  useEffect(() => {
+    return () => {
+      if (syncShowTimerRef.current) window.clearTimeout(syncShowTimerRef.current);
+      if (syncHideTimerRef.current) window.clearTimeout(syncHideTimerRef.current);
+    };
+  }, []);
   const [awayTempDraft, setAwayTempDraft] = useState(16.0);
   const [awayPerRoomDraft, setAwayPerRoomDraft] = useState(false);
   const [awayPerZoneDraft, setAwayPerZoneDraft] = useState<Record<number, number>>({});
@@ -1988,28 +2023,43 @@ export const App: React.FC = () => {
           />
         )}
 
-        {liveMode && pendingWrites > 0 && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="pointer-events-none fixed left-1/2 top-3 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md"
-            style={{
-              background: 'rgba(15, 23, 42, 0.88)',
-              borderColor: 'var(--tint)',
-              color: 'var(--fg)',
-            }}
-          >
-            <span
-              className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-              style={{ color: 'var(--tint)' }}
-              aria-hidden="true"
-            />
-            <span>
-              {pendingWrites > 1
-                ? `Se sincronizează (${pendingWrites} comenzi)...`
-                : 'Se sincronizează comanda...'}
-            </span>
-          </div>
+        {liveMode && syncPhase !== 'idle' && (
+          <>
+            {syncPhase === 'saving' && (
+              <div
+                aria-hidden="true"
+                className="sh-sync-bar pointer-events-none fixed inset-x-0 top-0 z-50 h-[2px]"
+              />
+            )}
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold shadow-sm backdrop-blur-md md:bottom-5"
+              style={{
+                background: 'var(--glass-bg)',
+                borderColor: syncPhase === 'saved' ? 'var(--ok)' : 'var(--glass-border)',
+                color: syncPhase === 'saved' ? 'var(--ok)' : 'var(--fg)',
+              }}
+            >
+              {syncPhase === 'saving' ? (
+                <>
+                  <span
+                    className="sh-sync-dot inline-block h-1.5 w-1.5 rounded-full"
+                    style={{ background: 'var(--tint)' }}
+                    aria-hidden="true"
+                  />
+                  <span className="font-mono-tabular">
+                    {pendingWrites > 1 ? `Salvez · ${pendingWrites}` : 'Salvez…'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span style={{ color: 'var(--ok)' }} aria-hidden="true">✓</span>
+                  <span>Salvat</span>
+                </>
+              )}
+            </div>
+          </>
         )}
 
         <main className={`sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 sm:px-4 sm:pt-3 ${showDashboardChrome ? 'pb-28 md:pb-10' : 'pb-6'}`}>
@@ -2310,9 +2360,6 @@ export const App: React.FC = () => {
                 <AdminView
                   state={system}
                   liveMode={liveMode}
-                  consoleLog={consoleLog}
-                  onRunConsoleCommand={handleRunConsoleCommand}
-                  onClearConsole={() => setConsoleLog(['[CLI] Ecran curățat.'])}
                   onUpdateParam={handleUpdateParam}
                   onToggleWindowGuard={() => handleScheduleFlag('windowGuard')}
                   onResetSafetyParams={handleResetSafetyParams}
@@ -2361,6 +2408,7 @@ export const App: React.FC = () => {
                   onOtaPull={handleOtaPull}
                   onOtaToggleEnabled={handleOtaToggleEnabled}
                   isCloudMode={isCloudMode}
+                  cloudDeviceId={isCloudMode ? cloudSelectedId : null}
                   cloudOffline={Boolean(isCloudMode && cloudDevices.find((d) => d.id === cloudSelectedId)?.online === false)}
                   localCloudStatus={localCloudStatus}
                   themeId={themeId}

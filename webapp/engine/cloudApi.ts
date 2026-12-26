@@ -241,3 +241,44 @@ export async function startLocalCloudPair(): Promise<{ status: string; pairing: 
 export async function unpairLocalCloud(): Promise<LocalCloudStatus> {
   return apiPost<LocalCloudStatus>('api/cloud/unpair');
 }
+
+export interface CloudAuditEvent {
+  id: number;
+  createdAt: number;
+  createdAtIso: string;
+  category: string;
+  action: string;
+  actorUserId: string;
+  actorEmail: string;
+  actorRole: string;
+  actorIp: string;
+  deviceId: string;
+  deviceName: string;
+  target: string;
+  outcome: string;
+  detail: string;
+}
+
+export async function cloudFetchDeviceAudit(
+  deviceId: string,
+  opts?: { limit?: number; category?: string; q?: string },
+): Promise<CloudAuditEvent[]> {
+  const params = new URLSearchParams();
+  if (opts?.limit) params.set('limit', String(opts.limit));
+  if (opts?.category && opts.category !== 'all') params.set('category', opts.category);
+  if (opts?.q && opts.q.trim()) params.set('q', opts.q.trim());
+  const qs = params.toString();
+  const path = `/api/devices/${encodeURIComponent(deviceId)}/audit${qs ? `?${qs}` : ''}`;
+  const j = await hubFetch<{ status: string; count: number; events: CloudAuditEvent[] }>(path);
+  return Array.isArray(j.events) ? j.events : [];
+}
+
+export function cloudDeviceAuditExportUrl(
+  deviceId: string,
+  format: 'csv' | 'json',
+  category?: string,
+): string {
+  const params = new URLSearchParams({ format, limit: '500' });
+  if (category && category !== 'all') params.set('category', category);
+  return `/api/devices/${encodeURIComponent(deviceId)}/audit?${params.toString()}`;
+}

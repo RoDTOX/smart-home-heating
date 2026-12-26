@@ -1599,6 +1599,107 @@ class HubHistoryUnitTest(unittest.TestCase):
             finally:
                 database._conn.close()
 
+    def test_audit_trail_commands_fw_change_ota_security_and_export(self):
+        # 1. Redaction sanity check (passwords, tokens, bindkeys, api keys)
+        red_json = hub_db.sanitize_audit_payload(
+            "/api/ble/bindkey",
+            json.dumps({"mac": "A4:C1:38:00:00:01", "bindkey": "secretkey123", "password": "pw", "apiKey": "AIzaSecret"}),
+        )
+        self.assertNotIn("secretkey123", red_json)
+        self.assertNotIn("AIzaSecret", red_json)
+        self.assertIn("[REDACTED]", red_json)
+        red_form = hub_db.sanitize_audit_payload("/api/auth/login", "email=a%40b.com&password=MySecretPassword&target=22.5")
+        self.assertNotIn("MySecretPassword", red_form)
+        self.assertIn("[REDACTED]", red_form)
+        self.assertIn("target=22.5", red_form)
+
+        # 2. Full HTTP + DB audit flow
+        with tempfile.TemporaryDirectory() as tmp:
+            srv = hub_server.make_server("127.0.0.1", 0, Path(tmp), admin_token="adm-audit-tok-123")
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                c_own = HttpClient(base)
+                c_mem = HttpClient(base)
+                c_str = HttpClient(base)
+                c_anon = HttpClient(base)
+
+                # Register owner + member + stranger
+                st, _ = c_own.request("POST", "/api/auth/register", {"email": "owner@audit.test", "password": "StrongPassword1!", "name": "Owner"})
+                self.assertEqual(st, 201)
+                st, _ = c_mem.request("POST", "/api/auth/register", {"email": "member@audit.test", "password": "StrongPassword1!", "name": "Member"})
+                self.assertEqual(st, 201)
+                st, _ = c_str.request("POST", "/api/auth/register", {"email": "stranger@audit.test", "password": "StrongPassword1!", "name": "Stranger"})
+                self.assertEqual(st, 201)
+
+                # Failed login audit
+                st, _ = c_anon.request("POST", "/api/auth/login", {"email": "owner@audit.test", "password": "WrongPassword!"})
+                self.assertEqual(st, 401)
+
+                # Pair + claim a device
+                st, ps = c_anon.request("POST", "/api/device/pair/start", {"mac": "AA:BB:CC:11:22:33", "name": "AuditBoard", "fwVersion": "1.12.26.02"})
+                self.assertEqual(st, 200)
+                st, cl = c_own.request("POST", "/api/devices/claim", {"code": ps["code"], "name": "AuditBoard"})
+                self.assertEqual(st, 200)
+                dev_id = cl["device"]["id"]
+                st, pp = c_anon.request("POST", "/api/device/pair/poll", {"code": ps["code"], "claimSecret": ps["claimSecret"]})
+                self.assertEqual(st, 200)
+                dev_tok = pp["deviceToken"]
+
+                # Add member
+                st, _ = c_own.request("POST", f"/api/devices/{dev_id}/members", {"email": "member@audit.test", "role": "member"})
+                self.assertEqual(st, 200)
+
+                # Heartbeat with same FW -> no fw_changed; then new FW -> exactly 1 fw_changed; repeat -> still 1
+                hb_headers = {"Authorization": f"Bearer {dev_tok}"}
+                for fw in ("1.12.26.02", "1.12.26.05", "1.12.26.05"):
+                    st, _ = c_anon.request("POST", "/api/device/heartbeat", {"fwVersion": fw, "zones": {"zones": []}}, headers=hb_headers)
+                    self.assertEqual(st, 200)
+
+                # Unauthorized admin audit -> 401
+                st, _ = c_anon.request("GET", "/api/admin/audit")
+                self.assertEqual(st, 401)
+
+                # OTA publish via admin token
+                ota_headers = {"Authorization": "Bearer adm-audit-tok-123"}
+                st, _ = c_anon.request("POST", "/api/admin/ota/upload?file=latest.json", {"version": "1.12.26.05", "critical": False}, headers=ota_headers)
+                self.assertEqual(st, 200)
+
+                # Device audit access control: owner=200, member=403, stranger=403
+                st, d_aud = c_own.request("GET", f"/api/devices/{dev_id}/audit")
+                self.assertEqual(st, 200)
+                actions = [e["action"] for e in d_aud["events"]]
+                self.assertIn("device_claim", actions)
+                self.assertIn("member_add", actions)
+                self.assertEqual(actions.count("fw_changed"), 1)
+
+                st, _ = c_mem.request("GET", f"/api/devices/{dev_id}/audit")
+                self.assertEqual(st, 403)
+                st, _ = c_str.request("GET", f"/api/devices/{dev_id}/audit")
+                self.assertEqual(st, 403)
+
+                # Device audit CSV export
+                req_csv = urllib.request.Request(f"{base}/api/devices/{dev_id}/audit?format=csv")
+                with c_own.opener.open(req_csv, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    csv_bytes = resp.read()
+                    self.assertTrue(csv_bytes.startswith(b"\xef\xbb\xbfid,timestamp_utc,"))
+                    self.assertIn(b"fw_changed", csv_bytes)
+
+                # Admin audit JSON includes login_fail, ota_publish, and fw_changed
+                st, adm_aud = c_anon.request("GET", "/api/admin/audit?limit=100", headers={"Authorization": "Bearer adm-audit-tok-123"})
+                self.assertEqual(st, 200)
+                adm_actions = [e["action"] for e in adm_aud["events"]]
+                self.assertIn("login_fail", adm_actions)
+                self.assertIn("ota_publish", adm_actions)
+                self.assertIn("fw_changed", adm_actions)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                srv.hub_db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
