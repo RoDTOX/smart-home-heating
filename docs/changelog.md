@@ -5,6 +5,17 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [27.12.2026] - UI/UX review of the web panel (branch `feat/ui-ux-review`, not merged)
+
+- **Scope:** `webapp/` only, the one UI served by both the board (`smartheating.local`) and the hub. Each topic is a separate commit, so any of them can be ported alone. No firmware, hub or tool changes.
+- **Truthful state (`cc6fe40`, `2d7b6d5`):** after two failed polls a banner shows the time of the last sync; boiler, alarms and zones become neutral and commands on the dashboard are blocked, same for an offline cloud board. Live mode no longer starts from simulator data. See PB-141.
+- **Faster start (`cc6fe40`, `410f5f7`):** zones appear after one snapshot request instead of eight sequential ones; the forecast and web fonts no longer block. Measured on a localhost mock with 150 ms per request: 1.3-1.5 s before, 0.37-0.39 s after (3 runs each).
+- **Charts (`2711a8a`, `17b08d3`):** redrawn only on new data, 11 px labels at every width, finger scrubbing, highlighted sample matches the pointer.
+- **Zone card (`56e0bbc`):** target control always visible (0.1 °C step, hold to repeat, one write per series), status in words.
+- **Safety of actions and accessibility (`ecb7866`):** hold to confirm for clearing the log and resetting the schedule, Esc and focus handling in dialogs, login autocomplete.
+- **Verified:** 31/31 unit tests, no new type errors against `main`, no horizontal overflow at 390x844, 768x1024, 1024x768 and 1440x900 on Panou, Program and Setări. All with an offline preview build (esbuild, React 18, lucide 0.447) and minimal React typings.
+- **Not verified:** `npm run lint`, `npm run test`, `npm run build` with the project toolchain (React 19), a real board, a real hub, a physical phone or tablet. Size grows by about 3.5 KB gzip in the preview build, on top of a bundle already over budget (PB-143).
+
 ## [26.12.2026] - Critical Signed OTA Auto-Install (`criticalSig`), History Reset & Hub AI Proxy
 
 - **Consistent OTA install flow across UI, Hub & firmware (`hub/server.py`, `tests/test_hub.py`, `webapp/engine/esp32Api.ts`, `webapp/engine/esp32Api.test.ts`, `webapp/App.tsx`, `webapp/components/AdminView.tsx`, `include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/WebApi.cpp`):**
