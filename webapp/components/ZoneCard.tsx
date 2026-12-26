@@ -26,6 +26,9 @@ interface ZoneCardProps {
   zone: ZoneState;
   outdoorTemp: number;
   expanded: boolean;
+  /** Board not answering: values are the last known ones, commands are blocked */
+  stale?: boolean;
+  historyLoading?: boolean;
   onToggleExpand: () => void;
   onSetTarget: (target: number) => void;
   onClearBoost: () => void;
@@ -107,6 +110,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   zone,
   outdoorTemp,
   expanded,
+  stale = false,
+  historyLoading = false,
   onToggleExpand,
   onSetTarget,
   onClearBoost,
@@ -114,7 +119,9 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
 }) => {
   const tempValid = zone.sensorOnline && zone.currentTemp > 1;
   const tempDisplay = tempValid ? zone.currentTemp.toFixed(1) : '--.-';
-  const vis = getStatusVisual(zone);
+  const vis = stale
+    ? { accentVar: 'var(--muted)', label: 'Ultima stare cunoscută', icon: 'check' as const }
+    : getStatusVisual(zone);
   const eta = computeHeatUpEta(zone, outdoorTemp);
   const dutyPct = Math.round(zone.duty * 100);
 
@@ -139,7 +146,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
     startHm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
-  const isActivelyHeating = zone.frostActive || (zone.valveOpen && zone.duty > 0);
+  const isActivelyHeating = !stale && (zone.frostActive || (zone.valveOpen && zone.duty > 0));
   const ringFillPct = zone.frostActive
     ? 100
     : zone.windowOpen
@@ -422,6 +429,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             <div className="mt-2 grid grid-cols-[44px_1fr_44px] items-center gap-2">
               <button
                 type="button"
+                disabled={stale}
                 onClick={() => onSetTarget(round1(zone.targetTemp - 0.1))}
                 aria-label={`Scade temperatura țintă cu 0.1 grade pentru ${zone.name}`}
                 className="sh-spring-tap flex h-11 w-11 items-center justify-center rounded-[10px] border"
@@ -444,6 +452,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
 
               <button
                 type="button"
+                disabled={stale}
                 onClick={() => onSetTarget(round1(zone.targetTemp + 0.1))}
                 aria-label={`Crește temperatura țintă cu 0.1 grade pentru ${zone.name}`}
                 className="sh-spring-tap flex h-11 w-11 items-center justify-center rounded-[10px] border"
@@ -467,7 +476,17 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 </strong>
               </span>
             </div>
-            <ZoneMiniChart zoneName={zone.name} data={zone.history24h} />
+            {zone.history24h.length > 0 ? (
+              <ZoneMiniChart zoneName={zone.name} data={zone.history24h} />
+            ) : (
+              <div
+                className="sh-chart-zone flex items-center justify-center text-xs"
+                style={{ color: 'var(--muted)' }}
+                role="status"
+              >
+                {historyLoading ? 'Se încarcă istoricul…' : 'Încă nu există istoric.'}
+              </div>
+            )}
             <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
               <span className="flex items-center gap-1">
                 <i className="inline-block h-0.5 w-3" style={{ background: 'var(--fg)' }} />

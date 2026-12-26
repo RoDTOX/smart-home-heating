@@ -106,6 +106,8 @@ export interface WeatherState {
   isDay: boolean;
   updatedAt: string;
   valid: boolean;
+  /** False until city / humidity / wind / sky code come from a real forecast (never show placeholders as live). */
+  detailsValid?: boolean;
   forecast: ForecastDay[];
 }
 

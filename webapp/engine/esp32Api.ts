@@ -30,6 +30,11 @@ let cachedOpenMeteo: {
 } | null = null;
 let cachedLocationCoords: string | null = null;
 
+const WEATHER_TTL_MS = 30 * 60 * 1000;
+/** After a failed forecast (no internet on the LAN, DNS block) wait before asking again. */
+const WEATHER_RETRY_MS = 5 * 60 * 1000;
+let weatherFailure: { coords: string; atMs: number } | null = null;
+
 const pendingWriteListeners = new Set<(count: number) => void>();
 let pendingWritesCount = 0;
 
@@ -51,10 +56,48 @@ export function subscribePendingWrites(cb: (count: number) => void): () => void 
 export function invalidateWeatherCache(): void {
   cachedOpenMeteo = null;
   cachedLocationCoords = null;
+  weatherFailure = null;
+}
+
+/**
+ * Loads the forecast in the background and reports whether the cache changed. Never blocks board telemetry:
+ * the panel must stay fast when the phone or the LAN has no internet access.
+ */
+export async function refreshWeather(coords: string): Promise<boolean> {
+  if (weatherFailure?.coords === coords && Date.now() - weatherFailure.atMs < WEATHER_RETRY_MS) return false;
+  const before = cachedOpenMeteo;
+  await fetchOpenMeteoForecast(coords);
+  if (cachedOpenMeteo && cachedOpenMeteo !== before) {
+    weatherFailure = null;
+    return true;
+  }
+  if (!cachedOpenMeteo || cachedOpenMeteo.coords !== coords || Date.now() - cachedOpenMeteo.fetchedAtMs >= WEATHER_TTL_MS) {
+    weatherFailure = { coords, atMs: Date.now() };
+  }
+  return false;
+}
+
+/** Applies the cached forecast to a live state; the outdoor temperature always stays the one read from the board. */
+export function applyWeatherCache(state: HeatingSystemState): HeatingSystemState {
+  const wx = cachedOpenMeteo;
+  if (!wx || wx.coords !== state.weather.coords) return state;
+  return {
+    ...state,
+    weather: {
+      ...state.weather,
+      city: wx.city,
+      hum: wx.hum,
+      wind: wx.wind,
+      code: wx.code,
+      isDay: wx.isDay,
+      forecast: wx.forecast,
+      detailsValid: true,
+    },
+  };
 }
 
 async function fetchOpenMeteoForecast(coords: string): Promise<void> {
-  if (cachedOpenMeteo && cachedOpenMeteo.coords === coords && Date.now() - cachedOpenMeteo.fetchedAtMs < 30 * 60 * 1000) {
+  if (cachedOpenMeteo && cachedOpenMeteo.coords === coords && Date.now() - cachedOpenMeteo.fetchedAtMs < WEATHER_TTL_MS) {
     return;
   }
   const parts = coords.split(',').map((s) => Number(s.trim()));
@@ -182,6 +225,10 @@ export function authHeaders(): Record<string, string> {
   return h;
 }
 
+// A socket that never answers (Wi-Fi drop, board restarting) must not block polling forever
+const GET_TIMEOUT_LOCAL_MS = 10000;
+const GET_TIMEOUT_CLOUD_MS = 20000;
+
 // Limit concurrent HTTP sockets to ESP32 (PB-134): prevents lwIP TCP burst dips below 60 KB heap
 const MAX_CONCURRENT_ESP32_REQ = 2;
 let esp32ActiveReq = 0;
@@ -247,7 +294,11 @@ export async function apiGet<T = unknown>(path: string): Promise<T> {
   return withEsp32Slot(async () => {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
-      const res = await fetch(target, { headers: authHeaders(), credentials: 'same-origin' });
+      const res = await fetch(target, {
+        headers: authHeaders(),
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(activeCloudDeviceId ? GET_TIMEOUT_CLOUD_MS : GET_TIMEOUT_LOCAL_MS),
+      });
       const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
       recordApiTrace({ method: 'GET', path: target, status: res.status, ms, ok: res.ok });
       if (!res.ok) {
@@ -512,7 +563,17 @@ export function mapRawDiagnosticEvents(
   });
 }
 
+/** Raw sections of GET /api/snapshot. */
+export interface LiveSnapshot {
+  zones?: Record<string, unknown>;
+  boilerStatus?: Record<string, unknown>;
+  diag?: Record<string, unknown>;
+  ble?: Record<string, unknown>;
+  schedule?: Record<string, unknown>;
+}
+
 export interface LiveFetchResult {
+  snapshot: LiveSnapshot;
   state: HeatingSystemState;
   fwVersion: string;
   gitCommit: string;
@@ -736,7 +797,13 @@ export function parseHist5dPoints(
 
 export async function fetchLiveSystemState(
   prev: HeatingSystemState,
-  opts: { selectedZoneId: number; fetchHeavy: boolean; fetchAlgo?: boolean },
+  opts: {
+    selectedZoneId: number;
+    fetchHeavy: boolean;
+    fetchAlgo?: boolean;
+    /** Reuse the snapshot of a light fetch done moments ago, so the first heavy sync does not request it twice. */
+    snapshot?: LiveSnapshot;
+  },
 ): Promise<LiveFetchResult> {
   // Single consolidated snapshot request (falls back to 5 sequential GETs on older firmware returning 404)
   let zJson: Record<string, unknown>;
@@ -745,7 +812,7 @@ export async function fetchLiveSystemState(
   let bleJson: Record<string, unknown>;
   let sJson: Record<string, unknown>;
   try {
-    const snap = await apiGet<Record<string, unknown>>('api/snapshot');
+    const snap: LiveSnapshot = opts.snapshot ?? (await apiGet<LiveSnapshot>('api/snapshot'));
     zJson = (snap.zones as Record<string, unknown>) ?? {};
     bJson = (snap.boilerStatus as Record<string, unknown>) ?? {};
     dJson = (snap.diag as Record<string, unknown>) ?? {};
@@ -838,7 +905,9 @@ export async function fetchLiveSystemState(
   // Never carry over simulator mock history24h/history5d when syncing with a live board (LAN or Cloud)
   let history5d: GlobalHistoryPoint[] = activeCloudDeviceId && opts.fetchHeavy ? [] : prev.history5d;
   const histByZone: Record<number, ZoneHistoryPoint[]> = {};
-  const outdoorTempNow = Number(zJson.outdoorTemp ?? bJson.outdoorTemp ?? prev.weather.temp);
+  const rawOutdoorTemp = zJson.outdoorTemp ?? bJson.outdoorTemp;
+  const hasOutdoorTemp = typeof rawOutdoorTemp === 'number' && Number.isFinite(rawOutdoorTemp);
+  const outdoorTempNow = Number(rawOutdoorTemp ?? prev.weather.temp);
 
   if (hist24Json && Array.isArray(hist24Json.points)) {
     Object.assign(histByZone, parseHist24Points(hist24Json, rawZones));
@@ -1117,7 +1186,7 @@ export async function fetchLiveSystemState(
     };
   }
 
-  if (!activeCloudDeviceId && (!cachedLocationCoords || opts.fetchHeavy)) {
+  if (!activeCloudDeviceId && opts.fetchHeavy) {
     try {
       const locJson = await apiGet<Record<string, unknown>>('api/setup/location');
       if (typeof locJson.coords === 'string' && locJson.coords.trim().length > 0) {
@@ -1135,10 +1204,8 @@ export async function fetchLiveSystemState(
   const wxCoords = activeCloudDeviceId
     ? sysLoc ?? prev.weather.coords ?? '44.43,26.10'
     : cachedLocationCoords ?? sysLoc ?? prev.weather.coords ?? '44.43,26.10';
-  if (!cachedOpenMeteo || cachedOpenMeteo.coords !== wxCoords || opts.fetchHeavy) {
-    await fetchOpenMeteoForecast(wxCoords);
-  }
-  const wxCache = cachedOpenMeteo;
+  // The forecast is loaded separately (refreshWeather), only the cached copy is used here
+  const wxCache = cachedOpenMeteo?.coords === wxCoords ? cachedOpenMeteo : null;
 
   const nextState: HeatingSystemState = {
     ...prev,
@@ -1163,8 +1230,9 @@ export async function fetchLiveSystemState(
       effectiveTemp:
         bJson.outdoorEffective !== undefined ? Number(bJson.outdoorEffective) : prev.weather.effectiveTemp,
       isDay: wxCache?.isDay ?? (new Date().getHours() >= 7 && new Date().getHours() < 17),
-      code: wxCache?.code ?? (outdoorTempNow <= 0 ? 0 : prev.weather.code),
-      valid: outdoorTempNow > -90,
+      code: wxCache?.code ?? prev.weather.code,
+      valid: hasOutdoorTemp && outdoorTempNow > -90,
+      detailsValid: wxCache ? true : prev.weather.detailsValid === true && prev.weather.coords === wxCoords,
       updatedAt: 'live ESP32',
       forecast: wxCache?.forecast ?? prev.weather.forecast,
     },
@@ -1314,6 +1382,7 @@ export async function fetchLiveSystemState(
     state: nextState,
     fwVersion: String(bJson.firmwareVersion ?? '1.12.01.01'),
     gitCommit: String(bJson.gitCommit ?? '3b71377'),
+    snapshot: { zones: zJson, boilerStatus: bJson, diag: dJson, ble: bleJson, schedule: sJson },
   };
 }
 

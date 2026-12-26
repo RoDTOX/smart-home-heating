@@ -5,6 +5,7 @@ import { CloudAuthScreen, CloudEmptyDevices, CloudTopBar, CloudVerifyBanner, fmt
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, MobileTabBar, type ActiveView } from './components/Header';
 import { BoilerIsland, GasIsland, WeatherIsland } from './components/LeftColumn';
+import { LinkStatusBanner } from './components/LinkStatusBanner';
 import { RightColumn } from './components/RightColumn';
 import { ScheduleView } from './components/ScheduleView';
 import { WeatherBackdrop } from './components/WeatherBackdrop';
@@ -17,6 +18,7 @@ import {
   applyScheduleToZones,
   clearZoneBoost,
   createInitialSystemState,
+  createLiveSeedState,
   DEFAULT_PARAMS,
   executeConsoleCommand,
   OUTDOOR_BAND_LABELS,
@@ -36,6 +38,7 @@ import {
 import {
   apiGet,
   apiPost,
+  applyWeatherCache,
   clearAdminPassword,
   fetchLiveSystemState,
   fetchOtaStatus,
@@ -43,6 +46,7 @@ import {
   getPendingWritesCount,
   hasAdminPassword,
   invalidateWeatherCache,
+  refreshWeather,
   resolveOtaDisplay,
   subscribePendingWrites,
   setAdminPassword,
@@ -52,6 +56,8 @@ import {
   triggerOtaCheck,
   triggerOtaPull,
   triggerSystemReboot,
+  type LiveFetchResult,
+  type LiveSnapshot,
   type OtaPullStatus,
 } from './engine/esp32Api';
 import {
@@ -333,6 +339,11 @@ export const App: React.FC = () => {
   const [liveMode, setLiveMode] = useState<boolean>(false);
   const [liveConnectError, setLiveConnectError] = useState<string | null>(null);
   const [liveFw, setLiveFw] = useState<string | null>(null);
+  // Link health: when the board stops answering the panel must say so instead of showing old values as live
+  const [lastSyncAt, setLastSyncAt] = useState<number>(0);
+  const [pollFailures, setPollFailures] = useState(0);
+  const [historyReady, setHistoryReady] = useState<boolean>(() => isSimForced());
+  const livePullRef = useRef<(forceHeavy?: boolean) => Promise<void>>(async () => {});
   const [otaStatus, setOtaStatus] = useState<OtaPullStatus | null>(null);
   const [otaDismissedVer, setOtaDismissedVer] = useState<string | null>(null);
   const [otaNotesOpen, setOtaNotesOpen] = useState<boolean>(false);
@@ -353,7 +364,7 @@ export const App: React.FC = () => {
   const [cloudWaitingHeartbeat, setCloudWaitingHeartbeat] = useState(false);
   const [localCloudStatus, setLocalCloudStatus] = useState<LocalCloudStatus | null>(null);
   const [system, setSystem] = useState<HeatingSystemState>(
-    () => initialCache ?? createInitialSystemState(),
+    () => initialCache ?? (isSimForced() ? createInitialSystemState() : createLiveSeedState()),
   );
   const [consoleLog, setConsoleLog] = useState<string[]>([
     '[BOOT] Smart Home Heating ESP32 Simulator (FW v1.11.13.10)',
@@ -416,12 +427,17 @@ export const App: React.FC = () => {
     const timer = setInterval(() => {
       setNow(new Date());
       setSystem((prev) =>
-        liveMode ? tickLiveTimers1s(prev) : isSimForced() ? tickSystemState(prev, prev.simSpeed) : prev,
+        liveMode
+          ? linkStaleRef.current
+            ? prev // frozen: countdowns must not run on values the board no longer confirms
+            : tickLiveTimers1s(prev)
+          : isSimForced() ? tickSystemState(prev, prev.simSpeed) : prev,
       );
     }, 1000);
     return () => clearInterval(timer);
   }, [liveMode]);
 
+  const linkStaleRef = React.useRef(false);
   const systemRef = React.useRef(system);
   systemRef.current = system;
   const expandedZoneRef = React.useRef(expandedZoneId);
@@ -614,16 +630,12 @@ export const App: React.FC = () => {
       pendingScheduleModeRef.current = null;
       pendingAwayRef.current = null;
       pendingFlagsRef.current = {};
-      setSystem((prev) => ({
-        ...prev,
-        zones: [],
-        bleSensors: [],
-        dtcs: [],
-        events: [],
-        history5d: [],
-        algoHistory: {},
-        gas: { ...prev.gas, readings: [] },
-      }));
+      // Also reset the ref: the first pull below runs before React re-renders and must not see the previous board
+      const seed = createLiveSeedState();
+      systemRef.current = seed;
+      setSystem(seed);
+      setHistoryReady(false);
+      setLastSyncAt(0);
       try {
         localStorage.setItem('shh-cloud-device-v1', cloudSelectedId);
       } catch {
@@ -634,6 +646,25 @@ export const App: React.FC = () => {
     let cancelled = false;
     let inFlight = false;
     let pollCount = 0;
+    let heavyDue = true;
+    setPollFailures(0);
+
+    // True when the result was applied, false when a local write made it obsolete
+    const commit = (res: LiveFetchResult, startEpoch: number): boolean => {
+      if (cancelled) return false;
+      setLastSyncAt(Date.now());
+      setPollFailures(0);
+      setLiveConnectError(null);
+      if (writeEpochRef.current !== startEpoch || getPendingWritesCount() > 0) return false;
+      const nextState = applyPendingLocks(res.state);
+      setCloudWaitingHeartbeat(false);
+      setLiveMode(true);
+      setLiveReady(true);
+      setLiveFw(`${res.fwVersion} (${res.gitCommit})`);
+      setSystem(nextState);
+      systemRef.current = nextState;
+      return true;
+    };
 
     const pull = async (forceHeavy = false) => {
       if (cancelled || inFlight) return;
@@ -642,24 +673,30 @@ export const App: React.FC = () => {
       const startEpoch = writeEpochRef.current;
       try {
         const isFirst = pollCount === 0;
-        const fetchHeavy = isFirst || forceHeavy || pollCount % 12 === 0;
+        if (forceHeavy || pollCount % 12 === 0) heavyDue = true;
         pollCount++;
-        const res = await fetchLiveSystemState(systemRef.current, {
-          selectedZoneId: expandedZoneRef.current ?? 1,
-          fetchHeavy,
-        });
-        if (!cancelled && writeEpochRef.current === startEpoch && getPendingWritesCount() === 0) {
-          const nextState = applyPendingLocks(res.state);
-          setLiveConnectError(null);
-          setCloudWaitingHeartbeat(false);
-          setLiveMode(true);
-          setLiveReady(true);
-          setLiveFw(`${res.fwVersion} (${res.gitCommit})`);
-          setSystem(nextState);
-          if (!isCloudMode) saveCachedLiveState(nextState);
+        const selectedZoneId = expandedZoneRef.current ?? 1;
+        let snapshot: LiveSnapshot | undefined;
+        if (isFirst) {
+          // Show temperatures and controls after one request; history, gas and events follow
+          const light = await fetchLiveSystemState(systemRef.current, { selectedZoneId, fetchHeavy: false });
+          commit(light, startEpoch);
+          snapshot = light.snapshot;
         }
+        if (cancelled) return;
+        const fetchHeavy = heavyDue;
+        const res = await fetchLiveSystemState(systemRef.current, { selectedZoneId, fetchHeavy, snapshot });
+        if (commit(res, startEpoch)) {
+          if (!isCloudMode) saveCachedLiveState(systemRef.current);
+          if (fetchHeavy) {
+            heavyDue = false;
+            setHistoryReady(true);
+          }
+        }
+        if (fetchHeavy && !cancelled) loadWeather();
       } catch (err) {
         if (!cancelled) {
+          setPollFailures((c) => c + 1);
           const errMsg = err instanceof Error ? err.message : '';
           if (isCloudMode) {
             if (errMsg.includes('HTTP 503')) {
@@ -682,12 +719,21 @@ export const App: React.FC = () => {
       }
     };
 
+    livePullRef.current = pull;
     void pull(true);
     const intervalMs = isCloudMode ? 10000 : 5000;
-    const id = setInterval(() => void pull(false), intervalMs);
+    // A hidden tab or a locked phone does not need data: leave the ESP32 web server free
+    const id = setInterval(() => {
+      if (!document.hidden) void pull(false);
+    }, intervalMs);
+    const onVisible = () => {
+      if (!document.hidden) void pull(false);
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [hubModeChecked, isCloudMode, cloudUser?.id, cloudSelectedId]);
 
@@ -923,6 +969,12 @@ export const App: React.FC = () => {
   const clockSs = String(now.getSeconds()).padStart(2, '0');
   const dateRo = `${DAYS_RO[now.getDay()]}, ${now.getDate()} ${MONTHS_RO[now.getMonth()]} ${now.getFullYear()}`;
 
+  const loadWeather = () => {
+    void refreshWeather(systemRef.current.weather.coords).then((changed) => {
+      if (changed) setSystem((prev) => applyWeatherCache(prev));
+    });
+  };
+
   const triggerLiveRefresh = (fetchHeavy = false, algoZoneId?: number, fetchAlgo = false) => {
     const startEpoch = writeEpochRef.current;
     void fetchLiveSystemState(systemRef.current, {
@@ -931,6 +983,8 @@ export const App: React.FC = () => {
       fetchAlgo,
     })
       .then((res) => {
+        setLastSyncAt(Date.now());
+        setPollFailures(0);
         if (writeEpochRef.current !== startEpoch || getPendingWritesCount() > 0) return;
         const nextState = applyPendingLocks(res.state);
         setLiveMode(true);
@@ -938,6 +992,7 @@ export const App: React.FC = () => {
         setLiveFw(`${res.fwVersion} (${res.gitCommit})`);
         setSystem(nextState);
         saveCachedLiveState(nextState);
+        if (fetchHeavy) loadWeather();
       })
       .catch(() => {});
   };
@@ -1240,8 +1295,13 @@ export const App: React.FC = () => {
 
   const handleRefreshWeather = () => {
     if (liveMode) {
-      triggerLiveRefresh(true);
-      showToast('Date actualizate de pe controler.');
+      const coords = systemRef.current.weather.coords;
+      invalidateWeatherCache();
+      triggerLiveRefresh();
+      void refreshWeather(coords).then((changed) => {
+        if (changed) setSystem((prev) => applyWeatherCache(prev));
+        showToast(changed ? 'Prognoza meteo a fost actualizată.' : 'Prognoza nu este disponibilă acum (fără internet).');
+      });
       return;
     }
     setSystem((prev) => ({
@@ -2045,6 +2105,16 @@ export const App: React.FC = () => {
     onInjectFrostTest: handleInjectFrostTest,
   };
 
+  const cloudDevice = isCloudMode ? cloudDevices.find((d) => d.id === cloudSelectedId) : undefined;
+  const cloudBoardOffline = cloudDevice?.online === false;
+  // One lost packet is normal on Wi-Fi; two failed polls in a row are not
+  const linkLost = liveMode && pollFailures >= 2 && otaStatus?.state !== 'rebooting';
+  const dataStale = linkLost || (liveMode && cloudBoardOffline);
+  linkStaleRef.current = dataStale;
+  const lastSyncHm = lastSyncAt
+    ? new Date(lastSyncAt).toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : '';
+
   const showDashboardChrome =
     liveReady &&
     (isSimForced() || liveMode) &&
@@ -2096,11 +2166,20 @@ export const App: React.FC = () => {
             activeView={activeView}
             clockHm={clockHm}
             awayBusy={awayBusy}
+            stale={dataStale}
             onViewChange={setActiveView}
             onToggleAway={handleToggleAway}
             assistantOpen={assistantOpen}
             voiceActive={voiceActive}
             onToggleAssistant={() => setAssistantOpen((o) => !o)}
+          />
+        )}
+
+        {showDashboardChrome && linkLost && (
+          <LinkStatusBanner
+            lastSyncHm={lastSyncHm}
+            isCloud={isCloudMode}
+            onRetry={() => void livePullRef.current(false)}
           />
         )}
 
@@ -2400,7 +2479,7 @@ export const App: React.FC = () => {
                           onSelectWeatherScene={handleSelectWeatherScene}
                           className="order-1"
                         />
-                        <BoilerIsland state={system} className="order-2" />
+                        <BoilerIsland state={system} stale={dataStale} className="order-2" />
                         <GasIsland
                           state={system}
                           onOpenGasModal={() => setGasModalOpen(true)}
@@ -2415,6 +2494,8 @@ export const App: React.FC = () => {
                             zone={zone}
                             outdoorTemp={system.weather.temp}
                             expanded={expandedZoneId === zone.id}
+                            stale={dataStale}
+                            historyLoading={!historyReady}
                             onToggleExpand={() =>
                               setExpandedZoneId((cur) => (cur === zone.id ? null : zone.id))
                             }
@@ -2426,7 +2507,12 @@ export const App: React.FC = () => {
                       </div>
 
                       <div className="sh-right-col-span order-5 min-w-0 md:order-3 md:col-span-2 lg:col-span-1">
-                        <RightColumn state={system} onClearEvents={handleClearEvents} />
+                        <RightColumn
+                          state={system}
+                          stale={dataStale}
+                          historyLoading={!historyReady}
+                          onClearEvents={handleClearEvents}
+                        />
                       </div>
                     </div>
                   </>

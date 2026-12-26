@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, ChevronDown, Trash2 } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, ChevronDown, Trash2, WifiOff } from 'lucide-react';
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
 import { GlobalTelemetryChart } from './Charts';
@@ -7,10 +7,18 @@ import { getCollapsibleKey, isDesktopExpandedViewport } from './LeftColumn';
 
 interface RightColumnProps {
   state: HeatingSystemState;
+  /** Board not answering: "no alarms" would be a false all-clear */
+  stale?: boolean;
+  historyLoading?: boolean;
   onClearEvents: () => void;
 }
 
-export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }) => {
+export const RightColumn: React.FC<RightColumnProps> = ({
+  state,
+  stale = false,
+  historyLoading = false,
+  onClearEvents,
+}) => {
   const [range, setRange] = useState<'24h' | '5d'>('24h');
   const [chartOpen, setChartOpen] = useState<boolean>(() => {
     try {
@@ -85,6 +93,8 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
   }, [systemOpen, visibleEvents.length, updateEventsFade]);
   const hasDangerAlert = visibleDtcs.some((d) => d.active && d.severity === 'danger');
   const hasWarnAlert = visibleDtcs.some((d) => d.active && d.severity === 'warn');
+  const chartEmpty =
+    range === '24h' ? state.zones.every((z) => z.history24h.length === 0) : state.history5d.length === 0;
 
   return (
     <div className="sh-right-col-inner sh-wall-gap grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 lg:grid-cols-1">
@@ -133,14 +143,24 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                         : { color: 'var(--muted)' }
                     }
                   >
-                    {r}
+                    {r === '24h' ? '24 h' : '5 zile'}
                   </button>
                 ))}
               </div>
             </div>
 
             <div className="mt-2">
-              <GlobalTelemetryChart range={range} zones={state.zones} history5d={state.history5d} />
+              {chartEmpty ? (
+                <div
+                  className="sh-chart-global flex items-center justify-center text-xs"
+                  style={{ color: 'var(--muted)' }}
+                  role="status"
+                >
+                  {historyLoading ? 'Se încarcă istoricul…' : 'Încă nu există istoric.'}
+                </div>
+              ) : (
+                <GlobalTelemetryChart range={range} zones={state.zones} history5d={state.history5d} />
+              )}
             </div>
 
             <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10.5px]" style={{ color: 'var(--muted)' }}>
@@ -175,7 +195,9 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
           className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
         >
           <h2 className="flex items-center gap-2 text-sm font-semibold">
-            {hasDangerAlert ? (
+            {stale ? (
+              <WifiOff className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--muted)' }} aria-hidden="true" />
+            ) : hasDangerAlert ? (
               <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--danger)' }} aria-hidden="true" />
             ) : hasWarnAlert ? (
               <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--warn)' }} aria-hidden="true" />
@@ -188,9 +210,17 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
             {!systemOpen && (
               <span
                 className="font-mono-tabular text-xs font-semibold"
-                style={{ color: hasDangerAlert ? 'var(--danger)' : hasWarnAlert ? 'var(--warn)' : 'var(--ok)' }}
+                style={{
+                  color: stale
+                    ? 'var(--muted)'
+                    : hasDangerAlert
+                      ? 'var(--danger)'
+                      : hasWarnAlert
+                        ? 'var(--warn)'
+                        : 'var(--ok)',
+                }}
               >
-                {hasDangerAlert ? 'Alertă activă' : hasWarnAlert ? 'Atenționare' : 'OK · Fără alarme'}
+                {stale ? 'Fără date live' : hasDangerAlert ? 'Alertă activă' : hasWarnAlert ? 'Atenționare' : 'OK · Fără alarme'}
               </span>
             )}
             <ChevronDown
@@ -205,20 +235,29 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
         {systemOpen && (
           <>
             <ul className="sh-wall-mt mt-3 divide-y" style={{ borderColor: 'var(--border)' }}>
+              {stale && (
+                <li className="pb-2 text-xs" style={{ color: 'var(--muted)' }}>
+                  Alarmele nu pot fi verificate acum. Mai jos este ultima stare primită.
+                </li>
+              )}
               {visibleDtcs.length === 0 ? (
                 <li className="py-1 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="inline-block h-2 w-2 rounded-full" style={{ background: 'var(--ok)' }} aria-hidden="true" />
-                      <span className="text-xs font-semibold">Fără alarme active</span>
+                      <span className="inline-block h-2 w-2 rounded-full" style={{ background: stale ? 'var(--muted)' : 'var(--ok)' }} aria-hidden="true" />
+                      <span className="text-xs font-semibold">
+                        {stale ? 'Fără alarme la ultima sincronizare' : 'Fără alarme active'}
+                      </span>
                     </div>
                     <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-                      Activ · Live
+                      {stale ? 'Neconfirmat' : 'Activ · Live'}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                    Toate camerele și senzorii răspund în parametri.
-                  </p>
+                  {!stale && (
+                    <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+                      Toate camerele și senzorii răspund în parametri.
+                    </p>
+                  )}
                 </li>
               ) : (
                 visibleDtcs.map((d, idx) => (
@@ -266,7 +305,8 @@ export const RightColumn: React.FC<RightColumnProps> = ({ state, onClearEvents }
                 <button
                   type="button"
                   onClick={onClearEvents}
-                  className="sh-spring-tap inline-flex items-center gap-1 rounded-[8px] px-2 py-1 text-[11px] font-semibold hover:opacity-80"
+                  disabled={stale}
+                  className="sh-spring-tap inline-flex items-center gap-1 rounded-[8px] px-2 py-1 text-[11px] font-semibold hover:opacity-80 disabled:opacity-50"
                   style={{ color: 'var(--muted)', background: 'var(--elev)' }}
                   aria-label="Curăță jurnalul de evenimente"
                 >
