@@ -983,6 +983,10 @@ void ThermalZoneManager::getSlotsString(bool weekend, char* out, size_t cap) con
 }
 
 void ThermalZoneManager::setAway(bool away, uint32_t untilEpoch) {
+    setAwayInternal(away, untilEpoch, false, 0);
+}
+
+void ThermalZoneManager::setAwayInternal(bool away, uint32_t untilEpoch, bool autoArrival, uint32_t arrivalLeadMin) {
     App::ControlLock lock;
     uint32_t nextUntil = away ? untilEpoch : 0u;
     paramStore.saveState(StateKey::AwayUntilEpoch, nextUntil);
@@ -995,9 +999,19 @@ void ThermalZoneManager::setAway(bool away, uint32_t untilEpoch) {
         _statuses[i].isManualHold = false;
     }
     saveSchedule();
+    if (away) {
+        diagEngine.recordAwayEvent(EVT_AWAY_ON, nextUntil);
+        eventLog.add(EV_AWAY, 0, RS_USER, 0, 0, 1);
+    } else if (autoArrival) {
+        diagEngine.recordAwayEvent(EVT_AWAY_PREHEAT, arrivalLeadMin);
+        eventLog.add(EV_AWAY, (uint8_t)(arrivalLeadMin > 255u ? 255u : arrivalLeadMin), RS_ARRIVAL, 0, 1, 0);
+    } else {
+        diagEngine.recordAwayEvent(EVT_AWAY_OFF, 0);
+        eventLog.add(EV_AWAY, 0, RS_USER, 0, 1, 0);
+    }
     evaluateSchedule(millis());
     netConsole.printf("[Thermal] Away mode %s (until=%lu)\n",
-                      away ? "ON (all zones at away level)" : "OFF (back to schedule)",
+                      away ? "ON (all zones at away level)" : (autoArrival ? "OFF (arrival pre-heat)" : "OFF (back to schedule)"),
                       (unsigned long)nextUntil);
 }
 
@@ -1041,9 +1055,10 @@ void ThermalZoneManager::evaluateSchedule(uint32_t now) {
             uint32_t nowEpoch = (uint32_t)time(nullptr);
             uint32_t leadSec = (_schedule.isPreHeatEnabled() ? getPreHeatLeadMinutes() : 0u) * 60u;
             if (nowEpoch > 1700000000UL && nowEpoch + leadSec >= untilEpoch) {
+                uint32_t actualLeadMin = (nowEpoch < untilEpoch) ? ((untilEpoch - nowEpoch + 59u) / 60u) : 0u;
                 netConsole.printf("[Thermal] Away return pre-heat reached (now=%lu, until=%lu, lead=%lum) -> resuming schedule\n",
-                                  (unsigned long)nowEpoch, (unsigned long)untilEpoch, (unsigned long)(leadSec / 60u));
-                setAway(false, 0);
+                                  (unsigned long)nowEpoch, (unsigned long)untilEpoch, (unsigned long)actualLeadMin);
+                setAwayInternal(false, 0, true, actualLeadMin);
                 return;
             }
         }

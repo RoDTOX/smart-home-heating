@@ -173,7 +173,7 @@ export interface DtcItem {
 export interface DiagnosticEvent {
   id: number;
   time: string;
-  type: 'dtc-raised' | 'dtc-cleared' | 'restart' | 'admin' | 'safety';
+  type: 'dtc-raised' | 'dtc-cleared' | 'restart' | 'away-on' | 'away-off' | 'away-preheat' | 'admin' | 'safety';
   code: string;
   zone?: number;
   message: string;

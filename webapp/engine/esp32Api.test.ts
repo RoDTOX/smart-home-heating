@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  mapRawDiagnosticEvents,
   parseHist24Points,
   parseHist5dPoints,
   readPointZoneTemp,
@@ -122,4 +123,46 @@ test('parseHist5dPoints averages exact p[11] duty, omits dead/unreported zones, 
   assert.equal(nullDuty[0].boilerDuty, 1);
   assert.equal(nullDuty[0].zoneTemps?.[2], undefined);
   assert.deepEqual(parseHist5dPoints({ points: [] }), []);
+});
+
+test('mapRawDiagnosticEvents formats away-preheat, away-on, away-off and preserves existing types', () => {
+  const zones = [{ id: 1, name: 'Living' }];
+  const untilEpoch = 1798300800;
+  const d = new Date(untilEpoch * 1000);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  const expectedUntil = `${dd}.${mm} ${hh}:${mi}`;
+
+  const mapped = mapRawDiagnosticEvents(
+    [
+      { time: 1798280000, timeValid: true, type: 'away-preheat', code: '', zone: 0, value: 150 },
+      { time: 1798280001, timeValid: true, type: 'away-preheat', code: '', zone: 0, value: 0 },
+      { time: 1798280002, timeValid: true, type: 'away-on', code: '', zone: 0, value: 0 },
+      { time: 1798280003, timeValid: true, type: 'away-on', code: '', zone: 0, value: untilEpoch },
+      { time: 1798280004, timeValid: true, type: 'away-off', code: '', zone: 0, value: 0 },
+      { time: 1798280005, timeValid: true, type: 'restart', code: '', zone: 0, value: 3 },
+      { time: 1798280006, timeValid: true, type: 'dtc-raised', code: 'DTC-101', zone: 1, value: 0 },
+    ],
+    zones,
+  );
+
+  assert.equal(mapped.length, 7);
+  assert.equal(mapped[0].type, 'away-preheat');
+  assert.equal(mapped[0].code, 'AWAY-ARRIVAL');
+  assert.equal(mapped[0].message, 'Mod Plecat încheiat — pre-încălzire pentru sosire (2h 30m înainte).');
+  assert.equal(mapped[1].code, 'AWAY-ARRIVAL');
+  assert.equal(mapped[1].message, 'Mod Plecat încheiat automat la ora de întoarcere.');
+  assert.equal(mapped[2].type, 'away-on');
+  assert.equal(mapped[2].code, 'AWAY-ON');
+  assert.equal(mapped[2].message, 'Mod Plecat activat.');
+  assert.equal(mapped[3].message, `Mod Plecat activat (întoarcere ${expectedUntil}).`);
+  assert.equal(mapped[4].type, 'away-off');
+  assert.equal(mapped[4].code, 'AWAY-OFF');
+  assert.equal(mapped[4].message, 'Mod Plecat dezactivat manual.');
+  assert.equal(mapped[5].code, 'SYS-REBOOT');
+  assert.equal(mapped[5].message, 'Repornire sistem finalizată.');
+  assert.equal(mapped[6].code, 'DTC-101');
+  assert.ok(mapped[6].message.includes('activ (Z1 · Living)'));
 });

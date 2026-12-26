@@ -32,7 +32,7 @@ enum class Dtc : uint8_t {
 
 // FR-62: event history, a ring of EVENT_RING_SIZE records of 16 bytes kept in one LittleFS file
 #define EVENT_RING_SIZE 50
-enum EventType : uint8_t { EVT_DTC_RAISED = 0, EVT_DTC_CLEARED = 1, EVT_RESTART = 2 };
+enum EventType : uint8_t { EVT_DTC_RAISED = 0, EVT_DTC_CLEARED = 1, EVT_RESTART = 2, EVT_AWAY_ON = 3, EVT_AWAY_OFF = 4, EVT_AWAY_PREHEAT = 5 };
 struct EventRecord {
     uint32_t time;     // epoch seconds when flags bit 0 is set, else uptime seconds
     uint32_t value;    // restart: esp_reset_reason_t; DTC: repeats beyond the hourly limit
@@ -100,6 +100,7 @@ public:
 
     // Event history (FR-62)
     void recordRestart(uint32_t resetReason);
+    void recordAwayEvent(EventType type, uint32_t value = 0);
     String eventsJson() const;
     void clearEvents();
 

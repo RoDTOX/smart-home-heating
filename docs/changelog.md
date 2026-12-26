@@ -7,6 +7,11 @@ Entries before 29.10.2026 (the system before the lean clean-up):
 
 ## [26.12.2026] - Critical Signed OTA Auto-Install (`criticalSig`), History Reset & Hub AI Proxy
 
+- **Away mode & automatic arrival pre-heat event logging (`include/EventLog.h`, `src/EventLog.cpp`, `include/DiagnosticEngine.h`, `src/DiagnosticEngine.cpp`, `include/ThermalZoneManager.h`, `src/ThermalZoneManager.cpp`, `webapp/engine/types.ts`, `webapp/engine/esp32Api.ts`, `webapp/engine/esp32Api.test.ts`):**
+  - Appended `EV_AWAY` and `RS_ARRIVAL` to `EventLog` (preserving 16 B binary compatibility with existing `/evlog_*.bin`).
+  - Extended `DiagnosticEngine::EventType` with `EVT_AWAY_ON`, `EVT_AWAY_OFF`, and `EVT_AWAY_PREHEAT` (preserving 16 B `EventRecord` layout), narrowed DTC logging/rate-limiting guards to `EVT_DTC_RAISED || EVT_DTC_CLEARED`, and formatted `value` as `%lu` in `eventsJson()`.
+  - Logged Away start (`untilEpoch`), manual stop, and automatic arrival pre-heat (`actualLeadMin`) inside `ThermalZoneManager::setAwayInternal()` before `evaluateSchedule()`.
+  - Extracted `mapRawDiagnosticEvents()` in `webapp/engine/esp32Api.ts` with Romanian UI messages for `away-on`, `away-off`, and `away-preheat`, and added unit test coverage in `webapp/engine/esp32Api.test.ts`.
 - **Setpoint command coalescing & UI latest-wins debounce (`hub/db.py`, `hub/server.py`, `tests/test_hub.py`, `webapp/App.tsx`):**
   - Added per-zone `/api/zones/setpoint` coalescing in `HubDB.enqueue_command()` so rapid setpoint updates supersede earlier `pending` entries for the same zone (waking any waiting HTTP thread immediately) instead of hitting `CMD_MAX_PENDING_PER_DEVICE = 8` (`command_queue_full`).
   - Increased setpoint debounce in `webapp/App.tsx` (`900 ms` Cloud / `600 ms` local), added per-zone sequence guard (`setpointSeqRef`) so stale responses/errors never overwrite newer targets, and extended optimistic hold during Cloud round-trips.

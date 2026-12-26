@@ -20,13 +20,14 @@ enum EvType : uint8_t {
     EV_TIME_SYNC,   // old / new = uptime s at that moment, high / low 16 bits
     EV_DTC,         // subject = Dtc index, zone, new 1 raised, 0 cleared
     EV_DROPPED,     // new = entries lost
+    EV_AWAY,        // away mode change: old / new 0 or 1, subject = arrival pre-heat minutes (0..255)
     EV_TYPE_COUNT
 };
 
 enum EvReason : uint8_t {
     RS_NONE = 0, RS_BOOT, RS_DEMAND, RS_NO_DEMAND, RS_MANUAL, RS_FROST, RS_SENSOR_LOSS, RS_OVERRUN_END,
     RS_EXERCISE, RS_CONFIG, RS_SAFETY, RS_USER, RS_QUEUE, RS_HEARTBEAT, RS_GUARD_RUN, RS_GUARD_PAUSE,
-    RS_GUARD_COOLDOWN, RS_INTERLOCK, RS_DEMAND_LOST, RS_PUMP_GUARD, RS_WIFI,
+    RS_GUARD_COOLDOWN, RS_INTERLOCK, RS_DEMAND_LOST, RS_PUMP_GUARD, RS_WIFI, RS_ARRIVAL,
     RS_COUNT
 };
 

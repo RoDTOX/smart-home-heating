@@ -405,6 +405,113 @@ function formatEpochDateTimeSec(epochSec: number, timeValid = true): string {
   return `${dd}.${mm} ${hh}:${mi}:${ss}`;
 }
 
+function dtcLabel(code: string): string {
+  const map: Record<string, string> = {
+    'DTC-101': 'Senzor fără semnal',
+    'DTC-102': 'Baterie slabă la senzor',
+    'DTC-103': 'Temperatură în afara limitelor',
+    'DTC-104': 'Senzor instabil (salturi)',
+    'DTC-105': 'Semnal slab la senzor',
+    'DTC-201': 'Pauză protecție comenzi centrală',
+    'DTC-202': 'Zonă fără efect termic',
+    'DTC-203': 'Supratemperatură zonă',
+    'DTC-204': 'Centrală nu încălzește',
+    'DTC-301': 'Calibrare termică resetată',
+    'DTC-302': 'Ceas nesincronizat la internet',
+    'DTC-303': 'Revenire automată la versiunea anterioară',
+    'DTC-304': 'Autotest sistem eșuat',
+    'DTC-401': 'Semnal Wi-Fi slab',
+    'DTC-402': 'Memorie internă încărcată temporar',
+    'DTC-403': 'Parolă implicită activă',
+  };
+  return map[code] ?? 'Atenționare sistem';
+}
+
+function formatShortEpochDateTime(epochSec: number): string {
+  const d = new Date(epochSec * 1000);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}.${mm} ${hh}:${mi}`;
+}
+
+function formatLeadMinutes(totalMin: number): string {
+  if (totalMin >= 60) {
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  return `${totalMin} min`;
+}
+
+export function mapRawDiagnosticEvents(
+  rawEvents: Record<string, unknown>[],
+  zones: Array<{ id: number; name: string }>,
+): DiagnosticEvent[] {
+  return rawEvents.slice(0, 15).map((ev, idx) => {
+    const tRaw = String(ev.type ?? 'safety');
+    const evType: DiagnosticEvent['type'] =
+      tRaw === 'dtc-raised' ||
+      tRaw === 'dtc-cleared' ||
+      tRaw === 'restart' ||
+      tRaw === 'away-on' ||
+      tRaw === 'away-off' ||
+      tRaw === 'away-preheat' ||
+      tRaw === 'admin'
+        ? tRaw
+        : 'safety';
+    const code = String(ev.code ?? '');
+    const zId = Number(ev.zone ?? 0);
+    const zObj = zId > 0 ? zones.find((z) => z.id === zId) : undefined;
+    const zName =
+      zId > 0
+        ? `Z${zId}${zObj && zObj.name !== `Zona ${zId}` ? ` · ${zObj.name}` : ''}`
+        : '';
+    const desc = code ? dtcLabel(code) : 'Eveniment';
+    let msg: string;
+    let outCode = code;
+    if (evType === 'restart') {
+      msg = 'Repornire sistem finalizată.';
+      outCode = code || 'SYS-REBOOT';
+    } else if (evType === 'away-preheat') {
+      const leadMin = Math.max(0, Math.round(Number(ev.value ?? 0)));
+      msg =
+        leadMin > 0
+          ? `Mod Plecat încheiat — pre-încălzire pentru sosire (${formatLeadMinutes(leadMin)} înainte).`
+          : 'Mod Plecat încheiat automat la ora de întoarcere.';
+      outCode = 'AWAY-ARRIVAL';
+    } else if (evType === 'away-on') {
+      const untilEp = Number(ev.value ?? 0);
+      msg =
+        untilEp > 1700000000
+          ? `Mod Plecat activat (întoarcere ${formatShortEpochDateTime(untilEp)}).`
+          : 'Mod Plecat activat.';
+      outCode = 'AWAY-ON';
+    } else if (evType === 'away-off') {
+      msg = 'Mod Plecat dezactivat manual.';
+      outCode = 'AWAY-OFF';
+    } else if (evType === 'dtc-raised') {
+      msg = `${desc} activ${zName ? ` (${zName})` : ''}`;
+      outCode = code || 'INFO';
+    } else if (evType === 'dtc-cleared') {
+      msg = `${desc} rezolvat${zName ? ` (${zName})` : ''}`;
+      outCode = code || 'INFO';
+    } else {
+      msg = `${desc} (${String(ev.value ?? '')})`;
+      outCode = code || 'INFO';
+    }
+    return {
+      id: idx + 1,
+      time: formatEpochDateTimeSec(Number(ev.time ?? 0), ev.timeValid !== false),
+      type: evType,
+      code: outCode,
+      zone: zId > 0 ? zId : undefined,
+      message: msg,
+    };
+  });
+}
+
 export interface LiveFetchResult {
   state: HeatingSystemState;
   fwVersion: string;
@@ -824,28 +931,6 @@ export async function fetchLiveSystemState(
         ? prev.gas.readings
         : [];
 
-  const dtcLabel = (code: string): string => {
-    const map: Record<string, string> = {
-      'DTC-101': 'Senzor fără semnal',
-      'DTC-102': 'Baterie slabă la senzor',
-      'DTC-103': 'Temperatură în afara limitelor',
-      'DTC-104': 'Senzor instabil (salturi)',
-      'DTC-105': 'Semnal slab la senzor',
-      'DTC-201': 'Pauză protecție comenzi centrală',
-      'DTC-202': 'Zonă fără efect termic',
-      'DTC-203': 'Supratemperatură zonă',
-      'DTC-204': 'Centrală nu încălzește',
-      'DTC-301': 'Calibrare termică resetată',
-      'DTC-302': 'Ceas nesincronizat la internet',
-      'DTC-303': 'Revenire automată la versiunea anterioară',
-      'DTC-304': 'Autotest sistem eșuat',
-      'DTC-401': 'Semnal Wi-Fi slab',
-      'DTC-402': 'Memorie internă încărcată temporar',
-      'DTC-403': 'Parolă implicită activă',
-    };
-    return map[code] ?? 'Atenționare sistem';
-  };
-
   const mapDtcSeverity = (raw: unknown): 'ok' | 'warn' | 'danger' => {
     const s = String(raw ?? '').toUpperCase();
     if (s === 'DANGER' || s === 'ERROR' || s === 'CRITICAL') return 'danger';
@@ -891,37 +976,7 @@ export async function fetchLiveSystemState(
 
   const events: DiagnosticEvent[] =
     eventsJson && Array.isArray(eventsJson.events)
-      ? (eventsJson.events as Record<string, unknown>[]).slice(0, 15).map((ev, idx) => {
-          const tRaw = String(ev.type ?? 'safety');
-          const evType: DiagnosticEvent['type'] =
-            tRaw === 'dtc-raised' || tRaw === 'dtc-cleared' || tRaw === 'restart' || tRaw === 'admin'
-              ? tRaw
-              : 'safety';
-          const code = String(ev.code ?? '');
-          const zId = Number(ev.zone ?? 0);
-          const zObj = zId > 0 ? zones.find((z) => z.id === zId) : undefined;
-          const zName =
-            zId > 0
-              ? `Z${zId}${zObj && zObj.name !== `Zona ${zId}` ? ` · ${zObj.name}` : ''}`
-              : '';
-          const desc = code ? dtcLabel(code) : 'Eveniment';
-          const msg =
-            evType === 'restart'
-              ? 'Repornire sistem finalizată.'
-              : evType === 'dtc-raised'
-                ? `${desc} activ${zName ? ` (${zName})` : ''}`
-                : evType === 'dtc-cleared'
-                  ? `${desc} rezolvat${zName ? ` (${zName})` : ''}`
-                  : `${desc} (${String(ev.value ?? '')})`;
-          return {
-            id: idx + 1,
-            time: formatEpochDateTimeSec(Number(ev.time ?? 0), ev.timeValid !== false),
-            type: evType,
-            code: code || (evType === 'restart' ? 'SYS-REBOOT' : 'INFO'),
-            zone: zId > 0 ? zId : undefined,
-            message: msg,
-          };
-        })
+      ? mapRawDiagnosticEvents(eventsJson.events as Record<string, unknown>[], zones)
       : !opts.fetchHeavy
         ? prev.events
         : [];

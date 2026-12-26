@@ -114,7 +114,8 @@ void DiagnosticEngine::flushEvents() {
 }
 
 void DiagnosticEngine::addEvent(EventType type, uint8_t code, uint8_t zone, uint32_t value) {
-  if (type != EVT_RESTART)  // FR-62.1: every raise and clear, without the hourly limit of the 50-entry ring
+  const bool isDtcEvent = (type == EVT_DTC_RAISED || type == EVT_DTC_CLEARED);
+  if (isDtcEvent)  // FR-62.1: every raise and clear, without the hourly limit of the 50-entry ring
     eventLog.add(EV_DTC, code, RS_NONE, zone, 0, type == EVT_DTC_RAISED ? 1 : 0);
   time_t epoch = time(nullptr);
   bool epochValid = epoch > 1700000000;
@@ -122,7 +123,7 @@ void DiagnosticEngine::addEvent(EventType type, uint8_t code, uint8_t zone, uint
   uint8_t flags = epochValid ? 1 : 0;
 
   // At most EVENT_REPEAT_LIMIT records per hour for one code and zone; repeats are counted in the last one
-  if (type != EVT_RESTART) {
+  if (isDtcEvent) {
     uint8_t seen = 0;
     int8_t lastSlot = -1;
     for (uint8_t i = 0; i < _evCount; i++) {
@@ -160,8 +161,12 @@ void DiagnosticEngine::recordRestart(uint32_t resetReason) {
   addEvent(EVT_RESTART, EVENT_NO_CODE, 0, resetReason);
 }
 
+void DiagnosticEngine::recordAwayEvent(EventType type, uint32_t value) {
+  addEvent(type, EVENT_NO_CODE, 0, value);
+}
+
 String DiagnosticEngine::eventsJson() const {
-  static const char *TYPES[] = {"dtc-raised", "dtc-cleared", "restart"};
+  static const char *TYPES[] = {"dtc-raised", "dtc-cleared", "restart", "away-on", "away-off", "away-preheat"};
   String json;
   json.reserve(40 + _evCount * 92);
   char buf[128];
@@ -170,14 +175,14 @@ String DiagnosticEngine::eventsJson() const {
   for (uint8_t i = 0; i < _evCount; i++) {
     const EventRecord &e = _events[(_evHead + EVENT_RING_SIZE - 1 - i) % EVENT_RING_SIZE];
     int n = snprintf(buf, sizeof(buf),
-                     "%s{\"time\":%lu,\"timeValid\":%s,\"type\":\"%s\",\"code\":\"%s\",\"zone\":%u,\"value\":%d}",
+                     "%s{\"time\":%lu,\"timeValid\":%s,\"type\":\"%s\",\"code\":\"%s\",\"zone\":%u,\"value\":%lu}",
                      i > 0 ? "," : "",
                      (unsigned long)e.time,
                      (e.flags & 1) ? "true" : "false",
-                     TYPES[e.type < 3 ? e.type : 0],
+                     TYPES[e.type < 6 ? e.type : 0],
                      (e.code < DTC_COUNT ? DTC_TABLE[e.code].code : ""),
                      (unsigned)e.zone,
-                     (int)e.value);
+                     (unsigned long)e.value);
     if (n > 0) json += buf;
   }
   json += "]}";

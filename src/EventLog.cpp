@@ -16,12 +16,12 @@ static const uint32_t EV_DEDUPE_MS = 10000UL;
 
 static const char *const TYPE_NAMES[EV_TYPE_COUNT] = {
     "", "out", "rf", "refused", "pending", "interlock", "overrun", "frost", "sensor",
-    "mode", "boot", "warmup", "time-sync", "dtc", "dropped"};
+    "mode", "boot", "warmup", "time-sync", "dtc", "dropped", "away"};
 
 static const char *const REASON_NAMES[RS_COUNT] = {
     "none", "boot", "demand", "no-demand", "manual", "frost", "sensor-loss", "overrun-end", "exercise",
     "config", "safety", "user", "queue", "heartbeat", "guard-run", "guard-pause", "guard-cooldown",
-    "interlock", "demand-lost", "pump-guard", "wifi"};
+    "interlock", "demand-lost", "pump-guard", "wifi", "arrival"};
 
 const char *EventLog::typeName(uint8_t type) { return type < EV_TYPE_COUNT ? TYPE_NAMES[type] : ""; }
 const char *EventLog::reasonName(uint8_t reason) { return reason < RS_COUNT ? REASON_NAMES[reason] : "none"; }

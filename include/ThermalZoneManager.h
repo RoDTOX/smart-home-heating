@@ -312,6 +312,7 @@ private:
     uint8_t _lastDay = 0;
     bool _runtimeDirty = false;
     void clearZoneSlot(size_t index);
+    void setAwayInternal(bool away, uint32_t untilEpoch, bool autoArrival, uint32_t arrivalLeadMin);
     uint32_t _lastScheduleEvalMs;
 
     ModeManager _mode;
