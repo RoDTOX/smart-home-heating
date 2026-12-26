@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hartă termică și Magistrala, cu gesturi</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overscroll-behavior:none}
+body{background:#d5dadb;color:#14191c;font:16px/1.35 "Segoe UI Variable Text","Segoe UI",-apple-system,Roboto,sans-serif;font-variant-numeric:tabular-nums}
+main{display:flex;justify-content:center;gap:56px;padding:28px 20px 40px}
+.idea{width:390px} .idea h2{font-size:22px;line-height:1.2;font-weight:650} .idea p{margin:4px 0 12px;color:#3d474c;min-height:66px}
+.tabs{display:none}
+.ph{position:relative;width:100%;height:844px;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--ff);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:ns-resize}
+.ph canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.top{position:absolute;left:20px;right:20px;top:16px;display:flex;justify-content:space-between;gap:12px;font-size:17px;pointer-events:none} .top b{font-weight:650}
+.hit{position:absolute;-webkit-tap-highlight-color:transparent;outline-offset:-2px} .hit:focus-visible,button:focus-visible{outline:3px solid var(--ink,#14191c)}
+.ctl{position:absolute;left:16px;right:16px;bottom:16px;height:68px;display:grid;grid-template-columns:76px 1fr 76px;text-align:center;background:var(--cb);color:var(--ci);border-radius:var(--r);overflow:hidden;cursor:default}
+.ctl button{font:300 32px/1 var(--ff);color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation;transition:background-color .15s} .ctl button:active{background:var(--ca)}
+.ctl .mid{display:flex;flex-direction:column;align-items:center;justify-content:center;font:400 15px/1.15 var(--ff)} .ctl .mid b{font-size:27px;font-weight:650} .ctl .mid[disabled]{cursor:default;background:none} .ctl .un span{text-decoration:underline;text-underline-offset:3px}
+@media(max-width:860px){body{display:flex;flex-direction:column}main{flex:1;min-height:0;padding:0;gap:0}.tabs{display:grid;grid-template-columns:1fr 1fr}.tabs button{min-height:46px;font:inherit;background:none;border:0;color:#3d474c}.tabs [aria-pressed=true]{color:#14191c;font-weight:650;box-shadow:inset 0 -3px #14191c}.idea{display:none;width:100%;max-width:480px;flex-direction:column}.idea.on{display:flex}.idea h2{display:none}.idea p{margin:0;padding:8px 16px;font-size:15px;min-height:0}.ph{flex:1;height:auto;min-height:0}}
+#k3{--ff:"Segoe UI Variable Display","Segoe UI",-apple-system,Roboto,sans-serif;--bg:#f1e8d6;--ink:#10242e;--cb:#10242e;--ci:#f6efe1;--ca:#d9481c;--r:34px}
+#k6{--ff:"Segoe UI Variable Display","Segoe UI",-apple-system,Roboto,sans-serif;--bg:#eaf0ef;--ink:#10222b;--cb:#10222b;--ci:#fff;--ca:#ff5a1f;--r:14px}
+</style>
+</head>
+<body><div class="tabs"><button data-tab="3">Hartă termică</button><button data-tab="6">Magistrala</button></div><main></main>
+<script>
+// Date demonstrative, accelerate: camerele care se incalzesc urca 0,1 grade la 2,5 s.
+const Z=[['Living',23.2,23],['Dormitor copii',22.6,23],['Dormitor mare',22.1,23.5],['Bucătărie',22,22],['Birou',20.9,22.5],['Baie',24.1,24]].map(([n,t,w],i)=>({n,t,t0:t,w,p:t,q:w,h:0,g:0,i}));
+let sel=4;const TAU=Math.PI*2,still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const cl=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)),ez=x=>1-Math.pow(1-cl(x),3),f1=v=>v.toFixed(1).replace('.',','),rnd=n=>{const x=Math.sin(n*127.1+31.7)*43758.5453;return x-Math.floor(x)};
+const hot=z=>z.t<z.w-.05,mins=z=>Math.max(4,Math.round((z.w-z.t)*40/4)*4),st=z=>hot(z)?`gata în ${mins(z)} min`:`dorită ${f1(z.w)}°`;
+const hx=s=>[1,3,5].map(i=>parseInt(s.substr(i,2),16)),mix=(a,b,k)=>{a=hx(a);b=hx(b);return`rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*cl(k)))})`};
+
+let F='';
+const tx=(c,s,x,y,z,col,al='center',wt=650)=>{c.font=`${wt} ${z}px ${F}`;c.textAlign=al;c.textBaseline='alphabetic';c.fillStyle=col;c.fillText(s,x,y)};
+const name=(c,z,x,y,sz,col,al='center')=>{tx(c,z.n,x,y,sz,col,al,z.i==sel?700:500);if(z.i==sel){const w=c.measureText(z.n).width,l=al=='center'?x-w/2:al=='right'?x-w:x;c.fillRect(l,y+5,w,2)}};
+const lin=(c,y0,y1,...s)=>{const g=c.createLinearGradient(0,y0,0,y1);s.forEach(([o,k])=>g.addColorStop(o,k));return g};
+const glow=(c,x,y,r,rgb,a)=>{const g=c.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,`rgba(${rgb},${a})`);g.addColorStop(.4,`rgba(${rgb},${a*.4})`);g.addColorStop(1,`rgba(${rgb},0)`);c.fillStyle=g;c.fillRect(x-r,y-r,2*r,2*r)};
+
+
+/* Gestul curent. kind: room (o camera), all (doua degete), flame (flacara trasa din centrala) */
+const PX=12;let G={kind:'',i:4,dir:1,sub:0,on:false,o:null,until:0},touched=0,used=false,undo=null;
+const dimm=(o,i)=>1-.65*o.la*(G.kind=='room'&&G.i==i?1:.35);
+const lines={M:(c,x,y,u,k,a)=>{c.globalAlpha=a;c.strokeStyle=k;c.lineWidth=2.4;c.lineCap='round';c.lineJoin='round';c.beginPath();c.moveTo(x-6,y+u*5);c.lineTo(x,y);c.lineTo(x+6,y+u*5);c.stroke();c.globalAlpha=1}};
+// sageti care respira: arata ca numarul se poate trage
+function hint(c,o,i,x1,y1,x2,y2,k){const a=(i==sel?1:used?0:.55)*ez((o.s-1.6)/1)*(1-o.la);if(a<.02)return;const b=(Math.sin(T*2.6)+1)/2;lines.M(c,x1,y1-3*b,1,k,a*(.45+.55*b));lines.M(c,x2,y2+3*b,-1,k,a*(.45+.55*b))}
+// lupa: roata cu valori, mereu langa deget, niciodata sub el
+function lens(c,o,w,h,st2){const a=o.la;if(a<.01||G.kind=='flame'||(G.kind!='all'&&!(G.i>=0)))return;const all=G.kind=='all',z=Z[G.i],R=82,x=all?w/2:cl(o.fx+(o.fx<w/2?150:-150),R+10,w-R-10),y=cl(all?h*.42:o.fy-14,R+44,h-R-104),H=all?Z.some(hot):hot(z),e=1-(1-a)*(1-a);
+ c.save();c.translate(x,y);c.scale(.7+.3*e,.7+.3*e);c.globalAlpha=a;c.shadowColor='rgba(6,20,28,.35)';c.shadowBlur=26;c.shadowOffsetY=8;c.fillStyle=st2?'#fff':'#10242e';c.beginPath();c.arc(0,0,R,0,TAU);c.fill();c.shadowColor='transparent';
+ const ink=st2?'#10222b':'#f6efe1',A=v=>Math.PI*.75+(v-15)/13*Math.PI*1.5;
+ if(!all){c.lineWidth=5;c.lineCap='round';c.strokeStyle=st2?'#d3dddd':'#2c4552';c.beginPath();c.arc(0,0,R-9,A(15),A(28));c.stroke();const p=Math.min(z.t,z.w),q=Math.max(z.t,z.w);c.strokeStyle=H?'#ff6a2b':'#7fb6bd';c.beginPath();c.arc(0,0,R-9,A(p),A(q)+.001);c.stroke();c.fillStyle=ink;c.beginPath();c.arc(Math.cos(A(z.w))*(R-9),Math.sin(A(z.w))*(R-9),6.5,0,TAU);c.fill()}
+ else{c.lineWidth=5;c.strokeStyle='#ff6a2b';c.beginPath();c.arc(0,0,R-9,0,TAU);c.stroke()}
+ c.save();c.beginPath();c.rect(-R,-47,2*R,94);c.clip();const base=all?G.sum:z.w,sub=G.on?cl(G.sub/PX,-1,1):0;
+ for(let k=-3;k<=3;k++){const v=+(base+k*.1).toFixed(1),d=k-sub,yy=-Math.sin(cl(d*.5,-1.5,1.5))*50,sc=Math.cos(cl(d*.5,-1.5,1.5));if(!all&&(v<15||v>28))continue;const f=Math.max(0,1-Math.abs(d));c.globalAlpha=a*(.12+.88*Math.pow(sc,5))*(Math.abs(d)<.6?1:.55);c.save();c.translate(0,yy);c.scale(1,.35+.65*sc);tx(c,(all?(v>0?'+':v<0?'−':'')+f1(Math.abs(v)):f1(v))+'°',3,13+4*f,19+23*f,ink,'center',f>.5?700:500);c.restore()}
+ c.restore();c.globalAlpha=a;tx(c,all?'Toată casa':'dorită',0,-49,14,ink,'center',600);tx(c,all?(Z.filter(hot).length+' încălzesc'):H?`~${mins(z)} min`:'fără căldură',0,60,14,H?(st2?'#b93a08':'#ffb07f'):(st2?'#48595f':'#a9c3c8'),'center',650);c.restore()}
+// flacara luata cu degetul din centrala
+function flame(c,o,w,h){const a=G.kind=='flame'?o.la:0;if(a<.02)return;c.save();o.trail.forEach((p,k)=>{const q=k/o.trail.length;c.globalAlpha=a*q*.55;c.fillStyle=q>.6?'#ff5a1f':'#ff9a5c';c.beginPath();c.arc(p[0]+Math.sin(T*9+k)*3*(1-q),p[1],2+13*q,0,TAU);c.fill()});c.globalAlpha=a;const y=o.fy-46;c.translate(o.fx,y);const pulse=1+.05*Math.sin(T*12);c.scale(pulse,pulse);c.fillStyle='#10222b';c.beginPath();c.arc(0,0,33,0,TAU);c.fill();const fl=(z,k)=>{const b=Math.sin(T*9)*3;c.fillStyle=k;c.beginPath();c.moveTo(b,-23*z);c.bezierCurveTo(5*z,-11*z,17*z,-5*z,15*z,8*z);c.bezierCurveTo(14*z,21*z,-14*z,21*z,-15*z,8*z);c.bezierCurveTo(-16*z,-1*z,-7*z,-4*z,b,-23*z);c.fill()};fl(1,'#ff5a1f');c.translate(0,5);fl(.55,'#ffc14d');c.restore();
+ if(G.i>=0){const z=Z[G.i];c.globalAlpha=a;c.font=`650 16px ${F}`;const s=`${z.n}: ${f1(boost(z))}°`,tw=c.measureText(s).width+28,x=cl(o.fx,tw/2+8,w-tw/2-8),yy=Math.max(26,o.fy-104);c.fillStyle='#10222b';c.beginPath();c.roundRect(x-tw/2,yy-18,tw,34,17);c.fill();tx(c,s,x,yy+5,16,'#fff');c.globalAlpha=1}}
+const boost=z=>cl(+(Math.max(z.w,z.t)+.5).toFixed(1),15,28);
+
+let GL=null;function glInit(cv){const g=cv.getContext('webgl2',{antialias:false});if(!g)return null;const sh=(t,s)=>{const o=g.createShader(t);g.shaderSource(o,s);g.compileShader(o);if(!g.getShaderParameter(o,g.COMPILE_STATUS))console.error(g.getShaderInfoLog(o));return o};const p=g.createProgram();
+ g.attachShader(p,sh(g.VERTEX_SHADER,`#version 300 es
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`));
+ g.attachShader(p,sh(g.FRAGMENT_SHADER,`#version 300 es
+precision highp float;uniform vec2 R;uniform float t;uniform vec4 z[6];uniform vec4 u;out vec4 o;
+float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+float fb(vec2 p){return n(p)*.55+n(p*2.03+7.)*.29+n(p*4.1+3.)*.16;}
+vec3 pal(float v){vec3 a=vec3(.045,.16,.29),b=vec3(.13,.45,.56),c=vec3(.52,.76,.76),d=vec3(.955,.915,.83),e=vec3(.98,.76,.54);
+ return v<-1.?mix(a,b,smoothstep(-1.7,-1.,v)):v<-.45?mix(b,c,(v+1.)/.55):v<0.?mix(c,d,smoothstep(-.45,-.02,v)):mix(d,e,smoothstep(0.,.5,v));}
+void main(){vec2 p=gl_FragCoord.xy/R.x;p.y=R.y/R.x-p.y;vec2 q=p+(vec2(fb(p*2.6+t*.05),fb(p*2.6+9.-t*.04))-.5)*.34;vec2 e=p-u.xy;float fd=length(e),fb2=exp(-fd*fd/.03)*u.z;q+=normalize(e+1e-4)*sin(fd*62.-t*9.)*.022*fb2;q-=e*fb2*.45;
+ float W=0.,V=0.,H=0.;for(int i=0;i<6;i++){float d=distance(q,z[i].xy);float w=1./pow(d*d+.012,2.);W+=w;V+=w*z[i].z;float r=fract(t*.13+float(i)*.37);
+  H+=z[i].w*(1.-r)*smoothstep(0.,.12,r)*exp(-pow((d-.05-r*.27)/(.016+.03*r),2.));}
+ float v=V/W+(fb(p*4.+t*.06)-.5)*.16;vec3 c=pal(v);
+ float k=v*7.,f=abs(fract(k-.5)-.5)/fwidth(k);c=mix(c,v<-.6?c+.16:c*.72,(1.-smoothstep(.4,1.5,f))*.55);
+ c=mix(c,vec3(.93,.33,.10),clamp(H,0.,1.)*.88);c=mix(c,u.w>0.?vec3(.96,.42,.13):vec3(.10,.42,.60),exp(-fd*fd/.0085)*u.z*.72);float rg=abs(fd-.17);c=mix(c,u.w>0.?vec3(1.,.72,.42):vec3(.62,.86,.92),(1.-smoothstep(0.,.006,rg))*u.z*.8);c+=(h(gl_FragCoord.xy)-.5)*.022;o=vec4(c,1);}`));
+ g.linkProgram(p);g.useProgram(p);return{g,R:g.getUniformLocation(p,'R'),t:g.getUniformLocation(p,'t'),z:g.getUniformLocation(p,'z'),f:g.getUniformLocation(p,'u')}}
+const mp=(w,h,i)=>[w*(i%2?.72:.27),h*(.185+(i/2|0)*.235+(i%2?.075:0))];
+function harta(c,w,h,T,s,o){c.clearRect(0,0,w,h);const e=ez(s/1.8);if(GL===null)GL=glInit(o.gl)||false;
+ if(GL){const g=GL.g;if(o.gl.width!=Math.round(w*1.25)||o.gl.height!=Math.round(h*1.25)){o.gl.width=Math.round(w*1.25);o.gl.height=Math.round(h*1.25)}g.viewport(0,0,o.gl.width,o.gl.height);g.uniform2f(GL.R,o.gl.width,o.gl.height);g.uniform1f(GL.t,T);g.uniform4fv(GL.z,Z.flatMap((z,i)=>{const[x,y]=mp(w,h,i);return[x/w,(y-6)/w,(z.p-z.q)*e,z.h*e*(.55+.45*cl((z.q-z.p)/1.2))]}));g.uniform4f(GL.f,o.fx/w,o.fy/w,o.fa,G.dir);g.drawArrays(g.TRIANGLES,0,3)}
+ else{c.fillStyle='#f1e8d6';c.fillRect(0,0,w,h);Z.forEach((z,i)=>{const[x,y]=mp(w,h,i);glow(c,x,y,130,'33,115,143',cl((z.q-z.p)/1.4))})}
+ Z.forEach((z,i)=>{const[x,y]=mp(w,h,i),k=(z.p-z.q)<-.85?'#fff':'#10242e';c.globalAlpha=ez((s-.3-i*.1)/.8)*dimm(o,i);tx(c,f1(z.t)+'°',x+4,y+10,50,k,'center',650);name(c,z,x,y-34,16,k);tx(c,st(z),x,y+34,15,k,'center',500);c.globalAlpha=1;hint(c,o,i,x,y-60,x,y+50,k)});lens(c,o,w,h,0)}
+
+const mt=(w,h,i)=>{const L=i<3,row=i%3,k=L?2-row:3+row,x=w/2+(k-2.5)*12,y=h*(.235+row*.2+(L?0:.055)),by=h*.8,e=L?24:w-24,g=L?-1:1;return{L,x,y,by,e,g,pts:[[x,by],[x,y+22],[x+g*22,y],[e,y]],len:by-y-22+31.1+Math.abs(e-x-g*22)}};
+function magistrala(c,w,h,T,s,o){c.fillStyle='#eaf0ef';c.fillRect(0,0,w,h);c.fillStyle='#cbd7d6';for(let x=15;x<w;x+=24)for(let y=15;y<h;y+=24)c.fillRect(x,y,1.6,1.6);
+ const any=Math.max(...Z.map(z=>z.h));Z.forEach((z,i)=>{const m=mt(w,h,i),e=ez((s-.1*i)/1.5),path=()=>{c.beginPath();c.moveTo(...m.pts[0]);c.lineTo(m.pts[1][0],m.pts[1][1]+8);c.quadraticCurveTo(m.x,m.y+22,m.x+m.g*6,m.y+16);c.lineTo(m.x+m.g*15,m.y+7);c.quadraticCurveTo(m.x+m.g*22,m.y,m.x+m.g*31,m.y);c.lineTo(m.e,m.y)};
+  c.lineCap='butt';c.lineDashOffset=0;path();c.setLineDash([m.len*e,m.len*2]);c.lineWidth=9+4*z.g;c.strokeStyle=z.g>.05?mix('#a5b6bc','#ffb48f',z.g):'#a5b6bc';c.stroke();const hh=cl(z.h*1.02)*ez((s-1-.1*i)/1.6);
+  if(hh>.01){c.setLineDash([m.len*hh,m.len*2]);c.strokeStyle='#ff5a1f';c.stroke();if(hh>.97){c.lineCap='round';c.setLineDash([15,43]);c.lineDashOffset=-T*62-i*17;c.lineWidth=4;c.strokeStyle='#fff';c.stroke()}}c.setLineDash([]);
+  const a=ez((s-.9-.12*i)/.7)*dimm(o,i);c.globalAlpha=a;for(let k=0;k<2;k++){const q=(T*.45+k*.5+i*.2)%1;c.strokeStyle=`rgba(255,90,31,${z.h*(1-q)*.7})`;c.lineWidth=2.5;c.beginPath();c.arc(m.e,m.y,11+q*22,0,TAU);c.stroke()}
+  c.fillStyle='#fff';c.strokeStyle=z.h>.5?'#ff5a1f':'#10222b';c.lineWidth=5;c.beginPath();c.arc(m.e,m.y,10+6*z.g,0,TAU);c.fill();c.stroke();if(z.h<.4){c.fillStyle='#10222b';c.beginPath();c.arc(m.e,m.y,3.5,0,TAU);c.fill()}
+  const tX=m.L?16:w-16,al=m.L?'left':'right';name(c,z,tX,m.y-66,16,'#10222b',al);tx(c,f1(z.t)+'°',tX+(m.L?-2:4),m.y-22,43,'#10222b',al,700);tx(c,st(z),m.L?42:w-42,m.y+27,15,z.h>.5?'#b93a08':'#48595f',al,z.h>.5?650:500);c.globalAlpha=1});
+ Z.forEach((z,i)=>{const m=mt(w,h,i);c.font=`700 43px ${F}`;const q=c.measureText(f1(z.t)+'°').width+18,x=m.L?14+q:w-14-q;hint(c,o,i,x,m.y-42,x,m.y-28,'#10222b')});const bx=w/2,by=h*.815,e=ez(s*1.6);c.save();c.translate(bx,by);c.scale(e,e);for(let k=0;k<2;k++){const q=(T*.6+k*.5)%1;c.fillStyle=`rgba(255,90,31,${any*.22*(1-q)})`;c.beginPath();c.arc(0,0,40+q*24,0,TAU);c.fill()}c.fillStyle='#10222b';c.beginPath();c.arc(0,0,41,0,TAU);c.fill();
+ const fl=(sz,col,o)=>{const a=Math.sin(T*7+o)*2.2*any,b=Math.sin(T*5.1+o)*3*any;c.fillStyle=col;c.beginPath();c.moveTo(a,-25*sz-b);c.bezierCurveTo(5*sz,-12*sz,19*sz,-5*sz,17*sz,9*sz);c.bezierCurveTo(16*sz,24*sz,-16*sz,24*sz,-17*sz,9*sz);c.bezierCurveTo(-18*sz,-1*sz,-8*sz,-4*sz,a,-25*sz-b);c.fill()};c.globalAlpha=1-(G.kind=='flame'?.75*o.la:0);fl(1,mix('#5f7178','#ff5a1f',Math.max(any,.35)),0);c.translate(0,6);fl(.58,mix('#8b9ba1','#ffc14d',any),2);c.restore();flame(c,o,w,h);lens(c,o,w,h,1)}
+
+const S=[[3,'Hartă termică','Glisează în sus sau în jos pe o cameră: căldura se adună sub deget. Cu două degete reglezi toată casa.',harta,(w,h,i)=>{const[x,y]=mp(w,h,i);return[x-w*.27,y-h*.1,w*.54,h*.2]}],
+[6,'Magistrala','Glisează în sus sau în jos pe o cameră. Sau ia flacăra din centrală și las-o pe camera pe care vrei s-o încălzești acum.',magistrala,(w,h,i)=>{const m=mt(w,h,i);return[m.L?0:w/2+36,m.y-h*.115,w/2-36,h*.165]}]];
+const main=document.querySelector('main');let tab=+(new URLSearchParams(location.search).get('t')||3);
+const V=S.map(([id,n,d,fn,hit])=>{const a=document.createElement('article');a.className='idea';a.id='k'+id;a.innerHTML=`<h2>${n}</h2><p>${d}</p><div class="ph">${id==3?'<canvas></canvas>':''}<canvas></canvas><div class="top"><b></b><span>afară 5,2°</span></div>${Z.map((z,i)=>`<div class="hit" role="slider" tabindex="0" data-sel="${i}" aria-label="${z.n}, temperatura dorită" aria-orientation="vertical" aria-valuemin="15" aria-valuemax="28"></div>`).join('')}<div class="ctl"><button data-d="-.1" aria-label="Scade">−</button><button class="mid"><span></span><b></b></button><button data-d=".1" aria-label="Crește">+</button></div></div>`;main.append(a);
+ const cs=[...a.querySelectorAll('canvas')],cv=cs.at(-1),o={id,a,fn,hit,cv,gl:cs[0],c:cv.getContext('2d'),ph:a.querySelector('.ph'),s:still?20:0,w:0,h:0,fx:0,fy:0,fa:0,la:0,trail:[],P:new Map(),ff:getComputedStyle(a).getPropertyValue('--ff')};
+ const size=()=>{const w=o.ph.clientWidth,h=o.ph.clientHeight,r=Math.min(2,Math.max(1.5,devicePixelRatio||1));if(!w||(o.w==w&&o.h==h))return;o.w=w;o.h=h;cv.width=w*r;cv.height=h*r;o.c.setTransform(r,0,0,r,0,0);a.querySelectorAll('.hit').forEach((b,i)=>{const q=hit(w,h,i);b.style.cssText=`left:${q[0]}px;top:${q[1]}px;width:${q[2]}px;height:${q[3]}px`})};new ResizeObserver(size).observe(o.ph);size();gestures(o);return o});
+
+const buzz=p=>{try{navigator.vibrate?.(p)}catch(e){}};
+const mark=()=>undo={w:Z.map(z=>z.w),until:Infinity,i:sel,all:G.kind=='all'},seal=()=>{if(undo){undo.until=performance.now()+6000;if(undo.w.every((v,i)=>v==Z[i].w))undo=null}};
+function nudge(i,n){const z=Z[i],was=hot(z),v=cl(+(z.w+n*.1).toFixed(1),15,28);if(v==z.w){buzz(25);return false}z.w=v;G.dir=n>0?1:-1;buzz(was!=hot(z)?[12,30,12]:v%1==0?16:5);return true}
+function pick(o,x,y){let b=-1,bd=1e9;Z.forEach((z,i)=>{const q=o.hit(o.w,o.h,i);if(x<q[0]||y<q[1]||x>q[0]+q[2]||y>q[1]+q[3])return;const d=Math.hypot(x-q[0]-q[2]/2,y-q[1]-q[3]/2);if(d<bd){bd=d;b=i}});return b}
+function gestures(o){const pos=e=>{const r=o.ph.getBoundingClientRect(),k=o.w/r.width;return[(e.clientX-r.left)*k,(e.clientY-r.top)*k]};
+ o.ph.addEventListener('pointerdown',e=>{if(e.target.closest('.ctl')||e.button>0)return;const[x,y]=pos(e);o.ph.setPointerCapture?.(e.pointerId);o.P.set(e.pointerId,{x,y,t:e.timeStamp});touched=performance.now();
+  if(o.P.size==2){if(G.kind!='all'||!G.on){const keep=G.on&&undo;G={kind:'all',i:-1,dir:1,sub:0,on:true,o,sum:0};if(!keep)mark();else undo.all=true}return}
+  if(o.P.size>2)return;o.fx=x;o.fy=y;if(o.id==6&&Math.hypot(x-o.w/2,y-o.h*.815)<52){G={kind:'flame',i:-1,dir:1,sub:0,on:true,o};o.trail=[];used=true;buzz(20);return}
+  const i=pick(o,x,y);if(i<0)return;sel=i;G={kind:'room',i,dir:1,sub:0,on:false,o,y0:y};ui()});
+ o.ph.addEventListener('pointermove',e=>{const p=o.P.get(e.pointerId);if(!p||G.o!=o)return;const[x,y]=pos(e),dy=p.y-y,dt=Math.max(1,e.timeStamp-p.t);touched=performance.now();p.x=x;p.y=y;p.t=e.timeStamp;
+  if(G.kind=='flame'){o.fx=x;o.fy=y;const i=pick(o,x,y-30);if(i!=G.i){G.i=i;if(i>=0)buzz(10)}return}
+  if(G.kind=='room'&&!G.on){if(Math.abs(G.y0-y)<9)return;G.on=true;used=true;mark();o.fx=x;o.fy=y;return}
+  if(!G.on)return;const pts=[...o.P.values()];o.fx=pts.reduce((a,q)=>a+q.x,0)/pts.length;o.fy=pts.reduce((a,q)=>a+q.y,0)/pts.length;
+  G.sub+=dy/pts.length*(1+cl((Math.abs(dy)/dt-.6)*1.4,0,2));let n=Math.abs(G.sub)>PX*.58?Math.round(G.sub/PX):0;if(!n)return;G.sub-=n*PX;n=cl(n,-5,5);
+  if(G.kind=='all'){const s=Math.sign(n);for(let k=0;k<Math.abs(n);k++){if(Z.some(z=>s>0?z.w>=28:z.w<=15))break;Z.forEach(z=>z.w=+(z.w+s*.1).toFixed(1));G.sum=+(G.sum+s*.1).toFixed(1)}G.dir=s;buzz(8)}else for(let k=0;k<Math.abs(n);k++)if(!nudge(G.i,Math.sign(n))){G.sub=0;break}ui()});
+ const end=e=>{if(!o.P.delete(e.pointerId)||G.o!=o)return;touched=performance.now();if(G.kind=='flame'){if(e.type=='pointerup'&&G.i>=0){mark();const z=Z[G.i];sel=G.i;undo.i=sel;z.w=boost(z);z.h=0;buzz([15,40,25]);seal()}G.on=false;G.until=0;ui()}else if(!o.P.size&&G.on){G.on=false;G.sub=0;G.until=performance.now()+650;seal();ui()}};
+ o.ph.addEventListener('pointerup',end);o.ph.addEventListener('pointercancel',end);o.ph.addEventListener('contextmenu',e=>e.preventDefault());
+ let acc=0,wt=0;o.ph.addEventListener('wheel',e=>{const[x,y]=pos(e),i=pick(o,x,y);if(i<0||o.P.size)return;e.preventDefault();const now=performance.now();if(now-wt>800||G.i!=i||G.kind!='room'){sel=i;G={kind:'room',i,dir:1,sub:0,on:false,o,until:0};mark();acc=0}wt=now;touched=now;used=true;o.fx=x;o.fy=y;acc-=e.deltaY*(e.deltaMode?20:1);const n=Math.trunc(acc/40);if(n){acc-=n*40;for(let k=0;k<Math.min(5,Math.abs(n));k++)nudge(i,Math.sign(n))}G.until=now+900;seal();ui()},{passive:false});
+ o.a.querySelectorAll('.hit').forEach((b,i)=>{b.addEventListener('focus',()=>{sel=i;ui()});b.addEventListener('keydown',e=>{const n={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1,PageUp:10,PageDown:-10}[e.key];if(!n)return;e.preventDefault();sel=i;mark();for(let k=0;k<Math.abs(n);k++)nudge(i,Math.sign(n));seal();ui()})})}
+function ui(){const n=Z.filter(hot).length,z=Z[sel],un=undo&&undo.until!=Infinity;V.forEach(o=>{const q=s=>o.a.querySelector(s);q('.top b').textContent=!n?'Toate camerele sunt gata':n==1?'O cameră se încălzește':n==Z.length?'Toate se încălzesc':n+' camere se încălzesc';const m=q('.mid');m.disabled=!un;m.classList.toggle('un',!!un);q('.mid span').textContent=un?(undo.all?'Anulează, toată casa':`Anulează, înapoi la ${f1(undo.w[undo.i])}°`):z.n;q('.mid b').textContent=f1(z.w)+'°';o.a.querySelectorAll('.hit').forEach((b,i)=>{b.setAttribute('aria-valuenow',Z[i].w);b.setAttribute('aria-valuetext',`${f1(Z[i].w)} grade dorite, ${f1(Z[i].t)} acum, ${hot(Z[i])?st(Z[i]):'fără căldură'}`)});o.a.classList.toggle('on',o.id==tab)});document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab==tab))}
+setInterval(()=>{if(G.on)return;const L=Z.filter(hot);if(L.length)L.forEach(z=>z.t=Math.min(z.w,+(z.t+.1).toFixed(1)));else if(performance.now()-touched>12000)Z.forEach(z=>z.t=z.t0);ui()},2500);
+const step=d=>{undo=null;const z=Z[sel];z.w=cl(+(z.w+d).toFixed(1),15,28);touched=performance.now();ui()};
+let hold,rep=false;addEventListener('pointerdown',e=>{const b=e.target.closest?.('[data-d]');rep=false;if(!b)return;const go=()=>{rep=true;step(+b.dataset.d);hold=setTimeout(go,110)};hold=setTimeout(go,420)});['pointerup','pointercancel','blur'].forEach(t=>addEventListener(t,()=>clearTimeout(hold)));
+addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.d){if(!rep)step(+b.dataset.d);rep=false}else if(b.dataset.tab){tab=+b.dataset.tab;V.forEach(o=>{if(o.id==tab)o.s=still?20:0});ui()}else if(undo){undo.w.forEach((v,i)=>Z[i].w=v);sel=undo.i;undo=null;buzz(12);ui()}});
+let last=0,T=0;function tick(dt){const now=performance.now();if(!still)T+=dt;const k=still?1:1-Math.exp(-dt*1.6),kq=still?1:1-Math.exp(-dt*(G.on?11:4)),kl=still?1:1-Math.exp(-dt*13);if(undo&&now>undo.until){undo=null;ui()}
+ Z.forEach(z=>{z.p+=(z.t-z.p)*k;z.q+=(z.w-z.q)*kq;z.h+=((hot(z)?1:0)-z.h)*(1-Math.exp(-dt*2.4));z.g+=((G.kind=='flame'&&G.on&&G.i==z.i?1:0)-z.g)*kl});
+ V.forEach(o=>{const act=G.o==o&&(G.on||now<G.until);o.la+=((act?1:0)-o.la)*kl;o.fa+=((act&&G.kind!='flame'?1:0)-o.fa)*(1-Math.exp(-dt*7));if(G.kind=='flame'&&G.on&&G.o==o){o.trail.push([o.fx,o.fy-46]);if(o.trail.length>22)o.trail.shift()}else if(o.trail.length)o.trail.shift();if(!o.ph.clientWidth)return;o.s+=dt;F=o.ff;o.fn(o.c,o.w,o.h,T,o.s,o)})}
+function frame(ts){const dt=Math.min(.05,(ts-last)/1000||0);last=ts;tick(dt);requestAnimationFrame(frame)}
+ui();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
