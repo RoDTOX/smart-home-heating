@@ -3159,6 +3159,21 @@ void handleApiOtaPull() {
                   : F("{\"status\":\"ok\",\"state\":\"downloading\"}"));
 }
 
+void handleApiOtaAbort() {
+  if (!requireAuth()) return;
+  sendCorsHeaders();
+  char err[128] = "";
+  if (!otaPull.triggerAbort(err, sizeof(err))) {
+    char esc[192];
+    jsonEscapeInto(err, esc, sizeof(esc));
+    char resp[256];
+    snprintf(resp, sizeof(resp), "{\"status\":\"error\",\"error\":\"%s\"}", esc);
+    server.send(409, "application/json", resp);
+    return;
+  }
+  server.send(200, "application/json", F("{\"status\":\"ok\",\"state\":\"idle\"}"));
+}
+
 void handleApiCloudStatus() {
   CloudStatus st;
   cloudClient.getStatus(st);
@@ -3335,6 +3350,7 @@ void registerWebRoutes() {
   server.on("/api/ota/config", HTTP_POST, handleApiOtaConfig);
   server.on("/api/ota/check", HTTP_POST, handleApiOtaCheck);
   server.on("/api/ota/pull", HTTP_POST, handleApiOtaPull);
+  server.on("/api/ota/abort", HTTP_POST, handleApiOtaAbort);
   server.on("/api/cloud/status", HTTP_GET, handleApiCloudStatus);
   server.on("/api/cloud/enable", HTTP_POST, handleApiCloudEnable);
   server.on("/api/cloud/pair", HTTP_POST, handleApiCloudPair);

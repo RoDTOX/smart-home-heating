@@ -437,6 +437,7 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
     return true;
   }
   if (!preflightPull(errBuf, errCap, false, false)) return false;
+  _abortRequested = false;
   _busy = true;
   _state = OtaPullState::Downloading;
   _progressPct = 0;
@@ -449,6 +450,28 @@ bool OtaPullClient::triggerPull(char* errBuf, size_t errCap) {
     return false;
   }
   return true;
+}
+
+bool OtaPullClient::triggerAbort(char* errBuf, size_t errCap) {
+  if (_state == OtaPullState::Rebooting) {
+    if (errBuf) strlcpy(errBuf, "Instalarea este in etapa finala si nu mai poate fi anulata", errCap);
+    return false;
+  }
+  if (_quiescePending) {
+    _quiescePending = false;
+    _abortRequested = false;
+    thermalZones.setOtaQuiesce(false);
+    _progressPct = 0;
+    _state = OtaPullState::Idle;
+    strlcpy(_lastError, "Instalare anulata de utilizator", sizeof(_lastError));
+    return true;
+  }
+  if (_busy && _state == OtaPullState::Downloading) {
+    _abortRequested = true;
+    return true;
+  }
+  if (errBuf) strlcpy(errBuf, "Nicio instalare activa de anulat", errCap);
+  return false;
 }
 
 bool OtaPullClient::fetchAndVerifyManifest() {
@@ -642,6 +665,19 @@ void OtaPullClient::runPullTask() {
         WiFiClient* stream = sess.http.getStreamPtr();
         uint32_t lastRxMs = millis();
         while (sess.http.connected() && (totalLen < 0 || (int)written < totalLen)) {
+          if (_abortRequested) {
+            out.close();
+            LittleFS.remove(UI_TMP_PATH);
+            mbedtls_sha256_free(&ctx);
+            sess.close();
+            _abortRequested = false;
+            _progressPct = 0;
+            thermalZones.setOtaQuiesce(false);
+            strlcpy(_lastError, "Instalare anulata de utilizator", sizeof(_lastError));
+            _state = OtaPullState::Idle;
+            _busy = false;
+            return;
+          }
           size_t avail = stream->available();
           if (avail > 0) {
             int n = stream->readBytes(buf.get(), avail > OTA_BUF_SIZE ? OTA_BUF_SIZE : avail);
@@ -675,6 +711,16 @@ void OtaPullClient::runPullTask() {
         shaToHex(digest, gotHex);
       }
 
+      if (_abortRequested) {
+        LittleFS.remove(UI_TMP_PATH);
+        _abortRequested = false;
+        _progressPct = 0;
+        thermalZones.setOtaQuiesce(false);
+        strlcpy(_lastError, "Instalare anulata de utilizator", sizeof(_lastError));
+        _state = OtaPullState::Idle;
+        _busy = false;
+        return;
+      }
       if ((totalLen > 0 && (int)written != totalLen) || strcasecmp(gotHex, _uiSha256) != 0) {
         LittleFS.remove(UI_TMP_PATH);
         setError("UI SHA-256 invalid sau descarcare incompleta");
@@ -747,6 +793,18 @@ void OtaPullClient::runPullTask() {
     WiFiClient* stream = sess.http.getStreamPtr();
     uint32_t lastRxMs = millis();
     while (sess.http.connected() && (totalLen < 0 || (int)written < totalLen)) {
+      if (_abortRequested) {
+        Update.abort();
+        mbedtls_sha256_free(&ctx);
+        sess.close();
+        _abortRequested = false;
+        _progressPct = 0;
+        thermalZones.setOtaQuiesce(false);
+        strlcpy(_lastError, "Instalare anulata de utilizator", sizeof(_lastError));
+        _state = OtaPullState::Idle;
+        _busy = false;
+        return;
+      }
       size_t avail = stream->available();
       if (avail > 0) {
         int n = stream->readBytes(buf.get(), avail > OTA_BUF_SIZE ? OTA_BUF_SIZE : avail);
@@ -784,6 +842,17 @@ void OtaPullClient::runPullTask() {
       strcasecmp(gotHex, _fwSha256) != 0) {
     Update.abort();
     setError("Firmware SHA-256 invalid sau descarcare incompleta");
+    _busy = false;
+    return;
+  }
+
+  if (_abortRequested) {
+    Update.abort();
+    _abortRequested = false;
+    _progressPct = 0;
+    thermalZones.setOtaQuiesce(false);
+    strlcpy(_lastError, "Instalare anulata de utilizator", sizeof(_lastError));
+    _state = OtaPullState::Idle;
     _busy = false;
     return;
   }

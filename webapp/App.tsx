@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import { AdminView } from './components/AdminView';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { CloudAuthScreen, CloudEmptyDevices, CloudTopBar, CloudVerifyBanner, fmtErr as fmtCloudErr } from './components/CloudShell';
@@ -55,6 +56,7 @@ import {
   setAuthRequiredHandler,
   setCloudDeviceId,
   setOtaConfig,
+  triggerOtaAbort,
   triggerOtaCheck,
   triggerOtaPull,
   triggerSystemReboot,
@@ -200,8 +202,14 @@ export const App: React.FC = () => {
   const [awayBusy, setAwayBusy] = useState(false);
   const [pendingWrites, setPendingWrites] = useState(() => getPendingWritesCount());
   const [syncPhase, setSyncPhase] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const syncPhaseRef = React.useRef<'idle' | 'saving' | 'saved'>('idle');
   const syncShowTimerRef = React.useRef<number | null>(null);
   const syncHideTimerRef = React.useRef<number | null>(null);
+
+  const setSyncPhaseSafe = (next: 'idle' | 'saving' | 'saved') => {
+    syncPhaseRef.current = next;
+    setSyncPhase(next);
+  };
 
   useEffect(() => subscribePendingWrites(setPendingWrites), []);
 
@@ -210,25 +218,26 @@ export const App: React.FC = () => {
       window.clearTimeout(syncShowTimerRef.current);
       syncShowTimerRef.current = null;
     }
-    if (syncHideTimerRef.current) {
-      window.clearTimeout(syncHideTimerRef.current);
-      syncHideTimerRef.current = null;
-    }
     if (pendingWrites > 0) {
-      if (syncPhase === 'idle' || syncPhase === 'saved') {
+      if (syncHideTimerRef.current) {
+        window.clearTimeout(syncHideTimerRef.current);
+        syncHideTimerRef.current = null;
+      }
+      if (syncPhaseRef.current === 'idle' || syncPhaseRef.current === 'saved') {
         syncShowTimerRef.current = window.setTimeout(() => {
           syncShowTimerRef.current = null;
-          setSyncPhase('saving');
-        }, 200);
+          setSyncPhaseSafe('saving');
+        }, 180);
       }
-    } else if (syncPhase === 'saving') {
-      setSyncPhase('saved');
+    } else if (syncPhaseRef.current === 'saving') {
+      setSyncPhaseSafe('saved');
+      if (syncHideTimerRef.current) window.clearTimeout(syncHideTimerRef.current);
       syncHideTimerRef.current = window.setTimeout(() => {
         syncHideTimerRef.current = null;
-        setSyncPhase('idle');
-      }, 750);
+        setSyncPhaseSafe('idle');
+      }, 1100);
     }
-  }, [pendingWrites, syncPhase]);
+  }, [pendingWrites]);
 
   useEffect(() => {
     return () => {
@@ -247,7 +256,8 @@ export const App: React.FC = () => {
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   });
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ id: number; msg: string } | null>(null);
+  const toastSeqRef = React.useRef(0);
   const [authUnlocked, setAuthUnlocked] = useState<boolean>(() => isSimForced() || hasAdminPassword());
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authPassInput, setAuthPassInput] = useState('');
@@ -377,12 +387,14 @@ export const App: React.FC = () => {
   ]);
 
   const showToast = (msg: string) => {
-    setToast(msg);
+    toastSeqRef.current += 1;
+    setToast({ id: toastSeqRef.current, msg });
   };
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2600);
+    const isErr = /eroare|eșuat|nu pot|invalid|expirat|refuz|blocat/i.test(toast.msg);
+    const t = setTimeout(() => setToast(null), isErr ? 4500 : 3200);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -785,21 +797,28 @@ export const App: React.FC = () => {
       try {
         const st = await fetchOtaStatus();
         if (cancelled) return;
-        setOtaStatus(st);
         if (otaAutoPullRef.current?.active) {
-          if (Date.now() - otaAutoPullRef.current.startedAt > 35000) {
+          const elapsedMs = Date.now() - otaAutoPullRef.current.startedAt;
+          if (elapsedMs > 35000) {
             otaAutoPullRef.current = null;
+            setOtaStatus(st);
             showToast('Verificarea actualizării a expirat. Reîncearcă.');
-          } else if (st.state !== 'checking') {
+          } else if (st.state === 'checking' || (st.state === 'idle' && elapsedMs < 3500 && st.lastCheckSecAgo > 10)) {
+            // Keep smooth checking state while ESP32 picks up the check command (no flicker to idle)
+            setOtaStatus({ ...st, state: 'checking', lastError: '' });
+          } else {
             otaAutoPullRef.current = null;
             if (st.state === 'error') {
+              setOtaStatus(st);
               showToast(friendlyOtaError(st.lastError));
-            } else if (st.updateAvailable) {
+            } else if (st.updateAvailable || st.uiOnlyUpdate) {
+              // Transition directly to downloading in the same render (never flash back to "Instalează")
+              otaWasInstallingRef.current = st.latestVersion || st.latestUiVersion || 'nouă';
+              setOtaStatus({ ...st, state: 'downloading', progressPct: 0, lastError: '' });
               void triggerOtaPull()
                 .then((res) => {
                   const nextState =
                     res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
-                  otaWasInstallingRef.current = st.latestVersion || 'nouă';
                   setOtaStatus((prev) =>
                     prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
                   );
@@ -809,18 +828,24 @@ export const App: React.FC = () => {
                       : 'Descărcare și instalare actualizare pornite…',
                   );
                 })
-                .catch((err) =>
-                  showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.'),
-                );
+                .catch((err) => {
+                  otaWasInstallingRef.current = null;
+                  setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
+                  showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.');
+                });
             } else {
+              setOtaStatus(st);
               showToast('Placa este deja la ultima versiune.');
             }
           }
-        } else if (otaWasInstallingRef.current) {
+          return;
+        }
+        setOtaStatus(st);
+        if (otaWasInstallingRef.current) {
           if (st.state === 'error') {
             otaWasInstallingRef.current = null;
             showToast(friendlyOtaError(st.lastError));
-          } else if (st.state === 'idle' && !resolveOtaDisplay(st).hasUpdate) {
+          } else if (st.state === 'idle' && !resolveOtaDisplay(st).hasUpdate && !st.uiOnlyUpdate) {
             otaWasInstallingRef.current = null;
             showToast(`Actualizare v${st.currentVersion} instalată cu succes!`);
           }
@@ -886,6 +911,26 @@ export const App: React.FC = () => {
         );
       })
       .catch((err) => showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.'));
+  };
+
+  const handleOtaAbort = () => {
+    if (!liveMode) return;
+    if (otaAutoPullRef.current?.active) {
+      otaAutoPullRef.current = null;
+      otaWasInstallingRef.current = null;
+      setOtaStatus((prev) => (prev ? { ...prev, state: 'idle', progressPct: 0 } : prev));
+      showToast('Instalare anulată.');
+      return;
+    }
+    void triggerOtaAbort()
+      .then(() => {
+        otaWasInstallingRef.current = null;
+        setOtaStatus((prev) => (prev ? { ...prev, state: 'idle', progressPct: 0 } : prev));
+        showToast('Instalarea a fost oprită în siguranță.');
+      })
+      .catch((err) =>
+        showToast(err instanceof Error ? err.message : 'Instalarea nu mai poate fi oprită în etapa finală.'),
+      );
   };
 
   const handleOtaToggleEnabled = (enabled: boolean) => {
@@ -2336,45 +2381,11 @@ export const App: React.FC = () => {
           />
         )}
 
-        {liveMode && syncPhase !== 'idle' && (
-          <>
-            {syncPhase === 'saving' && (
-              <div
-                aria-hidden="true"
-                className="sh-sync-bar pointer-events-none fixed inset-x-0 top-0 z-50 h-[2px]"
-              />
-            )}
-            {!(Boolean(toast) && syncPhase === 'saved') && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="pointer-events-none fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold shadow-sm backdrop-blur-md md:bottom-5"
-                style={{
-                  background: 'var(--glass-bg)',
-                  borderColor: syncPhase === 'saved' ? 'var(--ok)' : 'var(--glass-border)',
-                  color: syncPhase === 'saved' ? 'var(--ok)' : 'var(--fg)',
-                }}
-              >
-                {syncPhase === 'saving' ? (
-                  <>
-                    <span
-                      className="sh-sync-dot inline-block h-1.5 w-1.5 rounded-full"
-                      style={{ background: 'var(--tint)' }}
-                      aria-hidden="true"
-                    />
-                    <span className="font-mono-tabular">
-                      {pendingWrites > 1 ? `Salvez · ${pendingWrites}` : 'Salvez…'}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span style={{ color: 'var(--ok)' }} aria-hidden="true">✓</span>
-                    <span>Salvat</span>
-                  </>
-                )}
-              </div>
-            )}
-          </>
+        {liveMode && syncPhase === 'saving' && (
+          <div
+            aria-hidden="true"
+            className="sh-sync-bar pointer-events-none fixed inset-x-0 top-0 z-50 h-[2px]"
+          />
         )}
 
         <main className={`sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 sm:px-4 sm:pt-3 ${showDashboardChrome ? 'pb-28 md:pb-10' : 'pb-6'}`}>
@@ -2792,6 +2803,8 @@ export const App: React.FC = () => {
                   otaStatus={otaStatus}
                   onOtaCheck={handleOtaCheck}
                   onOtaPull={handleOtaPull}
+                  onOtaAbort={handleOtaAbort}
+                  otaInstallingPending={Boolean(otaAutoPullRef.current?.active)}
                   onOtaToggleEnabled={handleOtaToggleEnabled}
                   onOtaToggleAutoInstall={handleOtaToggleAutoInstall}
                   isCloudMode={isCloudMode}
@@ -3140,20 +3153,66 @@ export const App: React.FC = () => {
         )}
 
         {/* LAYER 2: Floating Liquid Glass Toast Notification */}
-        {toast && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`sh-glass-pill sh-modal-in fixed right-4 z-50 px-4 py-2.5 text-xs font-semibold ${
-              liveMode && syncPhase === 'saving'
-                ? 'bottom-32 md:bottom-14'
-                : 'bottom-20 md:bottom-4'
-            }`}
-            style={{ color: 'var(--fg)' }}
-          >
-            {toast}
-          </div>
-        )}
+        {(toast || (liveMode && syncPhase !== 'idle')) && (() => {
+          const isToast = Boolean(toast);
+          const msg = toast
+            ? toast.msg
+            : syncPhase === 'saving'
+              ? pendingWrites > 1
+                ? `Se salvează modificările (${pendingWrites})…`
+                : 'Se salvează…'
+              : 'Salvat';
+          const isErr = isToast && /eroare|eșuat|nu pot|invalid|expirat|refuz|blocat/i.test(msg);
+          const isOk =
+            (!isToast && syncPhase === 'saved') ||
+            (isToast && /salvat|actualizat|succes|activat|instalat|confirmat|asociat|oprită în siguranță/i.test(msg));
+          const accent = isErr ? 'var(--danger)' : isOk ? 'var(--ok)' : 'var(--tint)';
+          return (
+            <div
+              key={toast ? `t-${toast.id}` : `s-${syncPhase}`}
+              role="status"
+              aria-live="polite"
+              data-testid="status-toast-card"
+              className="sh-toast-card fixed inset-x-3 bottom-[76px] z-50 mx-auto flex max-w-[420px] items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold shadow-xl backdrop-blur-xl md:inset-x-auto md:right-5 md:bottom-5 md:mx-0 md:w-[360px]"
+              style={{
+                background: 'color-mix(in srgb, var(--surface) 92%, transparent)',
+                borderColor: `color-mix(in srgb, ${accent} 45%, var(--border))`,
+                color: 'var(--fg)',
+              }}
+            >
+              <span
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+                style={{
+                  background: `color-mix(in srgb, ${accent} 16%, transparent)`,
+                  color: accent,
+                }}
+                aria-hidden="true"
+              >
+                {!isToast && syncPhase === 'saving' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : isErr ? (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                ) : isOk ? (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Info className="h-3.5 w-3.5" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1 leading-snug">{msg}</span>
+              {isToast && (
+                <button
+                  type="button"
+                  onClick={() => setToast(null)}
+                  aria-label="Închide notificarea"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--elev)]"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          );
+        })()}
     </div>
   );
 };

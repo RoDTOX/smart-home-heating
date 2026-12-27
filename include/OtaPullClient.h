@@ -116,6 +116,7 @@ public:
   bool preflightPull(char* errBuf = nullptr, size_t errCap = 0, bool ignoreCloudBusy = false, bool allowQuiesce = false) const;
   bool triggerCheck(char* errBuf = nullptr, size_t errCap = 0);
   bool triggerPull(char* errBuf = nullptr, size_t errCap = 0);
+  bool triggerAbort(char* errBuf = nullptr, size_t errCap = 0);
   void getStatus(OtaPullStatus& out) const;
   bool isBusy() const { return _busy; }
 
@@ -131,6 +132,7 @@ private:
   volatile OtaPullState _state = OtaPullState::Idle;
   volatile uint8_t _progressPct = 0;
   volatile bool _busy = false;
+  volatile bool _abortRequested = false;
   bool _quiescePending = false;
   uint32_t _quiesceStartMs = 0;
   bool _bootCheckDone = false;

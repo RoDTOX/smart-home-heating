@@ -5,6 +5,12 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [28.12.2026] - Safe OTA Abort, Smooth Install Transition & Unified Bottom Toast Card
+
+- **OTA Abort (`include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/WebApi.cpp`, `include/CloudCommandPolicy.h`, `hub/server.py`):** added `POST /api/ota/abort` and `OtaPullClient::triggerAbort()` to safely cancel `WaitingBoilerOff` quiesce or `Downloading` (calls `Update.abort()` / removes `/index.html.gz.tmp`, never interrupts `Update.end(true)` or `Rebooting`).
+- **Smooth OTA UI & Stop button (`webapp/App.tsx`, `webapp/components/AdminView.tsx`, `webapp/engine/esp32Api.ts`):** eliminated `Instalează` button flicker during pre-pull check (transitions directly `Pregătesc instalarea… -> Se descarcă X%…`, supports `uiOnlyUpdate` auto-pull), and added red `Oprește` abort button (hidden automatically once `>= 95%` or `Rebooting`).
+- **Unified Animated Toast Card & Stuck `Salvat` Fix (`webapp/App.tsx`, `webapp/index.css`):** fixed the `useEffect([pendingWrites, syncPhase])` bug that cancelled `syncHideTimerRef` as soon as `syncPhase` transitioned to `'saved'` (leaving `Salvat` stuck indefinitely). Replaced both bottom pills with a single animated slide-up/crossfade bottom card (`sh-toast-card`) with semantic icons, multi-line wrapping, and dismiss `×`.
+
 ## [28.12.2026] - Opportunistic OTA Auto-Install (FW & UI) & Boiler Card Polish
 
 - **OTA Auto-Install (`include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/WebApi.cpp`, `test/test_ota_version/test_ota_version.cpp`):** added NVS-persisted `autoInstall` toggle (default `true`, backward-compatible `OtaPullNvsRecord` v2 magic `0xA8` with v1 `0xA7` fallback, write-on-change only). Exposed `autoInstall` in `/api/ota/status` and `/api/ota/config`. Added pure policy `shShouldAutoInstallOta()`: non-critical FW and UI-only updates auto-install ASAP only when `maintenance.canStartOta()` is `true` (boiler/valves naturally idle, zero heating interruption) with 30-min retry backoff; UI-only installs without reboot.

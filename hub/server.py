@@ -131,6 +131,7 @@ CLOUD_CMD_OWNER_SUBPATHS = frozenset({
     "ota/config",
     "ota/check",
     "ota/pull",
+    "ota/abort",
     "console/tail",
     "system/reboot",
     "system/factory-reset",

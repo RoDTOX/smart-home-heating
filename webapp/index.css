@@ -201,8 +201,23 @@ body {
   animation: sh-popover-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes sh-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .sh-modal-in {
   animation: sh-modal-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sh-toast-card {
+  animation: sh-toast-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Press-and-hold controls: no text selection or long-press menu */
@@ -639,6 +654,7 @@ body {
   .animate-sh-star,
   .sh-popover-in,
   .sh-modal-in,
+  .sh-toast-card,
   .sh-sync-bar::after,
   .sh-sync-dot {
     animation: none !important;

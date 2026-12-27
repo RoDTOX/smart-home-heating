@@ -73,6 +73,7 @@ inline bool shIsCloudCommandPathAllowed(const char* pathWithQuery) {
       "/api/ota/config",
       "/api/ota/check",
       "/api/ota/pull",
+      "/api/ota/abort",
       "/api/console/tail",
       "/api/system/reboot",
       "/api/assistant/key",
