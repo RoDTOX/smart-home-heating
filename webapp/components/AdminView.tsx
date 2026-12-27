@@ -2864,18 +2864,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold">Verificare automată zilnică</div>
+                    <div className="text-xs font-semibold">Verificare automată (la 10 min)</div>
                     <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
                       {techMode
-                        ? 'Semnat ECDSA · centrala oprită la instalare'
-                        : 'Instalarea pornește doar cu centrala oprită'}
+                        ? 'Semnat ECDSA · release-urile apar în 5–10 min'
+                        : 'Actualizările noi apar în 5–10 min pentru instalare manuală'}
                     </div>
                   </div>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={otaStatus.checkEnabled}
-                    aria-label="Verificare automată zilnică"
+                    aria-label="Verificare automată la 10 min"
                     disabled={!liveMode}
                     onClick={() => onOtaToggleEnabled(!otaStatus.checkEnabled)}
                     className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50"
@@ -2901,7 +2901,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <div className="min-w-0">
                     <div className="text-xs font-semibold">Instalare automată (FW &amp; UI)</div>
                     <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                      Instalează automat când centrala e oprită, fără a întrerupe încălzirea
+                      Noaptea (00:00–06:00) când centrala e în pauză · critic în max. 1h
                     </div>
                   </div>
                   <button

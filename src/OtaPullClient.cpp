@@ -36,7 +36,7 @@ constexpr uint8_t OTA_CFG_MAGIC_V1 = 0xA7;
 constexpr uint8_t OTA_CFG_MAGIC_V2 = 0xA8;
 constexpr uint32_t OTA_BOOT_CHECK_DELAY_MS = 300000UL;    // 5 min after boot
 constexpr uint32_t OTA_PANIC_BACKOFF_MS = 3600000UL;      // 1 h backoff after ESP_RST_PANIC (avoid crash loop)
-constexpr uint32_t OTA_DAILY_INTERVAL_MS = 86400000UL;    // 24 h
+constexpr uint32_t OTA_POLL_INTERVAL_MS = 600000UL;       // 10 min polling so releases appear in 5-10 min
 constexpr uint32_t OTA_CRITICAL_RETRY_MS = 1800000UL;    // 30 min backoff after failed/timed-out critical pull
 constexpr uint32_t OTA_MIN_FREE_HEAP = 35000UL;           // no TLS record buffers; lightweight mbedTLS crypto
 constexpr uint32_t OTA_MIN_FREE_HEAP_8BIT = 30000UL;
@@ -297,7 +297,11 @@ void OtaPullClient::update() {
     bool cooldownOk = newTarget || (_lastAutoAttemptMs == 0) || (now - _lastAutoAttemptMs >= OTA_CRITICAL_RETRY_MS);
     const char* reason = nullptr;
     bool canStartNow = maintenance.canStartOta(&reason);
-    if (shShouldAutoInstallOta(_autoInstall, _critical, hasPendingFw, hasPendingUi, canStartNow, cooldownOk)) {
+    bool timeValid = timeAndWeather.isTimeSynced();
+    int localHour = timeValid ? timeAndWeather.getHour() : -1;
+    uint32_t criticalAgeMs = (_critical && _criticalDetectedMs != 0) ? (now - _criticalDetectedMs) : 0UL;
+    if (shShouldAutoInstallOta(_autoInstall, _critical, hasPendingFw, hasPendingUi, canStartNow,
+                               cooldownOk, timeValid, localHour, criticalAgeMs)) {
       strlcpy(_autoAttemptedTag, targetTag, sizeof(_autoAttemptedTag));
       _lastAutoAttemptMs = now;
       char err[128] = "";
@@ -315,7 +319,7 @@ void OtaPullClient::update() {
     triggerCheck();
     return;
   }
-  if (_lastCheckMs != 0 && (now - _lastCheckMs >= OTA_DAILY_INTERVAL_MS)) {
+  if (_lastCheckMs != 0 && (now - _lastCheckMs >= OTA_POLL_INTERVAL_MS)) {
     triggerCheck();
   }
 }
@@ -567,6 +571,16 @@ bool OtaPullClient::fetchAndVerifyManifest() {
 
   _critical = isCrit;
   bool fwNewer = shIsNewerVersion(_latestVersion, APP_VERSION);
+  if (isCrit && fwNewer) {
+    if (_criticalDetectedMs == 0 || strcmp(_criticalDetectedVer, _latestVersion) != 0) {
+      _criticalDetectedMs = millis();
+      if (_criticalDetectedMs == 0) _criticalDetectedMs = 1;
+      strlcpy(_criticalDetectedVer, _latestVersion, sizeof(_criticalDetectedVer));
+    }
+  } else {
+    _criticalDetectedMs = 0;
+    _criticalDetectedVer[0] = '\0';
+  }
   bool uiOnly = false;
   if (!fwNewer) {
     bool hasValidUi = (_uiUrl[0] != '\0' && isHex64(_uiSha256));

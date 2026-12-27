@@ -867,40 +867,47 @@ export const App: React.FC = () => {
 
   const handleOtaCheck = () => {
     if (!liveMode) return;
+    setOtaStatus((prev) => (prev ? { ...prev, state: 'checking', lastError: '' } : prev));
     void triggerOtaCheck()
       .then(() => {
-        showToast('Verific actualizări pe Hub...');
-        setOtaStatus((prev) => (prev ? { ...prev, state: 'checking', lastError: '' } : prev));
+        showToast('Verific actualizări pe Hub…');
       })
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.'));
+      .catch((err) => {
+        setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
+        showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.');
+      });
   };
 
   const handleOtaPull = () => {
     if (!liveMode) return;
     const disp = resolveOtaDisplay(otaStatus);
     if (disp.needsRefreshBeforePull) {
+      otaAutoPullRef.current = {
+        active: true,
+        targetVer: disp.targetVersion,
+        startedAt: Date.now(),
+      };
+      setOtaStatus((prev) =>
+        prev ? { ...prev, state: 'checking', progressPct: 0, lastError: '' } : prev,
+      );
       void triggerOtaCheck()
         .then(() => {
-          otaAutoPullRef.current = {
-            active: true,
-            targetVer: disp.targetVersion,
-            startedAt: Date.now(),
-          };
-          setOtaStatus((prev) =>
-            prev ? { ...prev, state: 'checking', progressPct: 0, lastError: '' } : prev,
-          );
           showToast('Reverific ultima versiune și pornesc instalarea…');
         })
         .catch((err) => {
           otaAutoPullRef.current = null;
+          setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
           showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.');
         });
       return;
     }
+    otaWasInstallingRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
+    setOtaStatus((prev) =>
+      prev ? { ...prev, state: 'downloading', progressPct: 0, lastError: '' } : prev,
+    );
     void triggerOtaPull()
       .then((res) => {
         const nextState = res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
-        otaWasInstallingRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
         setOtaStatus((prev) =>
           prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
         );
@@ -910,7 +917,11 @@ export const App: React.FC = () => {
             : 'Descărcare și instalare actualizare pornite…',
         );
       })
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.'));
+      .catch((err) => {
+        otaWasInstallingRef.current = null;
+        setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
+        showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.');
+      });
   };
 
   const handleOtaAbort = () => {
@@ -2564,6 +2575,22 @@ export const App: React.FC = () => {
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
+                        {(otaStatus.state === 'checking' ||
+                          otaStatus.state === 'waiting_boiler_off' ||
+                          otaStatus.state === 'downloading') && (
+                          <button
+                            type="button"
+                            onClick={handleOtaAbort}
+                            className="rounded-lg border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap"
+                            style={{
+                              borderColor: 'color-mix(in srgb, var(--danger) 45%, transparent)',
+                              background: 'color-mix(in srgb, var(--danger) 14%, transparent)',
+                              color: 'var(--danger)',
+                            }}
+                          >
+                            Oprește
+                          </button>
+                        )}
                         {otaStatus.state !== 'checking' &&
                           otaStatus.state !== 'downloading' &&
                           otaStatus.state !== 'rebooting' &&
@@ -2580,19 +2607,23 @@ export const App: React.FC = () => {
                               {otaStatus.state === 'error' ? 'Reîncearcă' : 'Instalează'}
                             </button>
                           )}
-                        {!otaDisp.critical && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOtaNotesOpen(false);
-                              setOtaDismissedVer(otaTargetVer);
-                            }}
-                            aria-label="Ascunde notificare actualizare"
-                            className="rounded-lg px-1.5 py-0.5 text-sm font-bold opacity-70 hover:opacity-100"
-                          >
-                            ×
-                          </button>
-                        )}
+                        {!otaDisp.critical &&
+                          otaStatus.state !== 'checking' &&
+                          otaStatus.state !== 'downloading' &&
+                          otaStatus.state !== 'rebooting' &&
+                          otaStatus.state !== 'waiting_boiler_off' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOtaNotesOpen(false);
+                                setOtaDismissedVer(otaTargetVer);
+                              }}
+                              aria-label="Ascunde notificare actualizare"
+                              className="rounded-lg px-1.5 py-0.5 text-sm font-bold opacity-70 hover:opacity-100"
+                            >
+                              ×
+                            </button>
+                          )}
                       </div>
                     </div>
                     {otaNotesOpen && otaDisp.releaseNotes && otaStatus.state !== 'error' && (

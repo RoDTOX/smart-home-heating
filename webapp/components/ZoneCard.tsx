@@ -102,11 +102,27 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   const isActivelyHeating = !stale && zone.enabled && (zone.frostActive || (zone.valveOpen && zone.duty > 0));
   let ringFillPct = 0;
   if (!stale && zone.enabled) {
-    if (zone.frostActive || zone.windowOpen || !zone.sensorOnline) ringFillPct = 100;
-    else if (isActivelyHeating || (delta > 0 && startHm)) ringFillPct = Math.max(8, dutyPct);
+    if (zone.frostActive || zone.windowOpen || !zone.sensorOnline) {
+      ringFillPct = 100;
+    } else if (isActivelyHeating) {
+      if (dutyPct >= 99) {
+        ringFillPct = 100;
+      } else if ((zone.tpiOnTimeSec ?? 0) > 0 && zone.tpiCycleElapsedSec !== undefined) {
+        ringFillPct = Math.min(100, Math.max(6, Math.round((zone.tpiCycleElapsedSec / (zone.tpiOnTimeSec ?? 1)) * 100)));
+      } else {
+        ringFillPct = Math.max(8, dutyPct);
+      }
+    } else if (delta > 0 && startHm) {
+      ringFillPct = Math.max(8, dutyPct);
+    }
   }
   const ringCircumference = 135.09;
   const ringDashOffset = ringCircumference * (1 - ringFillPct / 100);
+  const showLoadingTip = isActivelyHeating && ringFillPct > 0 && ringFillPct < 100;
+  const isRingFullHeat = isActivelyHeating && ringFillPct >= 100;
+  const tipAngle = (ringFillPct / 100) * Math.PI * 2;
+  const tipX = 24 + 21.5 * Math.cos(tipAngle);
+  const tipY = 24 + 21.5 * Math.sin(tipAngle);
   const steadyTone = !isActivelyHeating && !zone.frostActive && !zone.windowOpen && zone.sensorOnline;
   const statusColor = stale || !zone.enabled ? 'var(--muted)' : steadyTone ? 'var(--idle)' : vis.accentVar;
   let statusText = 'Temperatură atinsă';
@@ -176,16 +192,39 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   r="21.5"
                   fill="none"
                   stroke={vis.accentVar}
-                  strokeWidth="3.5"
+                  strokeWidth={isRingFullHeat ? '3.8' : '3.5'}
                   strokeLinecap="round"
                   strokeDasharray={ringCircumference}
                   strokeDashoffset={ringDashOffset}
+                  className={isRingFullHeat ? 'sh-ring-full-glow' : undefined}
                   style={{ transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)' }}
                 />
               )}
+              {showLoadingTip && (
+                <>
+                  <circle
+                    cx={tipX}
+                    cy={tipY}
+                    r="4.4"
+                    fill={vis.accentVar}
+                    className="sh-ring-dot-halo"
+                  />
+                  <circle
+                    cx={tipX}
+                    cy={tipY}
+                    r="2.4"
+                    fill="#fff"
+                    stroke={vis.accentVar}
+                    strokeWidth="1.2"
+                  />
+                </>
+              )}
             </svg>
 
-            <span className="relative z-10 flex" style={{ color: statusColor }}>
+            <span
+              className={`relative z-10 flex ${isRingFullHeat ? 'sh-ring-full-icon' : ''}`}
+              style={{ color: statusColor }}
+            >
               <StatusIcon kind={stale ? 'clock' : vis.icon} className="h-5 w-5" />
             </span>
           </div>
@@ -205,10 +244,10 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               </span>
               <span className="truncate">{zone.name}</span>
             </h3>
-            {(zone.humidity > 0 || isActivelyHeating) && (
+            {((!stale && zone.humidity > 0) || isActivelyHeating) && (
               <div className="font-mono-tabular mt-0.5 truncate text-[11px]" style={{ color: 'var(--muted)' }}>
-                {zone.humidity > 0 && `Umiditate ${Math.round(zone.humidity)}%`}
-                {zone.humidity > 0 && isActivelyHeating && ' · '}
+                {!stale && zone.humidity > 0 && `Umiditate ${Math.round(zone.humidity)}%`}
+                {!stale && zone.humidity > 0 && isActivelyHeating && ' · '}
                 {isActivelyHeating && `Ciclu ${dutyPct}%`}
               </div>
             )}

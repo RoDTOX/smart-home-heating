@@ -630,6 +630,42 @@ body {
   animation: sh-sync-pulse 1.1s ease-in-out infinite;
 }
 
+@keyframes sh-ring-dot-halo {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.16;
+    transform: scale(1.45);
+  }
+}
+
+.sh-ring-dot-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sh-ring-dot-halo 1.5s ease-in-out infinite;
+}
+
+@keyframes sh-ring-full-glow {
+  0%, 100% {
+    filter: drop-shadow(0 0 2px var(--heat));
+    opacity: 0.92;
+  }
+  50% {
+    filter: drop-shadow(0 0 6px var(--heat));
+    opacity: 1;
+  }
+}
+
+.sh-ring-full-glow {
+  animation: sh-ring-full-glow 2.2s ease-in-out infinite;
+}
+
+.sh-ring-full-icon {
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--heat) 65%, transparent));
+}
+
 /* ============================================================================
    Accessibility Fallbacks (Apple HIG Mandatory)
    ============================================================================ */
@@ -656,7 +692,9 @@ body {
   .sh-modal-in,
   .sh-toast-card,
   .sh-sync-bar::after,
-  .sh-sync-dot {
+  .sh-sync-dot,
+  .sh-ring-dot-halo,
+  .sh-ring-full-glow {
     animation: none !important;
   }
   .sh-hold-fill,

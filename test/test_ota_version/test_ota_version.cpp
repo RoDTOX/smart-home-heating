@@ -60,22 +60,31 @@ void test_ota_version_equal_and_ui_only_policy(void) {
 }
 
 void test_ota_auto_install_policy(void) {
-    // Non-critical FW update auto-installs ONLY when autoInstall=true AND boiler idle (canStartOta=true)
-    TEST_ASSERT_TRUE(shShouldAutoInstallOta(true, false, true, false, true, true));
-    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, true, false, false, true));
-    TEST_ASSERT_FALSE(shShouldAutoInstallOta(false, false, true, false, true, true));
+    // Non-critical FW update auto-installs ONLY overnight (00:00..05:59, NTP valid) AND when boiler idle
+    TEST_ASSERT_TRUE(shShouldAutoInstallOta(true, false, true, false, true, true, true, 0, 0));
+    TEST_ASSERT_TRUE(shShouldAutoInstallOta(true, false, true, false, true, true, true, 5, 0));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, true, false, true, true, true, 6, 0));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, true, false, true, true, true, 14, 0));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, true, false, true, true, false, 2, 0));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, true, false, false, true, true, 2, 0));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(false, false, true, false, true, true, true, 2, 0));
 
-    // UI-only update auto-installs when autoInstall=true AND canStartOta=true (no reboot)
-    TEST_ASSERT_TRUE(shShouldAutoInstallOta(true, false, false, true, true, true));
-    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, false, true, false, true));
-    TEST_ASSERT_FALSE(shShouldAutoInstallOta(false, false, false, true, true, true));
+    // UI-only update follows same overnight + idle gate
+    TEST_ASSERT_TRUE(shShouldAutoInstallOta(true, false, false, true, true, true, true, 1, 0));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, false, true, true, true, true, 12, 0));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, false, true, false, true, true, 1, 0));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(false, false, false, true, true, true, true, 1, 0));
 
-    // Critical FW update can trigger even when boiler is busy (will quiesce safely) or autoInstall=false
-    TEST_ASSERT_TRUE(shShouldAutoInstallOta(false, true, true, false, false, true));
+    // Critical FW update: installs immediately if idle (even daytime, even autoInstall=false)
+    TEST_ASSERT_TRUE(shShouldAutoInstallOta(false, true, true, false, true, true, true, 15, 0));
+    // Critical FW while heating: waits up to 1h (3600000 ms), then triggers safe quiesce
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(false, true, true, false, false, true, true, 15, 1800000UL));
+    TEST_ASSERT_TRUE(shShouldAutoInstallOta(false, true, true, false, false, true, true, 15, 3600000UL));
+
     // Cooldown backoff always respected
-    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, true, true, false, true, false));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, true, true, false, true, false, true, 2, 3600000UL));
     // Nothing pending -> false
-    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, false, false, true, true));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, false, false, true, true, true, 2, 0));
 }
 
 int main(int argc, char** argv) {

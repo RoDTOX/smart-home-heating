@@ -335,6 +335,10 @@ export async function apiPost<T = unknown>(
   const trackPending =
     path !== 'api/auth/verify' &&
     path !== 'api/console/tail' &&
+    path !== 'api/ota/check' &&
+    path !== 'api/ota/pull' &&
+    path !== 'api/ota/abort' &&
+    path !== 'api/system/reboot' &&
     !path.startsWith('api/assistant/');
   if (trackPending) {
     pendingWritesCount++;
@@ -944,6 +948,7 @@ export async function fetchLiveSystemState(
     const duty = Number(rz.duty ?? 0);
 
     const zoneAlgo = algoJsonList.find((a) => Number(a.zone) === id);
+    const sensorOnline = Boolean(rz.sensorValid ?? true) && !sensorFault;
     return {
       id,
       key: `z${id}`,
@@ -956,12 +961,12 @@ export async function fetchLiveSystemState(
       sensorMac: mac,
       enabled,
       currentTemp: Number(rz.currentTemp ?? prevZone?.currentTemp ?? 21.0),
-      humidity: ble ? ble.hum : (mac && prevZone?.sensorMac === mac ? prevZone.humidity : 0),
+      humidity: sensorOnline ? (ble ? ble.hum : (mac && prevZone?.sensorMac === mac ? prevZone.humidity : 0)) : 0,
       targetTemp: Number(rz.effectiveTarget ?? rz.targetTemp ?? 22.0),
       scheduleTarget: Number(rz.scheduleTarget ?? rz.targetTemp ?? 22.0),
       isBoost: Boolean(rz.isBoost ?? false),
       tempOffset: Number(rz.tempOffset ?? 0),
-      sensorOnline: Boolean(rz.sensorValid ?? true) && !sensorFault,
+      sensorOnline,
       sensorAgeSec: ble ? ble.ageSec : 0,
       windowOpen,
       windowPauseRemainingSec: Number(rz.windowPauseRemainingSec ?? 0),

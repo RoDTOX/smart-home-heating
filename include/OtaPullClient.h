@@ -60,17 +60,24 @@ inline bool shShouldAllowUiOnlyOta(const char* candidateFw, const char* currentF
   return shIsEqualVersion(candidateFw, currentFw);
 }
 
-// Opportunistic auto-install gate:
-// - Critical FW updates can trigger even if boiler is active (will safely quiesce).
-// - Non-critical FW or UI-only updates auto-install ONLY when autoInstall is enabled
-//   and the boiler/valves are naturally idle (canStartOta == true, zero heating interruption).
+// Auto-install policy:
+// - Critical FW updates: install immediately when naturally idle (canStartOta == true),
+//   or force safe quiesce once criticalAgeMs >= 3600000UL (max 1 hour after detection).
+// - Non-critical FW or UI-only updates: auto-install ONLY when autoInstall is enabled,
+//   within the overnight window (localHour in [0..5], NTP synced) AND naturally idle (canStartOta == true).
 inline bool shShouldAutoInstallOta(bool autoInstall, bool critical,
                                    bool updateAvailable, bool uiOnlyUpdate,
-                                   bool canStartOta, bool cooldownOk) {
+                                   bool canStartOta, bool cooldownOk,
+                                   bool timeValid, int localHour,
+                                   uint32_t criticalAgeMs) {
   if (!cooldownOk) return false;
-  if (critical && updateAvailable) return true;
+  if (critical && updateAvailable) {
+    if (canStartOta) return true;
+    return criticalAgeMs >= 3600000UL;
+  }
   if (!autoInstall) return false;
   if (!updateAvailable && !uiOnlyUpdate) return false;
+  if (!timeValid || localHour < 0 || localHour >= 6) return false;
   return canStartOta;
 }
 
@@ -143,6 +150,8 @@ private:
   bool _updateAvailable = false;
   bool _uiOnlyUpdate = false;
   bool _critical = false;
+  uint32_t _criticalDetectedMs = 0;
+  char _criticalDetectedVer[24] = "";
   char _autoAttemptedTag[32] = "";
   uint32_t _lastAutoAttemptMs = 0;
   char _latestVersion[24] = "";
