@@ -2345,7 +2345,7 @@ export const App: React.FC = () => {
             : undefined
         }
       >
-        {isCloudMode && cloudUser && (
+        {isCloudMode && cloudUser && !showDashboardChrome && (
           <CloudTopBar
             user={cloudUser}
             devices={cloudDevices}
@@ -2369,20 +2369,59 @@ export const App: React.FC = () => {
         )}
         {isCloudMode && cloudUser && <CloudVerifyBanner user={cloudUser} onToast={showToast} />}
 
-        {showDashboardChrome && (
-          <Header
-            state={system}
-            activeView={activeView}
-            clockHm={clockHm}
-            awayBusy={awayBusy}
-            stale={dataStale}
-            onViewChange={setActiveView}
-            onToggleAway={handleToggleAway}
-            assistantOpen={assistantOpen}
-            voiceActive={voiceActive}
-            onToggleAssistant={() => setAssistantOpen((o) => !o)}
-          />
-        )}
+        {showDashboardChrome && (() => {
+          const activeCloudDev = isCloudMode
+            ? cloudDevices.find((d) => d.id === cloudSelectedId) ?? cloudDevices[0] ?? null
+            : null;
+          return (
+            <Header
+              state={system}
+              activeView={activeView}
+              clockHm={clockHm}
+              awayBusy={awayBusy}
+              stale={dataStale}
+              cloudDeviceLabel={
+                activeCloudDev
+                  ? {
+                      name: activeCloudDev.name,
+                      online: activeCloudDev.online,
+                      readOnly: !activeCloudDev.supportsCommands,
+                    }
+                  : null
+              }
+              rightSlot={
+                isCloudMode && cloudUser ? (
+                  <CloudTopBar
+                    inline
+                    user={cloudUser}
+                    devices={cloudDevices}
+                    selectedId={cloudSelectedId}
+                    onSelectDevice={(id) => {
+                      setCloudSelectedId(id);
+                      setCloudDeviceId(id);
+                      setCloudWaitingHeartbeat(false);
+                    }}
+                    onDevicesChanged={(devs, selectId) => {
+                      setCloudDevices(devs);
+                      if (selectId) {
+                        setCloudSelectedId(selectId);
+                        setCloudDeviceId(selectId);
+                      }
+                    }}
+                    onLogout={handleCloudLogout}
+                    onToast={showToast}
+                    onOpenGuide={() => setGuideOpen(true)}
+                  />
+                ) : undefined
+              }
+              onViewChange={setActiveView}
+              onToggleAway={handleToggleAway}
+              assistantOpen={assistantOpen}
+              voiceActive={voiceActive}
+              onToggleAssistant={() => setAssistantOpen((o) => !o)}
+            />
+          );
+        })()}
 
         {showDashboardChrome && linkLost && (
           <LinkStatusBanner

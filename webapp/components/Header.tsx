@@ -1,12 +1,12 @@
 import React from 'react';
 import {
+  Bot,
+  Briefcase,
   CalendarClock,
   Flame,
   Home,
   Loader2,
-  MessageSquare,
   PauseCircle,
-  Plane,
   Settings,
   Thermometer,
 } from 'lucide-react';
@@ -23,6 +23,10 @@ interface HeaderProps {
   awayBusy?: boolean;
   /** Board not answering: show the last state as unknown and block writes */
   stale?: boolean;
+  /** Optional active Cloud board badge shown subtly under brand name */
+  cloudDeviceLabel?: { name: string; online: boolean; readOnly?: boolean } | null;
+  /** Optional Cloud menu trigger rendered inside the island's right action group */
+  rightSlot?: React.ReactNode;
   onViewChange: (view: ActiveView) => void;
   onToggleAway: () => void;
   assistantOpen: boolean;
@@ -36,6 +40,8 @@ export const Header: React.FC<HeaderProps> = ({
   clockHm,
   awayBusy = false,
   stale = false,
+  cloudDeviceLabel = null,
+  rightSlot,
   onViewChange,
   onToggleAway,
   assistantOpen,
@@ -43,11 +49,6 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleAssistant,
 }) => {
   const { boiler, weather, schedule } = state;
-  const awayVals = Object.values(schedule.awayTemps ?? {}).filter((v) => Number.isFinite(v));
-  const awayTempLabel =
-    awayVals.length > 0 && awayVals.every((v) => Math.abs(v - awayVals[0]) < 0.05)
-      ? `Plecat · ${awayVals[0].toFixed(1)}°`
-      : 'Plecat';
   const boilerLit = boiler.on && !stale;
   const boilerLabel = stale
     ? 'fără date live'
@@ -91,8 +92,28 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Thermometer className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </span>
-            <span className="truncate text-[14px] font-bold tracking-[-0.015em] sm:text-[15px]">
-              MySmartHome
+            <span className="flex min-w-0 flex-col leading-tight">
+              <span className="truncate text-[14px] font-bold tracking-[-0.015em] sm:text-[15px]">
+                MySmartHome
+              </span>
+              {cloudDeviceLabel && (
+                <span
+                  className="flex items-center gap-1 truncate text-[10.5px] font-semibold"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  <span
+                    className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ background: cloudDeviceLabel.online ? 'var(--ok)' : 'var(--warn)' }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{cloudDeviceLabel.name}</span>
+                  {cloudDeviceLabel.readOnly && (
+                    <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--warn)' }}>
+                      · RO
+                    </span>
+                  )}
+                </span>
+              )}
             </span>
           </button>
 
@@ -157,16 +178,16 @@ export const Header: React.FC<HeaderProps> = ({
           })}
         </nav>
 
-        {/* Right: Quick Away/Home Pill + PWA Install + Minimal AI Action */}
+        {/* Right: Compact Icon-Only Away (Briefcase), PWA Install, AI Assistant (Bot), Cloud Menu */}
         <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
           <button
             type="button"
             disabled={awayBusy || stale}
             aria-pressed={schedule.away}
-            aria-label={schedule.away ? 'Dezactivează Modul Plecat' : 'Activează Modul Plecat'}
+            aria-label={schedule.away ? 'Mod Plecat activ — apasă pentru Acasă' : 'Activează Modul Plecat'}
             title={schedule.away ? 'Mod Plecat activ — apasă pentru Acasă' : 'Activează Mod Plecat'}
             onClick={onToggleAway}
-            className="sh-spring-tap inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[18px] px-2.5 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 sm:px-3"
+            className="sh-spring-tap inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[16px] disabled:opacity-60 sm:h-[44px] sm:w-[44px] sm:rounded-[18px]"
             style={
               schedule.away
                 ? { background: 'var(--frost)', color: 'var(--frost-fg)' }
@@ -174,22 +195,10 @@ export const Header: React.FC<HeaderProps> = ({
             }
           >
             {awayBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} aria-hidden="true" />
-            ) : schedule.away ? (
-              <Plane className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              <Loader2 className="h-[18px] w-[18px] animate-spin" strokeWidth={2} aria-hidden="true" />
             ) : (
-              <Home className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <Briefcase className="h-[18px] w-[18px]" strokeWidth={schedule.away ? 2.1 : 1.75} aria-hidden="true" />
             )}
-            <span className="hidden min-[340px]:inline">
-              {schedule.away ? (
-                <>
-                  <span className="md:hidden">Plecat</span>
-                  <span className="hidden md:inline">{awayTempLabel}</span>
-                </>
-              ) : (
-                'Acasă'
-              )}
-            </span>
           </button>
 
           <PWAInstallButton />
@@ -197,26 +206,27 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             aria-expanded={assistantOpen}
-            aria-label="Deschide asistentul MySmartHome"
-            title="Asistent MySmartHome"
+            aria-label="Deschide asistentul AI MySmartHome"
+            title="Asistent AI"
             onClick={onToggleAssistant}
-            className="sh-spring-tap relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[18px] px-2.5 py-1 text-xs font-semibold tracking-tight whitespace-nowrap sm:px-3"
+            className="sh-spring-tap relative inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[16px] sm:h-[44px] sm:w-[44px] sm:rounded-[18px]"
             style={
               assistantOpen
                 ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
                 : { background: 'var(--elev)', color: 'var(--fg)' }
             }
           >
-            <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>Asistent</span>
+            <Bot className="h-[19px] w-[19px]" strokeWidth={1.85} aria-hidden="true" />
             {voiceActive && (
               <span
-                className="h-1.5 w-1.5 rounded-full"
+                className="absolute top-2 right-2 h-1.5 w-1.5 rounded-full"
                 style={{ background: assistantOpen ? 'var(--tint-fg)' : 'var(--ok)' }}
                 aria-hidden="true"
               />
             )}
           </button>
+
+          {rightSlot}
         </div>
       </div>
     </header>
