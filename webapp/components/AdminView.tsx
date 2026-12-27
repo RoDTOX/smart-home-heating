@@ -466,11 +466,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const handleParamSave = (key: keyof SystemParams) => {
     const raw = paramDraft[key];
     if (raw === undefined) return;
-    const num = Number(raw.replace(',', '.'));
-    const check = validateNumericParam(key, num);
+    const parsed = Number(raw.replace(',', '.'));
+    const check = validateNumericParam(key, parsed);
     if (!check.ok) {
       setParamError(check.error ?? 'Valoare în afara limitelor.');
       return;
+    }
+    const spec = PARAM_SPECS.find((p) => p.key === key);
+    let num = parsed;
+    if (spec && spec.step > 0) {
+      const decimals = spec.step < 1 ? Math.max(0, Math.ceil(-Math.log10(spec.step))) : 0;
+      const snapped = Number((Math.round(parsed / spec.step) * spec.step).toFixed(decimals));
+      if (snapped >= spec.min && snapped <= spec.max) {
+        num = snapped;
+      }
     }
     const res = onUpdateParam(key, num);
     if (!res.ok) {
@@ -797,34 +806,66 @@ export const AdminView: React.FC<AdminViewProps> = ({
     keywords: string;
     tab: AdminTab;
     matchText: string;
+    inputId?: string;
     techOnly?: boolean;
     simOnly?: boolean;
   }> = [
     { id: 'theme', label: 'Aspect & Temă vizuală', keywords: 'tema culoare dark light mod intunecat deschis aspect', tab: 'zones', matchText: 'Aspect' },
     { id: 'zones', label: 'Camere, zone & offset senzori', keywords: 'camera zona relee offset calibrare sterge adauga redenumeste canal', tab: 'zones', matchText: 'Camere' },
+    { id: 'window', label: 'Detecție fereastră / geam deschis', keywords: 'fereastra ferestre geam aerisire window prag scadere pauza', tab: 'zones', matchText: 'Siguranță', inputId: 'param-windowThreshold' },
     { id: 'gas', label: 'Gaze & facturare', keywords: 'gaz facturare ziua pret lei m3 putere centrala contor billing', tab: 'zones', matchText: 'Gaze' },
-    { id: 'safety', label: 'Protecție îngheț & siguranță', keywords: 'inghet frost siguranta interlock overrun centrala pauza minim arzator', tab: 'zones', matchText: 'Gaze', techOnly: true },
+    { id: 'safety', label: 'Protecție îngheț, pompă & siguranță', keywords: 'inghet frost siguranta interlock overrun centrala pauza minim arzator pompa releu 4 bypass', tab: 'zones', matchText: 'Siguranță' },
     { id: 'cloud', label: 'Acces de la distanță (Cloud)', keywords: 'cloud remote mysmarthome pairing partajare wifi conexiune', tab: 'zones', matchText: 'Cloud' },
     { id: 'backup', label: 'Backup, export/import, OTA & restart', keywords: 'backup export import json ota firmware actualizare update restart reboot reset fabrica wifi parola', tab: 'zones', matchText: 'Dispozitiv' },
     { id: 'location', label: 'Locație meteo & ora sistem', keywords: 'locatie oras meteo open-meteo coordonate fus orar ceas', tab: 'zones', matchText: 'Locație' },
-    { id: 'algo', label: 'Algoritmi & calibrare TPI', keywords: 'algoritm tpi calibrare coeficient inertia curba grafic', tab: 'algo', matchText: 'Algoritm', techOnly: true },
+    { id: 'algo', label: 'Algoritmi & calibrare TPI', keywords: 'algoritm tpi calibrare coeficient inertia curba grafic histerezis', tab: 'algo', matchText: 'Algoritm', techOnly: true },
     { id: 'ble', label: 'Senzori wireless BLE & baterie', keywords: 'ble xiaomi senzor wireless bindkey mac baterie semnal rssi adauga', tab: 'ble', matchText: 'Senzori' },
-    { id: 'ble-rf', label: 'Parametri senzori BLE & RF 433 MHz', keywords: 'rf 433 mhz timeout pierdere senzor comunicatie', tab: 'ble', matchText: 'Parametri Senzori', techOnly: true },
+    { id: 'ble-rf', label: 'Parametri senzori BLE & RF 433 MHz', keywords: 'rf 433 mhz timeout pierdere senzor comunicatie heartbeat', tab: 'ble', matchText: 'Parametri Senzori', techOnly: true },
     { id: 'battery', label: 'Istoric baterie senzori', keywords: 'baterie voltaj istoric grafic descarcare', tab: 'ble', matchText: 'baterie' },
+    { id: 'resources', label: 'Resurse Sistem (RAM, Stack & Partiții Flash)', keywords: 'resurse ram heap stack flash partitii memorie littlefs ota', tab: 'audit', matchText: 'Resurse Sistem', techOnly: true },
     { id: 'audit', label: 'Jurnal & Audit', keywords: 'jurnal audit log evenimente csv export istoric erori dtc', tab: 'audit', matchText: 'Audit' },
     { id: 'sim', label: 'Simulator fizic & defecte', keywords: 'simulator defect fault inject test', tab: 'sim', matchText: 'Simulator', techOnly: true, simOnly: true },
+    ...PARAM_SPECS.map((spec) => {
+      const bleKeys: ReadonlyArray<keyof SystemParams> = ['sensorTimeout', 'hbInterval'];
+      const isBle = bleKeys.includes(spec.key);
+      const isBasic = spec.key === 'windowThreshold' || spec.key === 'frostTemp' || spec.key === 'gasPrice';
+      return {
+        id: `param-${spec.key}`,
+        label: spec.label,
+        keywords: `${spec.key} ${spec.description} ${spec.unit}`,
+        tab: (isBle ? 'ble' : 'zones') as AdminTab,
+        matchText: spec.label,
+        inputId: `param-${spec.key}`,
+        techOnly: !isBasic,
+      };
+    }),
   ];
   const qNorm = normalizeSearch(settingsQuery.trim());
   const searchMatches = qNorm
     ? settingsIndex
         .filter((item) => !item.simOnly || !liveMode)
         .filter((item) => normalizeSearch(`${item.label} ${item.keywords}`).includes(qNorm))
+        .slice(0, 8)
     : [];
   const jumpToSetting = (item: (typeof settingsIndex)[number]) => {
     if (item.techOnly && !techMode) setTechMode(true);
     setTab(item.tab);
     setSettingsQuery('');
     window.setTimeout(() => {
+      const inputEl = item.inputId ? document.getElementById(item.inputId) : null;
+      if (inputEl instanceof HTMLElement) {
+        inputEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        inputEl.focus();
+        const box = inputEl.closest('div.rounded-2xl') as HTMLElement | null;
+        if (box) {
+          const prevShadow = box.style.boxShadow;
+          box.style.boxShadow = '0 0 0 2px var(--tint)';
+          window.setTimeout(() => {
+            box.style.boxShadow = prevShadow;
+          }, 1600);
+        }
+        return;
+      }
       const needle = normalizeSearch(item.matchText);
       const headings = Array.from(document.querySelectorAll('section, h2, h3'));
       const target =
@@ -888,6 +929,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <input
                   id={`param-${spec.key}`}
                   type="number"
+                  min={spec.min}
+                  max={spec.max}
                   step={spec.step}
                   value={draftVal}
                   onChange={(e) => {
@@ -1338,10 +1381,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
           >
             <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" />
             <input
-              type="search"
+              type="text"
               value={settingsQuery}
               onChange={(e) => setSettingsQuery(e.target.value)}
-              placeholder="Caută setare…"
+              placeholder="Caută setare (ex. fereastră, gaz, RAM, OTA)…"
               aria-label="Caută în setări"
               className="w-full min-w-0 bg-transparent text-xs outline-none"
               style={{ color: 'var(--fg)' }}
@@ -3589,7 +3632,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* TAB 4: Jurnal & Audit (Server Audit Trail + ESP32 Hardware EventLog) */}
       {tab === 'audit' && (
         <div className="space-y-4">
-          {techMode && <SystemResourcesCard liveMode={liveMode} isCloudMode={isCloudMode} />}
+          {techMode && (
+            <SystemResourcesCard
+              liveMode={liveMode}
+              isCloudMode={isCloudMode}
+              cloudSummary={{
+                freeHeapBytes: state.freeHeapBytes,
+                loopStackFree: state.loopStackFree,
+                controlStackFree: state.controlStackFree,
+                longestTickDelayMs: state.longestTickDelayMs,
+                longestLoopPauseMs: state.longestLoopPauseMs,
+                fwVersion: otaStatus?.currentVersion || state.firmwareVersion,
+                uiVersion: otaStatus?.uiVersion || state.uiVersion,
+                fwSize: otaStatus?.fwSize,
+                uiSize: otaStatus?.uiSize,
+              }}
+            />
+          )}
 
           <section className="sh-card p-4 sm:p-5" aria-label="Jurnal evenimente și audit">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">

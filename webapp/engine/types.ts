@@ -309,6 +309,10 @@ export interface HeatingSystemState {
   uptimeSec: number;
   wifiRssi: number;
   freeHeapBytes: number;
+  loopStackFree?: number;
+  controlStackFree?: number;
+  longestTickDelayMs?: number;
+  longestLoopPauseMs?: number;
   simSpeed: 1 | 10 | 60;
   boardRelayCount: 2 | 4 | 6 | 8;
   params: SystemParams;

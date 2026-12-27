@@ -90,9 +90,26 @@ function fmtStack(bytes: number): string {
   return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 }
 
-export const SystemResourcesCard: React.FC<{ liveMode?: boolean; isCloudMode?: boolean }> = ({
+export interface CloudResourcesSummary {
+  freeHeapBytes: number;
+  loopStackFree?: number;
+  controlStackFree?: number;
+  longestTickDelayMs?: number;
+  longestLoopPauseMs?: number;
+  fwVersion?: string;
+  uiVersion?: string;
+  fwSize?: number;
+  uiSize?: number;
+}
+
+export const SystemResourcesCard: React.FC<{
+  liveMode?: boolean;
+  isCloudMode?: boolean;
+  cloudSummary?: CloudResourcesSummary;
+}> = ({
   liveMode,
   isCloudMode = false,
+  cloudSummary,
 }) => {
   const [mem, setMem] = useState<MemDiagResponse | null>(liveMode ? null : SIM_MEM_DATA);
   const [loading, setLoading] = useState(false);
@@ -228,15 +245,128 @@ export const SystemResourcesCard: React.FC<{ liveMode?: boolean; isCloudMode?: b
   const history = mem?.heapHistory ?? [];
 
   if (isCloudMode) {
+    const cFree = cloudSummary?.freeHeapBytes ?? 0;
+    const cTotalHeap = 278528; // ESP32-WROOM-32E typical runtime heap pool
+    const cUsedHeap = Math.max(0, cTotalHeap - cFree);
+    const cUsedPct = Math.min(100, Math.max(0, Math.round((cUsedHeap / cTotalHeap) * 100)));
+    const cHeapColor =
+      cFree >= 75000 ? 'var(--ok)' : cFree >= 60000 ? 'var(--warn)' : 'var(--danger)';
+
+    const cFwTotal = 1835008; // 1.75 MB OTA app slot (partitions_sh.csv)
+    const cFwUsed = cloudSummary?.fwSize ?? 0;
+    const cFwPct = cFwUsed > 0 ? Math.min(100, Math.round((cFwUsed / cFwTotal) * 1000) / 10) : 0;
+
+    const cFsTotal = 458752; // 448 KB LittleFS partition
+    const cUiUsed = cloudSummary?.uiSize ?? 0;
+    const cUiPct = cUiUsed > 0 ? Math.min(100, Math.round((cUiUsed / cFsTotal) * 1000) / 10) : 0;
+
+    const cloudTasks: Array<{ name: string; free?: number }> = [
+      { name: 'loopTask', free: cloudSummary?.loopStackFree },
+      { name: 'ctl (Control)', free: cloudSummary?.controlStackFree },
+    ].filter((t) => typeof t.free === 'number' && t.free > 0);
+
     return (
       <section className="sh-card p-4 sm:p-5" aria-label="Resurse sistem ESP32">
-        <h2 className="flex items-center gap-2 text-sm font-bold">
-          <Cpu className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-          <span>Resurse Sistem (RAM, Stack &amp; Partiții Flash)</span>
-        </h2>
-        <p className="mt-1.5 text-xs" style={{ color: 'var(--muted)' }}>
-          Telemetria detaliată RAM, Stack și Partiții Flash este disponibilă doar la acces local (LAN, pe IP-ul plăcii) — în modul Cloud este activ doar snapshot-ul live.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-bold">
+            <Cpu className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
+            <span>Resurse Sistem (RAM, Stack &amp; Partiții Flash)</span>
+          </h2>
+          <span
+            className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+            style={{ background: 'var(--elev)', color: 'var(--muted)' }}
+          >
+            Cloud · Snapshot live
+          </span>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {/* RAM Heap */}
+          <div
+            className="rounded-2xl border p-3"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold" style={{ color: 'var(--muted)' }}>RAM (Heap liber)</span>
+              <span className="font-mono-tabular font-bold" style={{ color: cHeapColor }}>
+                {cFree > 0 ? `${fmtKb(cFree)} KB` : '—'}
+              </span>
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--surface)' }}>
+              <div
+                className="h-full rounded-full transition-all"
+                style={{ width: `${cFree > 0 ? cUsedPct : 0}%`, background: cHeapColor }}
+              />
+            </div>
+            <p className="mt-1.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+              Prag alarmă DTC-402: ≥ 60 KB · ocupat ~{cUsedPct}%
+            </p>
+          </div>
+
+          {/* Stack tasks */}
+          <div
+            className="rounded-2xl border p-3"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+              Stack task-uri critice
+            </div>
+            {cloudTasks.length > 0 ? (
+              <div className="mt-1.5 space-y-1 text-xs">
+                {cloudTasks.map((t) => (
+                  <div key={t.name} className="flex items-center justify-between">
+                    <span className="font-mono-tabular text-[11px]">{t.name}</span>
+                    <span
+                      className="font-mono-tabular text-[11px] font-bold"
+                      style={{ color: (t.free ?? 0) >= 1500 ? 'var(--ok)' : 'var(--warn)' }}
+                    >
+                      {fmtStack(t.free ?? 0)} liber
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>—</p>
+            )}
+            {(cloudSummary?.longestTickDelayMs != null || cloudSummary?.longestLoopPauseMs != null) && (
+              <p className="mt-1.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                Max tick: {cloudSummary.longestTickDelayMs ?? 0} ms
+                {cloudSummary.longestLoopPauseMs != null ? ` · loop: ${cloudSummary.longestLoopPauseMs} ms` : ''}
+              </p>
+            )}
+          </div>
+
+          {/* Flash partitions */}
+          <div
+            className="rounded-2xl border p-3"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <div className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+              Partiții Flash (OTA &amp; LittleFS)
+            </div>
+            <div className="mt-1.5 space-y-1.5 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate">
+                  OTA {cloudSummary?.fwVersion ? `fw-${cloudSummary.fwVersion}` : ''}
+                </span>
+                <span className="font-mono-tabular shrink-0 font-bold">
+                  {cFwUsed > 0 ? `${Math.round(cFwUsed / 1024)} / 1792 KB (${cFwPct}%)` : '1792 KB'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate">
+                  LittleFS {cloudSummary?.uiVersion && cloudSummary.uiVersion !== 'unknown' ? `ui-${cloudSummary.uiVersion}` : ''}
+                </span>
+                <span className="font-mono-tabular shrink-0 font-bold">
+                  {cUiUsed > 0 ? `${Math.round(cUiUsed / 1024)} / 448 KB (${cUiPct}%)` : '448 KB'}
+                </span>
+              </div>
+            </div>
+            <p className="mt-1.5 text-[10px]" style={{ color: 'var(--muted)' }}>
+              Istoric RAM &amp; toate task-urile FreeRTOS disponibile pe LAN.
+            </p>
+          </div>
+        </div>
       </section>
     );
   }

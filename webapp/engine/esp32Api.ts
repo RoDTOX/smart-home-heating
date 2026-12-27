@@ -1403,6 +1403,10 @@ export async function fetchLiveSystemState(
     history5d,
     algoHistory,
     freeHeapBytes: Number(bJson.freeHeap ?? 90000),
+    loopStackFree: bJson.loopStackFree != null ? Number(bJson.loopStackFree) : undefined,
+    controlStackFree: bJson.controlStackFree != null ? Number(bJson.controlStackFree) : undefined,
+    longestTickDelayMs: bJson.longestTickDelayMs != null ? Number(bJson.longestTickDelayMs) : undefined,
+    longestLoopPauseMs: bJson.longestLoopPauseMs != null ? Number(bJson.longestLoopPauseMs) : undefined,
     wifiRssi: Number(bJson.rssi ?? -60),
     uptimeSec: Number(bJson.uptimeSec ?? 0),
   };

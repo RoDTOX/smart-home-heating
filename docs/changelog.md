@@ -5,6 +5,13 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [27.12.2026] - Parameter Step Snapping, Cloud System Resources Card & Full Settings Search
+
+- **Step snapping (`webapp/components/AdminView.tsx`):** `handleParamSave()` now snaps in-range values to `spec.step` (e.g. `0.81 -> 0.8` for `windowThreshold`, while strictly rejecting out-of-range values per FR-42) and sets `min`/`max` on numeric inputs, eliminating HTTP 400 `out of range` errors on off-step input.
+- **Cloud System Resources (`webapp/components/SystemResourcesCard.tsx`, `webapp/engine/types.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/AdminView.tsx`):** replaced the Cloud placeholder in `Resurse Sistem (RAM, Stack & Partiții Flash)` with a live snapshot view showing free RAM heap (vs `DTC-402` 60 KB threshold), `loopTask` / `ctl` free stack + tick/loop jitter from `boilerStatus`, and OTA/LittleFS usage from `otaStatus` (zero extra HTTP requests).
+- **Settings search (`webapp/components/AdminView.tsx`):** dynamically indexed all `PARAM_SPECS` (label, description, key) plus Romanian synonyms (`fereastră`, `geam`, `aerisire`, `RAM`, `stack`, `flash`, `resurse`), auto-focusing matching parameter inputs; switched search input to `type="text"` to eliminate the duplicate clear `×` button.
+- **Verified:** `npm run lint` (0 errors), `npm run test` (`33/33 PASS`), `index.html.gz = 245,422 B`, `agent-browser` at `390x844` (`Fereastra` search match, `0.81 -> 0.8` snap, `Resurse Sistem`, `0` overflow, `0` JS errors).
+
 ## [27.12.2026] - Year-Safe `YY.MM.DD.NN` Versioning & UI-Only Pull-OTA
 
 - **Root cause:** `tools/sh_git_version.py` (`1.MM.DD.NN`) and `tools/sh_deploy_webapp_esp32.py` (`2.MM.DD.NN`) hardcoded the first segment, which would roll back from `1.12.x` to `1.01.01.01` on `2027-01-01` and block OTA (`shIsNewerVersion` rejects `01 < 12`). Also, `OtaPullClient` checked only firmware version (`shIsNewerVersion`), ignoring UI-only updates published under the same firmware version.
