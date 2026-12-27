@@ -9,6 +9,7 @@ import {
   Minus,
   Plus,
   Power,
+  PowerOff,
   RotateCcw,
   Snowflake,
   Wind,
@@ -43,18 +44,18 @@ interface ZoneCardProps {
   onResumeWindow: () => void;
 }
 
-type StatusIconKind = 'flame' | 'wind' | 'alert' | 'snow' | 'clock' | 'check';
+type StatusIconKind = 'flame' | 'wind' | 'alert' | 'snow' | 'clock' | 'check' | 'off';
 
 function getStatusVisual(zone: ZoneState): { accentVar: string; icon: StatusIconKind } {
   if (zone.frostActive) return { accentVar: 'var(--frost)', icon: 'snow' };
-  if (!zone.enabled) return { accentVar: 'var(--muted)', icon: 'check' };
+  if (!zone.enabled) return { accentVar: 'var(--muted)', icon: 'off' };
   if (!zone.sensorOnline) return { accentVar: 'var(--danger)', icon: 'alert' };
   if (zone.windowOpen) return { accentVar: 'var(--warn)', icon: 'wind' };
   if (zone.valveOpen) return { accentVar: 'var(--heat)', icon: 'flame' };
   return { accentVar: 'var(--idle)', icon: zone.targetTemp - zone.currentTemp > 0.05 ? 'clock' : 'check' };
 }
 
-const STATUS_ICONS = { flame: Flame, wind: Wind, alert: AlertTriangle, snow: Snowflake, clock: Clock, check: Check };
+const STATUS_ICONS = { flame: Flame, wind: Wind, alert: AlertTriangle, snow: Snowflake, clock: Clock, check: Check, off: PowerOff };
 
 function StatusIcon({ kind, className }: { kind: StatusIconKind; className: string }) {
   const Icon = STATUS_ICONS[kind];
@@ -97,16 +98,16 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
     startHm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
-  const isActivelyHeating = !stale && (zone.frostActive || (zone.valveOpen && zone.duty > 0));
+  const delta = Math.round((zone.targetTemp - zone.currentTemp) * 10) / 10;
+  const isActivelyHeating = !stale && zone.enabled && (zone.frostActive || (zone.valveOpen && zone.duty > 0));
   let ringFillPct = 0;
-  if (!stale) {
+  if (!stale && zone.enabled) {
     if (zone.frostActive || zone.windowOpen) ringFillPct = 100;
     else if (!zone.sensorOnline) ringFillPct = Math.max(15, dutyPct);
-    else if (isActivelyHeating || startHm) ringFillPct = Math.max(8, dutyPct);
+    else if (isActivelyHeating || (delta > 0 && startHm)) ringFillPct = Math.max(8, dutyPct);
   }
   const ringCircumference = 135.09;
   const ringDashOffset = ringCircumference * (1 - ringFillPct / 100);
-  const delta = Math.round((zone.targetTemp - zone.currentTemp) * 10) / 10;
   const steadyTone = !isActivelyHeating && !zone.frostActive && !zone.windowOpen && zone.sensorOnline;
   const statusColor = stale || !zone.enabled ? 'var(--muted)' : steadyTone ? 'var(--idle)' : vis.accentVar;
   let statusText = 'Temperatură atinsă';
@@ -216,7 +217,10 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          <div className="sh-display-num text-[30px] font-bold sm:text-[36px]" style={{ color: stale ? 'var(--muted)' : undefined }}>
+          <div
+            className="sh-display-num text-[30px] font-bold sm:text-[36px]"
+            style={{ color: stale || !zone.enabled ? 'var(--muted)' : undefined }}
+          >
             {tempDisplay}
             <span className="ml-0.5 align-top text-sm sm:text-base" style={{ color: 'var(--muted)' }}>
               °
@@ -269,10 +273,14 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                     title={zone.enabled ? 'Dezactivează zona' : 'Activează zona'}
                     aria-label={zone.enabled ? `Dezactivează zona ${zone.name}` : `Activează zona ${zone.name}`}
                     className="inline-flex min-h-[28px] items-center gap-1 font-semibold transition-opacity hover:opacity-100 disabled:opacity-40"
-                    style={{ color: zone.enabled ? 'var(--muted)' : 'var(--warn)', opacity: zone.enabled ? 0.8 : 1 }}
+                    style={{ color: zone.enabled ? 'var(--muted)' : 'var(--tint-text)', opacity: zone.enabled ? 0.85 : 1 }}
                   >
-                    <Power className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-                    <span>{zone.enabled ? 'Oprește' : 'Oprită'}</span>
+                    {zone.enabled ? (
+                      <PowerOff className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                    ) : (
+                      <Power className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                    )}
+                    <span>{zone.enabled ? 'Oprește zona' : 'Pornește zona'}</span>
                   </button>
                 )}
                 {zone.isBoost && (

@@ -7,7 +7,6 @@ import {
   Plane,
   RotateCcw,
   Thermometer,
-  Wind,
 } from 'lucide-react';
 import { HoldToConfirmButton } from './controls';
 import {
@@ -575,39 +574,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 Program &amp; Confort
               </h1>
             </div>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={schedule.enabled}
-              aria-label="Program activ"
-              onClick={() => onToggleFlag('enabled')}
-              className="sh-spring-tap inline-flex shrink-0 items-center gap-2 text-xs font-semibold whitespace-nowrap"
-            >
-              <span className="min-[380px]:hidden" style={{ color: schedule.enabled ? 'var(--fg)' : 'var(--muted)' }}>
-                Activ
-              </span>
-              <span className="hidden min-[380px]:inline" style={{ color: schedule.enabled ? 'var(--fg)' : 'var(--muted)' }}>
-                Program activ
-              </span>
-              <span
-                className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors"
-                style={{
-                  background: schedule.enabled ? 'var(--tint)' : 'var(--elev)',
-                  border: `1px solid ${schedule.enabled ? 'var(--tint)' : 'var(--border)'}`,
-                }}
-              >
-                <span
-                  className={`inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform ${
-                    schedule.enabled ? 'translate-x-[21px]' : 'translate-x-[2px]'
-                  }`}
-                />
-              </span>
-            </button>
           </div>
           <p className="mt-1.5 text-xs" style={{ color: 'var(--muted)' }}>
-            {zones.length} camere · Pre-încălzire{' '}
-            <strong className="font-mono-tabular">~{preHeatLead} min</strong>
+            {zones.length} {zones.length === 1 ? 'cameră' : 'camere'}
+            {schedule.mode !== 'constant' && schedule.preheat && (
+              <>
+                {' · '}Pre-încălzire{' '}
+                <strong className="font-mono-tabular">~{preHeatLead} min</strong>
+              </>
+            )}
           </p>
         </div>
 
@@ -638,66 +613,39 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
         )}
 
-        {/* Feature toggles & mode selector */}
+        {/* Mode selector & relevant schedule feature toggle */}
         <div className="mt-3">
-          <div className="grid grid-cols-2 gap-2">
+          {schedule.mode !== 'constant' && (
             <button
               type="button"
               role="switch"
               aria-checked={schedule.preheat}
               onClick={() => onToggleFlag('preheat')}
-              className="sh-spring-tap flex min-h-[36px] min-w-0 items-center justify-between gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap sm:px-3 sm:text-xs"
+              className="sh-spring-tap mb-3 flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold"
               style={{
                 background: 'var(--elev)',
                 borderColor: schedule.preheat ? 'var(--heat)' : 'var(--border)',
               }}
             >
-              <span className="inline-flex min-w-0 items-center gap-1 sm:gap-1.5">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
                 <Flame
-                  className="hidden h-3.5 w-3.5 shrink-0 min-[390px]:inline"
+                  className="h-3.5 w-3.5 shrink-0"
                   style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
                   aria-hidden="true"
                 />
-                <span className="truncate">Pre-încălzire</span>
+                <span className="truncate">Pre-încălzire predictivă</span>
               </span>
               <span
-                className="shrink-0 text-[10.5px] font-bold"
+                className="shrink-0 text-[11px] font-bold"
                 style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
               >
                 {schedule.preheat ? 'Pornit' : 'Oprit'}
               </span>
             </button>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={schedule.windowGuard}
-              onClick={() => onToggleFlag('windowGuard')}
-              className="sh-spring-tap flex min-h-[36px] min-w-0 items-center justify-between gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap sm:px-3 sm:text-xs"
-              style={{
-                background: 'var(--elev)',
-                borderColor: schedule.windowGuard ? 'var(--heat)' : 'var(--border)',
-              }}
-            >
-              <span className="inline-flex min-w-0 items-center gap-1 sm:gap-1.5">
-                <Wind
-                  className="hidden h-3.5 w-3.5 shrink-0 min-[390px]:inline"
-                  style={{ color: schedule.windowGuard ? 'var(--heat)' : 'var(--muted)' }}
-                  aria-hidden="true"
-                />
-                <span className="truncate">Fereastră (-{params.windowThreshold.toFixed(1)}°)</span>
-              </span>
-              <span
-                className="shrink-0 text-[10.5px] font-bold"
-                style={{ color: schedule.windowGuard ? 'var(--heat)' : 'var(--muted)' }}
-              >
-                {schedule.windowGuard ? 'Pornit' : 'Oprit'}
-              </span>
-            </button>
-          </div>
+          )}
 
           {/* Segmented mode control */}
-          <div className="mt-3">
+          <div>
             <div
               role="radiogroup"
               aria-label="Tip program temperatură"

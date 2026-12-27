@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { HelpCircle, Layers, LogOut, Plus, RefreshCw, Shield, Trash2, UserCog, Users, WifiOff } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { HelpCircle, Layers, LogOut, Menu, Plus, RefreshCw, Shield, Trash2, UserCog, Users, WifiOff } from 'lucide-react';
 import {
   cloudAddMember,
   cloudChangePassword,
@@ -339,7 +339,10 @@ export const CloudTopBar: React.FC<{
   onDevicesChanged: (devs: CloudDevice[], selectId?: string) => void;
   onLogout: () => void;
   onToast: (msg: string) => void;
-}> = ({ user, devices, selectedId, onSelectDevice, onDevicesChanged, onLogout, onToast }) => {
+  onOpenGuide?: () => void;
+}> = ({ user, devices, selectedId, onSelectDevice, onDevicesChanged, onLogout, onToast, onOpenGuide }) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [claimOpen, setClaimOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -382,6 +385,24 @@ export const CloudTopBar: React.FC<{
       void loadAccountTotp();
     }
   }, [accountOpen, loadAccountTotp]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   const current = devices.find((d) => d.id === selectedId) ?? devices[0] ?? null;
 
@@ -579,11 +600,11 @@ export const CloudTopBar: React.FC<{
   return (
     <>
       <div
-        className="border-b px-2.5 py-1.5 text-xs"
+        className="relative z-40 border-b px-2.5 py-1.5 text-xs"
         style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
         data-testid="cloud-header-bar"
       >
-        <div className="mx-auto flex max-w-[1440px] flex-nowrap items-center justify-between gap-1.5">
+        <div className="mx-auto flex max-w-[1440px] flex-nowrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <span className="hidden items-center gap-1 font-bold sm:inline-flex" style={{ color: 'var(--tint-text)' }}>
               <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -594,7 +615,7 @@ export const CloudTopBar: React.FC<{
                 aria-label="Selectează locuința"
                 value={current?.id ?? ''}
                 onChange={(e) => onSelectDevice(e.target.value)}
-                className="min-h-[32px] min-w-0 flex-1 truncate rounded-lg border px-2 py-0.5 text-xs font-semibold outline-none sm:max-w-[260px] sm:flex-initial"
+                className="min-h-[34px] min-w-0 flex-1 truncate rounded-lg border px-2.5 py-1 text-xs font-semibold outline-none sm:max-w-[280px] sm:flex-initial"
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
               >
                 {devices.map((d) => (
@@ -616,91 +637,158 @@ export const CloudTopBar: React.FC<{
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-            <button
-              type="button"
-              aria-label="Adaugă placă"
-              title="Adaugă placă"
-              onClick={() => { setModalErr(null); setClaimOpen(true); }}
-              className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Adaugă placă</span>
-            </button>
-            {current && current.role === 'owner' && (
-              <button
-                type="button"
-                aria-label="Partajare și acces placă"
-                title="Partajare și acces placă"
-                onClick={() => {
-                  setModalErr(null);
-                  setConfirmRemoveDevice(false);
-                  setRenameDraft(current.name);
-                  setShareOpen(true);
-                }}
-                className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Partajare</span>
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label="Contul meu și securitate 2FA"
-              title={`Contul meu (${user.email})`}
-              onClick={() => {
-                setPwMsg(null);
-                setTotpMsg(null);
-                setTotpSetupData(null);
-                setTotpDisableOpen(false);
-                setAccountOpen(true);
-              }}
-              className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-            >
-              <UserCog className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">Contul meu</span>
-            </button>
-            {user.role === 'superadmin' && (
-              <a
-                href="/admin"
-                aria-label="Panou Server Admin"
-                title="Panou Server Admin"
-                className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
-                style={{ background: 'var(--elev)', borderColor: 'var(--tint)', color: 'var(--tint)' }}
-              >
-                <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden lg:inline">Admin</span>
-              </a>
-            )}
-            <a
-              href="/guide"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Ghid"
-              title="Ghid"
-              className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-            >
-              <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden xl:inline">Ghid</span>
-            </a>
-            <span className="hidden lg:inline" style={{ color: 'var(--muted)' }}>
+          <div ref={menuRef} className="relative flex shrink-0 items-center gap-2">
+            <span className="hidden text-[11px] lg:inline" style={{ color: 'var(--muted)' }}>
               {user.email}
             </span>
             <button
               type="button"
-              aria-label="Deconectare"
-              title="Deconectare"
-              onClick={onLogout}
-              className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border font-semibold sm:w-auto sm:px-2.5"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+              data-testid="cloud-menu-btn"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label="Meniu cont și plăci"
+              onClick={() => setMenuOpen((o) => !o)}
+              className="sh-spring-tap inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold"
+              style={
+                menuOpen
+                  ? { background: 'var(--tint)', borderColor: 'transparent', color: 'var(--tint-fg)' }
+                  : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
+              }
             >
-              <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Deconectare</span>
+              <Menu className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Meniu</span>
             </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label="Meniu cont și plăci"
+                data-testid="cloud-menu-dropdown"
+                className="absolute top-full right-0 z-50 mt-1.5 w-60 rounded-2xl border p-1.5 shadow-xl"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              >
+                <div className="border-b px-2.5 py-2" style={{ borderColor: 'var(--border)' }}>
+                  <p className="truncate text-xs font-semibold">{user.email}</p>
+                  {user.role === 'superadmin' && (
+                    <p className="mt-0.5 text-[10px] font-semibold" style={{ color: 'var(--tint-text)' }}>
+                      Administrator server
+                    </p>
+                  )}
+                </div>
+
+                <div className="py-1">
+                  <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                    Plăci
+                  </p>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setModalErr(null);
+                      setClaimOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors hover:bg-[var(--elev)]"
+                  >
+                    <Plus className="h-4 w-4 shrink-0" style={{ color: 'var(--tint-text)' }} aria-hidden="true" />
+                    <span>Adaugă placă</span>
+                  </button>
+                  {current && current.role === 'owner' && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setModalErr(null);
+                        setConfirmRemoveDevice(false);
+                        setRenameDraft(current.name);
+                        setShareOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors hover:bg-[var(--elev)]"
+                    >
+                      <Users className="h-4 w-4 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" />
+                      <span>Partajare & redenumire</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="border-t py-1" style={{ borderColor: 'var(--border)' }}>
+                  <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                    Cont & ajutor
+                  </p>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setPwMsg(null);
+                      setTotpMsg(null);
+                      setTotpSetupData(null);
+                      setTotpDisableOpen(false);
+                      setAccountOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors hover:bg-[var(--elev)]"
+                  >
+                    <UserCog className="h-4 w-4 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" />
+                    <span>Contul meu & 2FA</span>
+                  </button>
+                  {user.role === 'superadmin' && (
+                    <a
+                      href="/admin"
+                      role="menuitem"
+                      onClick={() => setMenuOpen(false)}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors hover:bg-[var(--elev)]"
+                      style={{ color: 'var(--tint-text)' }}
+                    >
+                      <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Panou Server Admin</span>
+                    </a>
+                  )}
+                  {onOpenGuide ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenGuide();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors hover:bg-[var(--elev)]"
+                    >
+                      <HelpCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" />
+                      <span>Ghid de utilizare</span>
+                    </button>
+                  ) : (
+                    <a
+                      href="/guide"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      role="menuitem"
+                      onClick={() => setMenuOpen(false)}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors hover:bg-[var(--elev)]"
+                    >
+                      <HelpCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" />
+                      <span>Ghid de utilizare</span>
+                    </a>
+                  )}
+                </div>
+
+                <div className="border-t pt-1" style={{ borderColor: 'var(--border)' }}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLogout();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors hover:bg-[var(--elev)]"
+                    style={{ color: 'var(--danger)' }}
+                  >
+                    <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Deconectare</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

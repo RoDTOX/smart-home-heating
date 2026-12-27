@@ -449,6 +449,7 @@ export const App: React.FC = () => {
   expandedZoneRef.current = expandedZoneId;
   const writeEpochRef = React.useRef(0);
   const pendingTargetsRef = React.useRef<Record<number, { target: number; holdUntil: number }>>({});
+  const pendingZoneEnabledRef = React.useRef<Record<number, { enabled: boolean; holdUntil: number }>>({});
   const pendingScheduleModeRef = React.useRef<{ mode: ScheduleMode; holdUntil: number } | null>(null);
   const pendingAwayRef = React.useRef<{ away: boolean; untilEpoch: number; holdUntil: number } | null>(null);
   const pendingFlagsRef = React.useRef<
@@ -460,20 +461,37 @@ export const App: React.FC = () => {
   const applyPendingLocks = (nextState: HeatingSystemState): HeatingSystemState => {
     const nowMs = Date.now();
     const pending = pendingTargetsRef.current;
+    const pendingEn = pendingZoneEnabledRef.current;
     let changed = false;
     const zones = nextState.zones.map((z) => {
+      let nextZ = z;
       const lock = pending[z.id];
-      if (!lock) return z;
-      if (nowMs >= lock.holdUntil || Math.abs(z.targetTemp - lock.target) < 0.05) {
-        delete pending[z.id];
-        return z;
+      if (lock) {
+        if (nowMs >= lock.holdUntil || Math.abs(z.targetTemp - lock.target) < 0.05) {
+          delete pending[z.id];
+        } else {
+          changed = true;
+          nextZ = {
+            ...nextZ,
+            targetTemp: lock.target,
+            isBoost: Math.abs(lock.target - z.scheduleTarget) > 0.05,
+          };
+        }
       }
-      changed = true;
-      return {
-        ...z,
-        targetTemp: lock.target,
-        isBoost: Math.abs(lock.target - z.scheduleTarget) > 0.05,
-      };
+      const enLock = pendingEn[z.id];
+      if (enLock) {
+        if (nowMs >= enLock.holdUntil || z.enabled === enLock.enabled) {
+          delete pendingEn[z.id];
+        } else {
+          changed = true;
+          nextZ = {
+            ...nextZ,
+            enabled: enLock.enabled,
+            valveOpen: enLock.enabled ? nextZ.valveOpen : false,
+          };
+        }
+      }
+      return nextZ;
     });
     let out = changed ? { ...nextState, zones } : nextState;
     const mLock = pendingScheduleModeRef.current;
@@ -1644,9 +1662,16 @@ export const App: React.FC = () => {
 
     writeEpochRef.current++;
     if (patch.enabled !== undefined && Object.keys(patch).length === 1) {
+      pendingZoneEnabledRef.current[zoneId] = {
+        enabled: patch.enabled,
+        holdUntil: Date.now() + (isCloudMode ? 25000 : 6000),
+      };
       void apiPost('api/zones/toggle', { id: zoneIdx + 1 })
-        .then(() => triggerLiveRefresh(true))
+        .then(() => {
+          if (!isCloudMode) triggerLiveRefresh(true);
+        })
         .catch((e) => {
+          delete pendingZoneEnabledRef.current[zoneId];
           triggerLiveRefresh(true);
           showToast(`Eroare activare zonă: ${e instanceof Error ? e.message : String(e)}`);
         });
@@ -2269,6 +2294,7 @@ export const App: React.FC = () => {
             }}
             onLogout={handleCloudLogout}
             onToast={showToast}
+            onOpenGuide={() => setGuideOpen(true)}
           />
         )}
         {isCloudMode && cloudUser && <CloudVerifyBanner user={cloudUser} onToast={showToast} />}
@@ -2285,7 +2311,6 @@ export const App: React.FC = () => {
             assistantOpen={assistantOpen}
             voiceActive={voiceActive}
             onToggleAssistant={() => setAssistantOpen((o) => !o)}
-            onOpenGuide={() => setGuideOpen(true)}
           />
         )}
 
@@ -2768,6 +2793,7 @@ export const App: React.FC = () => {
                   onThemeChange={setThemeId}
                   onCloudPair={handleLocalCloudPair}
                   onCloudUnpair={handleLocalCloudUnpair}
+                  onOpenGuide={() => setGuideOpen(true)}
                 />
                 )
               )}

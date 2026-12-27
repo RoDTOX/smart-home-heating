@@ -2,7 +2,6 @@ import React from 'react';
 import {
   CalendarClock,
   Flame,
-  HelpCircle,
   Home,
   Loader2,
   MessageSquare,
@@ -29,7 +28,6 @@ interface HeaderProps {
   assistantOpen: boolean;
   voiceActive: boolean;
   onToggleAssistant: () => void;
-  onOpenGuide?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -43,7 +41,6 @@ export const Header: React.FC<HeaderProps> = ({
   assistantOpen,
   voiceActive,
   onToggleAssistant,
-  onOpenGuide,
 }) => {
   const { boiler, weather, schedule } = state;
   const awayVals = Object.values(schedule.awayTemps ?? {}).filter((v) => Number.isFinite(v));
@@ -161,7 +158,7 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         {/* Right: Quick Away/Home Pill + PWA Install + Minimal AI Action */}
-        <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-2">
+        <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
           <button
             type="button"
             disabled={awayBusy || stale}
@@ -169,7 +166,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label={schedule.away ? 'Dezactivează Modul Plecat' : 'Activează Modul Plecat'}
             title={schedule.away ? 'Mod Plecat activ — apasă pentru Acasă' : 'Activează Mod Plecat'}
             onClick={onToggleAway}
-            className="sh-spring-tap inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-[18px] px-2 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 min-[400px]:px-2.5 sm:px-3"
+            className="sh-spring-tap inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[18px] px-2.5 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 sm:px-3"
             style={
               schedule.away
                 ? { background: 'var(--frost)', color: 'var(--frost-fg)' }
@@ -183,7 +180,7 @@ export const Header: React.FC<HeaderProps> = ({
             ) : (
               <Home className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             )}
-            <span className="hidden min-[400px]:inline">
+            <span className="hidden min-[340px]:inline">
               {schedule.away ? (
                 <>
                   <span className="md:hidden">Plecat</span>
@@ -197,26 +194,13 @@ export const Header: React.FC<HeaderProps> = ({
 
           <PWAInstallButton />
 
-          {onOpenGuide && (
-            <button
-              type="button"
-              onClick={onOpenGuide}
-              aria-label="Deschide ghidul de utilizare"
-              title="Ghid de utilizare"
-              className="sh-spring-tap inline-flex min-h-[44px] min-w-[38px] shrink-0 items-center justify-center rounded-[18px] p-1.5 text-xs font-semibold sm:min-h-[34px] sm:min-w-[34px]"
-              style={{ background: 'var(--elev)', color: 'var(--fg)' }}
-            >
-              <HelpCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          )}
-
           <button
             type="button"
             aria-expanded={assistantOpen}
             aria-label="Deschide asistentul MySmartHome"
             title="Asistent MySmartHome"
             onClick={onToggleAssistant}
-            className="sh-spring-tap relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[18px] px-2 py-1 text-xs font-semibold tracking-tight whitespace-nowrap sm:px-3"
+            className="sh-spring-tap relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[18px] px-2.5 py-1 text-xs font-semibold tracking-tight whitespace-nowrap sm:px-3"
             style={
               assistantOpen
                 ? { background: 'var(--tint)', color: 'var(--tint-fg)' }

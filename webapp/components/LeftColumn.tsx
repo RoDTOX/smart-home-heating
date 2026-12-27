@@ -417,7 +417,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
   }
 
   const activeHeatZones = state.zones.filter(
-    (z) => z.enabled && (z.frostActive || (z.valveOpen && z.duty > 0) || (z.duty > 0 && !z.windowOpen)),
+    (z) => z.enabled && (z.frostActive || (z.valveOpen && z.duty > 0)),
   );
   const activeCount = activeHeatZones.length;
   const anyZoneCallingHeat = activeCount > 0;
@@ -447,8 +447,8 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
     subText = `Repornește în ${formatMmSs(boiler.antiCycleRemainingSec)}`;
     iconKind = 'clock';
   } else if (anyZoneCallingHeat) {
-    boilerTitle = 'Pornire iminentă';
-    subText = `${boiler.autoMode ? 'Automat' : 'Manual'} · ${zonesLabel}`;
+    boilerTitle = 'Pornește centrala';
+    subText = `Vane deschise · ${zonesLabel}`;
     iconKind = 'clock';
   } else {
     boilerTitle = 'Centrală oprită';

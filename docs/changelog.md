@@ -5,6 +5,14 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [28.12.2026] - Cloud Top Bar Menu, Header Polish, Zone/Boiler Status Fixes & Schedule Cleanup
+
+- **CloudTopBar & Header (`webapp/components/CloudShell.tsx`, `webapp/components/Header.tsx`, `webapp/components/AdminView.tsx`, `webapp/App.tsx`):** grouped the 6 cramped Cloud top-bar icon buttons (`+`, `Users`, `UserCog`, `Shield`, `?`, `LogOut`) into a single labeled `Meniu` dropdown with clear sections (`Plăci`, `Cont & ajutor`, `Deconectare`) so the device selector fits cleanly on `390px` mobile. Removed duplicate `?` from `Header` (guide accessible from Cloud `Meniu` and `Setări` next to `Mod Tehnic`), giving `Acasă` / `Plecat` room to display its text label at `390px`.
+- **Zone toggle stability & disabled icon (`webapp/App.tsx`, `webapp/components/ZoneCard.tsx`):** added `pendingZoneEnabledRef` in `applyPendingLocks()` to prevent Cloud optimistic-update flicker on `api/zones/toggle`; replaced ambiguous `Oprește`/`Oprită` with `Oprește zona`/`Pornește zona`; gave disabled zones a dedicated `PowerOff` icon and dimmed temperature instead of reusing the `✓` checkmark.
+- **Idle TPI ring & boiler status (`webapp/components/ZoneCard.tsx`, `webapp/components/LeftColumn.tsx`):** stopped rendering the partial TPI ring arc when a zone has already reached target (`delta <= 0 && !isActivelyHeating`); counted only zones with open valves (`valveOpen && duty > 0`) or `frostActive` as actively calling heat in `BoilerHeroCard`, eliminating false `"Pornire iminentă"` when all valves are closed (replaced transition text with `"Pornește centrala · Vane deschise"`).
+- **Schedule cleanup (`webapp/components/ScheduleView.tsx`):** removed legacy `Program activ` toggle (redundant with `Constant 24/7`), removed duplicate `Fereastră` toggle (already in `Setări -> Siguranță`), and hid `Pre-încălzire` subtitle + switch when `Constant 24/7` is selected.
+- **Verified:** `npm run lint` (0 errors), `npm run test` (`33/33 PASS`), `npm run build`, and `agent-browser` at `390x844` (`0` overflow, `0` JS errors across Dashboard, Zone toggle, Settings guide modal, and Schedule `5+2` / `Constant 24/7`).
+
 ## [27.12.2026] - Parameter Step Snapping, Cloud System Resources Card & Full Settings Search
 
 - **Step snapping (`webapp/components/AdminView.tsx`):** `handleParamSave()` now snaps in-range values to `spec.step` (e.g. `0.81 -> 0.8` for `windowThreshold`, while strictly rejecting out-of-range values per FR-42) and sets `min`/`max` on numeric inputs, eliminating HTTP 400 `out of range` errors on off-step input.

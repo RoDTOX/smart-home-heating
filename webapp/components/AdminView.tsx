@@ -8,6 +8,7 @@ import {
   FileJson,
   FileText,
   Flame,
+  HelpCircle,
   KeyRound,
   Layers,
   LineChart,
@@ -175,6 +176,7 @@ interface AdminViewProps {
   onThemeChange?: (id: ThemeId) => void;
   onCloudPair?: () => void;
   onCloudUnpair?: () => void;
+  onOpenGuide?: () => void;
 }
 
 const ZoneNameInput: React.FC<{
@@ -271,6 +273,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onThemeChange,
   onCloudPair,
   onCloudUnpair,
+  onOpenGuide,
 }) => {
   const [techMode, setTechMode] = useState<boolean>(() => {
     try {
@@ -1330,21 +1333,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 : `${state.zones.length} ${state.zones.length === 1 ? 'cameră' : 'camere'} · v${state.firmwareVersion}`}
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={techMode}
-            onClick={() => setTechMode((v) => !v)}
-            className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap"
-            style={
-              techMode
-                ? { background: 'var(--warn)', borderColor: 'transparent', color: 'var(--warn-fg)' }
-                : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
-            }
-          >
-            <Cpu className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Mod Tehnic</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenGuide && (
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                aria-label="Deschide ghidul de utilizare"
+                title="Ghid de utilizare"
+                className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold whitespace-nowrap"
+                style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
+              >
+                <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Ghid</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={techMode}
+              onClick={() => setTechMode((v) => !v)}
+              className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap"
+              style={
+                techMode
+                  ? { background: 'var(--warn)', borderColor: 'transparent', color: 'var(--warn-fg)' }
+                  : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }
+              }
+            >
+              <Cpu className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Mod Tehnic</span>
+            </button>
+          </div>
         </div>
         <div
           role="tablist"
