@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import { AdminView } from './components/AdminView';
 import { AssistantDrawer } from './components/AssistantDrawer';
-import { CloudAuthScreen, CloudEmptyDevices, CloudTopBar, CloudVerifyBanner, fmtErr as fmtCloudErr } from './components/CloudShell';
+import { CloudAuthScreen, CloudEmptyDevices, CloudOfflineBanner, CloudTopBar, CloudVerifyBanner, fmtErr as fmtCloudErr } from './components/CloudShell';
 import { useDialog } from './components/controls';
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, MobileTabBar, type ActiveView } from './components/Header';
@@ -363,6 +363,8 @@ export const App: React.FC = () => {
   const [otaNotesOpen, setOtaNotesOpen] = useState<boolean>(false);
   const otaAutoPullRef = useRef<{ active: boolean; targetVer: string; startedAt: number } | null>(null);
   const otaWasInstallingRef = useRef<string | null>(null);
+  const otaInstallStartedAtRef = useRef<number>(0);
+  const [otaElapsedSec, setOtaElapsedSec] = useState(0);
   const [hubModeChecked, setHubModeChecked] = useState<boolean>(() => isSimForced());
   const [isCloudMode, setIsCloudMode] = useState(false);
   const [cloudSmtpConfigured, setCloudSmtpConfigured] = useState(true);
@@ -814,6 +816,8 @@ export const App: React.FC = () => {
             } else if (st.updateAvailable || st.uiOnlyUpdate) {
               // Transition directly to downloading in the same render (never flash back to "Instalează")
               otaWasInstallingRef.current = st.latestVersion || st.latestUiVersion || 'nouă';
+              otaInstallStartedAtRef.current = Date.now();
+              setOtaElapsedSec(0);
               setOtaStatus({ ...st, state: 'downloading', progressPct: 0, lastError: '' });
               void triggerOtaPull()
                 .then((res) => {
@@ -840,16 +844,44 @@ export const App: React.FC = () => {
           }
           return;
         }
-        setOtaStatus(st);
         if (otaWasInstallingRef.current) {
+          const elapsedSec = otaInstallStartedAtRef.current
+            ? Math.floor((Date.now() - otaInstallStartedAtRef.current) / 1000)
+            : 0;
           if (st.state === 'error') {
             otaWasInstallingRef.current = null;
+            setOtaStatus(st);
             showToast(friendlyOtaError(st.lastError));
-          } else if (st.state === 'idle' && !resolveOtaDisplay(st).hasUpdate && !st.uiOnlyUpdate) {
+            return;
+          }
+          if (st.state === 'idle' && !resolveOtaDisplay(st).hasUpdate && !st.uiOnlyUpdate) {
             otaWasInstallingRef.current = null;
+            setOtaStatus(st);
             showToast(`Actualizare v${st.currentVersion} instalată cu succes!`);
+            return;
+          }
+          if (st.state === 'idle' && elapsedSec < 150) {
+            // Never overwrite active install UI with a stale Cloud cached heartbeat ('idle')
+            setOtaStatus((prev) =>
+              prev
+                ? {
+                    ...st,
+                    state: prev.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading',
+                    progressPct: Math.max(prev.progressPct, st.progressPct),
+                    lastError: '',
+                  }
+                : { ...st, state: 'downloading', lastError: '' },
+            );
+            return;
+          }
+          if (st.state === 'idle' && elapsedSec >= 150) {
+            otaWasInstallingRef.current = null;
+            setOtaStatus(st);
+            showToast('Actualizarea nu a fost confirmată încă. Verifică starea plăcii.');
+            return;
           }
         }
+        setOtaStatus(st);
       } catch {
         // ignore transient network errors during reboot/offline
       }
@@ -858,12 +890,24 @@ export const App: React.FC = () => {
       void loadOta();
       return;
     }
-    const id = setInterval(() => void loadOta(), 2000);
+    const id = setInterval(() => void loadOta(), 1000);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
   }, [liveMode, otaBusy, isCloudMode, cloudSelectedId]);
+
+  useEffect(() => {
+    if (!otaBusy) {
+      setOtaElapsedSec(0);
+      return;
+    }
+    if (!otaInstallStartedAtRef.current) otaInstallStartedAtRef.current = Date.now();
+    const tick = setInterval(() => {
+      setOtaElapsedSec(Math.max(0, Math.floor((Date.now() - otaInstallStartedAtRef.current) / 1000)));
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [otaBusy]);
 
   const handleOtaCheck = () => {
     if (!liveMode) return;
@@ -902,6 +946,8 @@ export const App: React.FC = () => {
       return;
     }
     otaWasInstallingRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
+    otaInstallStartedAtRef.current = Date.now();
+    setOtaElapsedSec(0);
     setOtaStatus((prev) =>
       prev ? { ...prev, state: 'downloading', progressPct: 0, lastError: '' } : prev,
     );
@@ -2423,6 +2469,12 @@ export const App: React.FC = () => {
           );
         })()}
 
+        {showDashboardChrome && isCloudMode && cloudUser && (
+          <CloudOfflineBanner
+            device={cloudDevices.find((d) => d.id === cloudSelectedId) ?? cloudDevices[0] ?? null}
+          />
+        )}
+
         {showDashboardChrome && linkLost && (
           <LinkStatusBanner
             lastSyncHm={lastSyncHm}
@@ -2537,8 +2589,26 @@ export const App: React.FC = () => {
                     : otaDisp.critical
                       ? 'var(--warn)'
                       : 'var(--tint)';
-                const isCloudIndeterminate =
+                const activeCloudOnline = !isCloudMode || (cloudDevices.find((d) => d.id === cloudSelectedId)?.online ?? true);
+                const cloudRebooting =
+                  isCloudMode &&
+                  otaStatus.state === 'downloading' &&
+                  otaStatus.progressPct === 0 &&
+                  (!activeCloudOnline || otaElapsedSec >= 48);
+                const estCloudPct =
+                  otaElapsedSec <= 5
+                    ? Math.min(14, 4 + otaElapsedSec * 2)
+                    : otaElapsedSec < 48
+                      ? Math.min(89, Math.round(14 + ((otaElapsedSec - 5) / 43) * 75))
+                      : 95;
+                const isCloudEst =
                   isCloudMode && otaStatus.state === 'downloading' && otaStatus.progressPct === 0;
+                const shownPct = isCloudEst ? estCloudPct : otaStatus.progressPct;
+                const cloudStageText = cloudRebooting
+                  ? `Placa repornește cu v${otaTargetVer}… (${otaElapsedSec}s)`
+                  : otaElapsedSec <= 5
+                    ? `Trimit comanda de instalare v${otaTargetVer}… (${otaElapsedSec}s)`
+                    : `Se descarcă și se scrie v${otaTargetVer}… ~${shownPct}% (${otaElapsedSec}s)`;
                 return (
                   <div
                     className="mb-3 rounded-xl border px-3 py-2 text-xs"
@@ -2547,37 +2617,59 @@ export const App: React.FC = () => {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         {otaStatus.state === 'rebooting' ? (
-                          <span className="font-bold" style={{ color: 'var(--ok)' }}>
-                            Actualizare v{otaTargetVer} instalată! Sistemul repornește (~10s)…
-                          </span>
+                          <div className="w-full">
+                            <span className="font-bold" style={{ color: 'var(--ok)' }}>
+                              Actualizare v{otaTargetVer} instalată! Sistemul repornește (~10s)…
+                            </span>
+                            <div
+                              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
+                              style={{ background: 'var(--surface)' }}
+                            >
+                              <div className="h-full w-full" style={{ background: 'var(--ok)' }} />
+                            </div>
+                          </div>
                         ) : otaStatus.state === 'checking' ? (
-                          <span className="font-bold">Se verifică ultima versiune…</span>
+                          <div className="w-full">
+                            <span className="font-bold">Se verifică ultima versiune…</span>
+                            <div
+                              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
+                              style={{ background: 'var(--surface)' }}
+                            >
+                              <div className="sh-sync-bar h-full w-full" />
+                            </div>
+                          </div>
                         ) : otaStatus.state === 'waiting_boiler_off' ? (
-                          <span className="font-bold" style={{ color: 'var(--warn)' }}>
-                            Se oprește centrala în siguranță înainte de instalare…
-                          </span>
+                          <div className="w-full">
+                            <span className="font-bold" style={{ color: 'var(--warn)' }}>
+                              Se oprește centrala în siguranță înainte de instalare… ({otaElapsedSec}s)
+                            </span>
+                            <div
+                              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
+                              style={{ background: 'var(--surface)' }}
+                            >
+                              <div className="sh-sync-bar h-full w-full" />
+                            </div>
+                          </div>
                         ) : otaStatus.state === 'downloading' ? (
                           <div className="w-full">
                             <span className="font-bold">
-                              {isCloudIndeterminate
-                                ? `Se instalează actualizarea v${otaTargetVer} (~30–45s)…`
-                                : `Se descarcă actualizarea v${otaTargetVer}… ${otaStatus.progressPct}%`}
+                              {isCloudEst
+                                ? cloudStageText
+                                : `Se descarcă actualizarea v${otaTargetVer}… ${shownPct}%`}
                             </span>
                             <div
-                              className="mt-1.5 h-1 w-full overflow-hidden rounded-full"
+                              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
                               style={{ background: 'var(--surface)' }}
                             >
-                              {isCloudIndeterminate ? (
-                                <div className="sh-sync-bar h-full w-full" />
-                              ) : (
-                                <div
-                                  className="h-full transition-all"
-                                  style={{
-                                    width: `${otaStatus.progressPct}%`,
-                                    background: 'var(--tint)',
-                                  }}
-                                />
-                              )}
+                              <div
+                                className="relative h-full overflow-hidden rounded-full transition-all duration-500"
+                                style={{
+                                  width: `${Math.max(6, shownPct)}%`,
+                                  background: cloudRebooting ? 'var(--ok)' : 'var(--tint)',
+                                }}
+                              >
+                                <div className="sh-sync-bar h-full w-full opacity-55" />
+                              </div>
                             </div>
                           </div>
                         ) : otaStatus.state === 'error' ? (
@@ -2870,7 +2962,19 @@ export const App: React.FC = () => {
                   }}
                   onLogout={!isCloudMode ? handleLogout : undefined}
                   onChangeAdminPassword={handleChangeAdminPassword}
-                  otaStatus={otaStatus}
+                  otaStatus={
+                    otaStatus && isCloudMode && otaStatus.state === 'downloading' && otaStatus.progressPct === 0
+                      ? {
+                          ...otaStatus,
+                          progressPct:
+                            otaElapsedSec <= 5
+                              ? Math.min(14, 4 + otaElapsedSec * 2)
+                              : otaElapsedSec < 48
+                                ? Math.min(89, Math.round(14 + ((otaElapsedSec - 5) / 43) * 75))
+                                : 95,
+                        }
+                      : otaStatus
+                  }
                   onOtaCheck={handleOtaCheck}
                   onOtaPull={handleOtaPull}
                   onOtaAbort={handleOtaAbort}

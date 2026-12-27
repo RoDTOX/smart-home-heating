@@ -331,6 +331,38 @@ function formatSeenAgo(online: boolean, sec: number | null): string {
   return `acum ${sec}s`;
 }
 
+export const CloudOfflineBanner: React.FC<{ device: CloudDevice | null }> = ({ device }) => {
+  if (!device || device.online) return null;
+  return (
+    <div
+      className="mx-3 mt-1.5 rounded-2xl border px-3 py-2 text-xs sm:mx-4"
+      style={{
+        background: 'color-mix(in srgb, var(--danger) 14%, var(--surface))',
+        borderColor: 'color-mix(in srgb, var(--danger) 45%, var(--border))',
+        color: 'var(--fg)',
+      }}
+      role="alert"
+      data-testid="cloud-offline-banner"
+    >
+      <div className="mx-auto flex max-w-[1440px] items-center gap-2">
+        <WifiOff className="h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} aria-hidden="true" />
+        <span className="leading-snug">
+          <strong>Placa „{device.name}” este OFFLINE</strong>{' '}
+          ({device.lastSeenSecAgo === null
+            ? 'niciun heartbeat primit'
+            : device.lastSeenSecAgo >= 3600
+              ? `ultimul contact acum ${Math.floor(device.lastSeenSecAgo / 3600)}h ${Math.floor((device.lastSeenSecAgo % 3600) / 60)}m`
+              : device.lastSeenSecAgo >= 60
+                ? `ultimul contact acum ${Math.floor(device.lastSeenSecAgo / 60)} min`
+                : `ultimul contact acum ${device.lastSeenSecAgo}s`}).
+          {' '}
+          Datele afișate sunt din ultima sincronizare; comenzile remote sunt indisponibile până revine online.
+        </span>
+      </div>
+    </div>
+  );
+};
+
 export const CloudTopBar: React.FC<{
   user: CloudUser;
   devices: CloudDevice[];
@@ -840,35 +872,7 @@ export const CloudTopBar: React.FC<{
         </div>
       )}
 
-      {current && !current.online && (
-        <div
-          className="border-b px-3 py-2 text-xs"
-          style={{
-            background: 'color-mix(in srgb, var(--danger) 14%, var(--surface))',
-            borderColor: 'color-mix(in srgb, var(--danger) 45%, var(--border))',
-            color: 'var(--fg)',
-          }}
-          role="alert"
-          data-testid="cloud-offline-banner"
-        >
-          <div className="mx-auto flex max-w-[1440px] items-center gap-2">
-            <WifiOff className="h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} aria-hidden="true" />
-            <span className="leading-snug">
-              <strong>Placa „{current.name}” este OFFLINE</strong>
-              {' '}
-              ({current.lastSeenSecAgo === null
-                ? 'niciun heartbeat primit'
-                : current.lastSeenSecAgo >= 3600
-                  ? `ultimul contact acum ${Math.floor(current.lastSeenSecAgo / 3600)}h ${Math.floor((current.lastSeenSecAgo % 3600) / 60)}m`
-                  : current.lastSeenSecAgo >= 60
-                    ? `ultimul contact acum ${Math.floor(current.lastSeenSecAgo / 60)} min`
-                    : `ultimul contact acum ${current.lastSeenSecAgo}s`}).
-              {' '}
-              Datele afișate sunt din ultima sincronizare; comenzile remote sunt indisponibile până revine online.
-            </span>
-          </div>
-        </div>
-      )}
+      {!inline && <CloudOfflineBanner device={current} />}
 
       {claimOpen && (
         <div
