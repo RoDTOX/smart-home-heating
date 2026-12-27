@@ -59,6 +59,25 @@ void test_ota_version_equal_and_ui_only_policy(void) {
     TEST_ASSERT_FALSE(shShouldAllowUiOnlyOta("26.12.28.01", "26.12.27.01", true, false));
 }
 
+void test_ota_auto_install_policy(void) {
+    // Non-critical FW update auto-installs ONLY when autoInstall=true AND boiler idle (canStartOta=true)
+    TEST_ASSERT_TRUE(shShouldAutoInstallOta(true, false, true, false, true, true));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, true, false, false, true));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(false, false, true, false, true, true));
+
+    // UI-only update auto-installs when autoInstall=true AND canStartOta=true (no reboot)
+    TEST_ASSERT_TRUE(shShouldAutoInstallOta(true, false, false, true, true, true));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, false, true, false, true));
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(false, false, false, true, true, true));
+
+    // Critical FW update can trigger even when boiler is busy (will quiesce safely) or autoInstall=false
+    TEST_ASSERT_TRUE(shShouldAutoInstallOta(false, true, true, false, false, true));
+    // Cooldown backoff always respected
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, true, true, false, true, false));
+    // Nothing pending -> false
+    TEST_ASSERT_FALSE(shShouldAutoInstallOta(true, false, false, false, true, true));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_ota_version_blocks_downgrade_and_equal);
@@ -66,5 +85,6 @@ int main(int argc, char** argv) {
     RUN_TEST(test_ota_version_rejects_invalid_inputs);
     RUN_TEST(test_ota_version_year_rollover_and_legacy_upgrade);
     RUN_TEST(test_ota_version_equal_and_ui_only_policy);
+    RUN_TEST(test_ota_auto_install_policy);
     return UNITY_END();
 }

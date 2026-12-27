@@ -5,6 +5,11 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [28.12.2026] - Opportunistic OTA Auto-Install (FW & UI) & Boiler Card Polish
+
+- **OTA Auto-Install (`include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/WebApi.cpp`, `test/test_ota_version/test_ota_version.cpp`):** added NVS-persisted `autoInstall` toggle (default `true`, backward-compatible `OtaPullNvsRecord` v2 magic `0xA8` with v1 `0xA7` fallback, write-on-change only). Exposed `autoInstall` in `/api/ota/status` and `/api/ota/config`. Added pure policy `shShouldAutoInstallOta()`: non-critical FW and UI-only updates auto-install ASAP only when `maintenance.canStartOta()` is `true` (boiler/valves naturally idle, zero heating interruption) with 30-min retry backoff; UI-only installs without reboot.
+- **Webapp OTA & Boiler Hero (`webapp/engine/esp32Api.ts`, `webapp/components/AdminView.tsx`, `webapp/components/LeftColumn.tsx`, `webapp/App.tsx`):** added `Instalare automată (FW & UI)` toggle in Settings OTA card. Removed redundant `Automat` label from `BoilerHeroCard` (shows `Manual · ...` only when overridden) and aligned `waitingZones` with `ZoneCard` (`targetTemp - currentTemp > 0.05 && !windowOpen`), showing the exact room name waiting for the next TPI cycle.
+
 ## [28.12.2026] - Cloud Top Bar Menu, Header Polish, Zone/Boiler Status Fixes & Schedule Cleanup
 
 - **CloudTopBar & Header (`webapp/components/CloudShell.tsx`, `webapp/components/Header.tsx`, `webapp/components/AdminView.tsx`, `webapp/App.tsx`):** grouped the 6 cramped Cloud top-bar icon buttons (`+`, `Users`, `UserCog`, `Shield`, `?`, `LogOut`) into a single labeled `Meniu` dropdown with clear sections (`Plăci`, `Cont & ajutor`, `Deconectare`) so the device selector fits cleanly on `390px` mobile. Removed duplicate `?` from `Header` (guide accessible from Cloud `Meniu` and `Setări` next to `Mod Tehnic`), giving `Acasă` / `Plecat` room to display its text label at `390px`.

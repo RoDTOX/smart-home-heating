@@ -60,6 +60,20 @@ inline bool shShouldAllowUiOnlyOta(const char* candidateFw, const char* currentF
   return shIsEqualVersion(candidateFw, currentFw);
 }
 
+// Opportunistic auto-install gate:
+// - Critical FW updates can trigger even if boiler is active (will safely quiesce).
+// - Non-critical FW or UI-only updates auto-install ONLY when autoInstall is enabled
+//   and the boiler/valves are naturally idle (canStartOta == true, zero heating interruption).
+inline bool shShouldAutoInstallOta(bool autoInstall, bool critical,
+                                   bool updateAvailable, bool uiOnlyUpdate,
+                                   bool canStartOta, bool cooldownOk) {
+  if (!cooldownOk) return false;
+  if (critical && updateAvailable) return true;
+  if (!autoInstall) return false;
+  if (!updateAvailable && !uiOnlyUpdate) return false;
+  return canStartOta;
+}
+
 // Et. 3A: Outbound Pull-OTA client (daily check + SHA-256 verified pull gated by Maintenance::canStartOta)
 enum class OtaPullState : uint8_t {
   Idle = 0,
@@ -73,6 +87,7 @@ enum class OtaPullState : uint8_t {
 struct OtaPullStatus {
   char currentVersion[24];
   bool checkEnabled;
+  bool autoInstall;
   char serverUrl[96];
   OtaPullState state;
   uint8_t progressPct;
@@ -96,7 +111,7 @@ public:
   void begin();
   void update();
 
-  bool setConfig(bool checkEnabled, const char* serverUrl);
+  bool setConfig(bool checkEnabled, const char* serverUrl, int8_t autoInstall = -1);
   bool preflightCheck(char* errBuf = nullptr, size_t errCap = 0, bool ignoreCloudBusy = false) const;
   bool preflightPull(char* errBuf = nullptr, size_t errCap = 0, bool ignoreCloudBusy = false, bool allowQuiesce = false) const;
   bool triggerCheck(char* errBuf = nullptr, size_t errCap = 0);
@@ -110,6 +125,7 @@ public:
 
 private:
   bool _checkEnabled = true;
+  bool _autoInstall = true;
   char _serverUrl[96] = "http://heating.mysmarthome.cc";
 
   volatile OtaPullState _state = OtaPullState::Idle;
@@ -125,8 +141,8 @@ private:
   bool _updateAvailable = false;
   bool _uiOnlyUpdate = false;
   bool _critical = false;
-  char _criticalAttemptedVer[24] = "";
-  uint32_t _lastCriticalAttemptMs = 0;
+  char _autoAttemptedTag[32] = "";
+  uint32_t _lastAutoAttemptMs = 0;
   char _latestVersion[24] = "";
   char _fwUrl[128] = "";
   char _fwSha256[65] = "";

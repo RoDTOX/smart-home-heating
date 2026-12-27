@@ -32,7 +32,8 @@ OtaPullClient otaPull;
 volatile uint32_t g_tlsStackFreeMin = 0;  // FR-10.6: lowest free stack across OTA/Cloud worker tasks
 
 namespace {
-constexpr uint8_t OTA_CFG_MAGIC = 0xA7;
+constexpr uint8_t OTA_CFG_MAGIC_V1 = 0xA7;
+constexpr uint8_t OTA_CFG_MAGIC_V2 = 0xA8;
 constexpr uint32_t OTA_BOOT_CHECK_DELAY_MS = 300000UL;    // 5 min after boot
 constexpr uint32_t OTA_PANIC_BACKOFF_MS = 3600000UL;      // 1 h backoff after ESP_RST_PANIC (avoid crash loop)
 constexpr uint32_t OTA_DAILY_INTERVAL_MS = 86400000UL;    // 24 h
@@ -63,10 +64,17 @@ static void normalizeHttpUrl(char* url, size_t cap) {
 constexpr const char* UI_FILE_PATH = "/index.html.gz";
 constexpr const char* UI_TMP_PATH = "/index.html.gz.tmp";
 
+struct __attribute__((packed)) OtaPullNvsRecordV1 {
+  uint8_t magic;
+  uint8_t checkEnabled;
+  char serverUrl[96];
+};
+
 struct __attribute__((packed)) OtaPullNvsRecord {
   uint8_t magic;
   uint8_t checkEnabled;
   char serverUrl[96];
+  uint8_t autoInstall;
 };
 
 static bool isHex64(const char* s) {
@@ -187,10 +195,22 @@ void OtaPullClient::begin() {
 void OtaPullClient::loadConfig() {
   OtaPullNvsRecord rec;
   memset(&rec, 0, sizeof(rec));
-  if (paramStore.loadBlob("otacfg", &rec, sizeof(rec)) && rec.magic == OTA_CFG_MAGIC) {
+  if (paramStore.loadBlob("otacfg", &rec, sizeof(rec)) && rec.magic == OTA_CFG_MAGIC_V2) {
     _checkEnabled = (rec.checkEnabled != 0);
+    _autoInstall = (rec.autoInstall != 0);
     if (strncmp(rec.serverUrl, "http://", 7) == 0 || strncmp(rec.serverUrl, "https://", 8) == 0) {
       strlcpy(_serverUrl, rec.serverUrl, sizeof(_serverUrl));
+      normalizeHttpUrl(_serverUrl, sizeof(_serverUrl));
+    }
+    return;
+  }
+  OtaPullNvsRecordV1 v1;
+  memset(&v1, 0, sizeof(v1));
+  if (paramStore.loadBlob("otacfg", &v1, sizeof(v1)) && v1.magic == OTA_CFG_MAGIC_V1) {
+    _checkEnabled = (v1.checkEnabled != 0);
+    _autoInstall = true;
+    if (strncmp(v1.serverUrl, "http://", 7) == 0 || strncmp(v1.serverUrl, "https://", 8) == 0) {
+      strlcpy(_serverUrl, v1.serverUrl, sizeof(_serverUrl));
       normalizeHttpUrl(_serverUrl, sizeof(_serverUrl));
     }
   }
@@ -199,28 +219,41 @@ void OtaPullClient::loadConfig() {
 void OtaPullClient::saveConfig() {
   OtaPullNvsRecord rec;
   memset(&rec, 0, sizeof(rec));
-  rec.magic = OTA_CFG_MAGIC;
+  rec.magic = OTA_CFG_MAGIC_V2;
   rec.checkEnabled = _checkEnabled ? 1 : 0;
+  rec.autoInstall = _autoInstall ? 1 : 0;
   strlcpy(rec.serverUrl, _serverUrl, sizeof(rec.serverUrl));
   paramStore.saveBlob("otacfg", &rec, sizeof(rec));
 }
 
-bool OtaPullClient::setConfig(bool checkEnabled, const char* serverUrl) {
+bool OtaPullClient::setConfig(bool checkEnabled, const char* serverUrl, int8_t autoInstall) {
+  bool changed = (_checkEnabled != checkEnabled);
+  char nextUrl[sizeof(_serverUrl)];
+  strlcpy(nextUrl, _serverUrl, sizeof(nextUrl));
   if (serverUrl && serverUrl[0] != '\0') {
     if (strncmp(serverUrl, "http://", 7) != 0 && strncmp(serverUrl, "https://", 8) != 0) {
       return false;
     }
     size_t len = strlen(serverUrl);
-    if (len >= sizeof(_serverUrl)) return false;
-    strlcpy(_serverUrl, serverUrl, sizeof(_serverUrl));
-    normalizeHttpUrl(_serverUrl, sizeof(_serverUrl));
+    if (len >= sizeof(nextUrl)) return false;
+    strlcpy(nextUrl, serverUrl, sizeof(nextUrl));
+    normalizeHttpUrl(nextUrl, sizeof(nextUrl));
+    if (strcmp(nextUrl, _serverUrl) != 0) changed = true;
   }
+  bool nextAuto = (autoInstall < 0) ? _autoInstall : (autoInstall != 0);
+  if (nextAuto != _autoInstall) changed = true;
+
+  strlcpy(_serverUrl, nextUrl, sizeof(_serverUrl));
   _checkEnabled = checkEnabled;
+  _autoInstall = nextAuto;
   if (!_checkEnabled && !_busy) {
     _updateAvailable = false;
+    _uiOnlyUpdate = false;
     _critical = false;
   }
-  saveConfig();
+  if (changed) {
+    saveConfig();
+  }
   return true;
 }
 
@@ -251,15 +284,25 @@ void OtaPullClient::update() {
   if (WiFi.status() != WL_CONNECTED || wifiIsSoftApActive()) return;
   if (!hasOtaHeadroom()) return;
 
-  if (_critical && _updateAvailable && shIsNewerVersion(_latestVersion, APP_VERSION)) {
-    bool newVer = (strcmp(_criticalAttemptedVer, _latestVersion) != 0);
-    bool cooldownOk = (_lastCriticalAttemptMs == 0) || (now - _lastCriticalAttemptMs >= OTA_CRITICAL_RETRY_MS);
-    if (newVer || cooldownOk) {
-      strlcpy(_criticalAttemptedVer, _latestVersion, sizeof(_criticalAttemptedVer));
-      _lastCriticalAttemptMs = now;
+  const bool hasPendingFw = _updateAvailable && shIsNewerVersion(_latestVersion, APP_VERSION);
+  const bool hasPendingUi = _uiOnlyUpdate;
+  if (hasPendingFw || hasPendingUi) {
+    char targetTag[32];
+    if (hasPendingFw) {
+      snprintf(targetTag, sizeof(targetTag), "fw:%s", _latestVersion);
+    } else {
+      snprintf(targetTag, sizeof(targetTag), "ui:%s", _uiVersion[0] ? _uiVersion : _latestVersion);
+    }
+    bool newTarget = (strcmp(_autoAttemptedTag, targetTag) != 0);
+    bool cooldownOk = newTarget || (_lastAutoAttemptMs == 0) || (now - _lastAutoAttemptMs >= OTA_CRITICAL_RETRY_MS);
+    const char* reason = nullptr;
+    bool canStartNow = maintenance.canStartOta(&reason);
+    if (shShouldAutoInstallOta(_autoInstall, _critical, hasPendingFw, hasPendingUi, canStartNow, cooldownOk)) {
+      strlcpy(_autoAttemptedTag, targetTag, sizeof(_autoAttemptedTag));
+      _lastAutoAttemptMs = now;
       char err[128] = "";
       if (!triggerPull(err, sizeof(err))) {
-        setError(err[0] ? err : "Eroare pornire OTA critic");
+        setError(err[0] ? err : "Eroare pornire OTA automat");
       }
       return;
     }
@@ -761,6 +804,7 @@ void OtaPullClient::getStatus(OtaPullStatus& out) const {
   memset(&out, 0, sizeof(out));
   strlcpy(out.currentVersion, APP_VERSION, sizeof(out.currentVersion));
   out.checkEnabled = _checkEnabled;
+  out.autoInstall = _autoInstall;
   strlcpy(out.serverUrl, _serverUrl, sizeof(out.serverUrl));
   out.state = _state;
   out.progressPct = _progressPct;

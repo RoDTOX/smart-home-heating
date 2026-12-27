@@ -1465,6 +1465,7 @@ export interface OtaPullStatus {
   currentVersion: string;
   uiVersion?: string;
   checkEnabled: boolean;
+  autoInstall?: boolean;
   serverUrl: string;
   state: 'idle' | 'checking' | 'downloading' | 'rebooting' | 'error' | 'waiting_boiler_off';
   progressPct: number;
@@ -1547,9 +1548,14 @@ export async function fetchOtaStatus(): Promise<OtaPullStatus> {
   return apiGet<OtaPullStatus>('api/ota/status');
 }
 
-export async function setOtaConfig(checkEnabled: boolean, serverUrl?: string): Promise<OtaPullStatus> {
+export async function setOtaConfig(
+  checkEnabled: boolean,
+  serverUrl?: string,
+  autoInstall?: boolean,
+): Promise<OtaPullStatus> {
   const payload: Record<string, string | number> = { checkEnabled: checkEnabled ? 1 : 0 };
   if (serverUrl && serverUrl.trim()) payload.serverUrl = serverUrl.trim();
+  if (autoInstall !== undefined) payload.autoInstall = autoInstall ? 1 : 0;
   return apiPost<OtaPullStatus>('api/ota/config', payload);
 }
 

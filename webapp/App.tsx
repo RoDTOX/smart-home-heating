@@ -890,13 +890,27 @@ export const App: React.FC = () => {
 
   const handleOtaToggleEnabled = (enabled: boolean) => {
     if (!liveMode) return;
-    void setOtaConfig(enabled)
+    void setOtaConfig(enabled, undefined, otaStatus?.autoInstall)
       .then((st) => {
         setOtaStatus(st);
         showToast(
           enabled
             ? 'Verificare automată a actualizărilor activată (1x/zi).'
             : 'Mod 100% local activat (fără verificări automate).',
+        );
+      })
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare salvare configurare actualizări.'));
+  };
+
+  const handleOtaToggleAutoInstall = (autoInstall: boolean) => {
+    if (!liveMode) return;
+    void setOtaConfig(otaStatus?.checkEnabled ?? true, undefined, autoInstall)
+      .then((st) => {
+        setOtaStatus(st);
+        showToast(
+          autoInstall
+            ? 'Instalare automată activată (FW & UI, când centrala e oprită).'
+            : 'Instalare automată dezactivată (doar manual).',
         );
       })
       .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare salvare configurare actualizări.'));
@@ -2779,6 +2793,7 @@ export const App: React.FC = () => {
                   onOtaCheck={handleOtaCheck}
                   onOtaPull={handleOtaPull}
                   onOtaToggleEnabled={handleOtaToggleEnabled}
+                  onOtaToggleAutoInstall={handleOtaToggleAutoInstall}
                   isCloudMode={isCloudMode}
                   canManageDevice={
                     !isCloudMode ||

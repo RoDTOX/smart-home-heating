@@ -400,17 +400,24 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
           (z) =>
             z.enabled &&
             !z.valveOpen &&
+            !z.windowOpen &&
             z.duty > 0 &&
+            z.targetTemp - z.currentTemp > 0.05 &&
             z.tpiCycleElapsedSec !== undefined &&
             z.tpiCycleElapsedSec < 3600,
         )
         .map((z) => ({
+          name: z.name,
           waitSec: 3600 - (z.tpiCycleElapsedSec ?? 0),
         }));
       if (waitingZones.length > 0) {
         waitingZones.sort((a, b) => a.waitSec - b.waitSec);
         const waitMin = Math.max(1, Math.ceil(waitingZones[0].waitSec / 60));
-        tpiTimingLabel = 'Următoarea pornire';
+        const who =
+          waitingZones.length === 1
+            ? waitingZones[0].name
+            : `${waitingZones[0].name} (+${waitingZones.length - 1})`;
+        tpiTimingLabel = `${who} · pornește`;
         tpiTimingValue = `în ${waitMin} min`;
       }
     }
@@ -421,7 +428,11 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
   );
   const activeCount = activeHeatZones.length;
   const anyZoneCallingHeat = activeCount > 0;
-  const zonesLabel = `${activeCount} ${activeCount === 1 ? 'cameră' : 'camere'}`;
+  const zonesLabel =
+    activeCount === 1
+      ? activeHeatZones[0].name
+      : `${activeCount} ${activeCount === 1 ? 'cameră' : 'camere'}`;
+  const manualPrefix = boiler.autoMode ? '' : 'Manual · ';
 
   let boilerTitle = 'Centrală';
   let subText = '';
@@ -432,7 +443,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
     subText = `Ultima stare: ${boiler.on ? 'pornită' : 'oprită'}`;
   } else if (boiler.on) {
     boilerTitle = 'Încălzește';
-    subText = `${boiler.autoMode ? 'Automat' : 'Manual'}${activeCount > 0 ? ` · ${zonesLabel}` : ''}`;
+    subText = `${manualPrefix}${activeCount > 0 ? zonesLabel : 'Pornită manual'}`;
     iconKind = 'flame';
   } else if (boiler.overrunRemainingSec > 0 && !anyZoneCallingHeat) {
     boilerTitle = 'Post-circulare';
@@ -452,8 +463,8 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
     iconKind = 'clock';
   } else {
     boilerTitle = 'Centrală oprită';
-    subText = `${boiler.autoMode ? 'Automat' : 'Manual'}${
-      tpiTimingLabel && tpiTimingValue ? ` · ${tpiTimingLabel.toLowerCase()} ${tpiTimingValue}` : ' · fără cerere'
+    subText = `${manualPrefix}${
+      tpiTimingLabel && tpiTimingValue ? `${tpiTimingLabel} ${tpiTimingValue}` : 'Fără cerere'
     }`;
     iconKind = 'pause';
   }

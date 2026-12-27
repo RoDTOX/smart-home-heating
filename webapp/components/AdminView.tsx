@@ -167,6 +167,7 @@ interface AdminViewProps {
   onOtaCheck?: () => void;
   onOtaPull?: () => void;
   onOtaToggleEnabled?: (enabled: boolean) => void;
+  onOtaToggleAutoInstall?: (autoInstall: boolean) => void;
   isCloudMode?: boolean;
   canManageDevice?: boolean;
   cloudDeviceId?: string | null;
@@ -264,6 +265,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onOtaCheck,
   onOtaPull,
   onOtaToggleEnabled,
+  onOtaToggleAutoInstall,
   isCloudMode = false,
   canManageDevice = true,
   cloudDeviceId = null,
@@ -2856,6 +2858,48 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <span
                       className={`inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform ${
                         otaStatus.checkEnabled ? 'translate-x-[21px]' : 'translate-x-[2px]'
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
+
+              {otaStatus && onOtaToggleAutoInstall && (
+                <div
+                  className="mt-2 flex items-center justify-between gap-3 rounded-xl border px-3 py-2"
+                  style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Instalare automată (FW &amp; UI)</div>
+                    <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                      Instalează automat când centrala e oprită, fără a întrerupe încălzirea
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={otaStatus.autoInstall !== false}
+                    aria-label="Instalare automată FW și UI"
+                    disabled={!liveMode || !otaStatus.checkEnabled}
+                    onClick={() => onOtaToggleAutoInstall(otaStatus.autoInstall === false)}
+                    className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50"
+                    style={{
+                      background:
+                        otaStatus.checkEnabled && otaStatus.autoInstall !== false
+                          ? 'var(--ok)'
+                          : 'var(--surface)',
+                      border: `1px solid ${
+                        otaStatus.checkEnabled && otaStatus.autoInstall !== false
+                          ? 'var(--ok)'
+                          : 'var(--border)'
+                      }`,
+                    }}
+                  >
+                    <span
+                      className={`inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform ${
+                        otaStatus.checkEnabled && otaStatus.autoInstall !== false
+                          ? 'translate-x-[21px]'
+                          : 'translate-x-[2px]'
                       }`}
                     />
                   </button>

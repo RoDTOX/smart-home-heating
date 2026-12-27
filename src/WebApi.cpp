@@ -3038,8 +3038,8 @@ static void writeOtaStatusJson(JsonOut& o) {
   jsonEscapeInto(st.lastError, escErr, sizeof(escErr));
   jsonEscapeInto(st.quietReason, escQuiet, sizeof(escQuiet));
 
-  o.put("{\"currentVersion\":\"%s\",\"uiVersion\":\"%s\",\"checkEnabled\":%s,\"serverUrl\":\"%s\",",
-        escVer, escUiVer, tf(st.checkEnabled), escUrl);
+  o.put("{\"currentVersion\":\"%s\",\"uiVersion\":\"%s\",\"checkEnabled\":%s,\"autoInstall\":%s,\"serverUrl\":\"%s\",",
+        escVer, escUiVer, tf(st.checkEnabled), tf(st.autoInstall), escUrl);
   o.put("\"state\":\"%s\",\"progressPct\":%u,\"updateAvailable\":%s,\"uiOnlyUpdate\":%s,\"critical\":%s,",
         otaStateName(st.state), (unsigned)st.progressPct, tf(st.updateAvailable), tf(st.uiOnlyUpdate), tf(st.critical));
   o.put("\"latestVersion\":\"%s\",\"latestUiVersion\":\"%s\",\"fwSize\":%lu,\"uiSize\":%lu,\"releaseNotes\":\"%s\",",
@@ -3066,16 +3066,27 @@ String buildOtaStatusJson() {
 void handleApiOtaConfig() {
   if (!requireAuth()) return;
   sendCorsHeaders();
-  if (!server.hasArg("checkEnabled")) {
-    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"missing checkEnabled\"}"));
+  if (!server.hasArg("checkEnabled") && !server.hasArg("autoInstall")) {
+    server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"missing checkEnabled or autoInstall\"}"));
     return;
   }
-  String ce = server.arg("checkEnabled");
-  ce.trim();
-  bool enabled = (ce == "1" || ce == "true" || ce == "on");
+  OtaPullStatus cur;
+  otaPull.getStatus(cur);
+  bool enabled = cur.checkEnabled;
+  if (server.hasArg("checkEnabled")) {
+    String ce = server.arg("checkEnabled");
+    ce.trim();
+    enabled = (ce == "1" || ce == "true" || ce == "on");
+  }
+  int8_t autoInst = -1;
+  if (server.hasArg("autoInstall")) {
+    String ai = server.arg("autoInstall");
+    ai.trim();
+    autoInst = (ai == "1" || ai == "true" || ai == "on") ? 1 : 0;
+  }
   String url = server.hasArg("serverUrl") ? server.arg("serverUrl") : String("");
   url.trim();
-  if (!otaPull.setConfig(enabled, url.length() > 0 ? url.c_str() : nullptr)) {
+  if (!otaPull.setConfig(enabled, url.length() > 0 ? url.c_str() : nullptr, autoInst)) {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"serverUrl invalid (http/https)\"}"));
     return;
   }
