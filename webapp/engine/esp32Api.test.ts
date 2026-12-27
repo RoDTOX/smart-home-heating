@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  applyWeatherCache,
   buildAuditCsv,
+  fetchLiveSystemState,
   formatHardwareLogEntry,
+  invalidateWeatherCache,
   friendlyOtaError,
   mapRawDiagnosticEvents,
   parseHist24Points,
   parseHist5dPoints,
   readPointZoneTemp,
+  refreshWeather,
   resolveOtaDisplay,
   VALVE_BIT_BY_ZONE,
   type OtaPullStatus,
 } from './esp32Api';
+import { createLiveSeedState } from './heatingEngine';
 
 test('readPointZoneTemp handles 6-element ESP32 and 12-element sh-hub rows', () => {
   const row6 = [0, 21.1, 22.2, 23.3, 5.0, 0x81];
@@ -293,4 +298,96 @@ test('friendlyOtaError maps firmware error messages to clear Romanian text', () 
   assert.ok(friendlyOtaError('Firmware HTTP 502').includes('Conexiunea cu serverul'));
   assert.equal(friendlyOtaError('Eroare custom'), 'Eroare custom');
   assert.equal(friendlyOtaError(''), 'Actualizarea a eșuat. Reîncearcă.');
+});
+
+test('live seed state holds no invented readings and an unknown forecast', () => {
+  const seed = createLiveSeedState();
+  assert.equal(seed.zones.length, 0);
+  assert.equal(seed.dtcs.length, 0);
+  assert.equal(seed.events.length, 0);
+  assert.equal(seed.history5d.length, 0);
+  assert.equal(seed.gas.readings.length, 0);
+  assert.equal(seed.weather.valid, false);
+  assert.equal(seed.weather.detailsValid, false);
+  assert.equal(seed.weather.forecast.length, 0);
+  assert.equal(applyWeatherCache(seed), seed);
+});
+
+test('first light fetch needs one request and its snapshot is reused by the next one', async () => {
+  const urls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    urls.push(String(input));
+    const body = {
+      zones: { zones: [{ id: 1, name: 'Living', currentTemp: 21.4, targetTemp: 22, online: true }], outdoorTemp: 3.5 },
+      boilerStatus: { boilerOn: false },
+      diag: {},
+      ble: {},
+      schedule: {},
+    };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const first = await fetchLiveSystemState(createLiveSeedState(), { selectedZoneId: 1, fetchHeavy: false });
+    assert.equal(urls.length, 1);
+    assert.ok(urls[0].endsWith('api/snapshot'));
+    assert.equal(first.state.zones.length, 1);
+    assert.equal(first.state.weather.valid, true);
+    assert.equal(first.state.weather.temp, 3.5);
+    assert.equal(first.state.weather.detailsValid, false);
+    await fetchLiveSystemState(first.state, { selectedZoneId: 1, fetchHeavy: false, snapshot: first.snapshot });
+    assert.equal(urls.length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('forecast loaded in the background reaches the live state and survives the next sync', async () => {
+  const realFetch = globalThis.fetch;
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('open-meteo')) {
+      return json({
+        current: { relative_humidity_2m: 81, wind_speed_10m: 12, weather_code: 63, is_day: 1 },
+        daily: {
+          time: ['2026-12-27', '2026-12-28'],
+          weather_code: [63, 3],
+          temperature_2m_max: [6, 7],
+          temperature_2m_min: [1, 2],
+        },
+      });
+    }
+    if (url.includes('nominatim')) return json({ address: { city: 'Cluj-Napoca' } });
+    if (url.endsWith('api/setup/location')) return json({ coords: '46.77,23.60' });
+    if (url.endsWith('api/snapshot')) {
+      return json({
+        zones: { zones: [{ id: 1, name: 'Living', currentTemp: 21, targetTemp: 22, online: true }], outdoorTemp: 4 },
+        boilerStatus: {},
+        diag: {},
+        ble: {},
+        schedule: {},
+      });
+    }
+    return new Response('', { status: 404 });
+  }) as typeof fetch;
+  try {
+    invalidateWeatherCache();
+    const heavy = await fetchLiveSystemState(createLiveSeedState(), { selectedZoneId: 1, fetchHeavy: true });
+    assert.equal(heavy.state.weather.detailsValid, false);
+    assert.equal(await refreshWeather(heavy.state.weather.coords), true);
+    const shown = applyWeatherCache(heavy.state);
+    assert.equal(shown.weather.detailsValid, true);
+    assert.equal(shown.weather.city, 'Cluj-Napoca');
+    assert.equal(shown.weather.code, 63);
+    assert.equal(shown.weather.temp, 4);
+    assert.equal(shown.weather.forecast.length, 2);
+    const light = await fetchLiveSystemState(shown, { selectedZoneId: 1, fetchHeavy: false });
+    assert.equal(light.state.weather.detailsValid, true);
+    assert.equal(light.state.weather.forecast.length, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+    invalidateWeatherCache();
+  }
 });

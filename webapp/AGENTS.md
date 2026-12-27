@@ -9,7 +9,7 @@
 
 ## 2. Hard Technical Constraints (ESP32 LittleFS)
 
-1. **Bundle size limit:** `vite-plugin-singlefile` compiles `webapp/` into `.pio/build/index.html.gz` (~136 KB currently, hard budget < 200 KB). Do **not** install heavy charting or UI libraries (`recharts`, `chart.js`, `mui`, etc.). Keep Tailwind v4 + `lucide-react` + lightweight inline SVGs.
+1. **Bundle size limit:** `vite-plugin-singlefile` compiles `webapp/` into `.pio/build/index.html.gz` (served by both the Hub and ESP32 LittleFS `spiffs` partition `0x70000` = 448 KB; hard budget **< 280 KB** to leave ~168 KB for runtime history/logs/metadata, with single-copy OTA UI fallback already handled in `src/OtaPullClient.cpp:541`). Do **not** install heavy charting or UI libraries (`recharts`, `chart.js`, `mui`, etc.). Keep Tailwind v4 + `lucide-react` + lightweight inline SVGs.
 2. **Live ESP32 API parity (`webapp/engine/esp32Api.ts` & `webapp/engine/types.ts`):**
    - Preserve all live REST mappings (`/api/zones`, `/api/boiler/status`, `/api/boiler/gas-readings`, `/api/diag/status`, `/api/diag/events`, `/api/ble/sensors`, `/api/schedule`, `/api/history`, `/api/algo-history`, `/api/config/system`).
    - Preserve `writeEpochRef` and `pendingTargetsRef` in `webapp/App.tsx` (prevents 5-second poll flicker when tapping `±0.1°C`).
@@ -32,7 +32,7 @@
 ## 4. High-Craft Micro-Interactions & Transitions
 
 > Source reference: `https://www.instagram.com/reels/Dg_YniKNg2k/`.
-> Apply these patterns using **pure CSS transforms/keyframes + lightweight inline SVG/React state** (zero external animation libraries, respect `prefers-reduced-motion: reduce`, and keep `.pio/build/index.html.gz` strictly under the `< 200 KB` budget):
+> Apply these patterns using **pure CSS transforms/keyframes + lightweight inline SVG/React state** (zero external animation libraries, respect `prefers-reduced-motion: reduce`, and keep `.pio/build/index.html.gz` strictly under the `< 280 KB` budget):
 
 1. **Toggle squash** — Brief elastic `scaleX`/`scaleY` squash on toggle/switch thumbs during state flip.
 2. **Hold to confirm** — Press-and-hold progress ring/bar for destructive or high-impact actions (clear DTCs, reboot, unpair, factory reset) instead of abrupt confirm popups.

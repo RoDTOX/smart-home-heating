@@ -9,6 +9,7 @@ import {
   Thermometer,
   Wind,
 } from 'lucide-react';
+import { HoldToConfirmButton } from './controls';
 import {
   clamp,
   cloneMoments,
@@ -936,15 +937,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           className="mt-4 flex flex-wrap items-center justify-end border-t pt-3"
           style={{ borderColor: 'var(--border)' }}
         >
-          <button
-            type="button"
-            onClick={onFactoryReset}
-            className="sh-spring-tap inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
+          <HoldToConfirmButton
+            onConfirm={onFactoryReset}
+            label="Resetează programul implicit"
+            icon={<RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+            className="inline-flex min-h-[40px] items-center justify-center rounded-xl border px-3 py-1.5 text-xs font-medium"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
-          >
-            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Resetează programul implicit</span>
-          </button>
+          />
         </div>
       </section>
 

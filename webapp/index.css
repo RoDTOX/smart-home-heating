@@ -17,6 +17,8 @@
   /* Selective System Tint & Thermal Semantic Colors */
   --tint: #2563EB;
   --tint-fg: #FFFFFF;
+  /* Tint used as TEXT: the button blue is under 4.5:1 on dark surfaces */
+  --tint-text: color-mix(in srgb, var(--tint) 58%, #FFFFFF);
   --heat: #EA7A1E;
   --heat-fg: #16171B;
   --glow: rgba(234, 122, 30, 0.20);
@@ -112,6 +114,7 @@ body {
 }
 
 [data-mode="light"] {
+  --tint-text: var(--tint);
   --ok-fg: #FFFFFF;
   --warn-fg: #FFFFFF;
   --frost-fg: #FFFFFF;
@@ -200,6 +203,38 @@ body {
 
 .sh-modal-in {
   animation: sh-modal-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Press-and-hold controls: no text selection or long-press menu */
+.sh-no-callout {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.sh-hold-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--danger);
+  opacity: 0.32;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 160ms ease-out;
+}
+
+.sh-hold-fill-on {
+  transform: scaleX(1);
+  transition: transform 900ms linear;
+}
+
+/* iOS zooms the page when a focused field has text under 16px */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 /* Responsive Chart Defaults */
@@ -397,6 +432,9 @@ body {
     min-height: 62px !important;
     padding-top: 6px !important;
     padding-bottom: 6px !important;
+  }
+  .sh-wall-zone-ctl {
+    padding-bottom: 8px !important;
   }
   .sh-wall-zone-body {
     gap: 6px !important;
@@ -604,6 +642,10 @@ body {
   .sh-sync-bar::after,
   .sh-sync-dot {
     animation: none !important;
+  }
+  .sh-hold-fill,
+  .sh-hold-fill-on {
+    transition: none !important;
   }
   .sh-spring-tap,
   .sh-spring-tap:active:not(:disabled) {

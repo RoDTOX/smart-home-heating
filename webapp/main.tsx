@@ -13,3 +13,10 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <App />
   </React.StrictMode>,
 );
+
+// Web fonts load after the first paint: on a wall tablet without internet the panel must not wait for them
+const fontLink = document.createElement('link');
+fontLink.rel = 'stylesheet';
+fontLink.href =
+  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap';
+window.addEventListener('load', () => document.head.appendChild(fontLink), { once: true });

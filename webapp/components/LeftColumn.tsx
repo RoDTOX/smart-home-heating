@@ -4,6 +4,7 @@ import {
   Clock,
   Cloud,
   CloudFog,
+  CloudLightning,
   CloudRain,
   CloudSnow,
   CloudSun,
@@ -16,6 +17,7 @@ import {
   PauseCircle,
   RefreshCw,
   Sun,
+  Thermometer,
   Wind,
 } from 'lucide-react';
 import { formatDurationRo, formatMmSs } from '../engine/heatingEngine';
@@ -36,11 +38,14 @@ interface WeatherIslandProps {
 
 interface BoilerIslandProps {
   state: HeatingSystemState;
+  /** Board not answering: never claim that the boiler is burning now */
+  stale?: boolean;
   className?: string;
 }
 
 interface GasIslandProps {
   state: HeatingSystemState;
+  stale?: boolean;
   onOpenGasModal: () => void;
   className?: string;
 }
@@ -62,9 +67,29 @@ const WMO_RO: Record<number, string> = {
   2: 'Parțial noros',
   3: 'Noros',
   45: 'Ceață',
-  48: 'Ceață densă',
-  61: 'Ploaie',
-  71: 'Ninsoare',
+  48: 'Chiciură',
+  51: 'Burniță slabă',
+  53: 'Burniță',
+  55: 'Burniță densă',
+  56: 'Burniță înghețată',
+  57: 'Burniță înghețată',
+  61: 'Ploaie slabă',
+  63: 'Ploaie',
+  65: 'Ploaie puternică',
+  66: 'Ploaie înghețată',
+  67: 'Ploaie înghețată',
+  71: 'Ninsoare slabă',
+  73: 'Ninsoare',
+  75: 'Ninsoare puternică',
+  77: 'Ninsoare grăunțoasă',
+  80: 'Averse slabe',
+  81: 'Averse',
+  82: 'Averse puternice',
+  85: 'Averse de zăpadă',
+  86: 'Averse de zăpadă',
+  95: 'Furtună',
+  96: 'Furtună cu grindină',
+  99: 'Furtună cu grindină',
 };
 
 const METEO_PRESETS: Array<{ code: number; label: string; temp: number; isDay: boolean }> = [
@@ -95,6 +120,9 @@ function WeatherIcon({ code, isDay, className }: { code: number; isDay: boolean;
   }
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
     return <CloudRain className={className} style={{ color: 'var(--idle)' }} aria-hidden="true" />;
+  }
+  if (code >= 95) {
+    return <CloudLightning className={className} style={{ color: 'var(--warn)' }} aria-hidden="true" />;
   }
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
     return <CloudSnow className={className} style={{ color: 'var(--frost)' }} aria-hidden="true" />;
@@ -144,6 +172,16 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
   };
 
   const { weather } = state;
+  // The board knows only the outdoor temperature; sky, humidity and forecast come from the internet and may be missing
+  const hasDetails = weather.detailsValid !== false;
+  const outdoorLabel = weather.valid ? `${weather.temp.toFixed(1)}°C` : '—';
+  const skyLabel = hasDetails ? (WMO_RO[weather.code] ?? 'Variabil') : '';
+  const skyIcon = (cls: string) =>
+    hasDetails ? (
+      <WeatherIcon code={weather.code} isDay={weather.isDay} className={cls} />
+    ) : (
+      <Thermometer className={cls} strokeWidth={1.75} style={{ color: 'var(--muted)' }} aria-hidden="true" />
+    );
 
   return (
     <section
@@ -158,26 +196,30 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
       >
         {!weatherOpen ? (
           <div className="flex min-w-0 items-center gap-2 text-xs">
-            <WeatherIcon code={weather.code} isDay={weather.isDay} className="h-4 w-4 shrink-0" />
+            {skyIcon('h-4 w-4 shrink-0')}
             <span className="font-mono-tabular shrink-0 font-bold">{clockHm}</span>
             <span style={{ color: 'var(--muted)' }}>·</span>
             <span className="truncate font-medium" style={{ color: 'var(--muted)' }}>
               Afară{' '}
               <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
-                {weather.temp.toFixed(1)}°C
-              </strong>{' '}
-              · {WMO_RO[weather.code] ?? 'Variabil'}
+                {outdoorLabel}
+              </strong>
+              {skyLabel && ` · ${skyLabel}`}
             </span>
           </div>
         ) : (
           <div className="flex min-w-0 flex-1 items-center justify-between gap-2 text-xs font-semibold" style={{ color: 'var(--muted)' }}>
             <div className="flex min-w-0 items-center gap-2">
-              <WeatherIcon code={weather.code} isDay={weather.isDay} className="h-4 w-4 shrink-0" />
+              {skyIcon('h-4 w-4 shrink-0')}
               <span className="truncate">Ora sistem</span>
             </div>
             <div className="flex min-w-0 items-center gap-1 pr-1 text-right" style={{ color: 'var(--fg)' }}>
-              <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} style={{ color: 'var(--heat)' }} aria-hidden="true" />
-              <span className="truncate">{weather.city}</span>
+              {weather.city && (
+                <>
+                  <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} style={{ color: 'var(--heat)' }} aria-hidden="true" />
+                  <span className="truncate">{weather.city}</span>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -206,18 +248,19 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
 
             <div className="text-right">
               <div className="sh-display-num text-[26px] font-bold sm:text-[28px]">
-                {weather.temp.toFixed(1)}°C
+                {outdoorLabel}
               </div>
               <div className="mt-1 text-right text-[11px]" style={{ color: 'var(--muted)' }}>
-                {WMO_RO[weather.code] ?? 'Variabil'}
-                {weather.forecast2h !== undefined ? ` · +2h: ${weather.forecast2h.toFixed(1)}°` : ''}
+                {skyLabel || 'Afară'}
+                {hasDetails && weather.forecast2h !== undefined ? ` · +2h: ${weather.forecast2h.toFixed(1)}°` : ''}
               </div>
             </div>
           </div>
 
           <div className="sh-wall-mt sh-wall-pt mt-3 border-t pt-3 pb-1" style={{ borderColor: 'var(--border)' }}>
             <div className="flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--muted)' }}>
-              <div className="flex items-center gap-3">
+              {!hasDetails && <span>Prognoză indisponibilă</span>}
+              <div className={hasDetails ? 'flex items-center gap-3' : 'hidden'}>
                 <span className="font-mono-tabular inline-flex items-center gap-1">
                   <Droplets className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                   {weather.hum}%
@@ -238,7 +281,7 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
               </button>
             </div>
 
-            {weather.forecast.length > 0 && (
+            {hasDetails && weather.forecast.length > 0 && (
               <div className="sh-wall-mt mt-3 grid grid-cols-4 gap-2">
                 {weather.forecast.map((d) => (
                   <div
@@ -291,7 +334,7 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
   );
 };
 
-export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '' }) => {
+export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false, className = '' }) => {
   const { boiler } = state;
 
   const guardLabelFull =
@@ -384,7 +427,10 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '
   let subText = '';
   let iconKind: 'flame' | 'clock' | 'pause' = 'pause';
 
-  if (boiler.on) {
+  if (stale) {
+    boilerTitle = 'Stare necunoscută';
+    subText = `Ultima stare: ${boiler.on ? 'pornită' : 'oprită'}`;
+  } else if (boiler.on) {
     boilerTitle = 'Încălzește';
     subText = `${boiler.autoMode ? 'Automat' : 'Manual'}${activeCount > 0 ? ` · ${zonesLabel}` : ''}`;
     iconKind = 'flame';
@@ -422,8 +468,8 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"
           style={{
             background: 'var(--elev)',
-            borderColor: boiler.on ? 'var(--heat)' : 'var(--border)',
-            color: boiler.on ? 'var(--heat)' : iconKind === 'clock' ? 'var(--warn)' : 'var(--idle)',
+            borderColor: boiler.on && !stale ? 'var(--heat)' : 'var(--border)',
+            color: boiler.on && !stale ? 'var(--heat)' : iconKind === 'clock' ? 'var(--warn)' : 'var(--idle)',
           }}
         >
           {iconKind === 'flame' ? (
@@ -454,18 +500,18 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, className = '
       <span
         className="font-mono-tabular shrink-0 rounded-full border px-2.5 py-1 text-[11px] leading-none font-bold tracking-[0.04em]"
         style={
-          boiler.on
-            ? { background: 'var(--heat)', borderColor: 'var(--heat)', color: '#fff' }
+          boiler.on && !stale
+            ? { background: 'var(--heat)', borderColor: 'var(--heat)', color: 'var(--heat-fg)' }
             : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }
         }
       >
-        {boiler.on ? 'ON' : 'OFF'}
+        {stale ? '—' : boiler.on ? 'ON' : 'OFF'}
       </span>
     </section>
   );
 };
 
-export const GasIsland: React.FC<GasIslandProps> = ({ state, onOpenGasModal, className = '' }) => {
+export const GasIsland: React.FC<GasIslandProps> = ({ state, stale = false, onOpenGasModal, className = '' }) => {
   const [gasMetric, setGasMetric] = useState<'cost' | 'm3'>('cost');
   const [gasRange, setGasRange] = useState<'days' | 'months'>('days');
   const [billingDay, setBillingDay] = useState<number>(() => {
@@ -747,7 +793,8 @@ export const GasIsland: React.FC<GasIslandProps> = ({ state, onOpenGasModal, cla
             <button
               type="button"
               onClick={onOpenGasModal}
-              className="sh-spring-tap inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-[11.5px] font-semibold hover:opacity-90"
+              disabled={stale}
+              className="sh-spring-tap inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-[11.5px] font-semibold hover:opacity-90 disabled:opacity-50"
               style={{ background: 'var(--elev)', color: 'var(--fg)' }}
             >
               <Gauge className="h-3.5 w-3.5" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />

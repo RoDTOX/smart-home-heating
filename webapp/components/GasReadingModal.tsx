@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Gauge, X } from 'lucide-react';
+import { useDialog } from './controls';
 import type { GasMeterState } from '../engine/types';
 
 interface GasReadingModalProps {
@@ -27,6 +28,8 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
     }
   }, [open, gas.estimatedIndex]);
 
+  const dialogRef = useDialog(open, onClose);
+
   if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -47,6 +50,7 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       role="dialog"
       aria-modal="true"
@@ -73,7 +77,7 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Închide fereastra citire index"
-            className="sh-spring-tap flex h-8 w-8 items-center justify-center rounded-[10px]"
+            className="sh-spring-tap flex h-11 w-11 items-center justify-center rounded-[10px]"
             style={{ background: 'var(--elev)', color: 'var(--muted)' }}
           >
             <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />

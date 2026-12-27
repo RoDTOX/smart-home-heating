@@ -5,6 +5,16 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [27.12.2026] - UI/UX review of the web panel (merged from `feat/ui-ux-review` into `main`, excluding `2011441`)
+
+- **Scope:** `webapp/` only, the one UI served by both the board (`smartheating.local`) and the hub. Merged commits `cc6fe40`..`33076af` (excluded standalone touch mockup `2011441`). Preserved `main`'s 2FA/account modal, zone presets/toggle, and Cloud/LAN parity fixes. No firmware, hub or tool changes.
+- **Truthful state (`cc6fe40`, `2d7b6d5`, `f3e9db8`):** after two failed polls, or 45 s without a sync, a banner shows the time of the last sync; boiler, alarms and zones become neutral and target, Away, gas index and log commands are blocked (the assistant is not), same for an offline cloud board. Live mode no longer starts from simulator data. See PB-141.
+- **Faster start (`cc6fe40`, `410f5f7`):** zones appear after one snapshot request instead of eight sequential ones; the forecast and web fonts no longer block. Measured on a localhost mock with 150 ms per request: 1.3-1.5 s before, 0.37-0.39 s after (3 runs each).
+- **Charts (`2711a8a`, `17b08d3`):** redrawn only on new data, 11 px labels at every width, finger scrubbing, highlighted sample matches the pointer.
+- **Zone card (`56e0bbc`):** target control always visible (0.1 °C step, hold to repeat, one write per series), status in words, quick presets and `Zonă ON/oprită` toggle kept in expanded details.
+- **Safety of actions and accessibility (`ecb7866`):** hold to confirm for clearing the log and resetting the schedule, Esc and focus handling in dialogs, login autocomplete.
+- **Bundle budget (PB-143):** raised official `webapp/AGENTS.md` limit from `< 200 KB` to `< 280 KB` (safe on 448 KB LittleFS partition, single-copy OTA fallback in `OtaPullClient.cpp`).
+
 ## [27.12.2026] - Complete UI/Control Parity Audit, My Account 2FA Modal & `/admin` Overhaul
 
 - **Web UI control persistence, Cloud/LAN parity & member role gating (`webapp/App.tsx`, `webapp/components/AdminView.tsx`, `webapp/components/LeftColumn.tsx`, `webapp/components/RightColumn.tsx`, `webapp/components/AssistantDrawer.tsx`, `webapp/components/Header.tsx`):**

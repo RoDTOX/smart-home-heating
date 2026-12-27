@@ -21,6 +21,8 @@ interface HeaderProps {
   activeView: ActiveView;
   clockHm: string;
   awayBusy?: boolean;
+  /** Board not answering: show the last state as unknown and block writes */
+  stale?: boolean;
   onViewChange: (view: ActiveView) => void;
   onToggleAway: () => void;
   assistantOpen: boolean;
@@ -33,6 +35,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeView,
   clockHm,
   awayBusy = false,
+  stale = false,
   onViewChange,
   onToggleAway,
   assistantOpen,
@@ -45,7 +48,10 @@ export const Header: React.FC<HeaderProps> = ({
     awayVals.length > 0 && awayVals.every((v) => Math.abs(v - awayVals[0]) < 0.05)
       ? `Plecat · ${awayVals[0].toFixed(1)}°`
       : 'Plecat';
-  const boilerLabel = boiler.on
+  const boilerLit = boiler.on && !stale;
+  const boilerLabel = stale
+    ? 'fără date live'
+    : boiler.on
     ? 'centrală pornită'
     : boiler.interlockRemainingSec > 0
       ? `deschidere circuite ${formatMmSs(boiler.interlockRemainingSec)}`
@@ -97,15 +103,15 @@ export const Header: React.FC<HeaderProps> = ({
             <span style={{ color: 'var(--muted)' }}>
               · afară{' '}
               <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
-                {weather.temp.toFixed(1)}°
+                {weather.valid ? `${weather.temp.toFixed(1)}°` : '—'}
               </strong>
             </span>
             <span style={{ color: 'var(--muted)' }}>·</span>
             <span
               className="inline-flex items-center gap-1 font-semibold"
-              style={{ color: boiler.on ? 'var(--heat)' : 'var(--idle)' }}
+              style={{ color: boilerLit ? 'var(--heat)' : stale ? 'var(--muted)' : 'var(--idle)' }}
             >
-              {boiler.on ? (
+              {boilerLit ? (
                 <Flame className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               ) : (
                 <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -129,7 +135,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onViewChange(item.id)}
-                className="sh-spring-tap inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-[14px] px-3 py-1 text-xs font-semibold whitespace-nowrap"
+                className="sh-spring-tap inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-[14px] px-3.5 py-1 text-xs font-semibold whitespace-nowrap"
                 style={
                   active
                     ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
@@ -155,12 +161,12 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-2">
           <button
             type="button"
-            disabled={awayBusy}
+            disabled={awayBusy || stale}
             aria-pressed={schedule.away}
             aria-label={schedule.away ? 'Dezactivează Modul Plecat' : 'Activează Modul Plecat'}
             title={schedule.away ? 'Mod Plecat activ — apasă pentru Acasă' : 'Activează Mod Plecat'}
             onClick={onToggleAway}
-            className="sh-spring-tap inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center gap-1 rounded-[18px] px-2 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 min-[400px]:px-2.5 sm:px-3"
+            className="sh-spring-tap inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-[18px] px-2 py-1 text-xs font-semibold whitespace-nowrap disabled:opacity-60 min-[400px]:px-2.5 sm:px-3"
             style={
               schedule.away
                 ? { background: 'var(--frost)', color: 'var(--frost-fg)' }
@@ -194,7 +200,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="Deschide asistentul MySmartHome"
             title="Asistent MySmartHome"
             onClick={onToggleAssistant}
-            className="sh-spring-tap relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[18px] px-2 py-1 text-xs font-semibold tracking-tight whitespace-nowrap sm:px-3"
+            className="sh-spring-tap relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[18px] px-2 py-1 text-xs font-semibold tracking-tight whitespace-nowrap sm:px-3"
             style={
               assistantOpen
                 ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
