@@ -18,6 +18,9 @@
    - All user-facing UI strings must be in **Romanian with diacritics** (`Țintă`, `Centrală termică`, `Încălzire`, `Fără alarme`).
    - Avoid text duplication inside cards and test every layout at `390×844` (mobile), `768×1024` (tablet), and `1440×900` (desktop) with zero horizontal overflow (`scrollWidth <= clientWidth`) and zero overlapping text.
    - Keep safety/sensor-loss fallbacks intact (e.g., `--.-°` when `!zone.sensorOnline`).
+4. **FR-42 parameter step parity:** Every numeric Settings input must declare `min`/`max`/`step` and snap **in-range** values to `spec.step` on save (never rounding out-of-range values into range per FR-42), preventing off-step HTTP 400 errors (e.g. `0.81` on a `0.1` step).
+5. **Cloud/LAN diagnostic parity:** Never leave a "doar pe LAN" dead placeholder when existing Cloud snapshots (`boilerStatus`, `otaStatus`) already carry live metrics (`freeHeap`, `loopStackFree`, `controlStackFree`, `fwSize`, `uiSize`) — render a live minimal Cloud view with zero extra HTTP requests.
+6. **Settings search & User Guide sync:** Keep the Settings search index (auto-indexed from `PARAM_SPECS` + Romanian synonyms; use `type="text"` to avoid browser duplicate `×`) and `UserGuideModal.tsx` / `hub/guide.html` synchronized in the same pass whenever UI controls or settings change.
 
 ## 3. Git Workflow (Direct `main` — Varianta B)
 

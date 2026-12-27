@@ -34,6 +34,7 @@ Do not add features outside the current step (no cloud/SaaS/fleet/shop/HA/kiosk 
   - ADRs -> [`.agent/memory-bank/decisions.md`](.agent/memory-bank/decisions.md)
   - History -> [`docs/changelog.md`](docs/changelog.md)
 - **Naming:** Project tools/scripts start with `sh_` (`tools/sh_*.py`); agents/skills start with `sh-`. One-offs go to scratchpad, not repo.
+- **Versioning & OTA:** Use 4-part year-safe `YY.MM.DD.NN` for both FW and UI (never hardcode a leading digit on `MM.DD.NN` — breaks OTA on Jan 1 rollover; `shParseVersionQuad` on deployed boards accepts at most 4 numeric parts). Distinguish FW vs UI via separate fields/labels (`fw-`/`ui-`). Keep UI-only OTA strictly gated on `manifest.version == APP_VERSION` + ECDSA-signed UI SHA-256 diff (never downgrade, no FW flash/reboot).
 
 ## 4. Verification Before Flashing
 
