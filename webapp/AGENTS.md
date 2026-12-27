@@ -22,12 +22,14 @@
 ## 3. Git Workflow (Direct `main` — Varianta B)
 
 1. Before editing, run `git pull --rebase origin main`.
-2. Before committing/pushing, verify:
+2. For multi-part UI/UX or algorithm changes, restate the plan in 3–5 concise bullets and get owner confirmation before editing. Never silently revert a requested feature/metric to an older fallback when live data is missing — wire the real source (`history24h`, `/api/heatup/status`, etc.) instead.
+3. Before reporting done or committing/pushing, verify:
    ```bash
    cd webapp && npm run lint && npm run test && npm run build
    ```
-3. Commit with Conventional Commits (`feat(webapp): ...`, `fix(webapp): ...`). Never include `Co-Authored-By` or `Generated with` lines.
-4. Push to `origin/main` and summarize changed files + visual changes so the ESP32 session can deploy `index.html.gz` via `python tools/sh_deploy_webapp_esp32.py`.
+4. **Mandatory `agent-browser` check after every UI edit:** verify the live build at `390x844` (mobile) with `agent-browser` for `0` console/JS errors, zero horizontal overflow (`scrollWidth <= clientWidth`), and the changed interactive flow, then run `agent-browser close`.
+5. **Live testing & deploy target:** Do **not** leave a `localhost` preview server for the owner (who often tests remotely from mobile). After checks pass and when deploying UI for testing, upload `.pio/build/index.html.gz` to **both** the local ESP32 (`python tools/sh_deploy_webapp_esp32.py`) and the public Hub (`https://heating.mysmarthome.cc/` via `python tools/sh_publish_ota.py --url http://192.168.1.11:8098 --version <current> --ui .pio/build/index.html.gz`, keeping matching `firmware.bin`).
+6. Commit with Conventional Commits (`feat(webapp): ...`, `fix(webapp): ...`). Never include `Co-Authored-By` or `Generated with` lines. Push to `origin/main` only on explicit owner confirmation.
 
 ## 4. High-Craft Micro-Interactions & Transitions
 

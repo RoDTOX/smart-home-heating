@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   computeHeatUpEta,
+  formatEtaRo,
   TARGET_MAX_C,
   TARGET_MIN_C,
   formatDurationRo,
@@ -41,11 +42,6 @@ interface ZoneCardProps {
   onClearBoost: () => void;
   onResumeWindow: () => void;
 }
-
-const QUICK_PRESETS: Array<{ id: string; label: string; temp: number }> = [
-  { id: 'eco', label: 'Eco 19°', temp: 19.0 },
-  { id: 'comfort', label: 'Confort 22°', temp: 22.0 },
-];
 
 type StatusIconKind = 'flame' | 'wind' | 'alert' | 'snow' | 'clock' | 'check';
 
@@ -78,6 +74,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   onClearBoost,
   onResumeWindow,
 }) => {
+  const [chartOpen, setChartOpen] = useState(false);
   const tempValid = zone.sensorOnline && zone.currentTemp > 1;
   const tempDisplay = tempValid ? zone.currentTemp.toFixed(1) : '--.-';
   const vis = getStatusVisual(zone);
@@ -118,7 +115,17 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   else if (!zone.enabled) statusText = 'Zonă dezactivată';
   else if (!zone.sensorOnline) statusText = 'Senzor fără semnal · regim de rezervă';
   else if (zone.windowOpen) statusText = `Fereastră deschisă · ${formatMmSs(zone.windowPauseRemainingSec)}`;
-  else if (zone.valveOpen) statusText = remOnMin !== null ? `Încălzește · încă ~${remOnMin} min` : 'Încălzește';
+  else if (zone.valveOpen) {
+    if (eta.needed && (dutyPct >= 95 || (remOnMin !== null && eta.minutes > remOnMin + 5))) {
+      statusText = eta.stagnating
+        ? `Încălzește · creștere lentă (${formatEtaRo(eta.minutes)})`
+        : `Încălzește · ${formatEtaRo(eta.minutes)} până la țintă`;
+    } else if (remOnMin !== null) {
+      statusText = `Încălzește · încă ~${remOnMin} min`;
+    } else {
+      statusText = 'Încălzește';
+    }
+  }
   else if (delta > 0) statusText = startHm ? `Sub țintă · repornește la ${startHm}` : `Sub țintă · ${eta.label}`;
   const zoneColor = ZONE_CHART_COLORS[(Math.max(1, zone.id) - 1) % ZONE_CHART_COLORS.length];
 
@@ -134,8 +141,9 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         onClick={onToggleExpand}
         aria-expanded={expanded}
         aria-label={`${zone.name}, ${tempValid ? `${tempDisplay} grade Celsius` : 'senzor indisponibil'}, ${statusText}`}
-        className="sh-wall-zone-btn sh-spring-tap relative z-10 flex min-h-[80px] w-full items-center justify-between gap-2 px-3 py-3 text-left sm:min-h-[88px] sm:gap-3 sm:px-4"
+        className="sh-wall-zone-btn sh-spring-tap relative z-10 flex w-full flex-col gap-1.5 px-3 py-3 text-left sm:px-4"
       >
+        <div className="flex w-full items-center justify-between gap-2 sm:gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           {/* Functional TPI Duty & Zone State Dial */}
           <div
@@ -197,13 +205,6 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               </span>
               <span className="truncate">{zone.name}</span>
             </h3>
-            <div
-              className="font-mono-tabular mt-0.5 truncate text-xs font-semibold sm:text-[13px]"
-              style={{ color: statusColor }}
-              title={statusText}
-            >
-              {statusText}
-            </div>
             {(zone.humidity > 0 || isActivelyHeating) && (
               <div className="font-mono-tabular mt-0.5 truncate text-[11px]" style={{ color: 'var(--muted)' }}>
                 {zone.humidity > 0 && `Umiditate ${Math.round(zone.humidity)}%`}
@@ -233,69 +234,96 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             )}
           </span>
         </div>
-      </button>
-
-      {/* Target control: always visible, no need to open the card first */}
-      <div className="sh-wall-zone-ctl relative z-10 flex items-center justify-between gap-2 px-3 pb-3 sm:px-4">
-        {zone.isBoost ? (
-          <button
-            type="button"
-            onClick={onClearBoost}
-            disabled={stale}
-            aria-label={`Revino la program, ${zone.scheduleTarget.toFixed(1)} grade, pentru ${zone.name}`}
-            className="sh-spring-tap inline-flex min-h-[44px] min-w-0 items-center gap-1.5 rounded-[12px] border px-3 text-xs font-semibold disabled:opacity-50"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--heat)' }}
-          >
-            <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">
-              Program <span className="font-mono-tabular">{zone.scheduleTarget.toFixed(1)}°</span>
-            </span>
-          </button>
-        ) : (
-          <span className="min-w-0 truncate text-xs" style={{ color: 'var(--muted)' }}>
-            {targetSource}
-          </span>
-        )}
-
-        <div
-          role="group"
-          aria-label={`Temperatură țintă ${zone.name}`}
-          className="flex shrink-0 items-center rounded-[14px]"
-          style={{ background: 'var(--elev)' }}
-        >
-          <HoldRepeatButton
-            onStep={() => onSetTarget(round1(zone.targetTemp - 0.1))}
-            disabled={stale || zone.targetTemp <= TARGET_MIN_C}
-            label={`Scade temperatura țintă cu 0.1 grade pentru ${zone.name}`}
-            className="flex h-11 w-12 items-center justify-center rounded-[14px] disabled:opacity-40"
-            style={{ color: 'var(--fg)' }}
-          >
-            <Minus className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
-          </HoldRepeatButton>
-          <div className="w-[68px] text-center leading-none" aria-live="polite">
-            <span className="block text-[11px]" style={{ color: 'var(--muted)' }}>
-              Țintă
-            </span>
-            <strong className="sh-display-num mt-0.5 block text-[17px] font-bold">{zone.targetTemp.toFixed(1)}°</strong>
-          </div>
-          <HoldRepeatButton
-            onStep={() => onSetTarget(round1(zone.targetTemp + 0.1))}
-            disabled={stale || zone.targetTemp >= TARGET_MAX_C}
-            label={`Crește temperatura țintă cu 0.1 grade pentru ${zone.name}`}
-            className="flex h-11 w-12 items-center justify-center rounded-[14px] disabled:opacity-40"
-            style={{ color: 'var(--fg)' }}
-          >
-            <Plus className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
-          </HoldRepeatButton>
         </div>
-      </div>
+        <div
+          className="font-mono-tabular w-full text-center text-xs leading-snug font-semibold sm:text-[12.5px]"
+          style={{ color: statusColor }}
+        >
+          {statusText}
+        </div>
+      </button>
 
       {/* Expanded Body */}
       {expanded && (
         <div
-          className="sh-wall-zone-body relative z-10 flex flex-col gap-3 border-t px-3 pt-3 pb-4 sm:px-4"
+          className="sh-wall-zone-body relative z-10 flex flex-col gap-3 border-t px-3 pt-3 pb-3.5 sm:px-4"
           style={{ borderColor: 'var(--border)' }}
         >
+          {/* Expanded controls: runtime + discreet power on the left, target stepper on the right */}
+          <div className="sh-wall-zone-ctl flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-col items-start gap-1 text-[11.5px]">
+              <span className="truncate" style={{ color: 'var(--muted)' }}>
+                Azi:{' '}
+                <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                  {formatDurationRo(zone.runtimeTodaySec)}
+                </strong>
+              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {onToggleEnabled && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={zone.enabled}
+                    disabled={stale}
+                    onClick={onToggleEnabled}
+                    title={zone.enabled ? 'Dezactivează zona' : 'Activează zona'}
+                    aria-label={zone.enabled ? `Dezactivează zona ${zone.name}` : `Activează zona ${zone.name}`}
+                    className="inline-flex min-h-[28px] items-center gap-1 font-semibold transition-opacity hover:opacity-100 disabled:opacity-40"
+                    style={{ color: zone.enabled ? 'var(--muted)' : 'var(--warn)', opacity: zone.enabled ? 0.8 : 1 }}
+                  >
+                    <Power className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                    <span>{zone.enabled ? 'Oprește' : 'Oprită'}</span>
+                  </button>
+                )}
+                {zone.isBoost && (
+                  <button
+                    type="button"
+                    onClick={onClearBoost}
+                    disabled={stale}
+                    aria-label={`Revino la program, ${zone.scheduleTarget.toFixed(1)} grade, pentru ${zone.name}`}
+                    className="inline-flex min-h-[28px] items-center gap-1 font-semibold hover:opacity-80 disabled:opacity-45"
+                    style={{ color: 'var(--heat)' }}
+                  >
+                    <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="font-mono-tabular">{zone.scheduleTarget.toFixed(1)}°</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div
+              role="group"
+              aria-label={`Temperatură țintă ${zone.name}`}
+              className="flex shrink-0 items-center rounded-[14px]"
+              style={{ background: 'var(--elev)' }}
+            >
+              <HoldRepeatButton
+                onStep={() => onSetTarget(round1(zone.targetTemp - 0.1))}
+                disabled={stale || zone.targetTemp <= TARGET_MIN_C}
+                label={`Scade temperatura țintă cu 0.1 grade pentru ${zone.name}`}
+                className="flex h-11 w-12 items-center justify-center rounded-[14px] disabled:opacity-40"
+                style={{ color: 'var(--fg)' }}
+              >
+                <Minus className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
+              </HoldRepeatButton>
+              <div className="w-[68px] text-center leading-none" aria-live="polite">
+                <span className="block text-[11px]" style={{ color: 'var(--muted)' }}>
+                  Țintă
+                </span>
+                <strong className="sh-display-num mt-0.5 block text-[17px] font-bold">{zone.targetTemp.toFixed(1)}°</strong>
+              </div>
+              <HoldRepeatButton
+                onStep={() => onSetTarget(round1(zone.targetTemp + 0.1))}
+                disabled={stale || zone.targetTemp >= TARGET_MAX_C}
+                label={`Crește temperatura țintă cu 0.1 grade pentru ${zone.name}`}
+                className="flex h-11 w-12 items-center justify-center rounded-[14px] disabled:opacity-40"
+                style={{ color: 'var(--fg)' }}
+              >
+                <Plus className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
+              </HoldRepeatButton>
+            </div>
+          </div>
+
           {/* Open Window Radar Alert Banner */}
           {zone.windowOpen && (
             <div
@@ -339,121 +367,66 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             </div>
           )}
 
-          {/* Quick presets, Reset to Schedule (when Boost active) + room ON/OFF toggle */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-[12px] px-2.5 py-2" style={{ background: 'var(--elev)' }}>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {QUICK_PRESETS.map((p) => {
-                const active = Math.abs(zone.targetTemp - p.temp) < 0.05;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    disabled={stale || !zone.enabled}
-                    onClick={() => onSetTarget(p.temp)}
-                    className="sh-spring-tap min-h-[36px] rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45"
-                    style={
-                      active
-                        ? { background: 'var(--tint)', borderColor: 'transparent', color: 'var(--tint-fg)' }
-                        : { background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }
-                    }
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                disabled={stale || !zone.enabled}
-                onClick={() => onSetTarget(round1(Math.min(TARGET_MAX_C, zone.targetTemp + 1.0)))}
-                className="sh-spring-tap min-h-[36px] rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45"
-                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--heat)' }}
-              >
-                Boost +1°
-              </button>
-              {zone.isBoost && (
-                <button
-                  type="button"
-                  disabled={stale}
-                  onClick={onClearBoost}
-                  className="sh-spring-tap inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-[8px] border px-2 py-1 text-[11px] font-semibold hover:opacity-85 disabled:opacity-45"
-                  style={{
-                    background: 'var(--surface)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--heat)',
-                  }}
-                >
-                  <RotateCcw className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                  <span>Program {zone.scheduleTarget.toFixed(1)}°</span>
-                </button>
-              )}
-            </div>
-            {onToggleEnabled && (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={zone.enabled}
-                disabled={stale}
-                onClick={onToggleEnabled}
-                className="sh-spring-tap inline-flex min-h-[36px] items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45"
-                style={
-                  zone.enabled
-                    ? { background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--ok)' }
-                    : { background: 'rgba(245,158,11,0.14)', borderColor: 'var(--warn)', color: 'var(--warn)' }
-                }
-              >
-                <Power className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-                <span>{zone.enabled ? 'Zonă ON' : 'Zonă oprită'}</span>
-              </button>
-            )}
-          </div>
-          {/* Integrated 24h Zone Mini Chart */}
+          {/* Integrated 24h Zone Mini Chart (collapsed until tapped) */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-medium" style={{ color: 'var(--muted)' }}>
-                Ultimele 24 h
-              </span>
-              <span style={{ color: 'var(--muted)' }}>
-                Azi:{' '}
-                <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
-                  {formatDurationRo(zone.runtimeTodaySec)}
-                </strong>
-              </span>
-            </div>
-            {zone.history24h.length > 0 ? (
-              <ZoneMiniChart zoneName={zone.name} data={zone.history24h} />
-            ) : (
-              <div
-                className="sh-chart-zone flex items-center justify-center text-xs"
-                style={{ color: 'var(--muted)' }}
-                role="status"
+            <div className="flex items-center justify-center text-[11.5px]">
+              <button
+                type="button"
+                onClick={() => setChartOpen((o) => !o)}
+                aria-expanded={chartOpen}
+                className="inline-flex min-h-[30px] items-center gap-1 font-semibold transition-opacity hover:opacity-80"
+                style={{ color: chartOpen ? 'var(--fg)' : 'var(--muted)' }}
               >
-                {historyLoading ? 'Se încarcă istoricul…' : 'Încă nu există istoric.'}
+                <span>Grafic 24 h</span>
+                {chartOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {chartOpen && (
+              <div className="mt-2">
+                {zone.history24h.length > 0 ? (
+                  <ZoneMiniChart zoneName={zone.name} data={zone.history24h} />
+                ) : (
+                  <div
+                    className="sh-chart-zone flex items-center justify-center text-xs"
+                    style={{ color: 'var(--muted)' }}
+                    role="status"
+                  >
+                    {historyLoading ? 'Se încarcă istoricul…' : 'Încă nu există istoric.'}
+                  </div>
+                )}
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                  <span className="flex items-center gap-1">
+                    <i className="inline-block h-0.5 w-3" style={{ background: 'var(--fg)' }} />
+                    Cameră
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <i
+                      className="inline-block w-3 border-t border-dashed"
+                      style={{ borderColor: 'var(--heat)' }}
+                    />
+                    Țintă
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <i
+                      className="inline-block w-3 border-t border-dashed"
+                      style={{ borderColor: 'var(--idle)' }}
+                    />
+                    Afară
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <i
+                      className="inline-block h-2 w-3 rounded-t-full border-t"
+                      style={{ background: 'color-mix(in srgb, var(--heat) 32%, transparent)', borderColor: 'var(--heat)' }}
+                    />
+                    Încălzire
+                  </span>
+                </div>
               </div>
             )}
-            <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
-              <span className="flex items-center gap-1">
-                <i className="inline-block h-0.5 w-3" style={{ background: 'var(--fg)' }} />
-                Cameră
-              </span>
-              <span className="flex items-center gap-1">
-                <i
-                  className="inline-block w-3 border-t border-dashed"
-                  style={{ borderColor: 'var(--heat)' }}
-                />
-                Țintă
-              </span>
-              <span className="flex items-center gap-1">
-                <i
-                  className="inline-block w-3 border-t border-dashed"
-                  style={{ borderColor: 'var(--idle)' }}
-                />
-                Afară
-              </span>
-              <span className="flex items-center gap-1">
-                <i className="inline-block h-2 w-1.5 rounded-xs" style={{ background: 'var(--heat)' }} />
-                Încălzire
-              </span>
-            </div>
           </div>
         </div>
       )}

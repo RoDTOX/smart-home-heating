@@ -287,3 +287,26 @@ test('TPI breakdown, humidity compensation, and 60-min learning cycle match Zone
   assert.equal(lines.length, res.state.algoHistory[3].cycles.length + 1);
   assert.ok(lines[0].startsWith('cycle_id,label,zone,band_idx'));
 });
+
+test('computeHeatUpEta uses observed 24h heating slope and detects stagnation when heatRateDegPerHour is 0', () => {
+  // Real winter floor-heating curve: rose +0.15 C/h over 4h at 100% duty, then flat for 2h
+  const history24h = [
+    { temp: 21.5, valve: 1 },
+    { temp: 21.65, valve: 1 },
+    { temp: 21.8, valve: 1 },
+    { temp: 21.95, valve: 1 },
+    { temp: 22.1, valve: 1 },
+    { temp: 22.1, valve: 1 },
+    { temp: 22.1, valve: 1 },
+  ];
+  const eta = computeHeatUpEta(
+    { currentTemp: 22.1, targetTemp: 22.5, heatRateDegPerHour: 0, heatRateLearned: false, history24h },
+    3.7,
+  );
+  assert.equal(eta.needed, true);
+  assert.equal(eta.hasRate, true);
+  assert.equal(eta.stagnating, true);
+  // 0.4 C / 0.15 C/h = 160 min (~2 h 40 min), NOT stuck at 96 min (0.25 C/h floor)
+  assert.equal(eta.minutes, 160);
+  assert.equal(eta.label, '~2 h 40 min până la țintă');
+});

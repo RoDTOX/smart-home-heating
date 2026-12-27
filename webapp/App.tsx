@@ -176,9 +176,8 @@ export const App: React.FC = () => {
   const [expandedZoneId, setExpandedZoneId] = useState<number | null>(() => {
     try {
       const saved = localStorage.getItem('shh-ui-expanded-zone');
-      // First visit: a large desktop screen has room for one open chart; phones and wall tablets stay compact
-      if (saved === null) return window.innerWidth >= 1024 && window.innerHeight > 860 ? 1 : null;
-      if (saved === 'none') return null;
+      // First visit: keep all zone charts collapsed until tapped for a cleaner dashboard
+      if (saved === null || saved === 'none') return null;
       const n = Number(saved);
       return Number.isFinite(n) && n > 0 ? n : null;
     } catch {
@@ -1595,6 +1594,47 @@ export const App: React.FC = () => {
     showToast(`Zona „${targetName}” a fost ștearsă.`);
   };
 
+  const handleSwapZoneRelays = (zoneAId: number, zoneBId: number) => {
+    const a = system.zones.find((z) => z.id === zoneAId);
+    const b = system.zones.find((z) => z.id === zoneBId);
+    if (!a || !b || a.id === b.id || a.relayPin === b.relayPin) return;
+    if (!liveMode) {
+      setSystem((prev) => ({
+        ...prev,
+        zones: prev.zones.map((z) =>
+          z.id === a.id ? { ...z, relayPin: b.relayPin } : z.id === b.id ? { ...z, relayPin: a.relayPin } : z,
+        ),
+      }));
+      showToast(`Relee inversate: Z${a.id} ↔ Z${b.id}.`);
+      return;
+    }
+    if (a.valveOpen || b.valveOpen) {
+      showToast('Nu se poate face swap cât o vană (Z' + (a.valveOpen ? a.id : b.id) + ') este deschisă.');
+      return;
+    }
+    writeEpochRef.current++;
+    void apiPost('api/config/import', {
+      format: 1,
+      zones: [
+        { id: a.id, relayPin: b.relayPin },
+        { id: b.id, relayPin: a.relayPin },
+      ],
+    })
+      .then((res) => {
+        const parsed = res && typeof res === 'object' ? (res as { skipped?: unknown[] }) : null;
+        if (Array.isArray(parsed?.skipped) && parsed.skipped.length > 0) {
+          showToast('Swap respins de placă (verifică starea vanelor).');
+        } else {
+          showToast(`Relee inversate: Z${a.id} ↔ Z${b.id} (GPIO${b.relayPin} / GPIO${a.relayPin}).`);
+        }
+        triggerLiveRefresh(true);
+      })
+      .catch((e) => {
+        triggerLiveRefresh(true);
+        showToast(`Eroare swap relee: ${e instanceof Error ? e.message : String(e)}`);
+      });
+  };
+
   const handleUpdateZoneConfig = (zoneId: number, patch: ZoneConfigPatch) => {
     const zoneIdx = system.zones.findIndex((z) => z.id === zoneId);
     setSystem((prev) => updateZoneConfig(prev, zoneId, patch));
@@ -2700,6 +2740,7 @@ export const App: React.FC = () => {
                   onAddZone={handleAddZone}
                   onRemoveZone={handleRemoveZone}
                   onUpdateZoneConfig={handleUpdateZoneConfig}
+                  onSwapZoneRelays={handleSwapZoneRelays}
                   onRunTpiLearningCycle={handleRunTpiLearningCycle}
                   onSelectAlgoZone={(zid) => {
                     if (liveMode) triggerLiveRefresh(false, zid, true);

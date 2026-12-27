@@ -53,6 +53,8 @@ export function subscribePendingWrites(cb: (count: number) => void): () => void 
   };
 }
 
+let cachedHeatUpRates: Record<number, { rateDegPerHour: number; learned: boolean }> = {};
+
 export function invalidateWeatherCache(): void {
   cachedOpenMeteo = null;
   cachedLocationCoords = null;
@@ -971,11 +973,11 @@ export async function fetchLiveSystemState(
       tpiCycleElapsedSec: Number(rz.cycleElapsedSec ?? 0),
       learnedDuty: Number(rz.learnedDuty ?? 0),
       heatRateDegPerHour: zoneAlgo
-        ? Number(zoneAlgo.heatRateDegPerHour ?? prevZone?.heatRateDegPerHour ?? 0)
-        : prevZone?.heatRateDegPerHour ?? 0,
+        ? Number(zoneAlgo.heatRateDegPerHour ?? cachedHeatUpRates[id]?.rateDegPerHour ?? prevZone?.heatRateDegPerHour ?? 0)
+        : cachedHeatUpRates[id]?.rateDegPerHour ?? prevZone?.heatRateDegPerHour ?? 0,
       heatRateLearned: zoneAlgo
-        ? Boolean(zoneAlgo.heatRateLearned ?? prevZone?.heatRateLearned ?? false)
-        : prevZone?.heatRateLearned ?? false,
+        ? Boolean(zoneAlgo.heatRateLearned ?? cachedHeatUpRates[id]?.learned ?? prevZone?.heatRateLearned ?? false)
+        : cachedHeatUpRates[id]?.learned ?? prevZone?.heatRateLearned ?? false,
       runtimeTodaySec: Number(rz.runtimeTodaySec ?? 0),
       runtimeYesterdaySec: Number(rz.runtimeYesterdaySec ?? 0),
       state: mapZoneStateCode(String(rz.state ?? ''), enabled, frostActive, windowOpen, sensorFault),
@@ -1203,6 +1205,24 @@ export async function fetchLiveSystemState(
       }
     } catch {
       // optional on transient error
+    }
+    try {
+      const huJson = await apiGet<{ zones?: Array<{ zone?: number; rateDegPerHour?: number; learned?: boolean }> }>(
+        'api/heatup/status',
+      );
+      if (Array.isArray(huJson?.zones)) {
+        const nextRates: Record<number, { rateDegPerHour: number; learned: boolean }> = {};
+        for (const z of huJson.zones) {
+          const zid = Number(z.zone ?? 0);
+          const rate = Number(z.rateDegPerHour ?? 0);
+          if (zid > 0 && Number.isFinite(rate) && rate > 0) {
+            nextRates[zid] = { rateDegPerHour: rate, learned: Boolean(z.learned) };
+          }
+        }
+        cachedHeatUpRates = nextRates;
+      }
+    } catch {
+      // optional on older firmware
     }
   }
 

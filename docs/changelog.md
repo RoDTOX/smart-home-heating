@@ -5,6 +5,15 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [27.12.2026] - Compact ZoneCard Polish, Smooth Wave Charts, Settings Search & Observed ETA
+
+- **ZoneCard & dashboard (`webapp/components/ZoneCard.tsx`, `webapp/App.tsx`):** collapsed all zone cards by default; moved target stepper (`±0.1°`), runtime (`Azi: ...`), and discreet `Oprește`/`Oprită` toggle cleanly into the expanded body (removed `Din program` and bulky preset box); centered status/ETA full-width below the header for zero mobile truncation; hid 24h zone chart behind a centered `Grafic 24 h ▾` toggle.
+- **Charts (`webapp/components/Charts.tsx`):** replaced vertical heating duty bars with clamped smooth Bezier gradient area waves (`buildSmoothAreaWave`) on both `ZoneMiniChart` and `GlobalTelemetryChart`.
+- **Settings search (`webapp/components/AdminView.tsx`):** added compact diacritic-insensitive search bar (`Caută setare…`) that auto-switches tabs (and enables `Mod Tehnic` when needed), scrolls smoothly to the section, and highlights it.
+- **Observed thermal ETA (`webapp/engine/heatingEngine.ts`, `webapp/engine/esp32Api.ts`, `webapp/engine/heatingEngine.test.ts`):** computed real heating rate (`°C/h`) from hourly `history24h` (works identically in Cloud and LAN) + `/api/heatup/status` on LAN, detecting stagnation (`creștere lentă (~X h Y min)`) instead of locking on a 0.25 °C/h fallback.
+- **Workflow rules (`webapp/AGENTS.md`):** codified mandatory `agent-browser` mobile verification after every UI edit, dual ESP32 + `sh-hub` live deploy, and confirming multi-part UI plans without silent fallbacks.
+- **Verified & deployed:** `npm run lint` (0 errors), `npm run test` (`33/33 PASS`), `sh_process_check.py` + `board` (0 errors), `agent-browser` (`390/390` mobile + `1440/1440` desktop, `0` JS errors on `192.168.1.20` and `https://heating.mysmarthome.cc/`). Deployed `index.html.gz` (`240,557 B`, `sha256=072168b7ce73...`, `fsFree=135,168 B`) to `Carpaților-3` (`192.168.1.20`) and `sh-hub` (`https://heating.mysmarthome.cc/`, `v1.12.26.06`).
+
 ## [27.12.2026] - UI/UX review of the web panel (merged from `feat/ui-ux-review` into `main`, excluding `2011441`)
 
 - **Scope:** `webapp/` only, the one UI served by both the board (`smartheating.local`) and the hub. Merged commits `cc6fe40`..`33076af` (excluded standalone touch mockup `2011441`). Preserved `main`'s 2FA/account modal, zone presets/toggle, and Cloud/LAN parity fixes. No firmware, hub or tool changes.

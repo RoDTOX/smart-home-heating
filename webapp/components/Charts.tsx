@@ -26,6 +26,36 @@ function buildSmoothPath(points: Array<[number, number]>): string {
   return d;
 }
 
+function buildSmoothAreaWave(
+  points: Array<[number, number]>,
+  topY: number,
+  baseY: number,
+): { line: string; area: string } {
+  if (points.length === 0) return { line: '', area: '' };
+  const clampY = (y: number) => Math.max(topY, Math.min(baseY, y));
+  if (points.length === 1) {
+    const [px, py] = points[0];
+    const p = `M ${px.toFixed(1)} ${py.toFixed(1)}`;
+    return { line: p, area: `${p} V ${baseY.toFixed(1)} Z` };
+  }
+  let line = `M ${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i - 1] ?? points[i];
+    const b = points[i];
+    const c = points[i + 1];
+    const e = points[i + 2] ?? c;
+    const cp1x = b[0] + (c[0] - a[0]) / 6;
+    const cp1y = clampY(b[1] + (c[1] - a[1]) / 6);
+    const cp2x = c[0] - (e[0] - b[0]) / 6;
+    const cp2y = clampY(c[1] - (e[1] - b[1]) / 6);
+    line += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)} ${cp2x.toFixed(1)} ${cp2y.toFixed(1)} ${c[0].toFixed(1)} ${c[1].toFixed(1)}`;
+  }
+  const last = points[points.length - 1];
+  const first = points[0];
+  const area = `${line} L ${last[0].toFixed(1)} ${baseY.toFixed(1)} L ${first[0].toFixed(1)} ${baseY.toFixed(1)} Z`;
+  return { line, area };
+}
+
 function buildStepPath(points: Array<[number, number]>): string {
   if (points.length === 0) return '';
   let d = `M ${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)}`;
@@ -71,9 +101,18 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
   }, [data]);
 
   const x = (i: number) => L + ((i + 0.5) / n) * pw;
-  const barW = Math.min(12, Math.max(3, (pw / n) * 0.6));
   const yRoom = (v: number) => T + ph - ((v - minRoom) / (maxRoom - minRoom)) * ph;
   const yOut = (v: number) => T + ph - ((v - minOut) / (maxOut - minOut)) * ph;
+  const waveGradId = `sh-zone-wave-${zoneName.replace(/[^a-zA-Z0-9]/g, '')}`;
+  const dutyWave = useMemo(
+    () =>
+      buildSmoothAreaWave(
+        data.map((d, i) => [x(i), T + ph - Math.max(0, Math.min(1, d.valve)) * ph * 0.92]),
+        T,
+        T + ph,
+      ),
+    [data, W, H],
+  );
 
   const tempPath = useMemo(
     () => buildSmoothPath(data.map((d, i) => [x(i), yRoom(d.temp)])),
@@ -199,23 +238,35 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
           </text>
         ))}
 
-        {/* Valve open vertical bars along bottom */}
-        {data.map((d, i) => {
-          if (d.valve <= 0) return null;
-          const bh = Math.max(4, Math.min(1, d.valve) * ph);
-          return (
-            <rect
-              key={`bar-${i}`}
-              x={x(i) - barW / 2}
-              y={T + ph - bh}
-              width={barW}
-              height={bh}
-              rx={2}
-              fill="var(--heat)"
-              opacity={safeHoverIdx === i ? 0.62 : 0.32}
+        {/* Heating duty smooth wave area along bottom */}
+        {dutyWave.area && (
+          <>
+            <defs>
+              <linearGradient id={waveGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--heat)" stopOpacity={0.36} />
+                <stop offset="70%" stopColor="var(--heat)" stopOpacity={0.12} />
+                <stop offset="100%" stopColor="var(--heat)" stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
+            <path d={dutyWave.area} fill={`url(#${waveGradId})`} />
+            <path
+              d={dutyWave.line}
+              fill="none"
+              stroke="var(--heat)"
+              strokeWidth={1.2}
+              strokeOpacity={0.48}
             />
-          );
-        })}
+          </>
+        )}
+        {safeHoverIdx !== null && data[safeHoverIdx] && data[safeHoverIdx].valve > 0 && (
+          <circle
+            cx={x(safeHoverIdx)}
+            cy={T + ph - Math.max(0, Math.min(1, data[safeHoverIdx].valve)) * ph * 0.92}
+            r={3}
+            fill="var(--heat)"
+            opacity={0.9}
+          />
+        )}
 
         {/* Outdoor curve */}
         {outPath && (
@@ -686,25 +737,38 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
           );
         })}
 
-        {/* Boiler firing duty bars proportional to % of interval */}
-        {series.map((p, i) => {
-          if (p.boilerDuty <= 0) return null;
-          const segW = Math.min(10, Math.max(4, (pw / n) * 0.62));
-          const bx = Math.max(L, Math.min(W - R - segW, x(i) - segW / 2));
-          const bh = Math.max(3, Math.min(1, p.boilerDuty) * ph);
-          return (
-            <rect
-              key={`gb-${i}`}
-              x={bx}
-              y={T + ph - bh}
-              width={segW}
-              height={bh}
-              rx={1.8}
-              fill="var(--heat)"
-              opacity={safeHoverIdx === i ? 0.58 : 0.28}
-            />
+        {/* Boiler firing duty smooth wave area */}
+        {(() => {
+          const gWave = buildSmoothAreaWave(
+            series.map((p, i) => [x(i), T + ph - Math.max(0, Math.min(1, p.boilerDuty)) * ph * 0.92]),
+            T,
+            T + ph,
           );
-        })}
+          if (!gWave.area) return null;
+          const gId = `sh-global-wave-${range}`;
+          return (
+            <>
+              <defs>
+                <linearGradient id={gId} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--heat)" stopOpacity={0.34} />
+                  <stop offset="70%" stopColor="var(--heat)" stopOpacity={0.11} />
+                  <stop offset="100%" stopColor="var(--heat)" stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
+              <path d={gWave.area} fill={`url(#${gId})`} />
+              <path d={gWave.line} fill="none" stroke="var(--heat)" strokeWidth={1.2} strokeOpacity={0.45} />
+              {safeHoverIdx !== null && series[safeHoverIdx] && series[safeHoverIdx].boilerDuty > 0 && (
+                <circle
+                  cx={x(safeHoverIdx)}
+                  cy={T + ph - Math.max(0, Math.min(1, series[safeHoverIdx].boilerDuty)) * ph * 0.92}
+                  r={3}
+                  fill="var(--heat)"
+                  opacity={0.9}
+                />
+              )}
+            </>
+          );
+        })()}
 
         {/* Outdoor dashed curve */}
         {pathOut && (

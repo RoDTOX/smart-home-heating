@@ -17,11 +17,13 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  Search,
   Snowflake,
   Trash2,
   Upload,
   Wifi,
   Wind,
+  X,
 } from 'lucide-react';
 import { AlgoAnalyticsView } from './AlgoAnalyticsView';
 import { SystemResourcesCard } from './SystemResourcesCard';
@@ -155,6 +157,7 @@ interface AdminViewProps {
   onAddZone: () => void;
   onRemoveZone: (zoneId: number) => void;
   onUpdateZoneConfig: (zoneId: number, patch: ZoneConfigPatch) => void;
+  onSwapZoneRelays?: (zoneAId: number, zoneBId: number) => void;
   onRunTpiLearningCycle: (zoneId: number) => void;
   onSelectAlgoZone?: (zoneId: number) => void;
   onLogout?: () => void;
@@ -250,6 +253,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onAddZone,
   onRemoveZone,
   onUpdateZoneConfig,
+  onSwapZoneRelays,
   onRunTpiLearningCycle,
   onSelectAlgoZone,
   onLogout,
@@ -784,6 +788,60 @@ export const AdminView: React.FC<AdminViewProps> = ({
   ];
   const tabs = allTabs.filter((t) => (!t.simOnly || !liveMode) && (!t.techOnly || techMode));
 
+  const [settingsQuery, setSettingsQuery] = useState('');
+  const normalizeSearch = (s: string) =>
+    s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const settingsIndex: Array<{
+    id: string;
+    label: string;
+    keywords: string;
+    tab: AdminTab;
+    matchText: string;
+    techOnly?: boolean;
+    simOnly?: boolean;
+  }> = [
+    { id: 'theme', label: 'Aspect & Temă vizuală', keywords: 'tema culoare dark light mod intunecat deschis aspect', tab: 'zones', matchText: 'Aspect' },
+    { id: 'zones', label: 'Camere, zone & offset senzori', keywords: 'camera zona relee offset calibrare sterge adauga redenumeste canal', tab: 'zones', matchText: 'Camere' },
+    { id: 'gas', label: 'Gaze & facturare', keywords: 'gaz facturare ziua pret lei m3 putere centrala contor billing', tab: 'zones', matchText: 'Gaze' },
+    { id: 'safety', label: 'Protecție îngheț & siguranță', keywords: 'inghet frost siguranta interlock overrun centrala pauza minim arzator', tab: 'zones', matchText: 'Gaze', techOnly: true },
+    { id: 'cloud', label: 'Acces de la distanță (Cloud)', keywords: 'cloud remote mysmarthome pairing partajare wifi conexiune', tab: 'zones', matchText: 'Cloud' },
+    { id: 'backup', label: 'Backup, export/import, OTA & restart', keywords: 'backup export import json ota firmware actualizare update restart reboot reset fabrica wifi parola', tab: 'zones', matchText: 'Dispozitiv' },
+    { id: 'location', label: 'Locație meteo & ora sistem', keywords: 'locatie oras meteo open-meteo coordonate fus orar ceas', tab: 'zones', matchText: 'Locație' },
+    { id: 'algo', label: 'Algoritmi & calibrare TPI', keywords: 'algoritm tpi calibrare coeficient inertia curba grafic', tab: 'algo', matchText: 'Algoritm', techOnly: true },
+    { id: 'ble', label: 'Senzori wireless BLE & baterie', keywords: 'ble xiaomi senzor wireless bindkey mac baterie semnal rssi adauga', tab: 'ble', matchText: 'Senzori' },
+    { id: 'ble-rf', label: 'Parametri senzori BLE & RF 433 MHz', keywords: 'rf 433 mhz timeout pierdere senzor comunicatie', tab: 'ble', matchText: 'Parametri Senzori', techOnly: true },
+    { id: 'battery', label: 'Istoric baterie senzori', keywords: 'baterie voltaj istoric grafic descarcare', tab: 'ble', matchText: 'baterie' },
+    { id: 'audit', label: 'Jurnal & Audit', keywords: 'jurnal audit log evenimente csv export istoric erori dtc', tab: 'audit', matchText: 'Audit' },
+    { id: 'sim', label: 'Simulator fizic & defecte', keywords: 'simulator defect fault inject test', tab: 'sim', matchText: 'Simulator', techOnly: true, simOnly: true },
+  ];
+  const qNorm = normalizeSearch(settingsQuery.trim());
+  const searchMatches = qNorm
+    ? settingsIndex
+        .filter((item) => !item.simOnly || !liveMode)
+        .filter((item) => normalizeSearch(`${item.label} ${item.keywords}`).includes(qNorm))
+    : [];
+  const jumpToSetting = (item: (typeof settingsIndex)[number]) => {
+    if (item.techOnly && !techMode) setTechMode(true);
+    setTab(item.tab);
+    setSettingsQuery('');
+    window.setTimeout(() => {
+      const needle = normalizeSearch(item.matchText);
+      const headings = Array.from(document.querySelectorAll('section, h2, h3'));
+      const target =
+        headings.find((el) => el.tagName === 'H2' && normalizeSearch(el.textContent ?? '').includes(needle)) ??
+        headings.find((el) => normalizeSearch(el.getAttribute('aria-label') ?? '').includes(needle));
+      const card = target?.closest('section') ?? target;
+      if (card instanceof HTMLElement) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const prevShadow = card.style.boxShadow;
+        card.style.boxShadow = '0 0 0 2px var(--tint)';
+        window.setTimeout(() => {
+          card.style.boxShadow = prevShadow;
+        }, 1600);
+      }
+    }, 90);
+  };
+
   const availableChannels = RELAY_CHANNELS.slice(0, state.boardRelayCount);
   const canAddZone = state.zones.length < state.boardRelayCount;
 
@@ -1273,6 +1331,71 @@ export const AdminView: React.FC<AdminViewProps> = ({
             );
           })}
         </div>
+        <div className="relative w-full lg:w-64 lg:shrink-0">
+          <div
+            className="flex min-h-[38px] items-center gap-2 rounded-xl border px-3"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
+          >
+            <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" />
+            <input
+              type="search"
+              value={settingsQuery}
+              onChange={(e) => setSettingsQuery(e.target.value)}
+              placeholder="Caută setare…"
+              aria-label="Caută în setări"
+              className="w-full min-w-0 bg-transparent text-xs outline-none"
+              style={{ color: 'var(--fg)' }}
+            />
+            {settingsQuery && (
+              <button
+                type="button"
+                onClick={() => setSettingsQuery('')}
+                aria-label="Șterge căutarea"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:opacity-80"
+                style={{ color: 'var(--muted)' }}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {qNorm && (
+            <div
+              className="absolute right-0 left-0 z-30 mt-1.5 max-h-60 overflow-y-auto rounded-xl border p-1 shadow-lg"
+              style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+              role="listbox"
+              aria-label="Rezultate căutare setări"
+            >
+              {searchMatches.length > 0 ? (
+                searchMatches.map((item) => {
+                  const tabMeta = allTabs.find((t) => t.id === item.tab);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      onClick={() => jumpToSetting(item)}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:opacity-85"
+                      style={{ color: 'var(--fg)' }}
+                    >
+                      <span className="truncate font-semibold">{item.label}</span>
+                      <span
+                        className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                        style={{ background: 'var(--elev)', color: 'var(--muted)' }}
+                      >
+                        {tabMeta?.label ?? item.tab}
+                      </span>
+                    </button>
+                  );
+                })
+              ) : (
+                <div className="px-2.5 py-2 text-xs" style={{ color: 'var(--muted)' }}>
+                  Nicio setare găsită pentru „{settingsQuery}”.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* TAB 0: Dynamic Zone Configuration (2 / 4 / 6 / 8 relay boards) */}
@@ -1505,9 +1628,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <select
                       id={`zone-relay-${z.id}`}
                       value={z.relayPin}
-                      onChange={(e) =>
-                        onUpdateZoneConfig(z.id, { relayPin: Number(e.target.value) })
-                      }
+                      onChange={(e) => {
+                        const nextPin = Number(e.target.value);
+                        if (nextPin === z.relayPin) return;
+                        const other = state.zones.find((o) => o.id !== z.id && o.relayPin === nextPin);
+                        if (other && onSwapZoneRelays) {
+                          onSwapZoneRelays(z.id, other.id);
+                        } else {
+                          onUpdateZoneConfig(z.id, { relayPin: nextPin });
+                        }
+                      }}
                       className="font-code w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
                       style={{
                         background: 'var(--surface)',
@@ -1515,16 +1645,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         color: 'var(--fg)',
                       }}
                     >
-                      {availableChannels.map((ch) => (
-                        <option
-                          key={ch.pin}
-                          value={ch.pin}
-                          style={{ background: 'var(--surface)', color: 'var(--fg)' }}
-                        >
-                          {ch.label}
-                        </option>
-                      ))}
+                      {availableChannels.map((ch) => {
+                        const owner = state.zones.find((o) => o.id !== z.id && o.relayPin === ch.pin);
+                        return (
+                          <option
+                            key={ch.pin}
+                            value={ch.pin}
+                            style={{ background: 'var(--surface)', color: 'var(--fg)' }}
+                          >
+                            {owner ? `${ch.label} (⇄ Z${owner.id})` : ch.label}
+                          </option>
+                        );
+                      })}
                     </select>
+                    {onSwapZoneRelays && (
+                      <p className="mt-1 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                        Selectarea unui releu cu ⇄ face swap atomic (ambele vane trebuie închise).
+                      </p>
+                    )}
                   </div>
                   )}
 

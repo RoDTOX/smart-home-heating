@@ -594,20 +594,91 @@ export function computePreHeatLeadMinutes(outdoorTemp: number, weatherValid: boo
   return clamp(lead, 45, 240);
 }
 
+export function formatEtaRo(minutes: number): string {
+  const m = Math.max(1, Math.round(minutes));
+  if (m > 720) return '> 12 h';
+  if (m < 60) return `~${m} min`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem === 0 ? `~${h} h` : `~${h} h ${rem} min`;
+}
+
+/**
+ * Estimates real observed heating rate (°C/h) from hourly 24h telemetry (works in both Cloud and LAN).
+ * Also detects recent stagnation (2+ consecutive hours at >=70% duty with <=0.03 °C net rise).
+ */
+export function estimateObservedHeatRate(
+  history24h?: ReadonlyArray<Pick<ZoneHistoryPoint, 'temp' | 'valve'>>,
+): { rateDegPerHour: number | null; stagnating: boolean } {
+  if (!history24h || history24h.length < 2) {
+    return { rateDegPerHour: null, stagnating: false };
+  }
+  const n = history24h.length;
+  let weightedSum = 0;
+  let weightTotal = 0;
+  for (let i = 1; i < n; i++) {
+    const prev = history24h[i - 1];
+    const curr = history24h[i];
+    if (!Number.isFinite(prev.temp) || !Number.isFinite(curr.temp) || prev.temp <= 1 || curr.temp <= 1) continue;
+    const duty = Math.max(prev.valve ?? 0, curr.valve ?? 0);
+    if (duty < 0.4) continue;
+    const delta = curr.temp - prev.temp;
+    if (delta > 0.02 && delta < 3.0) {
+      const normalizedRate = delta / Math.max(0.5, Math.min(1, duty));
+      const recencyWeight = i >= n - 6 ? 2.0 : 1.0;
+      weightedSum += normalizedRate * recencyWeight;
+      weightTotal += recencyWeight;
+    }
+  }
+  const rateDegPerHour = weightTotal > 0 ? weightedSum / weightTotal : null;
+
+  let stagnating = false;
+  if (n >= 3) {
+    const a = history24h[n - 3];
+    const b = history24h[n - 2];
+    const c = history24h[n - 1];
+    const hot = (a.valve ?? 0) >= 0.7 && (b.valve ?? 0) >= 0.7 && (c.valve ?? 0) >= 0.7;
+    if (hot && a.temp > 1 && c.temp > 1 && c.temp - a.temp <= 0.03) {
+      stagnating = true;
+    }
+  }
+  return { rateDegPerHour, stagnating };
+}
+
 export function computeHeatUpEta(
-  zone: Pick<ZoneState, 'currentTemp' | 'targetTemp' | 'heatRateDegPerHour' | 'heatRateLearned'>,
+  zone: Pick<ZoneState, 'currentTemp' | 'targetTemp' | 'heatRateDegPerHour' | 'heatRateLearned'> & {
+    history24h?: ReadonlyArray<Pick<ZoneHistoryPoint, 'temp' | 'valve'>>;
+    heatingType?: string;
+  },
   outdoorTemp: number,
-): { needed: boolean; minutes: number; label: string } {
+): { needed: boolean; minutes: number; label: string; hasRate: boolean; stagnating: boolean } {
   const diff = zone.targetTemp - zone.currentTemp;
   if (diff <= 0.05) {
-    return { needed: false, minutes: 0, label: 'La temperatură' };
+    return { needed: false, minutes: 0, label: 'La temperatură', hasRate: true, stagnating: false };
   }
-  const effectiveRate = Math.max(
-    0.25,
-    zone.heatRateDegPerHour - Math.max(0, zone.currentTemp - outdoorTemp) * 0.008,
-  );
+  const obs = estimateObservedHeatRate(zone.history24h);
+  let effectiveRate: number;
+  let hasRate = true;
+  if (obs.rateDegPerHour !== null) {
+    // Real observed slope from today's 24h telemetry already reflects outdoor cold & slab inertia
+    effectiveRate = Math.max(0.08, Math.min(2.5, obs.rateDegPerHour));
+  } else if (zone.heatRateDegPerHour > 0) {
+    effectiveRate = Math.max(
+      0.12,
+      zone.heatRateDegPerHour - Math.max(0, zone.currentTemp - outdoorTemp) * 0.008,
+    );
+  } else {
+    hasRate = false;
+    effectiveRate = zone.heatingType === 'radiator' ? 0.85 : 0.35;
+  }
   const minutes = Math.max(3, Math.round((diff / effectiveRate) * 60));
-  return { needed: true, minutes, label: `~${minutes} min până la țintă` };
+  return {
+    needed: true,
+    minutes,
+    label: `${formatEtaRo(minutes)} până la țintă`,
+    hasRate,
+    stagnating: obs.stagnating,
+  };
 }
 
 export function deriveZoneStateCode(zone: ZoneState): ZoneStateCode {
