@@ -9,6 +9,7 @@ import { BoilerIsland, GasIsland, WeatherIsland } from './components/LeftColumn'
 import { LinkStatusBanner } from './components/LinkStatusBanner';
 import { RightColumn } from './components/RightColumn';
 import { ScheduleView } from './components/ScheduleView';
+import { UserGuideModal } from './components/UserGuideModal';
 import { WeatherBackdrop } from './components/WeatherBackdrop';
 import { ZoneCard } from './components/ZoneCard';
 import type { AssistantToolContext } from './engine/assistantTools';
@@ -192,6 +193,7 @@ export const App: React.FC = () => {
     }
   }, [expandedZoneId]);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [gasModalOpen, setGasModalOpen] = useState(false);
   const [awayModalOpen, setAwayModalOpen] = useState(false);
@@ -2283,6 +2285,7 @@ export const App: React.FC = () => {
             assistantOpen={assistantOpen}
             voiceActive={voiceActive}
             onToggleAssistant={() => setAssistantOpen((o) => !o)}
+            onOpenGuide={() => setGuideOpen(true)}
           />
         )}
 
@@ -3000,6 +3003,12 @@ export const App: React.FC = () => {
             </div>
           </div>
         )}
+
+        <UserGuideModal
+          open={guideOpen}
+          onClose={() => setGuideOpen(false)}
+          isCloudMode={isCloudMode}
+        />
 
         {authModalOpen && (
           <div

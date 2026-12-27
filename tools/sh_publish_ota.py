@@ -78,6 +78,7 @@ def main() -> int:
     parser.add_argument("--url", default="http://192.168.1.11:8098", help="sh-hub base URL")
     parser.add_argument("--token", default=os.environ.get("SH_HUB_ADMIN_TOKEN", ""), help="Admin bearer token")
     parser.add_argument("--version", default="", help="Override firmware version (default: APP_VERSION)")
+    parser.add_argument("--ui-version", default="", help="Override UI version (default: YY.MM.DD.NN from git)")
     parser.add_argument("--notes", default="", help="Optional short release notes")
     parser.add_argument("--critical", action="store_true", help="Mark release as critical (auto-installs via OTA quiesce on enabled boards)")
     parser.add_argument("--fw", default=str(DEFAULT_FW), help="Path to firmware.bin")
@@ -108,6 +109,11 @@ def main() -> int:
         raise SystemExit(f"ERROR: UI gzip not found: {ui_path}")
 
     version = args.version.strip() or read_app_version()
+    ui_version = args.ui_version.strip()
+    if not ui_version:
+        sys.path.insert(0, str(ROOT / "tools"))
+        from sh_deploy_webapp_esp32 import compute_ui_version  # noqa: E402
+        ui_version = compute_ui_version()
     fw_bytes = fw_path.read_bytes()
     ui_bytes = ui_path.read_bytes()
     validate_ui_gzip(ui_bytes)
@@ -116,6 +122,7 @@ def main() -> int:
 
     manifest = {
         "version": version,
+        "uiVersion": ui_version,
         "fwUrl": "/ota/firmware.bin",
         "fwSha256": fw_sha,
         "fwSize": len(fw_bytes),

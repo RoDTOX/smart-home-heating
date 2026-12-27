@@ -5,6 +5,15 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [27.12.2026] - Year-Safe `YY.MM.DD.NN` Versioning & UI-Only Pull-OTA
+
+- **Root cause:** `tools/sh_git_version.py` (`1.MM.DD.NN`) and `tools/sh_deploy_webapp_esp32.py` (`2.MM.DD.NN`) hardcoded the first segment, which would roll back from `1.12.x` to `1.01.01.01` on `2027-01-01` and block OTA (`shIsNewerVersion` rejects `01 < 12`). Also, `OtaPullClient` checked only firmware version (`shIsNewerVersion`), ignoring UI-only updates published under the same firmware version.
+- **Versioning (`tools/sh_git_version.py`, `tools/sh_deploy_webapp_esp32.py`, `tools/sh_publish_ota.py`):** switched both firmware and UI versions to 4-part `YY.MM.DD.NN` (e.g. `26.12.27.01` -> `27.01.01.01`), 100% compatible with `shParseVersionQuad` on deployed `1.12.26.06` boards (`26 > 1`). Added optional `uiVersion` field to `latest.json` (ECDSA signature canonical format unchanged for backward compatibility).
+- **UI-only Pull-OTA (`include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/WebApi.cpp`):** added `shIsEqualVersion` and `shShouldAllowUiOnlyOta` (allows UI-only OTA strictly when `manifest.version == APP_VERSION`, ECDSA-signed UI SHA-256 differs from LittleFS `/index.html.gz`, never on FW downgrade). On UI-only pull, atomically replaces `/index.html.gz`, persists `uiVersion` via `shSaveUiVersion()`, and skips firmware flash + reboot (zero heating interruption). Exposed `uiOnlyUpdate` and `latestUiVersion` in `/api/ota/status`.
+- **UI labels (`webapp/engine/esp32Api.ts`, `webapp/components/AdminView.tsx`):** displayed `fw-<ver>` and `ui-<ver>` labels plus UI-only update badge in OTA card.
+- **In-app User Guide (`webapp/components/UserGuideModal.tsx`, `webapp/components/Header.tsx`, `webapp/App.tsx`, `hub/guide.html`):** integrated `?` guide modal and updated `hub/guide.html` (`SmartHeat -> MySmartHome`) to match the current UI (compact zone cards, `±0.1°` stepper, `Azi`, `Oprește/Pornește`, `Grafic 24 h ▾` wave charts, Settings search bar, clean status icons, `Esc` to close).
+- **Verified:** `pio test -e native -f test_ota_version` (`5/5 PASS`), `pio run` (`SUCCESS`, `RAM 23.8%`, `Flash 80.7%`), `npm run lint` (0 errors), `npm run test` (`33/33 PASS`), `index.html.gz = 244,008 B`, `agent-browser` at `390x844` (`0` overflow, `0` JS errors, guide modal open/close verified).
+
 ## [27.12.2026] - Compact ZoneCard Polish, Smooth Wave Charts, Settings Search & Observed ETA
 
 - **ZoneCard & dashboard (`webapp/components/ZoneCard.tsx`, `webapp/App.tsx`):** collapsed all zone cards by default; moved target stepper (`±0.1°`), runtime (`Azi: ...`), and discreet `Oprește`/`Oprită` toggle cleanly into the expanded body (removed `Din program` and bulky preset box); centered status/ETA full-width below the header for zero mobile truncation; hid 24h zone chart behind a centered `Grafic 24 h ▾` toggle.

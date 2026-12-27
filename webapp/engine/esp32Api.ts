@@ -1459,13 +1459,16 @@ export async function importBleBindkeysJson(
 
 export interface OtaPullStatus {
   currentVersion: string;
+  uiVersion?: string;
   checkEnabled: boolean;
   serverUrl: string;
   state: 'idle' | 'checking' | 'downloading' | 'rebooting' | 'error' | 'waiting_boiler_off';
   progressPct: number;
   updateAvailable: boolean;
+  uiOnlyUpdate?: boolean;
   critical?: boolean;
   latestVersion: string;
+  latestUiVersion?: string;
   fwSize: number;
   uiSize: number;
   releaseNotes: string;

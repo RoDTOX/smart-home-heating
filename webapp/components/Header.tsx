@@ -2,6 +2,7 @@ import React from 'react';
 import {
   CalendarClock,
   Flame,
+  HelpCircle,
   Home,
   Loader2,
   MessageSquare,
@@ -28,6 +29,7 @@ interface HeaderProps {
   assistantOpen: boolean;
   voiceActive: boolean;
   onToggleAssistant: () => void;
+  onOpenGuide?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -41,6 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
   assistantOpen,
   voiceActive,
   onToggleAssistant,
+  onOpenGuide,
 }) => {
   const { boiler, weather, schedule } = state;
   const awayVals = Object.values(schedule.awayTemps ?? {}).filter((v) => Number.isFinite(v));
@@ -193,6 +196,19 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           <PWAInstallButton />
+
+          {onOpenGuide && (
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              aria-label="Deschide ghidul de utilizare"
+              title="Ghid de utilizare"
+              className="sh-spring-tap inline-flex min-h-[44px] min-w-[38px] shrink-0 items-center justify-center rounded-[18px] p-1.5 text-xs font-semibold sm:min-h-[34px] sm:min-w-[34px]"
+              style={{ background: 'var(--elev)', color: 'var(--fg)' }}
+            >
+              <HelpCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
 
           <button
             type="button"

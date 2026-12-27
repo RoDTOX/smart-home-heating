@@ -2,9 +2,9 @@
 
 The board reports them as `gitCommit` and `firmwareVersion` (/api/boiler/status, console STATUS, boot banner),
 so a test run on the board can be tied to a commit. "-dirty" means firmware inputs had uncommitted changes.
-The version is 1.MM.DD.NN (FR-21): month and day of the last commit that changed a firmware input, and the
-count of such commits on that day up to it. The header is rewritten only when it changes, so unchanged builds
-do not recompile.
+The version is YY.MM.DD.NN (FR-21): two-digit year, month, and day of the last commit that changed a firmware
+input, and the count of such commits on that day up to it (e.g. 26.12.27.01 -> 27.01.01.01). The header is
+rewritten only when it changes, so unchanged builds do not recompile.
 
 Runs from platformio.ini (extra_scripts = pre:tools/sh_git_version.py) or standalone:
     python tools/sh_git_version.py
@@ -36,13 +36,13 @@ def firmware_commit(root):
 
 
 def firmware_version(root, rev="HEAD"):
-    """FR-21: '1.MM.DD.NN' for the firmware at `rev`, '1.00.00.00' without git or firmware history."""
+    """FR-21: 'YY.MM.DD.NN' for the firmware at `rev`, '00.00.00.00' without git or firmware history."""
     try:
-        dates = _git(root, "log", rev, "--format=%cd", "--date=format:%m.%d", "--", *FIRMWARE_INPUTS)
+        dates = _git(root, "log", rev, "--format=%cd", "--date=format:%y.%m.%d", "--", *FIRMWARE_INPUTS)
     except OSError:
         dates = None
     if not dates:
-        return "1.00.00.00"
+        return "00.00.00.00"
     days = dates.splitlines()
     # git log lists the newest first: the day of the last firmware commit and how many commits that day had
     count = 0
@@ -50,7 +50,7 @@ def firmware_version(root, rev="HEAD"):
         if day != days[0]:
             break
         count += 1
-    return f"1.{days[0]}.{count:02d}"
+    return f"{days[0]}.{count:02d}"
 
 
 def write_header(root):

@@ -32,7 +32,7 @@ inline bool shParseVersionQuad(const char* s, uint32_t out[4]) {
   return part > 0;
 }
 
-// Returns true iff candidate dotted numeric version (e.g. "1.12.19.02") is strictly newer than current.
+// Returns true iff candidate dotted numeric version (e.g. "26.12.27.01") is strictly newer than current.
 inline bool shIsNewerVersion(const char* candidate, const char* current) {
   uint32_t a[4], b[4];
   if (!shParseVersionQuad(candidate, a) || !shParseVersionQuad(current, b)) return false;
@@ -40,6 +40,24 @@ inline bool shIsNewerVersion(const char* candidate, const char* current) {
     if (a[i] != b[i]) return a[i] > b[i];
   }
   return false;
+}
+
+// Returns true iff candidate and current are valid dotted numeric versions with identical quads.
+inline bool shIsEqualVersion(const char* candidate, const char* current) {
+  uint32_t a[4], b[4];
+  if (!shParseVersionQuad(candidate, a) || !shParseVersionQuad(current, b)) return false;
+  for (uint8_t i = 0; i < 4; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+// UI-only OTA is permitted ONLY when manifest FW version equals installed FW (never downgrade),
+// manifest carries a valid ECDSA-signed UI entry, and local LittleFS UI SHA-256 differs.
+inline bool shShouldAllowUiOnlyOta(const char* candidateFw, const char* currentFw,
+                                   bool hasValidUiManifest, bool localUiMatchesSha) {
+  if (!hasValidUiManifest || localUiMatchesSha) return false;
+  return shIsEqualVersion(candidateFw, currentFw);
 }
 
 // Et. 3A: Outbound Pull-OTA client (daily check + SHA-256 verified pull gated by Maintenance::canStartOta)
@@ -59,8 +77,10 @@ struct OtaPullStatus {
   OtaPullState state;
   uint8_t progressPct;
   bool updateAvailable;
+  bool uiOnlyUpdate;
   bool critical;
   char latestVersion[24];
+  char latestUiVersion[24];
   uint32_t fwSize;
   uint32_t uiSize;
   char releaseNotes[128];
@@ -103,6 +123,7 @@ private:
   bool _hasChecked = false;
 
   bool _updateAvailable = false;
+  bool _uiOnlyUpdate = false;
   bool _critical = false;
   char _criticalAttemptedVer[24] = "";
   uint32_t _lastCriticalAttemptMs = 0;
@@ -112,6 +133,7 @@ private:
   uint32_t _fwSize = 0;
   char _uiUrl[128] = "";
   char _uiSha256[65] = "";
+  char _uiVersion[24] = "";
   uint32_t _uiSize = 0;
   char _releaseNotes[128] = "";
   char _lastError[128] = "";

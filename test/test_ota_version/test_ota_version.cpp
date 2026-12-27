@@ -32,10 +32,39 @@ void test_ota_version_rejects_invalid_inputs(void) {
     TEST_ASSERT_FALSE(shIsNewerVersion("9999999.0.0.0", "1.0.0.0"));
 }
 
+void test_ota_version_year_rollover_and_legacy_upgrade(void) {
+    // Legacy 1.MM.DD.NN -> new YY.MM.DD.NN (26 > 1)
+    TEST_ASSERT_TRUE(shIsNewerVersion("26.12.27.01", "1.12.26.06"));
+    // Year rollover 2026 -> 2027 must be strictly newer
+    TEST_ASSERT_TRUE(shIsNewerVersion("27.01.01.01", "26.12.31.99"));
+    TEST_ASSERT_FALSE(shIsNewerVersion("26.12.31.99", "27.01.01.01"));
+}
+
+void test_ota_version_equal_and_ui_only_policy(void) {
+    TEST_ASSERT_TRUE(shIsEqualVersion("26.12.27.01", "26.12.27.01"));
+    TEST_ASSERT_TRUE(shIsEqualVersion("v26.12.27.01", "26.12.27.01"));
+    TEST_ASSERT_FALSE(shIsEqualVersion("26.12.27.01", "26.12.27.02"));
+    TEST_ASSERT_FALSE(shIsEqualVersion(nullptr, "26.12.27.01"));
+    TEST_ASSERT_FALSE(shIsEqualVersion("bad", "26.12.27.01"));
+
+    // UI-only OTA allowed ONLY when FW version matches, UI manifest is valid, and local UI SHA differs
+    TEST_ASSERT_TRUE(shShouldAllowUiOnlyOta("26.12.27.01", "26.12.27.01", true, false));
+    // Already up-to-date local UI -> false
+    TEST_ASSERT_FALSE(shShouldAllowUiOnlyOta("26.12.27.01", "26.12.27.01", true, true));
+    // Missing/invalid UI manifest -> false
+    TEST_ASSERT_FALSE(shShouldAllowUiOnlyOta("26.12.27.01", "26.12.27.01", false, false));
+    // Older FW manifest (downgrade attempt) -> strictly blocked
+    TEST_ASSERT_FALSE(shShouldAllowUiOnlyOta("26.12.26.01", "26.12.27.01", true, false));
+    // Newer FW manifest -> handled as full FW+UI OTA, not UI-only
+    TEST_ASSERT_FALSE(shShouldAllowUiOnlyOta("26.12.28.01", "26.12.27.01", true, false));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_ota_version_blocks_downgrade_and_equal);
     RUN_TEST(test_ota_version_allows_strictly_newer);
     RUN_TEST(test_ota_version_rejects_invalid_inputs);
+    RUN_TEST(test_ota_version_year_rollover_and_legacy_upgrade);
+    RUN_TEST(test_ota_version_equal_and_ui_only_policy);
     return UNITY_END();
 }

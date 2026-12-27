@@ -120,7 +120,7 @@ def compute_ui_version() -> str:
     inputs = ["webapp", "vite.config.ts", "package.json"]
     try:
         dates_raw = subprocess.check_output(
-            ["git", "log", "HEAD", "--format=%cd", "--date=format:%m.%d", "--", *inputs],
+            ["git", "log", "HEAD", "--format=%cd", "--date=format:%y.%m.%d", "--", *inputs],
             text=True,
             stderr=subprocess.DEVNULL,
         ).strip()
@@ -131,7 +131,7 @@ def compute_ui_version() -> str:
                 if day != days[0]:
                     break
                 count += 1
-            return f"2.{days[0]}.{count:02d}"
+            return f"{days[0]}.{count:02d}"
     except Exception:
         pass
     return "unknown"

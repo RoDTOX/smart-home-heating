@@ -88,6 +88,10 @@ static void saveUiVersion(const char* raw) {
   strlcpy(g_uiVersion, clean, sizeof(g_uiVersion));
   g_uiVersionLoaded = true;
 }
+
+void shSaveUiVersion(const char* raw) {
+  saveUiVersion(raw);
+}
 static const size_t PAGE_MAX_BYTES = 262144;  // FR-8.6 (C-48): the page carries its fonts
 static const size_t PAGE_MIN_BYTES = 100;
 static const size_t FS_FLOOR_BYTES = 24576;  // free LittleFS kept for the gas log, events and history
@@ -3024,21 +3028,22 @@ static const char* otaStateName(OtaPullState s) {
 static void writeOtaStatusJson(JsonOut& o) {
   OtaPullStatus st;
   otaPull.getStatus(st);
-  char escUrl[192], escVer[48], escUiVer[48], escLatest[48], escNotes[256], escErr[256], escQuiet[128];
+  char escUrl[192], escVer[48], escUiVer[48], escLatest[48], escLatestUi[48], escNotes[256], escErr[256], escQuiet[128];
   jsonEscapeInto(st.serverUrl, escUrl, sizeof(escUrl));
   jsonEscapeInto(st.currentVersion, escVer, sizeof(escVer));
   jsonEscapeInto(getUiVersion(), escUiVer, sizeof(escUiVer));
   jsonEscapeInto(st.latestVersion, escLatest, sizeof(escLatest));
+  jsonEscapeInto(st.latestUiVersion, escLatestUi, sizeof(escLatestUi));
   jsonEscapeInto(st.releaseNotes, escNotes, sizeof(escNotes));
   jsonEscapeInto(st.lastError, escErr, sizeof(escErr));
   jsonEscapeInto(st.quietReason, escQuiet, sizeof(escQuiet));
 
   o.put("{\"currentVersion\":\"%s\",\"uiVersion\":\"%s\",\"checkEnabled\":%s,\"serverUrl\":\"%s\",",
         escVer, escUiVer, tf(st.checkEnabled), escUrl);
-  o.put("\"state\":\"%s\",\"progressPct\":%u,\"updateAvailable\":%s,\"critical\":%s,",
-        otaStateName(st.state), (unsigned)st.progressPct, tf(st.updateAvailable), tf(st.critical));
-  o.put("\"latestVersion\":\"%s\",\"fwSize\":%lu,\"uiSize\":%lu,\"releaseNotes\":\"%s\",",
-        escLatest, (unsigned long)st.fwSize, (unsigned long)st.uiSize, escNotes);
+  o.put("\"state\":\"%s\",\"progressPct\":%u,\"updateAvailable\":%s,\"uiOnlyUpdate\":%s,\"critical\":%s,",
+        otaStateName(st.state), (unsigned)st.progressPct, tf(st.updateAvailable), tf(st.uiOnlyUpdate), tf(st.critical));
+  o.put("\"latestVersion\":\"%s\",\"latestUiVersion\":\"%s\",\"fwSize\":%lu,\"uiSize\":%lu,\"releaseNotes\":\"%s\",",
+        escLatest, escLatestUi, (unsigned long)st.fwSize, (unsigned long)st.uiSize, escNotes);
   o.put("\"hasChecked\":%s,\"lastCheckSecAgo\":%lu,\"lastError\":\"%s\",",
         tf(st.hasChecked), (unsigned long)st.lastCheckSecAgo, escErr);
   o.put("\"canStartOta\":%s,\"quietReason\":\"%s\"}",

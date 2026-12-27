@@ -2738,10 +2738,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {otaStatus && (
                 <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
                   <span className="font-mono-tabular whitespace-nowrap" style={{ color: 'var(--fg)' }}>
-                    v{otaStatus.currentVersion}
+                    fw-{otaStatus.currentVersion}
                   </span>
+                  {otaStatus.uiVersion && otaStatus.uiVersion !== 'unknown' && (
+                    <span className="font-mono-tabular whitespace-nowrap">
+                      · ui-{otaStatus.uiVersion}
+                    </span>
+                  )}
+                  {otaStatus.uiOnlyUpdate && (
+                    <span className="whitespace-nowrap font-semibold" style={{ color: 'var(--accent)' }}>
+                      · UI nou{otaStatus.latestUiVersion ? ` (ui-${otaStatus.latestUiVersion})` : ''}
+                    </span>
+                  )}
                   {techMode && otaTargetVer && (
-                    <span className="whitespace-nowrap">· Hub v{otaTargetVer}</span>
+                    <span className="whitespace-nowrap">· Hub fw-{otaTargetVer}</span>
                   )}
                   {otaStatus.hasChecked && (
                     <span className="whitespace-nowrap">

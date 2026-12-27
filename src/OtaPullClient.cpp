@@ -1,4 +1,6 @@
 #include "OtaPullClient.h"
+
+extern void shSaveUiVersion(const char* raw);
 #include "App.h"
 #include "CloudClient.h"
 #include "Maintenance.h"
@@ -448,6 +450,7 @@ bool OtaPullClient::fetchAndVerifyManifest() {
   uint32_t fwSz = doc["fwSize"] | 0;
   const char* uiUrl = doc["uiUrl"] | "";
   const char* uiSha = doc["uiSha256"] | "";
+  const char* uiVer = doc["uiVersion"] | "";
   uint32_t uiSz = doc["uiSize"] | 0;
   const char* notes = doc["notes"] | "";
   const char* sig = doc["sig"] | "";
@@ -492,11 +495,25 @@ bool OtaPullClient::fetchAndVerifyManifest() {
   _fwSize = fwSz;
   strlcpy(_uiUrl, uiUrl, sizeof(_uiUrl));
   strlcpy(_uiSha256, uiSha, sizeof(_uiSha256));
+  strlcpy(_uiVersion, uiVer, sizeof(_uiVersion));
   _uiSize = uiSz;
   strlcpy(_releaseNotes, notes, sizeof(_releaseNotes));
 
   _critical = isCrit;
-  _updateAvailable = shIsNewerVersion(_latestVersion, APP_VERSION);
+  bool fwNewer = shIsNewerVersion(_latestVersion, APP_VERSION);
+  bool uiOnly = false;
+  if (!fwNewer) {
+    bool hasValidUi = (_uiUrl[0] != '\0' && isHex64(_uiSha256));
+    bool localUiMatches = false;
+    if (hasValidUi && shIsEqualVersion(_latestVersion, APP_VERSION)) {
+      char existingSha[65] = "";
+      localUiMatches = computeFileSha256(UI_FILE_PATH, existingSha) &&
+                       (strcasecmp(existingSha, _uiSha256) == 0);
+    }
+    uiOnly = shShouldAllowUiOnlyOta(_latestVersion, APP_VERSION, hasValidUi, localUiMatches);
+  }
+  _uiOnlyUpdate = uiOnly;
+  _updateAvailable = fwNewer || uiOnly;
   _lastCheckMs = millis();
   _hasChecked = true;
   return true;
@@ -516,7 +533,8 @@ void OtaPullClient::runPullTask() {
     _busy = false;
     return;
   }
-  if (!_updateAvailable || !shIsNewerVersion(_latestVersion, APP_VERSION)) {
+  bool fwNewer = shIsNewerVersion(_latestVersion, APP_VERSION);
+  if (!_updateAvailable || (!fwNewer && !_uiOnlyUpdate)) {
     setError("Niciun update mai nou disponibil (versiune deja instalata)");
     _busy = false;
     return;
@@ -627,7 +645,20 @@ void OtaPullClient::runPullTask() {
         _busy = false;
         return;
       }
+      if (_uiVersion[0]) {
+        shSaveUiVersion(_uiVersion);
+      }
     }
+  }
+  if (!fwNewer) {
+    // UI-only OTA completed: no firmware flash or reboot required
+    _updateAvailable = false;
+    _uiOnlyUpdate = false;
+    _progressPct = 100;
+    _lastError[0] = '\0';
+    _state = OtaPullState::Idle;
+    _busy = false;
+    return;
   }
   _progressPct = 15;
 
@@ -734,8 +765,10 @@ void OtaPullClient::getStatus(OtaPullStatus& out) const {
   out.state = _state;
   out.progressPct = _progressPct;
   out.updateAvailable = _updateAvailable;
+  out.uiOnlyUpdate = _uiOnlyUpdate;
   out.critical = _critical;
   strlcpy(out.latestVersion, _latestVersion, sizeof(out.latestVersion));
+  strlcpy(out.latestUiVersion, _uiVersion, sizeof(out.latestUiVersion));
   out.fwSize = _fwSize;
   out.uiSize = _uiSize;
   strlcpy(out.releaseNotes, _releaseNotes, sizeof(out.releaseNotes));
