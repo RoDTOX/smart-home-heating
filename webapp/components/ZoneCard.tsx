@@ -102,8 +102,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   const isActivelyHeating = !stale && zone.enabled && (zone.frostActive || (zone.valveOpen && zone.duty > 0));
   let ringFillPct = 0;
   if (!stale && zone.enabled) {
-    if (zone.frostActive || zone.windowOpen) ringFillPct = 100;
-    else if (!zone.sensorOnline) ringFillPct = Math.max(15, dutyPct);
+    if (zone.frostActive || zone.windowOpen || !zone.sensorOnline) ringFillPct = 100;
     else if (isActivelyHeating || (delta > 0 && startHm)) ringFillPct = Math.max(8, dutyPct);
   }
   const ringCircumference = 135.09;
