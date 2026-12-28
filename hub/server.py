@@ -236,6 +236,72 @@ def describe_ota_files(ota_dir: Path) -> dict:
     return info
 
 
+OTA_HISTORY_MAX_KEEP = 3
+
+
+def _safe_ota_id(version: str, ui_version: str) -> str:
+    raw = f"{version or '0'}__{ui_version or '0'}"
+    return "".join(ch for ch in raw if ch.isalnum() or ch in "._-")[:64]
+
+
+def archive_ota_release(ota_dir: Path, manifest: dict, max_keep: int = OTA_HISTORY_MAX_KEEP) -> None:
+    try:
+        rel_id = _safe_ota_id(str(manifest.get("version") or ""), str(manifest.get("uiVersion") or ""))
+        if not rel_id:
+            return
+        hist_root = ota_dir / "history"
+        dst = hist_root / rel_id
+        dst.mkdir(parents=True, exist_ok=True)
+        for fname in ("firmware.bin", "index.html.gz", "latest.json"):
+            src = ota_dir / fname
+            if src.is_file():
+                shutil.copy2(src, dst / fname)
+        # Keep only the newest max_keep release directories
+        dirs = [p for p in hist_root.iterdir() if p.is_dir() and (p / "latest.json").is_file()]
+        dirs.sort(key=lambda p: (p / "latest.json").stat().st_mtime, reverse=True)
+        for old in dirs[max_keep:]:
+            shutil.rmtree(old, ignore_errors=True)
+    except Exception:
+        pass
+
+
+def list_ota_history(ota_dir: Path) -> list:
+    hist_root = ota_dir / "history"
+    if not hist_root.is_dir():
+        return []
+    out = []
+    for p in hist_root.iterdir():
+        mf_path = p / "latest.json"
+        if not p.is_dir() or not mf_path.is_file():
+            continue
+        try:
+            mf = json.loads(mf_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        has_fw = (p / "firmware.bin").is_file()
+        has_ui = (p / "index.html.gz").is_file()
+        out.append(
+            {
+                "id": p.name,
+                "version": str(mf.get("version") or ""),
+                "uiVersion": str(mf.get("uiVersion") or ""),
+                "notes": str(mf.get("notes") or ""),
+                "publishedAt": str(mf.get("publishedAt") or ""),
+                "fwSize": int(mf.get("fwSize") or 0),
+                "uiSize": int(mf.get("uiSize") or 0),
+                "fwSha256": str(mf.get("fwSha256") or ""),
+                "uiSha256": str(mf.get("uiSha256") or ""),
+                "hasFirmware": has_fw,
+                "hasUi": has_ui,
+                "_mtime": mf_path.stat().st_mtime,
+            }
+        )
+    out.sort(key=lambda r: r["_mtime"], reverse=True)
+    for r in out:
+        r.pop("_mtime", None)
+    return out
+
+
 class HubHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -642,6 +708,46 @@ class HubHandler(BaseHTTPRequestHandler):
             self.wfile.write(raw)
             return
 
+        if path == "/api/admin/ota/history":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"status": "ok", "history": list_ota_history(self.ota_dir)})
+            return
+
+        if path.startswith("/api/admin/ota/history/"):
+            if not self.require_admin():
+                return
+            parts = path[len("/api/admin/ota/history/"):].split("/")
+            if len(parts) != 2:
+                self.send_json(400, {"status": "error", "error": "invalid_path"})
+                return
+            rel_id, fname = parts[0], parts[1]
+            if (
+                not rel_id
+                or rel_id in (".", "..")
+                or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" for ch in rel_id)
+                or fname not in ALLOWED_FILES
+            ):
+                self.send_json(400, {"status": "error", "error": "invalid_file_or_id"})
+                return
+            fpath = self.ota_dir / "history" / rel_id / fname
+            if not fpath.is_file():
+                self.send_json(404, {"status": "error", "error": "not_found"})
+                return
+            ctype = "application/octet-stream"
+            if fname == "latest.json":
+                ctype = "application/json"
+            elif fname == "index.html.gz":
+                ctype = "application/gzip"
+            data = fpath.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         if path == "/api/admin/overview":
             if not self.require_admin():
                 return
@@ -649,6 +755,7 @@ class HubHandler(BaseHTTPRequestHandler):
             ov["status"] = "ok"
             ov["otaLatest"] = load_latest_manifest(self.ota_dir)
             ov["otaFiles"] = describe_ota_files(self.ota_dir)
+            ov["otaReleases"] = list_ota_history(self.ota_dir)
             ov["smtpConfigured"] = is_smtp_configured()
             db_file = self.ota_dir.parent / "hub.db"
             try:
@@ -2405,6 +2512,11 @@ class HubHandler(BaseHTTPRequestHandler):
                     raise ValueError("ui_not_html")
             self._body_read = True
             os.replace(tmp_path, dst_path)
+            if fname == "latest.json":
+                try:
+                    archive_ota_release(self.ota_dir, json.loads(dst_path.read_text(encoding="utf-8")))
+                except Exception:
+                    pass
         except Exception as exc:
             self._body_read = True
             self.close_connection = True
