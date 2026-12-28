@@ -56,7 +56,6 @@ import {
   setAuthRequiredHandler,
   setCloudDeviceId,
   setOtaConfig,
-  triggerOtaAbort,
   triggerOtaCheck,
   triggerOtaPull,
   triggerSystemReboot,
@@ -361,7 +360,6 @@ export const App: React.FC = () => {
   const [otaStatus, setOtaStatus] = useState<OtaPullStatus | null>(null);
   const [otaDismissedVer, setOtaDismissedVer] = useState<string | null>(null);
   const [otaNotesOpen, setOtaNotesOpen] = useState<boolean>(false);
-  const [otaAborting, setOtaAborting] = useState<boolean>(false);
   const otaAutoPullRef = useRef<{ active: boolean; targetVer: string; startedAt: number } | null>(null);
   const otaWasInstallingRef = useRef<string | null>(null);
   const otaInstallStartedAtRef = useRef<number>(0);
@@ -933,7 +931,6 @@ export const App: React.FC = () => {
     if (!otaBusy) {
       otaInstallStartedAtRef.current = 0;
       setOtaElapsedSec(0);
-      setOtaAborting(false);
       try {
         localStorage.removeItem(lsKey);
       } catch {
@@ -1036,66 +1033,6 @@ export const App: React.FC = () => {
         otaWasInstallingRef.current = null;
         setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
         showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.');
-      });
-  };
-
-  const handleOtaAbort = () => {
-    if (!liveMode || otaAborting) return;
-    const devKey = isCloudMode && cloudSelectedId ? cloudSelectedId : 'lan';
-    const lsKey = `sh_ota_phase_ts:${devKey}`;
-    const clearStuckState = () => {
-      otaWasInstallingRef.current = null;
-      otaInstallStartedAtRef.current = 0;
-      setOtaElapsedSec(0);
-      try {
-        localStorage.removeItem(lsKey);
-      } catch {
-        // ignore storage errors
-      }
-    };
-    if (otaAutoPullRef.current?.active) {
-      otaAutoPullRef.current = null;
-      clearStuckState();
-      setOtaStatus((prev) => (prev ? { ...prev, state: 'idle', progressPct: 0 } : prev));
-      showToast('Instalare anulată.');
-      return;
-    }
-    setOtaAborting(true);
-    void triggerOtaAbort()
-      .then(() => {
-        clearStuckState();
-        setOtaStatus((prev) => (prev ? { ...prev, state: 'idle', progressPct: 0 } : prev));
-        showToast('Instalarea a fost oprită în siguranță.');
-        void fetchOtaStatus()
-          .then((st) => setOtaStatus(st))
-          .catch(() => {});
-      })
-      .catch((err) => {
-        const msg = err instanceof Error ? err.message : '';
-        if (/nicio instalare|no active/i.test(msg)) {
-          clearStuckState();
-          void fetchOtaStatus()
-            .then((st) => setOtaStatus(st))
-            .catch(() => setOtaStatus((prev) => (prev ? { ...prev, state: 'idle', progressPct: 0 } : prev)));
-          showToast('Nu există o instalare activă — starea a fost sincronizată.');
-          return;
-        }
-        if (/504|timeout|timp/i.test(msg)) {
-          showToast('Placa descarcă sau repornește acum; încerc să sincronizez starea…');
-          void fetchOtaStatus()
-            .then((st) => {
-              if (st.state === 'idle' || st.state === 'error') {
-                clearStuckState();
-                setOtaStatus(st);
-              }
-            })
-            .catch(() => {});
-          return;
-        }
-        showToast(msg || 'Instalarea nu mai poate fi oprită în etapa finală.');
-      })
-      .finally(() => {
-        setOtaAborting(false);
       });
   };
 
@@ -2841,23 +2778,6 @@ export const App: React.FC = () => {
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {(otaStatus.state === 'checking' ||
-                          otaStatus.state === 'waiting_boiler_off' ||
-                          otaStatus.state === 'downloading') && (
-                          <button
-                            type="button"
-                            disabled={otaAborting}
-                            onClick={handleOtaAbort}
-                            className="rounded-lg border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap disabled:opacity-60"
-                            style={{
-                              borderColor: 'color-mix(in srgb, var(--danger) 45%, transparent)',
-                              background: 'color-mix(in srgb, var(--danger) 14%, transparent)',
-                              color: 'var(--danger)',
-                            }}
-                          >
-                            {otaAborting ? 'Se oprește…' : 'Oprește'}
-                          </button>
-                        )}
                         {otaStatus.state !== 'checking' &&
                           otaStatus.state !== 'downloading' &&
                           otaStatus.state !== 'rebooting' &&
@@ -3113,7 +3033,6 @@ export const App: React.FC = () => {
                   }
                   onOtaCheck={handleOtaCheck}
                   onOtaPull={handleOtaPull}
-                  onOtaAbort={handleOtaAbort}
                   otaInstallingPending={Boolean(otaAutoPullRef.current?.active)}
                   onOtaToggleEnabled={handleOtaToggleEnabled}
                   onOtaToggleAutoInstall={handleOtaToggleAutoInstall}

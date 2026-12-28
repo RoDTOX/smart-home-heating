@@ -1580,10 +1580,6 @@ export async function triggerOtaPull(): Promise<{ status: string; state: string 
   return apiPost<{ status: string; state: string }>('api/ota/pull');
 }
 
-export async function triggerOtaAbort(): Promise<{ status: string; state: string }> {
-  return apiPost<{ status: string; state: string }>('api/ota/abort');
-}
-
 export interface HardwareLogEntry {
   time: string;
   timeValid: boolean;

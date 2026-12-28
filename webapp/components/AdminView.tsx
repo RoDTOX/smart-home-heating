@@ -166,7 +166,6 @@ interface AdminViewProps {
   otaStatus?: OtaPullStatus | null;
   onOtaCheck?: () => void;
   onOtaPull?: () => void;
-  onOtaAbort?: () => void;
   otaInstallingPending?: boolean;
   onOtaToggleEnabled?: (enabled: boolean) => void;
   onOtaToggleAutoInstall?: (autoInstall: boolean) => void;
@@ -266,7 +265,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
   otaStatus,
   onOtaCheck,
   onOtaPull,
-  onOtaAbort,
   otaInstallingPending = false,
   onOtaToggleEnabled,
   onOtaToggleAutoInstall,
@@ -2715,13 +2713,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
           const otaTargetVer = otaDisp.targetVersion || otaStatus?.latestVersion || '';
           const isCloudIndeterminate =
             isCloudMode && otaStatus?.state === 'downloading' && otaStatus.progressPct === 0;
-          const canAbortOta = Boolean(
-            onOtaAbort &&
-              liveMode &&
-              (otaInstallingPending ||
-                otaStatus?.state === 'waiting_boiler_off' ||
-                (otaStatus?.state === 'downloading' && (otaStatus?.progressPct ?? 0) < 95)),
-          );
           const pullLabel = otaInstallingPending
             ? 'Pregătesc instalarea…'
             : otaStatus?.state === 'checking'
@@ -2810,22 +2801,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     >
                       <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span className="truncate">{pullLabel}</span>
-                    </button>
-                  )}
-                  {canAbortOta && (
-                    <button
-                      type="button"
-                      onClick={onOtaAbort}
-                      aria-label="Oprește instalarea actualizării"
-                      className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1 rounded-xl border px-3 py-1.5 text-[11.5px] font-bold whitespace-nowrap"
-                      style={{
-                        background: 'color-mix(in srgb, var(--danger) 14%, var(--elev))',
-                        borderColor: 'var(--danger)',
-                        color: 'var(--danger)',
-                      }}
-                    >
-                      <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>Oprește</span>
                     </button>
                   )}
                 </div>
