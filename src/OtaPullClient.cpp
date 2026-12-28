@@ -259,6 +259,10 @@ bool OtaPullClient::setConfig(bool checkEnabled, const char* serverUrl, int8_t a
 
 void OtaPullClient::update() {
   uint32_t now = millis();
+  // Fail-safe invariant: OTA quiesce must never stay latched once OTA is idle.
+  if (!_quiescePending && !_busy && thermalZones.isOtaQuiesced()) {
+    thermalZones.setOtaQuiesce(false);
+  }
   if (_quiescePending && !_busy) {
     static constexpr uint32_t OTA_QUIESCE_TIMEOUT_MS = 900000UL; // 15 min safety cap
     if (now - _quiesceStartMs >= OTA_QUIESCE_TIMEOUT_MS) {
@@ -754,7 +758,9 @@ void OtaPullClient::runPullTask() {
     }
   }
   if (!fwNewer) {
-    // UI-only OTA completed: no firmware flash or reboot required
+    // UI-only OTA completed: no firmware flash or reboot required.
+    // Release OTA quiesce so heating resumes immediately.
+    thermalZones.setOtaQuiesce(false);
     _updateAvailable = false;
     _uiOnlyUpdate = false;
     _progressPct = 100;
