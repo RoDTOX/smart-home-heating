@@ -39,40 +39,105 @@ export function labelTicks(n: number, plotWidth: number, maxLabels = 5): number[
   return Array.from({ length: count }, (_, k) => Math.round((k * (n - 1)) / (count - 1)));
 }
 
-const TOUCH_HOLD_MS = 3000;
+const TOUCH_HOLD_MS = 4000;
 
-/** Mouse hover and finger scrubbing with one overlay; vertical page scroll keeps working on touch. */
+/** Mouse hover and smooth finger scrubbing along X axis with pointer capture; vertical page scroll keeps working on touch. */
 export function useChartScrub(n: number, layout: 'slots' | 'edges') {
   const [idx, setIdx] = useState<number | null>(null);
   const timer = useRef<number | null>(null);
+  const draggingRef = useRef(false);
+  const startRef = useRef<{ x: number; y: number } | null>(null);
+  const axisLockRef = useRef<'x' | 'y' | null>(null);
   const clearTimer = () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
   };
   useEffect(() => clearTimer, []);
 
-  const update = (e: React.PointerEvent<SVGRectElement>) => {
+  const updateAtClientX = (el: SVGRectElement, clientX: number) => {
     if (n < 1) return;
     clearTimer();
-    const box = e.currentTarget.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
     if (box.width <= 0) return;
-    setIdx(scrubIndex((e.clientX - box.left) / box.width, n, layout));
+    setIdx(scrubIndex((clientX - box.left) / box.width, n, layout));
   };
+
+  const onPointerDown = (e: React.PointerEvent<SVGRectElement>) => {
+    if (n < 1) return;
+    draggingRef.current = true;
+    startRef.current = { x: e.clientX, y: e.clientY };
+    axisLockRef.current = null;
+    if (e.pointerType !== 'mouse') {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+    }
+    updateAtClientX(e.currentTarget, e.clientX);
+  };
+
+  const onPointerMove = (e: React.PointerEvent<SVGRectElement>) => {
+    if (n < 1) return;
+    if (e.pointerType === 'mouse') {
+      updateAtClientX(e.currentTarget, e.clientX);
+      return;
+    }
+    if (!draggingRef.current) return;
+    if (startRef.current && axisLockRef.current === null) {
+      const dx = Math.abs(e.clientX - startRef.current.x);
+      const dy = Math.abs(e.clientY - startRef.current.y);
+      if (dx > 6 || dy > 6) {
+        axisLockRef.current = dx >= dy ? 'x' : 'y';
+      }
+    }
+    if (axisLockRef.current === 'y') return;
+    e.stopPropagation();
+    updateAtClientX(e.currentTarget, e.clientX);
+  };
+
+  const finishTouch = (e: React.PointerEvent<SVGRectElement>) => {
+    draggingRef.current = false;
+    startRef.current = null;
+    axisLockRef.current = null;
+    if (e.pointerType !== 'mouse') {
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore if unsupported
+      }
+      clearTimer();
+      timer.current = window.setTimeout(() => setIdx(null), TOUCH_HOLD_MS);
+    }
+  };
+
   const leave = (e: React.PointerEvent<SVGRectElement>) => {
+    if (e.pointerType === 'mouse') {
+      clearTimer();
+      setIdx(null);
+      return;
+    }
+    if (draggingRef.current) return;
     clearTimer();
-    if (e.pointerType === 'mouse') setIdx(null);
-    else timer.current = window.setTimeout(() => setIdx(null), TOUCH_HOLD_MS);
+    timer.current = window.setTimeout(() => setIdx(null), TOUCH_HOLD_MS);
   };
 
   return {
     hoverIdx: idx !== null && idx < n ? idx : null,
     overlayProps: {
       fill: 'transparent',
-      style: { touchAction: 'pan-y' } as React.CSSProperties,
-      onPointerDown: update,
-      onPointerMove: update,
+      style: {
+        touchAction: 'pan-y',
+        cursor: 'crosshair',
+        WebkitTapHighlightColor: 'transparent',
+      } as React.CSSProperties,
+      onPointerDown,
+      onPointerMove,
+      onPointerUp: finishTouch,
       onPointerLeave: leave,
-      onPointerCancel: leave,
+      onPointerCancel: finishTouch,
     },
   };
 }
