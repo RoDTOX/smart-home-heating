@@ -469,9 +469,10 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
     iconKind = 'pause';
   }
 
+  const isHeating = boiler.on && !stale;
   return (
     <section
-      className={`sh-card sh-wall-pad flex items-center justify-between gap-2 px-3 py-2.5 ${className}`}
+      className={`sh-card sh-wall-pad flex items-center justify-between gap-2 px-3 py-2.5 ${isHeating ? 'sh-boiler-heating' : ''} ${className}`}
       aria-label="Stare centrală termică"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">

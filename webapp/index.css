@@ -150,6 +150,23 @@ body {
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px -4px rgba(200, 90, 0, 0.08);
 }
 
+@keyframes sh-boiler-heat-pulse {
+  0%, 100% {
+    border-color: color-mix(in srgb, var(--heat) 72%, var(--border));
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--heat) 26%, transparent), 0 2px 10px -2px color-mix(in srgb, var(--heat) 22%, transparent);
+  }
+  50% {
+    border-color: var(--heat);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--heat) 16%, transparent), 0 4px 18px -2px color-mix(in srgb, var(--heat) 40%, transparent);
+  }
+}
+
+.sh-boiler-heating {
+  border-width: 2px;
+  border-color: var(--heat);
+  animation: sh-boiler-heat-pulse 2.4s ease-in-out infinite;
+}
+
 /* LAYER 2 — Apple Liquid Glass Floating Control Plane (NEVER nested inside another glass layer) */
 .sh-glass-pill {
   background: var(--glass-bg);
@@ -704,7 +721,8 @@ body {
   .sh-sync-bar::after,
   .sh-sync-dot,
   .sh-ring-dot-halo,
-  .sh-ring-full-glow {
+  .sh-ring-full-glow,
+  .sh-boiler-heating {
     animation: none !important;
   }
   .sh-hold-fill,
