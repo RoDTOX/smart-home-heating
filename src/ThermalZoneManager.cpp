@@ -1253,11 +1253,16 @@ void ThermalZoneManager::evaluateWindowDetection(size_t index, float currentTemp
         if (currentTemp < _windowStates[index].pauseMinTemp) {
             _windowStates[index].pauseMinTemp = currentTemp;
         }
-        bool timeoutExpired = (now - _windowStates[index].pauseStartMs >= 1800000UL); // 30 min
+        uint32_t elapsed = now - _windowStates[index].pauseStartMs;
+        uint32_t pauseDelayMs = (_heatingType == HEATING_TYPE_FLOOR)
+                                    ? (uint32_t)paramStore.get(Param::WindowFloorPauseMin) * 60000UL
+                                    : 0UL;
+        uint32_t maxDurationMs = pauseDelayMs + 1800000UL; // 30 min pause window (after floor alert-only delay)
+        bool timeoutExpired = (elapsed >= maxDurationMs);
         float reboundTarget = (_heatingType == HEATING_TYPE_FLOOR) ? 0.30f : 0.60f;
         bool rebounded = (currentTemp >= _windowStates[index].pauseMinTemp + reboundTarget);
         if (timeoutExpired || rebounded) {
-            _windowStates[index].lastDetectionDurationSec = (now - _windowStates[index].pauseStartMs) / 1000;
+            _windowStates[index].lastDetectionDurationSec = elapsed / 1000;
             _windowStates[index].pauseActive = false;
             _windowStates[index].baselineTemp = currentTemp;
             _windowStates[index].baselineMs = now;
@@ -1268,15 +1273,17 @@ void ThermalZoneManager::evaluateWindowDetection(size_t index, float currentTemp
             }
             netConsole.printf("[Thermal][WINDOW] Zone %u (%s) window pause cleared (%s, lasted %us). Resuming normal thermostat loop.\n",
                               _configs[index].id, _configs[index].name,
-                              timeoutExpired ? "30 min timeout" : "temp rebounded +0.6 \xC2\xB0""C",
+                              timeoutExpired ? "timeout expired" : "temp rebounded",
                               _windowStates[index].lastDetectionDurationSec);
         }
     }
 }
 
 bool ThermalZoneManager::isWindowPauseActive(size_t index) const {
-    if (index >= MAX_THERMAL_ZONES) return false;
-    return _windowStates[index].pauseActive && (_heatingType == HEATING_TYPE_RADIATORS);
+    if (index >= MAX_THERMAL_ZONES || !_windowStates[index].pauseActive) return false;
+    if (_heatingType == HEATING_TYPE_RADIATORS) return true;
+    uint32_t delayMs = (uint32_t)paramStore.get(Param::WindowFloorPauseMin) * 60000UL;
+    return (millis() - _windowStates[index].pauseStartMs) >= delayMs;
 }
 
 bool ThermalZoneManager::isWindowDetected(size_t index) const {
@@ -1294,6 +1301,13 @@ void ThermalZoneManager::setHeatingType(uint8_t type) {
 uint32_t ThermalZoneManager::getWindowPauseRemainingSec(size_t index) const {
     if (index >= MAX_THERMAL_ZONES || !_windowStates[index].pauseActive) return 0;
     uint32_t elapsed = millis() - _windowStates[index].pauseStartMs;
+    if (_heatingType == HEATING_TYPE_FLOOR) {
+        uint32_t delayMs = (uint32_t)paramStore.get(Param::WindowFloorPauseMin) * 60000UL;
+        if (elapsed < delayMs) return (delayMs - elapsed) / 1000;
+        uint32_t maxMs = delayMs + 1800000UL;
+        if (elapsed >= maxMs) return 0;
+        return (maxMs - elapsed) / 1000;
+    }
     if (elapsed >= 1800000UL) return 0;
     return (1800000UL - elapsed) / 1000;
 }
@@ -1615,9 +1629,11 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
 
             // Time-proportional control (only if autoMode and not forced by frost guard)
             if (_mode.isAutoMode() && !_statuses[i].frostActive) {
-                if (_windowStates[i].pauseActive && _heatingType == HEATING_TYPE_RADIATORS) {
+                if (isWindowPauseActive(i)) {
                     if (_statuses[i].state != ZONE_WINDOW_PAUSE) {
                         zoneController.stopCycle(i, now);
+                        netConsole.printf("[Thermal][WINDOW] Zone %u (%s) valve PAUSED after open window.\n",
+                                          _configs[i].id, _configs[i].name);
                     }
                     _statuses[i].demand = false;
                     _statuses[i].state = ZONE_WINDOW_PAUSE;

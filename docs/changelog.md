@@ -5,6 +5,12 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [28.12.2026] - Floor Window Pause Delay, Guide Modal Clipping Fix & Boiler Label
+
+- **Floor heating open-window delay (`docs/requirements_and_features.md`, `include/ParamStore.h`, `src/ParamStore.cpp`, `src/ThermalZoneManager.cpp`, `src/WebApi.cpp`, `webapp/engine/types.ts`, `webapp/engine/heatingEngine.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/AdminView.tsx`, `webapp/components/ZoneCard.tsx`):** added `windowFloorPauseMin` (`5–180 min`, default `30 min`, FR-40). On floor heating (`HEATING_TYPE_FLOOR`), open-window detection remains alert + log only (valve stays open) until the window stays open longer than `windowFloorPauseMin`; after that delay, the valve pauses for up to 30 min more or until temperature rebounds `+0.30 °C`. Exposed `windowDetected` separately from `windowPauseActive` in `ZoneCard` so the alert banner shows immediately while clearly stating the valve stays open until the delay elapses.
+- **User guide modal (`webapp/components/UserGuideModal.tsx`):** rendered via `createPortal(..., document.body)` with `items-center`, `max-h-full`, and `env(safe-area-inset-top/bottom)` so mobile Chrome toolbars no longer clip the modal at the top edge (`390x844`: `top: 12`, `bottom: 832`).
+- **Boiler status label (`webapp/components/LeftColumn.tsx`):** replaced imperative `'Pornește centrala'` with `'Pregătire pornire'` on the `!boiler.on && anyZoneCallingHeat` transition branch.
+
 ## [28.12.2026] - Lower windowThreshold Min to 0.2 °C & Fix Gas Meter Index Input Overwrite
 
 - **Open-window threshold (`docs/requirements_and_features.md`, `src/ParamStore.cpp`, `src/WebApi.cpp`, `webapp/engine/heatingEngine.ts`, `webapp/engine/types.ts`, `webapp/engine/heatingEngine.test.ts`):** lowered `windowThreshold` (FR-40) minimum from `0.8 °C` to `0.2 °C` (`0.2–2.0 °C`, step `0.1 °C`, default `1.2 °C`), matching owner request for finer aeration detection. Added unit test checks for `0.1` (rejected), `0.2`, and `0.3` (accepted).

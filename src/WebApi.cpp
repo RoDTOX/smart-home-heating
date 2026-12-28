@@ -2154,8 +2154,8 @@ static void writeConfigSystemJson(JsonOut &o) {
         pi(Param::BoilerFlowObserved), pf(Param::GasFlameRate), pi(Param::BoilerPowerKw));
   o.put("\"gasPrice\":%.2f,\"validMin\":%.1f,\"validMax\":%.1f,\"maxJump\":%.1f,\"manualTimeoutSec\":%ld,\"boostDurationSec\":%ld,",
         pf(Param::GasPrice), pf(Param::ValidMin), pf(Param::ValidMax), pf(Param::MaxJump), pi(Param::ManualTimeout), pi(Param::BoostDuration));
-  o.put("\"heatLimit\":%ld,\"seasonOnDays\":%ld,\"seasonOffDays\":%ld,\"heatingType\":%ld,\"boilerLinkType\":%ld,\"faultDuty\":%ld,\"faultFrostOutdoor\":%ld,\"adaptiveWindow\":%s,\"exerciseIdleDays\":%ld,\"selfTestBurn\":%ld,\"overheatMargin\":%.1f,\"overheatTime\":%ld,\"noEffectDuty\":%ld,\"noEffectTime\":%ld,\"noEffectRise\":%.1f,\"solarLimit\":%ld,\"solarReduction\":%ld,\"minLoops\":%ld,\"gasBillingDay\":%ld,", pi(Param::HeatLimit), pi(Param::SeasonOnDays),
-        pi(Param::SeasonOffDays), pi(Param::HeatingType), pi(Param::BoilerLinkType), pi(Param::FaultDuty), pi(Param::FaultFrostOutdoor), tf(thermalZones.getHeatingType() == HEATING_TYPE_FLOOR), pi(Param::ExerciseIdleDays), pi(Param::SelfTestBurn), pf(Param::OverheatMargin), pi(Param::OverheatTime), pi(Param::NoEffectDuty), pi(Param::NoEffectTime), pf(Param::NoEffectRise), pi(Param::SolarLimit), pi(Param::SolarReduction), pi(Param::MinLoops), pi(Param::GasBillingDay));
+  o.put("\"heatLimit\":%ld,\"seasonOnDays\":%ld,\"seasonOffDays\":%ld,\"heatingType\":%ld,\"boilerLinkType\":%ld,\"faultDuty\":%ld,\"faultFrostOutdoor\":%ld,\"adaptiveWindow\":%s,\"exerciseIdleDays\":%ld,\"selfTestBurn\":%ld,\"overheatMargin\":%.1f,\"overheatTime\":%ld,\"noEffectDuty\":%ld,\"noEffectTime\":%ld,\"noEffectRise\":%.1f,\"solarLimit\":%ld,\"solarReduction\":%ld,\"minLoops\":%ld,\"gasBillingDay\":%ld,\"windowFloorPauseMin\":%ld,", pi(Param::HeatLimit), pi(Param::SeasonOnDays),
+        pi(Param::SeasonOffDays), pi(Param::HeatingType), pi(Param::BoilerLinkType), pi(Param::FaultDuty), pi(Param::FaultFrostOutdoor), tf(thermalZones.getHeatingType() == HEATING_TYPE_FLOOR), pi(Param::ExerciseIdleDays), pi(Param::SelfTestBurn), pf(Param::OverheatMargin), pi(Param::OverheatTime), pi(Param::NoEffectDuty), pi(Param::NoEffectTime), pf(Param::NoEffectRise), pi(Param::SolarLimit), pi(Param::SolarReduction), pi(Param::MinLoops), pi(Param::GasBillingDay), pi(Param::WindowFloorPauseMin));
   o.put("\"location\":\"%s\",\"mdnsHost\":\"%s\",\"zones\":[", timeAndWeather.getLocation(), wifiGetMdnsHost());
   for (size_t i = 0; i < thermalZones.getZoneCount(); i++) {
     const auto& z = thermalZones.getConfig(i);
@@ -2194,6 +2194,7 @@ static const ConfigArg CONFIG_ARGS[] = {
     {"sensorTimeoutSec", Param::SensorTimeout},
     {"hysteresis", Param::Hysteresis},
     {"windowThreshold", Param::WindowThreshold},
+    {"windowFloorPauseMin", Param::WindowFloorPauseMin},
     {"boilerSetTemp", Param::BoilerSetTemp},
     {"boilerFlowObserved", Param::BoilerFlowObserved},
     {"gasPrice", Param::GasPrice},

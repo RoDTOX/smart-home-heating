@@ -941,7 +941,8 @@ export async function fetchLiveSystemState(
     const ble = bleSensors.find((s) => s.mac.toUpperCase() === mac.toUpperCase());
     const enabled = Boolean(rz.enabled ?? true);
     const frostActive = Boolean(rz.frostActive ?? false);
-    const windowOpen = Boolean(rz.windowPauseActive ?? rz.windowDetected ?? false);
+    const windowOpen = Boolean(rz.windowPauseActive ?? false);
+    const windowDetected = Boolean(rz.windowDetected ?? windowOpen);
     const sensorFault = Boolean(rz.sensorFault ?? false);
     const rawName = String(rz.name ?? '').trim();
     const name = rawName || `Zona ${id}`;
@@ -969,6 +970,7 @@ export async function fetchLiveSystemState(
       sensorOnline,
       sensorAgeSec: ble ? ble.ageSec : 0,
       windowOpen,
+      windowDetected,
       windowPauseRemainingSec: Number(rz.windowPauseRemainingSec ?? 0),
       lastWindowEpoch: Number(rz.lastWindowEpoch ?? 0),
       lastWindowDurationSec: Number(rz.lastWindowDurationSec ?? 0),
@@ -1079,6 +1081,10 @@ export async function fetchLiveSystemState(
         sensorTimeout: Number(sysCfgJson.sensorTimeoutSec ?? prev.params.sensorTimeout),
         hysteresis: Number(sysCfgJson.hysteresis ?? prev.params.hysteresis),
         windowThreshold: Number(sysCfgJson.windowThreshold ?? prev.params.windowThreshold),
+        windowFloorPauseMin:
+          sysCfgJson.windowFloorPauseMin !== undefined
+            ? Math.max(5, Math.min(180, Math.round(Number(sysCfgJson.windowFloorPauseMin))))
+            : prev.params.windowFloorPauseMin,
         hbInterval: Number(sysCfgJson.rfSafetyHeartbeatSec ?? prev.params.hbInterval),
         boilerLinkHeartbeat: Boolean(sysCfgJson.rfSafetyHeartbeatEnabled ?? prev.params.boilerLinkHeartbeat),
         openLoopBypass: Boolean(sysCfgJson.openLoopBypass ?? prev.params.openLoopBypass),

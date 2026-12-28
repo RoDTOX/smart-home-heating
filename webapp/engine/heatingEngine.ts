@@ -166,7 +166,18 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.1,
     defaultValue: 1.2,
     safetyCritical: false,
-    description: 'Scădere bruscă de temperatură ce oprește temporar circuitul zonei.',
+    description: 'Scădere bruscă de temperatură ce declanșează detecția de fereastră deschisă.',
+  },
+  {
+    key: 'windowFloorPauseMin',
+    label: 'Întârziere oprire vană (pardoseală)',
+    unit: 'min',
+    min: 5,
+    max: 180,
+    step: 5,
+    defaultValue: 30,
+    safetyCritical: false,
+    description: 'Pe pardoseală, detecția rămâne doar alertă și jurnal; vana se oprește abia după acest interval.',
   },
   {
     key: 'hbInterval',
@@ -223,6 +234,7 @@ export const DEFAULT_PARAMS: SystemParams = {
   sensorTimeout: 1200,
   hysteresis: 0.3,
   windowThreshold: 1.2,
+  windowFloorPauseMin: 30,
   hbInterval: 60,
   boilerLinkHeartbeat: true,
   openLoopBypass: false,
@@ -2058,6 +2070,7 @@ export function applyConfigImport(
     sensorTimeoutSec: 'sensorTimeout',
     hysteresis: 'hysteresis',
     windowThreshold: 'windowThreshold',
+    windowFloorPauseMin: 'windowFloorPauseMin',
   };
 
   if (obj.params && typeof obj.params === 'object') {

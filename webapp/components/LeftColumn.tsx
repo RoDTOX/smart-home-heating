@@ -458,7 +458,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
     subText = `Repornește în ${formatMmSs(boiler.antiCycleRemainingSec)}`;
     iconKind = 'clock';
   } else if (anyZoneCallingHeat) {
-    boilerTitle = 'Pornește centrala';
+    boilerTitle = 'Pregătire pornire';
     subText = `Vane deschise · ${zonesLabel}`;
     iconKind = 'clock';
   } else {

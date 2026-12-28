@@ -49,6 +49,7 @@ export interface ZoneState {
   sensorOnline: boolean;
   sensorAgeSec: number;
   windowOpen: boolean;
+  windowDetected?: boolean;
   windowPauseRemainingSec: number;
   lastWindowEpoch?: number;
   lastWindowDurationSec?: number;
@@ -233,6 +234,7 @@ export interface SystemParams {
   sensorTimeout: number; // 60..3600 s
   hysteresis: number; // 0.1..1.0 C
   windowThreshold: number; // 0.2..2.0 C
+  windowFloorPauseMin: number; // 5..180 min (floor heating alert-only delay before valve pause)
   hbInterval: number; // 30..900 s
   boilerLinkHeartbeat: boolean;
   openLoopBypass: boolean;

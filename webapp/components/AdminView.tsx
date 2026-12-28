@@ -837,7 +837,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
     ...PARAM_SPECS.map((spec) => {
       const bleKeys: ReadonlyArray<keyof SystemParams> = ['sensorTimeout', 'hbInterval'];
       const isBle = bleKeys.includes(spec.key);
-      const isBasic = spec.key === 'windowThreshold' || spec.key === 'frostTemp' || spec.key === 'gasPrice';
+      const isBasic =
+        spec.key === 'windowThreshold' ||
+        spec.key === 'windowFloorPauseMin' ||
+        spec.key === 'frostTemp' ||
+        spec.key === 'gasPrice';
       return {
         id: `param-${spec.key}`,
         label: spec.label,
@@ -2096,8 +2100,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {renderParamGrid(
             techMode
-              ? ['windowThreshold', 'frostTemp', 'interlockDelay', 'overrun', 'burnerMinRun', 'burnerMinPause']
-              : ['windowThreshold', 'frostTemp'],
+              ? ['windowThreshold', 'windowFloorPauseMin', 'frostTemp', 'interlockDelay', 'overrun', 'burnerMinRun', 'burnerMinPause']
+              : ['windowThreshold', 'windowFloorPauseMin', 'frostTemp'],
           )}
 
           {techMode && (

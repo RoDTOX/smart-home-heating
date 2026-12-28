@@ -55,6 +55,7 @@ enum class Param : uint8_t {
     SolarReduction,      // % (10..60%, default 30%) FR-70
     MinLoops,            // circuits (1..7, default 3) FR-63
     GasBillingDay,       // 1..28 day of month for gas billing cycle
+    WindowFloorPauseMin, // min (5..180, default 30) FR-40 floor heating alert-only delay before valve pause
     Count
 };
 

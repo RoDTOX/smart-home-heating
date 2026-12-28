@@ -70,6 +70,7 @@ static const ParamDef PARAMS[(uint8_t)Param::Count] = {
     P("solarReduction", "sol_red", 30, 10, 60, 1, P_NONE),
     P("minLoops", "min_loops", 3, 1, 7, 1, P_NONE),
     P("gasBillingDay", "gbill", 1, 1, 28, 1, P_NONE),
+    P("windowFloorPauseMin", "wfpmin", 30, 5, 180, 1, P_NONE),
 };
 
 static const char* STATE_KEYS[(uint8_t)StateKey::Count] = {

@@ -370,8 +370,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             </div>
           </div>
 
-          {/* Open Window Radar Alert Banner */}
-          {zone.windowOpen && (
+          {/* Open Window Radar Alert Banner (alert-only on floor heating until delay expires, or paused) */}
+          {(zone.windowOpen || zone.windowDetected) && (
             <div
               role="alert"
               className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3 py-2"
@@ -394,10 +394,12 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 </div>
                 <div>
                   <div className="text-xs font-bold" style={{ color: 'var(--warn)' }}>
-                    Fereastră deschisă detectată
+                    {zone.windowOpen ? 'Fereastră deschisă detectată' : 'Fereastră deschisă (alertă)'}
                   </div>
                   <div className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-                    Circuitul {zone.name} în pauză ({formatMmSs(zone.windowPauseRemainingSec)})
+                    {zone.windowOpen
+                      ? `Circuitul ${zone.name} în pauză (${formatMmSs(zone.windowPauseRemainingSec)})`
+                      : `Vana rămâne deschisă · pauză în ${formatMmSs(zone.windowPauseRemainingSec)}`}
                   </div>
                 </div>
               </div>
@@ -408,12 +410,12 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 className="sh-spring-tap min-h-[44px] rounded-[10px] px-3 py-1.5 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
                 style={{ background: 'var(--warn)', color: 'var(--warn-fg)' }}
               >
-                Reia încălzirea
+                {zone.windowOpen ? 'Reia încălzirea' : 'Închide alerta'}
               </button>
             </div>
           )}
 
-          {!zone.windowOpen && (zone.lastWindowEpoch ?? 0) > 1700000000 && (() => {
+          {!zone.windowOpen && !zone.windowDetected && (zone.lastWindowEpoch ?? 0) > 1700000000 && (() => {
             const d = new Date((zone.lastWindowEpoch ?? 0) * 1000);
             const now = new Date();
             const sameDay =

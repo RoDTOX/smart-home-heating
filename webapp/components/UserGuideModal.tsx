@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   BookOpen,
@@ -114,9 +115,9 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
 
   if (!open) return null;
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center p-2 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4"
       style={{ background: 'rgba(6, 10, 18, 0.72)', backdropFilter: 'blur(6px)' }}
       role="dialog"
       aria-modal="true"
@@ -126,7 +127,7 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
       }}
     >
       <div
-        className="sh-card flex max-h-[88vh] w-full max-w-[680px] flex-col overflow-hidden p-0"
+        className="sh-card flex max-h-full w-full max-w-[680px] flex-col overflow-hidden p-0"
         style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
       >
         <div
@@ -306,4 +307,6 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
