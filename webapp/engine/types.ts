@@ -50,6 +50,8 @@ export interface ZoneState {
   sensorAgeSec: number;
   windowOpen: boolean;
   windowPauseRemainingSec: number;
+  lastWindowEpoch?: number;
+  lastWindowDurationSec?: number;
   frostActive: boolean;
   valveOpen: boolean;
   valveEnergisedSec: number;

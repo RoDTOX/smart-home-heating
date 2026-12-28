@@ -970,6 +970,8 @@ export async function fetchLiveSystemState(
       sensorAgeSec: ble ? ble.ageSec : 0,
       windowOpen,
       windowPauseRemainingSec: Number(rz.windowPauseRemainingSec ?? 0),
+      lastWindowEpoch: Number(rz.lastWindowEpoch ?? 0),
+      lastWindowDurationSec: Number(rz.lastWindowDurationSec ?? 0),
       frostActive,
       valveOpen: Boolean(rz.relayEngaged ?? false),
       valveEnergisedSec: Number(rz.openSec ?? 0),

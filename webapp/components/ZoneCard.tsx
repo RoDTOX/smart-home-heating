@@ -413,6 +413,37 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             </div>
           )}
 
+          {!zone.windowOpen && (zone.lastWindowEpoch ?? 0) > 1700000000 && (() => {
+            const d = new Date((zone.lastWindowEpoch ?? 0) * 1000);
+            const now = new Date();
+            const sameDay =
+              d.getFullYear() === now.getFullYear() &&
+              d.getMonth() === now.getMonth() &&
+              d.getDate() === now.getDate();
+            const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+            const dayLabel = sameDay
+              ? `azi ${hm}`
+              : `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${hm}`;
+            const durSec = zone.lastWindowDurationSec ?? 0;
+            const durText = durSec >= 60 ? `${Math.round(durSec / 60)} min` : durSec > 0 ? `${durSec}s` : '';
+            return (
+              <div
+                className="flex items-center gap-2 rounded-[10px] border px-2.5 py-1.5 text-[11px]"
+                style={{
+                  background: 'var(--elev)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--muted)',
+                }}
+              >
+                <Wind className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--warn)' }} aria-hidden="true" />
+                <span className="font-mono-tabular truncate">
+                  Ultima fereastră deschisă: <strong style={{ color: 'var(--fg)' }}>{dayLabel}</strong>
+                  {durText ? ` · pauză ${durText}` : ''}
+                </span>
+              </div>
+            );
+          })()}
+
           {/* Integrated 24h Zone Mini Chart (collapsed until tapped) */}
           <div>
             <div className="flex items-center justify-center text-[11.5px]">

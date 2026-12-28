@@ -469,6 +469,9 @@ export const App: React.FC = () => {
   const pendingFlagsRef = React.useRef<
     Partial<Record<'enabled' | 'preheat' | 'windowGuard', { value: boolean; holdUntil: number }>>
   >({});
+  const pendingParamsRef = React.useRef<
+    Partial<Record<keyof SystemParams, { value: number | boolean; holdUntil: number }>>
+  >({});
   const setpointTimerRef = React.useRef<Record<number, number>>({});
   const setpointSeqRef = React.useRef<Record<number, number>>({});
 
@@ -535,6 +538,30 @@ export const App: React.FC = () => {
       } else {
         out = { ...out, schedule: { ...out.schedule, [flag]: fLock.value } };
       }
+    }
+    const pLocks = pendingParamsRef.current;
+    let paramsChanged = false;
+    let nextParams = out.params;
+    for (const pKey of Object.keys(pLocks) as Array<keyof SystemParams>) {
+      const pLock = pLocks[pKey];
+      if (!pLock) continue;
+      const curVal = out.params[pKey];
+      const matches =
+        typeof pLock.value === 'number' && typeof curVal === 'number'
+          ? Math.abs(curVal - pLock.value) < 0.005
+          : curVal === pLock.value;
+      if (nowMs >= pLock.holdUntil || matches) {
+        delete pLocks[pKey];
+      } else {
+        if (!paramsChanged) {
+          nextParams = { ...out.params };
+          paramsChanged = true;
+        }
+        (nextParams as unknown as Record<string, unknown>)[pKey] = pLock.value;
+      }
+    }
+    if (paramsChanged) {
+      out = { ...out, params: nextParams };
     }
     return out;
   };
@@ -898,16 +925,43 @@ export const App: React.FC = () => {
   }, [liveMode, otaBusy, isCloudMode, cloudSelectedId]);
 
   useEffect(() => {
+    const devKey = isCloudMode && cloudSelectedId ? cloudSelectedId : 'lan';
+    const lsKey = `sh_ota_phase_ts:${devKey}`;
+    const stateName = otaStatus?.state ?? 'idle';
     if (!otaBusy) {
+      otaInstallStartedAtRef.current = 0;
       setOtaElapsedSec(0);
+      try {
+        localStorage.removeItem(lsKey);
+      } catch {
+        // ignore storage errors
+      }
       return;
     }
-    if (!otaInstallStartedAtRef.current) otaInstallStartedAtRef.current = Date.now();
+    let startedAt = otaInstallStartedAtRef.current;
+    try {
+      const raw = localStorage.getItem(lsKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { state?: string; ts?: number };
+        if (parsed.state === stateName && typeof parsed.ts === 'number' && parsed.ts > 0) {
+          startedAt = parsed.ts;
+        } else {
+          startedAt = Date.now();
+        }
+      } else if (!startedAt) {
+        startedAt = Date.now();
+      }
+      localStorage.setItem(lsKey, JSON.stringify({ state: stateName, ts: startedAt }));
+    } catch {
+      if (!startedAt) startedAt = Date.now();
+    }
+    otaInstallStartedAtRef.current = startedAt;
+    setOtaElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
     const tick = setInterval(() => {
       setOtaElapsedSec(Math.max(0, Math.floor((Date.now() - otaInstallStartedAtRef.current) / 1000)));
     }, 1000);
     return () => clearInterval(tick);
-  }, [otaBusy]);
+  }, [otaBusy, otaStatus?.state, isCloudMode, cloudSelectedId]);
 
   const handleOtaCheck = () => {
     if (!liveMode) return;
@@ -1883,6 +1937,7 @@ export const App: React.FC = () => {
     });
     if (liveMode) {
       writeEpochRef.current++;
+      pendingParamsRef.current[key] = { value, holdUntil: Date.now() + 25000 };
       const apiKeyMap: Partial<Record<keyof SystemParams, string>> = {
         interlockDelay: 'actuatorDelaySec',
         overrun: 'pumpOverrunSec',
@@ -1907,7 +1962,11 @@ export const App: React.FC = () => {
         const apiVal = typeof value === 'boolean' ? (value ? 1 : 0) : value;
         void apiPost('api/config/system', { [apiKey]: apiVal })
           .then(() => triggerLiveRefresh(true))
-          .catch((e) => showToast(`Eroare la salvare: ${e instanceof Error ? e.message : String(e)}`));
+          .catch((e) => {
+            delete pendingParamsRef.current[key];
+            void triggerLiveRefresh(true);
+            showToast(`Eroare la salvare: ${e instanceof Error ? e.message : String(e)}`);
+          });
       }
     }
     showToast('Parametru salvat cu succes.');
@@ -2590,6 +2649,8 @@ export const App: React.FC = () => {
                       ? 'var(--warn)'
                       : 'var(--tint)';
                 const activeCloudOnline = !isCloudMode || (cloudDevices.find((d) => d.id === cloudSelectedId)?.online ?? true);
+                const fmtOtaSec = (s: number) =>
+                  s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
                 const cloudRebooting =
                   isCloudMode &&
                   otaStatus.state === 'downloading' &&
@@ -2605,10 +2666,16 @@ export const App: React.FC = () => {
                   isCloudMode && otaStatus.state === 'downloading' && otaStatus.progressPct === 0;
                 const shownPct = isCloudEst ? estCloudPct : otaStatus.progressPct;
                 const cloudStageText = cloudRebooting
-                  ? `Placa repornește cu v${otaTargetVer}… (${otaElapsedSec}s)`
+                  ? `Placa repornește cu v${otaTargetVer}… (${fmtOtaSec(otaElapsedSec)})`
                   : otaElapsedSec <= 5
-                    ? `Trimit comanda de instalare v${otaTargetVer}… (${otaElapsedSec}s)`
-                    : `Se descarcă și se scrie v${otaTargetVer}… ~${shownPct}% (${otaElapsedSec}s)`;
+                    ? `Se pornește descărcarea pachetului v${otaTargetVer}… (${fmtOtaSec(otaElapsedSec)})`
+                    : `Se descarcă și se scrie v${otaTargetVer}… ~${shownPct}% (${fmtOtaSec(otaElapsedSec)})`;
+                const waitDetail =
+                  otaStatus.quietReason && otaStatus.quietReason.trim()
+                    ? otaStatus.quietReason.trim()
+                    : system.boiler.on
+                      ? 'Centrala e activă — se respectă timpul minim de funcționare și răcirea (overrun).'
+                      : 'Se așteaptă închiderea vanelor și stabilizarea sistemului.';
                 return (
                   <div
                     className="mb-3 rounded-xl border px-3 py-2 text-xs"
@@ -2622,7 +2689,7 @@ export const App: React.FC = () => {
                               Actualizare v{otaTargetVer} instalată! Sistemul repornește (~10s)…
                             </span>
                             <div
-                              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
+                              className="mt-1.5 h-2 w-full overflow-hidden rounded-full"
                               style={{ background: 'var(--surface)' }}
                             >
                               <div className="h-full w-full" style={{ background: 'var(--ok)' }} />
@@ -2632,7 +2699,7 @@ export const App: React.FC = () => {
                           <div className="w-full">
                             <span className="font-bold">Se verifică ultima versiune…</span>
                             <div
-                              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
+                              className="mt-1.5 h-2 w-full overflow-hidden rounded-full"
                               style={{ background: 'var(--surface)' }}
                             >
                               <div className="sh-sync-bar h-full w-full" />
@@ -2640,35 +2707,46 @@ export const App: React.FC = () => {
                           </div>
                         ) : otaStatus.state === 'waiting_boiler_off' ? (
                           <div className="w-full">
-                            <span className="font-bold" style={{ color: 'var(--warn)' }}>
-                              Se oprește centrala în siguranță înainte de instalare… ({otaElapsedSec}s)
-                            </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold" style={{ color: 'var(--warn)' }}>
+                                1/2 · Oprire sigură centrală…
+                              </span>
+                              <span className="font-mono-tabular shrink-0 text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+                                {fmtOtaSec(otaElapsedSec)}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                              {waitDetail} Apoi începe automat descărcarea.
+                            </p>
                             <div
-                              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
-                              style={{ background: 'var(--surface)' }}
+                              className="mt-1.5 h-2 w-full overflow-hidden rounded-full"
+                              style={{ background: 'color-mix(in srgb, var(--warn) 18%, var(--surface))' }}
                             >
-                              <div className="sh-sync-bar h-full w-full" />
+                              <div
+                                className="sh-sync-bar h-full w-full"
+                                style={{ background: 'color-mix(in srgb, var(--warn) 38%, transparent)' }}
+                              />
                             </div>
                           </div>
                         ) : otaStatus.state === 'downloading' ? (
                           <div className="w-full">
                             <span className="font-bold">
                               {isCloudEst
-                                ? cloudStageText
-                                : `Se descarcă actualizarea v${otaTargetVer}… ${shownPct}%`}
+                                ? `2/2 · ${cloudStageText}`
+                                : `2/2 · Se descarcă actualizarea v${otaTargetVer}… ${shownPct}%`}
                             </span>
                             <div
-                              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
+                              className="mt-1.5 h-2 w-full overflow-hidden rounded-full"
                               style={{ background: 'var(--surface)' }}
                             >
                               <div
                                 className="relative h-full overflow-hidden rounded-full transition-all duration-500"
                                 style={{
-                                  width: `${Math.max(6, shownPct)}%`,
+                                  width: `${Math.max(8, shownPct)}%`,
                                   background: cloudRebooting ? 'var(--ok)' : 'var(--tint)',
                                 }}
                               >
-                                <div className="sh-sync-bar h-full w-full opacity-55" />
+                                <div className="sh-sync-bar h-full w-full opacity-75" />
                               </div>
                             </div>
                           </div>
