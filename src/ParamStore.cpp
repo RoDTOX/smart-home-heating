@@ -32,7 +32,7 @@ static const ParamDef PARAMS[(uint8_t)Param::Count] = {
     P("hysteresis", "hyst", 0.3, 0.1, 1.0, 100, P_NONE),
     P("sensorTimeout", "stout", 1200, 60, 3600, 1, P_AUTH),
     P("frostTemp", "frost", 12.0, 8.0, 16.0, 10, P_AUTH),
-    P("windowThreshold", "window", 1.2, 0.8, 2.0, 10, P_NONE),
+    P("windowThreshold", "window", 1.2, 0.2, 2.0, 10, P_NONE),
     P("hbInterval", "hb", 60, 30, 900, 1, P_AUTH),
     P("boilerLinkHeartbeat", "hb_en", 1, 0, 1, 1, P_AUTH),
     P("openLoopBypass", "olb", 0, 0, 1, 1, P_AUTH),

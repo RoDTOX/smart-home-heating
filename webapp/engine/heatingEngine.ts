@@ -161,7 +161,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     key: 'windowThreshold',
     label: 'Prag detecție fereastră deschisă',
     unit: '°C',
-    min: 0.8,
+    min: 0.2,
     max: 2.0,
     step: 0.1,
     defaultValue: 1.2,

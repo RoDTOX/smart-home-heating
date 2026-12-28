@@ -852,7 +852,7 @@ void handleApiZoneWindowThreshold() {
   // One global `windowThreshold` for all zones (FR-40); a zone id, if sent, is ignored.
   if (!thermalZones.setWindowThreshold(server.arg("threshold").toFloat())) {
     server.send(400, "application/json",
-                F("{\"error\":\"windowThreshold out of range (requirements \u00a76: 0.8 to 2.0 C)\"}"));
+                F("{\"error\":\"windowThreshold out of range (requirements \u00a76: 0.2 to 2.0 C)\"}"));
     return;
   }
   server.send(200, "application/json",

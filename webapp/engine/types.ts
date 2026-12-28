@@ -230,7 +230,7 @@ export interface SystemParams {
   frostTemp: number; // 8..16 C
   sensorTimeout: number; // 60..3600 s
   hysteresis: number; // 0.1..1.0 C
-  windowThreshold: number; // 0.8..2.0 C
+  windowThreshold: number; // 0.2..2.0 C
   hbInterval: number; // 30..900 s
   boilerLinkHeartbeat: boolean;
   openLoopBypass: boolean;

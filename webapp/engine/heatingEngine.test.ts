@@ -68,6 +68,9 @@ test('ParamStore §6 range validation rejects out-of-range safety parameters', (
   assert.equal(validateNumericParam('overrun', 120).ok, false);
   assert.equal(validateNumericParam('frostTemp', 7.5).ok, false);
   assert.equal(validateNumericParam('frostTemp', 12.0).ok, true);
+  assert.equal(validateNumericParam('windowThreshold', 0.1).ok, false);
+  assert.equal(validateNumericParam('windowThreshold', 0.2).ok, true);
+  assert.equal(validateNumericParam('windowThreshold', 0.3).ok, true);
   assert.equal(validateNumericParam('windowThreshold', 2.5).ok, false);
 });
 

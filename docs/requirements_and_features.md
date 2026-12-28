@@ -832,7 +832,7 @@ Set via API and console, stored in NVS (written on change only). A value outside
 | `telnetLoginTimeout` | 60 s | 30–300 s | FR-75.4 |
 | `validMin` / `validMax` | 5 / 45 °C | 0–10 / 35–50 °C | FR-53 |
 | `maxJump` | 2.0 °C | 0.5–5.0 °C | FR-53 |
-| `windowThreshold` | 1.2 °C | 0.8–2.0 °C | FR-40 |
+| `windowThreshold` | 1.2 °C | 0.2–2.0 °C | FR-40 |
 | `windowK`, `windowAhDrop` | from traces | bounded per NFR-5.3 | FR-40.2 |
 | `hbInterval` | 60 s | 30–900 s | FR-17.7, FR-55 |
 | `boilerLinkHeartbeat` | on | on / off | FR-55 |

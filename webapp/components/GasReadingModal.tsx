@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Gauge, X } from 'lucide-react';
 import { useDialog } from './controls';
 import type { GasMeterState } from '../engine/types';
@@ -21,11 +21,14 @@ export const GasReadingModal: React.FC<GasReadingModalProps> = ({
   );
   const [error, setError] = useState<string | null>(null);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setValue(gas.estimatedIndex !== null ? gas.estimatedIndex.toFixed(3) : '');
       setError(null);
     }
+    wasOpenRef.current = open;
   }, [open, gas.estimatedIndex]);
 
   const dialogRef = useDialog(open, onClose);

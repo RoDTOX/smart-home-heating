@@ -5,6 +5,11 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [28.12.2026] - Lower windowThreshold Min to 0.2 °C & Fix Gas Meter Index Input Overwrite
+
+- **Open-window threshold (`docs/requirements_and_features.md`, `src/ParamStore.cpp`, `src/WebApi.cpp`, `webapp/engine/heatingEngine.ts`, `webapp/engine/types.ts`, `webapp/engine/heatingEngine.test.ts`):** lowered `windowThreshold` (FR-40) minimum from `0.8 °C` to `0.2 °C` (`0.2–2.0 °C`, step `0.1 °C`, default `1.2 °C`), matching owner request for finer aeration detection. Added unit test checks for `0.1` (rejected), `0.2`, and `0.3` (accepted).
+- **Gas reading modal (`webapp/components/GasReadingModal.tsx`):** fixed `useEffect([open, gas.estimatedIndex])` overwriting user input mid-typing whenever live polling updated `gas.estimatedIndex`; now seeds the textbox only when `open` transitions from `false` to `true` (`wasOpenRef`).
+
 ## [28.12.2026] - Safe OTA Abort, Smooth Install Transition & Unified Bottom Toast Card
 
 - **OTA Abort (`include/OtaPullClient.h`, `src/OtaPullClient.cpp`, `src/WebApi.cpp`, `include/CloudCommandPolicy.h`, `hub/server.py`):** added `POST /api/ota/abort` and `OtaPullClient::triggerAbort()` to safely cancel `WaitingBoilerOff` quiesce or `Downloading` (calls `Update.abort()` / removes `/index.html.gz.tmp`, never interrupts `Update.end(true)` or `Rebooting`).
