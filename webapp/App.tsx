@@ -360,8 +360,10 @@ export const App: React.FC = () => {
   const [otaStatus, setOtaStatus] = useState<OtaPullStatus | null>(null);
   const [otaDismissedVer, setOtaDismissedVer] = useState<string | null>(null);
   const [otaNotesOpen, setOtaNotesOpen] = useState<boolean>(false);
+  const [otaLastSuccess, setOtaLastSuccess] = useState<{ fromVer: string; toVer: string; ts: number } | null>(null);
   const otaAutoPullRef = useRef<{ active: boolean; targetVer: string; startedAt: number } | null>(null);
   const otaWasInstallingRef = useRef<string | null>(null);
+  const otaFromVerRef = useRef<string>('');
   const otaInstallStartedAtRef = useRef<number>(0);
   const [otaElapsedSec, setOtaElapsedSec] = useState(0);
   const [hubModeChecked, setHubModeChecked] = useState<boolean>(() => isSimForced());
@@ -852,11 +854,6 @@ export const App: React.FC = () => {
                   setOtaStatus((prev) =>
                     prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
                   );
-                  showToast(
-                    nextState === 'waiting_boiler_off'
-                      ? 'Se oprește centrala în siguranță înainte de instalare…'
-                      : 'Descărcare și instalare actualizare pornite…',
-                  );
                 })
                 .catch((err) => {
                   otaWasInstallingRef.current = null;
@@ -881,9 +878,21 @@ export const App: React.FC = () => {
             return;
           }
           if (st.state === 'idle' && !resolveOtaDisplay(st).hasUpdate && !st.uiOnlyUpdate) {
+            const devKey = isCloudMode && cloudSelectedId ? cloudSelectedId : 'lan';
+            const info = {
+              fromVer: otaFromVerRef.current || st.currentVersion,
+              toVer: st.currentVersion,
+              ts: Date.now(),
+            };
             otaWasInstallingRef.current = null;
+            otaFromVerRef.current = '';
             setOtaStatus(st);
-            showToast(`Actualizare v${st.currentVersion} instalată cu succes!`);
+            setOtaLastSuccess(info);
+            try {
+              localStorage.setItem(`sh_ota_last_success:${devKey}`, JSON.stringify(info));
+            } catch {
+              // ignore storage errors
+            }
             return;
           }
           if (st.state === 'idle' && elapsedSec < 150) {
@@ -975,13 +984,40 @@ export const App: React.FC = () => {
     return () => clearInterval(tick);
   }, [otaBusy, otaStatus?.state, isCloudMode, cloudSelectedId]);
 
+  useEffect(() => {
+    const devKey = isCloudMode && cloudSelectedId ? cloudSelectedId : 'lan';
+    const lsKey = `sh_ota_last_success:${devKey}`;
+    try {
+      const raw = localStorage.getItem(lsKey);
+      if (!raw) {
+        setOtaLastSuccess(null);
+        return;
+      }
+      const parsed = JSON.parse(raw) as { fromVer?: string; toVer?: string; ts?: number };
+      if (
+        typeof parsed.toVer === 'string' &&
+        typeof parsed.ts === 'number' &&
+        Date.now() - parsed.ts < 86_400_000 &&
+        parsed.ts <= Date.now()
+      ) {
+        setOtaLastSuccess({
+          fromVer: typeof parsed.fromVer === 'string' ? parsed.fromVer : parsed.toVer,
+          toVer: parsed.toVer,
+          ts: parsed.ts,
+        });
+      } else {
+        localStorage.removeItem(lsKey);
+        setOtaLastSuccess(null);
+      }
+    } catch {
+      setOtaLastSuccess(null);
+    }
+  }, [isCloudMode, cloudSelectedId]);
+
   const handleOtaCheck = () => {
     if (!liveMode) return;
     setOtaStatus((prev) => (prev ? { ...prev, state: 'checking', lastError: '' } : prev));
     void triggerOtaCheck()
-      .then(() => {
-        showToast('Verific actualizări pe Hub…');
-      })
       .catch((err) => {
         setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
         showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.');
@@ -1001,9 +1037,6 @@ export const App: React.FC = () => {
         prev ? { ...prev, state: 'checking', progressPct: 0, lastError: '' } : prev,
       );
       void triggerOtaCheck()
-        .then(() => {
-          showToast('Reverific ultima versiune și pornesc instalarea…');
-        })
         .catch((err) => {
           otaAutoPullRef.current = null;
           setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
@@ -1012,6 +1045,7 @@ export const App: React.FC = () => {
       return;
     }
     otaWasInstallingRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
+    otaFromVerRef.current = otaStatus?.currentVersion || '';
     otaInstallStartedAtRef.current = Date.now();
     setOtaElapsedSec(0);
     setOtaStatus((prev) =>
@@ -1022,11 +1056,6 @@ export const App: React.FC = () => {
         const nextState = res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
         setOtaStatus((prev) =>
           prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
-        );
-        showToast(
-          nextState === 'waiting_boiler_off'
-            ? 'Se oprește centrala în siguranță înainte de instalare…'
-            : 'Descărcare și instalare actualizare pornite…',
         );
       })
       .catch((err) => {
@@ -2633,7 +2662,57 @@ export const App: React.FC = () => {
                     otaStatus.state === 'rebooting' ||
                     (otaStatus.state === 'error' && Boolean(otaStatus.lastError))) &&
                   otaDismissedVer !== otaTargetVer;
-                if (!showBanner) return null;
+                if (!showBanner) {
+                  const showSuccess =
+                    otaLastSuccess !== null && Date.now() - otaLastSuccess.ts < 86_400_000;
+                  if (!showSuccess) return null;
+                  const devKey = isCloudMode && cloudSelectedId ? cloudSelectedId : 'lan';
+                  const updatedAtStr = new Date(otaLastSuccess.ts).toLocaleTimeString('ro-RO', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  const verText =
+                    otaLastSuccess.fromVer && otaLastSuccess.fromVer !== otaLastSuccess.toVer
+                      ? `v${otaLastSuccess.fromVer} → v${otaLastSuccess.toVer}`
+                      : `v${otaLastSuccess.toVer}`;
+                  return (
+                    <div
+                      className="mb-3 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                      style={{
+                        background: 'color-mix(in srgb, var(--ok) 10%, var(--elev))',
+                        borderColor: 'color-mix(in srgb, var(--ok) 55%, var(--border))',
+                      }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="font-bold" style={{ color: 'var(--ok)' }}>
+                          Actualizare instalată cu succes
+                        </span>
+                        <span className="ml-1.5 font-mono-tabular font-semibold" style={{ color: 'var(--fg)' }}>
+                          {verText}
+                        </span>
+                        <span className="ml-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                          · {updatedAtStr}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Închide notificarea de actualizare"
+                        onClick={() => {
+                          setOtaLastSuccess(null);
+                          try {
+                            localStorage.removeItem(`sh_ota_last_success:${devKey}`);
+                          } catch {
+                            // ignore storage errors
+                          }
+                        }}
+                        className="shrink-0 rounded-lg px-2 py-0.5 text-sm font-bold"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                }
                 const borderCol =
                   otaStatus.state === 'error'
                     ? 'var(--danger)'
