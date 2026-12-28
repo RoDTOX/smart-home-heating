@@ -946,22 +946,34 @@ export const App: React.FC = () => {
       const raw = localStorage.getItem(lsKey);
       if (raw) {
         const parsed = JSON.parse(raw) as { state?: string; ts?: number };
-        if (parsed.state === stateName && typeof parsed.ts === 'number' && parsed.ts > 0) {
+        const now = Date.now();
+        if (
+          parsed.state === stateName &&
+          typeof parsed.ts === 'number' &&
+          parsed.ts > 1_000_000_000_000 &&
+          parsed.ts <= now
+        ) {
           startedAt = parsed.ts;
         } else {
-          startedAt = Date.now();
+          startedAt = now;
         }
-      } else if (!startedAt) {
+      } else if (!startedAt || startedAt < 1_000_000_000_000) {
         startedAt = Date.now();
       }
       localStorage.setItem(lsKey, JSON.stringify({ state: stateName, ts: startedAt }));
     } catch {
-      if (!startedAt) startedAt = Date.now();
+      if (!startedAt || startedAt < 1_000_000_000_000) startedAt = Date.now();
     }
     otaInstallStartedAtRef.current = startedAt;
-    setOtaElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    const phaseStart = startedAt;
+    setOtaElapsedSec(Math.max(0, Math.floor((Date.now() - phaseStart) / 1000)));
     const tick = setInterval(() => {
-      setOtaElapsedSec(Math.max(0, Math.floor((Date.now() - otaInstallStartedAtRef.current) / 1000)));
+      const ts = otaInstallStartedAtRef.current;
+      if (!ts || ts < 1_000_000_000_000) {
+        setOtaElapsedSec(0);
+        return;
+      }
+      setOtaElapsedSec(Math.max(0, Math.floor((Date.now() - ts) / 1000)));
     }, 1000);
     return () => clearInterval(tick);
   }, [otaBusy, otaStatus?.state, isCloudMode, cloudSelectedId]);
@@ -1054,6 +1066,9 @@ export const App: React.FC = () => {
         clearStuckState();
         setOtaStatus((prev) => (prev ? { ...prev, state: 'idle', progressPct: 0 } : prev));
         showToast('Instalarea a fost oprită în siguranță.');
+        void fetchOtaStatus()
+          .then((st) => setOtaStatus(st))
+          .catch(() => {});
       })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : '';
@@ -2689,8 +2704,10 @@ export const App: React.FC = () => {
                       ? 'var(--warn)'
                       : 'var(--tint)';
                 const activeCloudOnline = !isCloudMode || (cloudDevices.find((d) => d.id === cloudSelectedId)?.online ?? true);
-                const fmtOtaSec = (s: number) =>
-                  s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+                const fmtOtaSec = (s: number) => {
+                  if (!Number.isFinite(s) || s < 0 || s > 86400) return '0s';
+                  return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+                };
                 const cloudRebooting =
                   isCloudMode &&
                   otaStatus.state === 'downloading' &&

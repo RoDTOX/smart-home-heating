@@ -666,6 +666,16 @@ body {
   filter: drop-shadow(0 0 5px color-mix(in srgb, var(--heat) 65%, transparent));
 }
 
+[data-mode="light"] .sh-ring-full-glow {
+  animation: none;
+  filter: none;
+  opacity: 0.95;
+}
+
+[data-mode="light"] .sh-ring-full-icon {
+  filter: none;
+}
+
 /* ============================================================================
    Accessibility Fallbacks (Apple HIG Mandatory)
    ============================================================================ */
