@@ -41,13 +41,15 @@ export function labelTicks(n: number, plotWidth: number, maxLabels = 5): number[
 
 const TOUCH_HOLD_MS = 4000;
 
-/** Mouse hover and smooth finger scrubbing along X axis with pointer capture; vertical page scroll keeps working on touch. */
+/**
+ * Mouse hover and smooth 60fps finger scrubbing along the X axis.
+ * Uses `touch-action: none` on the chart plot overlay so Android Chrome and iOS Safari
+ * never hijack horizontal drags after 3-4 samples with `pointercancel`.
+ */
 export function useChartScrub(n: number, layout: 'slots' | 'edges') {
   const [idx, setIdx] = useState<number | null>(null);
   const timer = useRef<number | null>(null);
   const draggingRef = useRef(false);
-  const startRef = useRef<{ x: number; y: number } | null>(null);
-  const axisLockRef = useRef<'x' | 'y' | null>(null);
   const clearTimer = () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
@@ -65,49 +67,32 @@ export function useChartScrub(n: number, layout: 'slots' | 'edges') {
   const onPointerDown = (e: React.PointerEvent<SVGRectElement>) => {
     if (n < 1) return;
     draggingRef.current = true;
-    startRef.current = { x: e.clientX, y: e.clientY };
-    axisLockRef.current = null;
-    if (e.pointerType !== 'mouse') {
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore if unsupported
-      }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if unsupported
     }
+    e.stopPropagation();
     updateAtClientX(e.currentTarget, e.clientX);
   };
 
   const onPointerMove = (e: React.PointerEvent<SVGRectElement>) => {
     if (n < 1) return;
-    if (e.pointerType === 'mouse') {
-      updateAtClientX(e.currentTarget, e.clientX);
-      return;
-    }
-    if (!draggingRef.current) return;
-    if (startRef.current && axisLockRef.current === null) {
-      const dx = Math.abs(e.clientX - startRef.current.x);
-      const dy = Math.abs(e.clientY - startRef.current.y);
-      if (dx > 6 || dy > 6) {
-        axisLockRef.current = dx >= dy ? 'x' : 'y';
-      }
-    }
-    if (axisLockRef.current === 'y') return;
+    if (e.pointerType !== 'mouse' && !draggingRef.current) return;
     e.stopPropagation();
     updateAtClientX(e.currentTarget, e.clientX);
   };
 
   const finishTouch = (e: React.PointerEvent<SVGRectElement>) => {
     draggingRef.current = false;
-    startRef.current = null;
-    axisLockRef.current = null;
-    if (e.pointerType !== 'mouse') {
-      try {
-        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }
-      } catch {
-        // ignore if unsupported
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
       }
+    } catch {
+      // ignore if unsupported
+    }
+    if (e.pointerType !== 'mouse') {
       clearTimer();
       timer.current = window.setTimeout(() => setIdx(null), TOUCH_HOLD_MS);
     }
@@ -129,8 +114,10 @@ export function useChartScrub(n: number, layout: 'slots' | 'edges') {
     overlayProps: {
       fill: 'transparent',
       style: {
-        touchAction: 'pan-y',
+        touchAction: 'none',
         cursor: 'crosshair',
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
         WebkitTapHighlightColor: 'transparent',
       } as React.CSSProperties,
       onPointerDown,

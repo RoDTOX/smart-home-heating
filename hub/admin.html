@@ -307,6 +307,15 @@
       <div id="otaManifestBox" style="margin-top:12px"></div>
       <div id="otaHistoryBox" style="margin-top:14px"></div>
     </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="ota-card-head">
+        <h2>Release-uri arhivate (Rollback)</h2>
+        <span class="pill info">Ultimele 3</span>
+      </div>
+      <p class="muted">Serverul păstrează automat ultimele 3 release-uri publicate. Cheia privată ECDSA rămâne exclusiv local, așa că revenirea se face printr-un upgrade semnat forward (fără downgrade blocat de ESP32).</p>
+      <div id="otaReleasesBox" class="muted">Se încarcă...</div>
+    </div>
   </section>
 
   <section id="tab-ai" class="hidden">
@@ -904,6 +913,40 @@ function renderOta(){
         <summary>Vezi JSON brut (latest.json)</summary>
         <pre>${esc(JSON.stringify(m, null, 2))}</pre>
       </details>`;
+  }
+
+  if($('otaReleasesBox')){
+    const rels = ov?.otaReleases || [];
+    if(!rels.length){
+      $('otaReleasesBox').innerHTML = '<div class="muted">Niciun release arhivat încă. De la următorul publish vor apărea automat ultimele 3 versiuni aici.</div>';
+    } else {
+      $('otaReleasesBox').innerHTML = `<div class="ota-file-list">${rels.map((r, i) => {
+        const tag = i === 0 ? '<span class="pill ok">Activ</span>' : i === 1 ? '<span class="pill warn">Anterior</span>' : '<span class="pill info">Arhivat</span>';
+        const cmd = `python tools/sh_rollback_ota.py --to ${r.id}`;
+        return `<div class="ota-file-row">
+          <div>
+            <div class="ota-file-title"><span class="mono">fw-${esc(r.version || '—')}</span> &middot; <span class="mono">ui-${esc(r.uiVersion || '—')}</span> ${tag}</div>
+            <div class="ota-meta"><span>${esc(r.publishedAt || '—')}</span>${r.notes ? `<span>${esc(r.notes)}</span>` : ''}</div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            ${i > 0 ? `<button type="button" class="sm" data-rollback-cmd="${esc(cmd)}">Copiază comanda rollback</button>` : ''}
+          </div>
+        </div>`;
+      }).join('')}</div>`;
+      $('otaReleasesBox').querySelectorAll('[data-rollback-cmd]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const cmd = btn.getAttribute('data-rollback-cmd') || '';
+          try {
+            await navigator.clipboard.writeText(cmd);
+            const prev = btn.textContent;
+            btn.textContent = 'Copiat!';
+            setTimeout(() => { btn.textContent = prev; }, 1800);
+          } catch {
+            prompt('Copiază comanda de rollback:', cmd);
+          }
+        });
+      });
+    }
   }
 
   const hist = ov?.serverHealth?.otaHistory || [];
