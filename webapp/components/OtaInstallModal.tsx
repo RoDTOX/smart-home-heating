@@ -34,6 +34,28 @@ function fmtDuration(sec: number): string {
   return `${m}m ${String(s).padStart(2, '0')}s`;
 }
 
+function friendlyQuietReason(raw: string, boilerOn: boolean): string {
+  const txt = (raw || '').trim();
+  if (!txt) {
+    return boilerOn
+      ? 'Centrala e activă — se respectă timpul minim de funcționare și răcirea (overrun).'
+      : 'Se pregătește sistemul și se închid vanele în siguranță.';
+  }
+  if (/boiler is actively firing|quietgate/i.test(txt)) {
+    return 'Centrala e pornită — se așteaptă oprirea în siguranță și răcirea (overrun).';
+  }
+  if (/overrun/i.test(txt)) {
+    return 'Se finalizează răcirea centralei (overrun) înainte de instalare.';
+  }
+  if (/valve|actuator/i.test(txt)) {
+    return 'Se așteaptă închiderea vanelor și stabilizarea circuitelor.';
+  }
+  if (/frost|anti-inghet/i.test(txt)) {
+    return 'Protecția anti-îngheț este activă — instalarea așteaptă stabilizarea.';
+  }
+  return txt;
+}
+
 type StepStatus = 'pending' | 'active' | 'done' | 'error';
 
 interface StepDef {
@@ -188,12 +210,7 @@ export const OtaInstallModal: React.FC<OtaInstallModalProps> = ({
     return 'pending';
   };
 
-  const waitActiveDetail =
-    quietReason && quietReason.trim()
-      ? quietReason.trim()
-      : boilerOn
-        ? 'Centrala e activă — se respectă timpul minim de funcționare și răcirea (overrun).'
-        : 'Se pregătește sistemul și se închid vanele în siguranță.';
+  const waitActiveDetail = friendlyQuietReason(quietReason, boilerOn);
 
   const steps: StepDef[] = [
     {
@@ -324,13 +341,14 @@ export const OtaInstallModal: React.FC<OtaInstallModalProps> = ({
       }}
     >
       <div
-        className="sh-modal-in relative w-full max-w-[440px] overflow-hidden rounded-3xl border shadow-2xl"
+        className="sh-modal-in relative flex max-h-[88dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-3xl border shadow-2xl"
         style={{
           background: 'var(--elev)',
           borderColor: `color-mix(in srgb, ${headerAccent} 34%, var(--border))`,
           boxShadow: `0 24px 70px rgba(0,0,0,0.48), 0 0 0 1px color-mix(in srgb, ${headerAccent} 12%, transparent)`,
         }}
       >
+        <div className="min-h-0 flex-1 overflow-y-auto">
         {/* Top subtle accent glow */}
         <div
           className="pointer-events-none absolute inset-x-0 top-0 h-28"
@@ -563,6 +581,8 @@ export const OtaInstallModal: React.FC<OtaInstallModalProps> = ({
             </div>
           </div>
         )}
+
+        </div>
 
         {/* Footer */}
         <div

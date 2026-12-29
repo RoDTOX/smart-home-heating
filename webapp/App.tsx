@@ -373,7 +373,7 @@ export const App: React.FC = () => {
   const otaModalStartMsRef = useRef<number>(0);
   const otaModalTargetVerRef = useRef<string>('');
   const otaModalNotesRef = useRef<string>('');
-  const otaSawBoilerWaitRef = useRef<boolean>(false);
+  const [otaSawBoilerWait, setOtaSawBoilerWait] = useState<boolean>(false);
   const [hubModeChecked, setHubModeChecked] = useState<boolean>(() => isSimForced());
   const [isCloudMode, setIsCloudMode] = useState(false);
   const [cloudSmtpConfigured, setCloudSmtpConfigured] = useState(true);
@@ -822,7 +822,7 @@ export const App: React.FC = () => {
     setOtaModalPhase('none');
     setOtaModalMinimized(false);
     setOtaModalTotalSec(0);
-    otaSawBoilerWaitRef.current = false;
+    setOtaSawBoilerWait(false);
     otaModalTargetVerRef.current = '';
     otaModalNotesRef.current = '';
   }, [isCloudMode, cloudSelectedId]);
@@ -856,17 +856,26 @@ export const App: React.FC = () => {
               setOtaStatus(st);
               setOtaModalPhase('error');
             } else if (st.updateAvailable || st.uiOnlyUpdate) {
-              // Transition directly to downloading in the same render (never flash back to "Instalează")
-              const nextTarget = st.latestVersion || st.latestUiVersion || 'nouă';
+              // Transition directly to downloading/waiting in the same render (never flash back to "Instalează")
+              const nextTarget =
+                st.uiOnlyUpdate && st.latestUiVersion
+                  ? st.latestUiVersion
+                  : st.hubLatestUiVersion && (!st.latestVersion || st.latestVersion === st.currentVersion)
+                    ? st.hubLatestUiVersion
+                    : st.latestVersion || st.latestUiVersion || 'nouă';
               otaWasInstallingRef.current = nextTarget;
-              otaModalTargetVerRef.current = nextTarget;
-              otaModalNotesRef.current = st.releaseNotes || otaModalNotesRef.current;
+              if (!otaModalTargetVerRef.current || st.uiOnlyUpdate) {
+                otaModalTargetVerRef.current = nextTarget;
+              }
+              otaModalNotesRef.current = otaModalNotesRef.current || st.hubReleaseNotes || st.releaseNotes;
               otaInstallStartedAtRef.current = Date.now();
               setOtaElapsedSec(0);
-              setOtaStatus({ ...st, state: 'downloading', progressPct: 0, lastError: '' });
+              const preWait = Boolean(!st.canStartOta || st.quietReason);
+              if (preWait) setOtaSawBoilerWait(true);
+              setOtaStatus({ ...st, state: preWait ? 'waiting_boiler_off' : 'downloading', progressPct: 0, lastError: '' });
               void triggerOtaPull()
                 .then((res) => {
-                  if (res.state === 'waiting_boiler_off') otaSawBoilerWaitRef.current = true;
+                  if (res.state === 'waiting_boiler_off') setOtaSawBoilerWait(true);
                   const nextState =
                     res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
                   setOtaStatus((prev) =>
@@ -891,7 +900,7 @@ export const App: React.FC = () => {
           return;
         }
         if (st.state === 'waiting_boiler_off') {
-          otaSawBoilerWaitRef.current = true;
+          setOtaSawBoilerWait(true);
         }
         if (
           st.state === 'waiting_boiler_off' ||
@@ -899,10 +908,13 @@ export const App: React.FC = () => {
           st.state === 'rebooting'
         ) {
           if (!otaModalTargetVerRef.current) {
-            otaModalTargetVerRef.current = st.latestVersion || st.latestUiVersion || st.currentVersion;
+            otaModalTargetVerRef.current =
+              st.uiOnlyUpdate && st.latestUiVersion
+                ? st.latestUiVersion
+                : st.latestVersion || st.latestUiVersion || st.currentVersion;
           }
-          if (!otaModalNotesRef.current && st.releaseNotes) {
-            otaModalNotesRef.current = st.releaseNotes;
+          if (!otaModalNotesRef.current && (st.hubReleaseNotes || st.releaseNotes)) {
+            otaModalNotesRef.current = st.hubReleaseNotes || st.releaseNotes;
           }
           if (!otaModalStartMsRef.current) {
             otaModalStartMsRef.current = Date.now();
@@ -921,15 +933,16 @@ export const App: React.FC = () => {
           }
           if (st.state === 'idle' && !resolveOtaDisplay(st).hasUpdate && !st.uiOnlyUpdate) {
             const devKey = isCloudMode && cloudSelectedId ? cloudSelectedId : 'lan';
+            const finalVer = otaModalTargetVerRef.current || st.uiVersion || st.currentVersion;
             const info = {
               fromVer: otaFromVerRef.current || st.currentVersion,
-              toVer: st.currentVersion,
+              toVer: finalVer,
               ts: Date.now(),
             };
             const durSec = otaModalStartMsRef.current
               ? Math.max(1, Math.round((Date.now() - otaModalStartMsRef.current) / 1000))
               : 0;
-            otaModalTargetVerRef.current = st.currentVersion;
+            otaModalTargetVerRef.current = finalVer;
             otaWasInstallingRef.current = null;
             otaFromVerRef.current = '';
             setOtaModalTotalSec(durSec);
@@ -1093,8 +1106,8 @@ export const App: React.FC = () => {
     const disp = resolveOtaDisplay(otaStatus);
     otaModalTargetVerRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
     otaFromVerRef.current = otaStatus?.currentVersion || '';
-    otaModalNotesRef.current = disp.releaseNotes || otaStatus?.releaseNotes || '';
-    otaSawBoilerWaitRef.current = false;
+    otaModalNotesRef.current = disp.releaseNotes || otaStatus?.hubReleaseNotes || otaStatus?.releaseNotes || '';
+    setOtaSawBoilerWait(Boolean(system.boiler.on || (otaStatus && (!otaStatus.canStartOta || otaStatus.quietReason))));
     otaModalStartMsRef.current = Date.now();
     setOtaModalTotalSec(0);
     setOtaModalMinimized(false);
@@ -1128,7 +1141,7 @@ export const App: React.FC = () => {
     );
     void triggerOtaPull()
       .then((res) => {
-        if (res.state === 'waiting_boiler_off') otaSawBoilerWaitRef.current = true;
+        if (res.state === 'waiting_boiler_off') setOtaSawBoilerWait(true);
         const nextState = res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
         setOtaStatus((prev) =>
           prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
@@ -3669,7 +3682,7 @@ export const App: React.FC = () => {
             cloudRebooting={cloudRebooting}
             elapsedSec={otaElapsedSec}
             totalSec={otaModalTotalSec}
-            sawBoilerWait={otaSawBoilerWaitRef.current}
+            sawBoilerWait={otaSawBoilerWait}
             boilerOn={system.boiler.on}
             quietReason={otaStatus.quietReason || ''}
             errorText={otaStatus.lastError ? friendlyOtaError(otaStatus.lastError) : 'Actualizarea nu a putut fi finalizată.'}

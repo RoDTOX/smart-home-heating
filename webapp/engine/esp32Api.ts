@@ -1496,6 +1496,7 @@ export interface OtaPullStatus {
   canStartOta: boolean;
   quietReason: string;
   hubLatestVersion?: string;
+  hubLatestUiVersion?: string;
   hubReleaseNotes?: string;
   hubCritical?: boolean;
   hubUpdateAvailable?: boolean;
