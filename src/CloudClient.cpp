@@ -344,7 +344,7 @@ void CloudClient::setDeviceName(const char* name) {
     while (*name == ' ' || *name == '\t' || *name == '\r' || *name == '\n') ++name;
     for (const char* p = name; *p != '\0' && n < 32; ++p) {
       unsigned char c = (unsigned char)*p;
-      if (c < 0x20 || c == 0x7F) continue;
+      if (c < 0x20 || c == 0x7F || c == '"' || c == '\\') continue;
       clean[n++] = (char)c;
     }
     while (n > 0 && clean[n - 1] == ' ') --n;

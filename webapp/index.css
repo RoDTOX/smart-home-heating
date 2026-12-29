@@ -167,6 +167,22 @@ body {
   animation: sh-boiler-heat-pulse 2.4s ease-in-out infinite;
 }
 
+.sh-boiler-tpi-pause {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--warn) 5%, var(--surface)) 0%, var(--surface) 64%);
+}
+
+.sh-zone-passive {
+  border-color: color-mix(in srgb, var(--warn) 32%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--warn) 4.5%, var(--surface)) 0%, var(--surface) 70%);
+}
+
+.sh-zone-passive-glow {
+  background-color: color-mix(in srgb, var(--warn) 9%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 22%, transparent);
+}
+
 /* LAYER 2 — Apple Liquid Glass Floating Control Plane (NEVER nested inside another glass layer) */
 .sh-glass-pill {
   background: var(--glass-bg);
@@ -732,6 +748,48 @@ body {
 }
 
 /* ============================================================================
+   Auto-scroll text (ping-pong marquee only when text overflows container)
+   ============================================================================ */
+.sh-scroll-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.sh-scroll-text-inner {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.sh-scroll-text-active {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 8px, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 8px, #000 calc(100% - 10px), transparent 100%);
+}
+
+.sh-scroll-text-active > .sh-scroll-text-inner {
+  animation: sh-scroll-pingpong var(--sh-scroll-dur, 6s) ease-in-out infinite;
+  will-change: transform;
+}
+
+.sh-scroll-text-active:hover > .sh-scroll-text-inner {
+  animation-play-state: paused;
+}
+
+@keyframes sh-scroll-pingpong {
+  0%, 18% {
+    transform: translateX(0);
+  }
+  52%, 70% {
+    transform: translateX(var(--sh-scroll-dist, 0px));
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+/* ============================================================================
    Accessibility Fallbacks (Apple HIG Mandatory)
    ============================================================================ */
 @media (prefers-reduced-transparency: reduce) {
@@ -772,6 +830,15 @@ body {
   .sh-spring-tap,
   .sh-spring-tap:active:not(:disabled) {
     transition: none !important;
+    transform: none !important;
+  }
+  .sh-scroll-text-active {
+    -webkit-mask-image: none;
+    mask-image: none;
+    text-overflow: ellipsis;
+  }
+  .sh-scroll-text-active > .sh-scroll-text-inner {
+    animation: none !important;
     transform: none !important;
   }
 }

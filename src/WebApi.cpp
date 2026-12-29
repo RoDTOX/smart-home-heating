@@ -92,7 +92,7 @@ static void saveUiVersion(const char* raw) {
 void shSaveUiVersion(const char* raw) {
   saveUiVersion(raw);
 }
-static const size_t PAGE_MAX_BYTES = 262144;  // FR-8.6 (C-48): the page carries its fonts
+static const size_t PAGE_MAX_BYTES = 286720;  // FR-8.6 (PB-143): 280 KB budget on 448 KB LittleFS
 static const size_t PAGE_MIN_BYTES = 100;
 static const size_t FS_FLOOR_BYTES = 24576;  // free LittleFS kept for the gas log, events and history
 static const char STUB_HTML[] PROGMEM =
@@ -224,6 +224,10 @@ void handleWebUpdateUpload() {
     g_upSeen = true; g_upErr = 0; g_upBytes = 0; g_upOldBytes = 0; g_upStartFree = 0;
     if (g_upFile) g_upFile.close();
     if (!webAuthOk()) { g_upErr = 401; return; }
+    if (server.hasHeader("Content-Length")) {
+      size_t cl = (size_t)strtoul(server.header("Content-Length").c_str(), nullptr, 10);
+      if (cl > PAGE_MAX_BYTES + 1024U) { g_upErr = 413; return; }
+    }
     LittleFS.remove(PAGE_TMP);
     File old = LittleFS.open(PAGE_FILE, "r");
     if (old) { g_upOldBytes = old.size(); old.close(); }
@@ -2156,7 +2160,10 @@ static void writeConfigSystemJson(JsonOut &o) {
         pf(Param::GasPrice), pf(Param::ValidMin), pf(Param::ValidMax), pf(Param::MaxJump), pi(Param::ManualTimeout), pi(Param::BoostDuration));
   o.put("\"heatLimit\":%ld,\"seasonOnDays\":%ld,\"seasonOffDays\":%ld,\"heatingType\":%ld,\"boilerLinkType\":%ld,\"faultDuty\":%ld,\"faultFrostOutdoor\":%ld,\"adaptiveWindow\":%s,\"exerciseIdleDays\":%ld,\"selfTestBurn\":%ld,\"overheatMargin\":%.1f,\"overheatTime\":%ld,\"noEffectDuty\":%ld,\"noEffectTime\":%ld,\"noEffectRise\":%.1f,\"solarLimit\":%ld,\"solarReduction\":%ld,\"minLoops\":%ld,\"gasBillingDay\":%ld,\"windowFloorPauseMin\":%ld,", pi(Param::HeatLimit), pi(Param::SeasonOnDays),
         pi(Param::SeasonOffDays), pi(Param::HeatingType), pi(Param::BoilerLinkType), pi(Param::FaultDuty), pi(Param::FaultFrostOutdoor), tf(thermalZones.getHeatingType() == HEATING_TYPE_FLOOR), pi(Param::ExerciseIdleDays), pi(Param::SelfTestBurn), pf(Param::OverheatMargin), pi(Param::OverheatTime), pi(Param::NoEffectDuty), pi(Param::NoEffectTime), pf(Param::NoEffectRise), pi(Param::SolarLimit), pi(Param::SolarReduction), pi(Param::MinLoops), pi(Param::GasBillingDay), pi(Param::WindowFloorPauseMin));
-  o.put("\"location\":\"%s\",\"mdnsHost\":\"%s\",\"zones\":[", timeAndWeather.getLocation(), wifiGetMdnsHost());
+  char devName[40] = "";
+  cloudClient.getDeviceName(devName, sizeof(devName));
+  o.put("\"deviceName\":\"%s\",\"location\":\"%s\",\"mdnsHost\":\"%s\",\"zones\":[",
+        devName, timeAndWeather.getLocation(), wifiGetMdnsHost());
   for (size_t i = 0; i < thermalZones.getZoneCount(); i++) {
     const auto& z = thermalZones.getConfig(i);
     o.put("%s{\"id\":%d,\"name\":\"%s\",\"mac\":\"%s\",\"relayPin\":%d,\"enabled\":%s,\"circuits\":%u}", i > 0 ? "," : "", (int)z.id, z.name,
@@ -2276,6 +2283,20 @@ void handleApiConfigSystemPost() {
         ok = isFlag(v);
       }
     }
+    if (name == "deviceName") {
+      String trimmed = v;
+      trimmed.trim();
+      known = true;
+      ok = trimmed.length() >= 1 && trimmed.length() <= 32;
+      if (ok) {
+        for (size_t k = 0; k < trimmed.length(); k++) {
+          unsigned char ch = (unsigned char)trimmed[k];
+          if (ch < 0x20 || ch == 0x7F || ch == '"' || ch == '\\') { ok = false; break; }
+        }
+      }
+      if (!ok) bad += (bad.length() ? ",\"" : "\"") + name + "\"";
+      continue;
+    }
     // FR-11.3: the pump relay must not be a zone output
     if (name == "pumpControlEnabled" && ok && flagOn(v) && !thermalZones.isPumpControlEnabled() &&
         thermalZones.zoneUsingRelay(thermalZones.getPumpRelayPin(), SIZE_MAX) >= 0)
@@ -2346,6 +2367,11 @@ void handleApiConfigSystemPost() {
   }
   if (server.hasArg("actuatorNormallyClosed")) thermalZones.setActuatorNormallyClosed(flagOn(server.arg("actuatorNormallyClosed")));
   if (server.hasArg("heatingType")) thermalZones.setHeatingType(server.arg("heatingType").toInt());
+  if (server.hasArg("deviceName")) {
+    String devName = server.arg("deviceName");
+    devName.trim();
+    cloudClient.setDeviceName(devName.c_str());
+  }
   paramStore.flushAdminBackup();
   if (paramStore.writeFailCount() > failsBefore) {
     server.send(500, "application/json", F("{\"status\":\"error\",\"error\":\"NVS write failed\"}"));
@@ -3243,7 +3269,7 @@ void handleApiCloudUnpair() {
 }
 
 void registerWebRoutes() {
-  static const char* headerKeys[] = {"Content-Type", "Authorization", "Origin", "X-SH-Pass", "X-Requested-With", "X-SH-Cloud-Local"};  // FR-58, FR-65.7, FR-75.1, Et. 3B-2
+  static const char* headerKeys[] = {"Content-Type", "Content-Length", "Authorization", "Origin", "X-SH-Pass", "X-Requested-With", "X-SH-Cloud-Local"};  // FR-58, FR-65.7, FR-75.1, Et. 3B-2
   server.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
   // Web Server routes
 #ifdef SH_DEV_OPEN

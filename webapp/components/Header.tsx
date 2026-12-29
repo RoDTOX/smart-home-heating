@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { formatMmSs } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
+import { AutoScrollText } from './controls';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export type ActiveView = 'dashboard' | 'schedule' | 'admin';
@@ -93,20 +94,21 @@ export const Header: React.FC<HeaderProps> = ({
               <Thermometer className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </span>
             <span className="flex min-w-0 flex-col leading-tight">
-              <span className="truncate text-[14px] font-bold tracking-[-0.015em] sm:text-[15px]">
+              <AutoScrollText className="text-[14px] font-bold tracking-[-0.015em] sm:text-[15px]">
                 MySmartHome
-              </span>
+              </AutoScrollText>
               {cloudDeviceLabel && (
                 <span
-                  className="flex items-center gap-1 truncate text-[10.5px] font-semibold"
+                  className="flex min-w-0 items-center gap-1 text-[10.5px] font-semibold"
                   style={{ color: 'var(--muted)' }}
+                  title="Nume locuință / placă (modificabil în Setări → Camere & Casă)"
                 >
                   <span
                     className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{ background: cloudDeviceLabel.online ? 'var(--ok)' : 'var(--warn)' }}
                     aria-hidden="true"
                   />
-                  <span className="truncate">{cloudDeviceLabel.name}</span>
+                  <AutoScrollText className="min-w-0 flex-1">{cloudDeviceLabel.name}</AutoScrollText>
                   {cloudDeviceLabel.readOnly && (
                     <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--warn)' }}>
                       · RO

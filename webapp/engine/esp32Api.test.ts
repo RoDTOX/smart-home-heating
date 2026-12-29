@@ -3,10 +3,12 @@ import test from 'node:test';
 import {
   applyWeatherCache,
   buildAuditCsv,
+  decodeZoneMask,
   fetchLiveSystemState,
   formatHardwareLogEntry,
   invalidateWeatherCache,
   friendlyOtaError,
+  mapRawDtcItem,
   mapRawDiagnosticEvents,
   parseHist24Points,
   parseHist5dPoints,
@@ -390,4 +392,44 @@ test('forecast loaded in the background reaches the live state and survives the 
     globalThis.fetch = realFetch;
     invalidateWeatherCache();
   }
+});
+
+test('decodeZoneMask and mapRawDtcItem extract zoneIds and primary zoneId from firmware bitmask', () => {
+  assert.deepEqual(decodeZoneMask(1), [1]);
+  assert.deepEqual(decodeZoneMask(5), [1, 3]);
+  assert.deepEqual(decodeZoneMask(0), []);
+  assert.deepEqual(decodeZoneMask(undefined), []);
+
+  const dtc = mapRawDtcItem(
+    { code: 'DTC-202', severity: 'ERROR', message: 'Zone heating without effect', zoneMask: 5, count: 2 },
+    '15:08',
+  );
+  assert.deepEqual(dtc.zoneIds, [1, 3]);
+  assert.equal(dtc.zoneId, 1);
+  assert.equal(dtc.severity, 'danger');
+  assert.equal(dtc.at, '15:08');
+  assert.equal(dtc.count, 2);
+});
+
+test('parseHist24Points marks current incomplete hour honestly instead of fake 100% / 60m/h', () => {
+  // 2025-12-25T10:08:00Z -> 2 slots in the 10:00 hour bucket (10:03 and 10:08)
+  const nowSec = 1766656800 + 8 * 60;
+  const rawZones = [{ id: 1, targetTemp: 22.5 }];
+  // 12 completed slots in 09:00 hour (all ON -> 100%) + 2 slots in 10:00 hour (both ON -> 10m out of 60m!)
+  const points: unknown[][] = [];
+  for (let i = 0; i < 14; i++) {
+    points.push([i, 22.1, 0, 0, 5.7, 0x80 | 0x01 | 0x04]);
+  }
+  const hist = parseHist24Points({ points, stepSec: 300, currentSlot: 13 }, rawZones, nowSec);
+  const z1 = hist[1];
+  assert.ok(z1.length >= 2);
+  const last = z1[z1.length - 1];
+  const prev = z1[z1.length - 2];
+  assert.equal(prev.isPartialHour, false);
+  assert.equal(last.isPartialHour, true);
+  assert.equal(last.boilerMinutesOn, 10);
+  assert.equal(last.minutesOn, 10);
+  assert.equal(last.elapsedMinutes, 10);
+  assert.ok(Math.abs((last.boilerDuty ?? 0) - 2 / 12) < 1e-6);
+  assert.ok(Math.abs(last.valve - 2 / 12) < 1e-6);
 });

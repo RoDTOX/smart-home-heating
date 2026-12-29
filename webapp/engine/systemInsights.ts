@@ -29,12 +29,110 @@ function median(values: number[]): number {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+export interface InsightStabilityEntry {
+  insight: SystemInsight;
+  lastSeenMs: number;
+}
+
+const INSIGHT_STABILITY_KEY_PREFIX = 'shh-insights-stable-v1:';
+const DEFAULT_INSIGHT_HOLD_MS = 10 * 60 * 1000;
+
+/**
+ * Prevents borderline suggestions from popping in and out across refreshes/jitter.
+ * Non-positive insights stay visible for up to `holdMs` (default 10 min) unless
+ * replaced by the same id or cleared when switching to a stale state.
+ */
+export function stabilizeSystemInsights(
+  current: SystemInsight[],
+  prevEntries: InsightStabilityEntry[],
+  nowMs: number,
+  holdMs = DEFAULT_INSIGHT_HOLD_MS,
+): { items: SystemInsight[]; nextEntries: InsightStabilityEntry[] } {
+  if (current.length === 1 && current[0].id === 'stale') {
+    return { items: current, nextEntries: prevEntries };
+  }
+
+  const currentIds = new Set(current.map((i) => i.id));
+  const currentHasAlert = current.some((i) => i.severity === 'action' || i.severity === 'watch');
+  const retained: InsightStabilityEntry[] = [];
+
+  for (const entry of prevEntries) {
+    if (currentIds.has(entry.insight.id)) continue;
+    if (entry.insight.severity === 'positive' || entry.insight.id === 'stale') continue;
+    if (nowMs - entry.lastSeenMs >= 0 && nowMs - entry.lastSeenMs <= holdMs) {
+      // Never retain an obsolete positive/resolved item, and drop slow-zone if DTC-202 took over via explicit caller list
+      retained.push(entry);
+    }
+  }
+
+  const freshEntries: InsightStabilityEntry[] = current
+    .filter((i) => i.severity !== 'positive' && i.id !== 'stale')
+    .map((insight) => ({ insight, lastSeenMs: nowMs }));
+
+  const mergedItems: SystemInsight[] = [...current];
+  if (retained.length > 0) {
+    // Drop `system-optimal` if we are still holding an action/watch insight
+    const retainedHasAlert = retained.some(
+      (e) => e.insight.severity === 'action' || e.insight.severity === 'watch',
+    );
+    if (retainedHasAlert && !currentHasAlert) {
+      const optIdx = mergedItems.findIndex((i) => i.id === 'system-optimal');
+      if (optIdx >= 0) mergedItems.splice(optIdx, 1);
+    }
+    for (const r of retained) {
+      mergedItems.push(r.insight);
+    }
+  }
+
+  const seen = new Set<string>();
+  const items = mergedItems
+    .sort((a, b) => b.priority - a.priority)
+    .filter((item) => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+
+  return {
+    items,
+    nextEntries: [...freshEntries, ...retained],
+  };
+}
+
+export function loadInsightStabilityCache(deviceKey: string): InsightStabilityEntry[] {
+  try {
+    const raw = sessionStorage.getItem(`${INSIGHT_STABILITY_KEY_PREFIX}${deviceKey}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is InsightStabilityEntry =>
+        Boolean(x) &&
+        typeof x === 'object' &&
+        typeof (x as InsightStabilityEntry).lastSeenMs === 'number' &&
+        Boolean((x as InsightStabilityEntry).insight?.id),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveInsightStabilityCache(deviceKey: string, entries: InsightStabilityEntry[]): void {
+  try {
+    sessionStorage.setItem(`${INSIGHT_STABILITY_KEY_PREFIX}${deviceKey}`, JSON.stringify(entries));
+  } catch {
+    // ignore storage quota / privacy mode
+  }
+}
+
 function matchesDtcZone(zone: ZoneState, code: string, state: HeatingSystemState): boolean {
   return state.dtcs.some(
     (d) =>
       d.active &&
       d.code === code &&
-      (d.zoneId === zone.id || (d.freezeFrame ? d.freezeFrame.includes(zone.name) : false)),
+      (d.zoneId === zone.id ||
+        (Array.isArray(d.zoneIds) && d.zoneIds.includes(zone.id)) ||
+        (d.freezeFrame ? d.freezeFrame.includes(zone.name) : false)),
   );
 }
 
@@ -68,25 +166,29 @@ export function computeSystemInsights(
   const round2 = (v: number) => Math.round(v * 100) / 100;
 
   // Rule 1 — Slow heat-up / stagnation per enabled online zone
+  // Skip zones that already have an active DTC-202 so Stare sistem owns that fault without duplication.
+  // Avoid instantaneous `valveOpen` gating so TPI pause cycles do not make the insight flicker.
   for (const zone of enabledOnlineZones) {
     if (zone.windowOpen) continue;
+    const hasDtc202 = matchesDtcZone(zone, 'DTC-202', state);
+    if (hasDtc202) {
+      slowZoneIds.add(zone.id);
+      continue;
+    }
     const delta = round2(zone.targetTemp - zone.currentTemp);
     if (delta < 0.3) continue;
 
     const eta = computeHeatUpEta(zone, state.weather.temp);
-    const hasDtc202 = matchesDtcZone(zone, 'DTC-202', state);
     const isLongHighDuty =
-      zone.valveOpen &&
-      zone.duty >= 0.85 &&
-      (eta.minutes >= 180 || zone.runtimeTodaySec >= 10800);
+      zone.duty >= 0.85 && (eta.minutes >= 180 || zone.runtimeTodaySec >= 10800);
     const isLongUnderTarget = zone.runtimeTodaySec >= 14400;
 
-    if (!hasDtc202 && !eta.stagnating && !isLongHighDuty && !isLongUnderTarget) {
+    if (!eta.stagnating && !isLongHighDuty && !isLongUnderTarget) {
       continue;
     }
 
     slowZoneIds.add(zone.id);
-    const stagnating = hasDtc202 || eta.stagnating;
+    const stagnating = eta.stagnating;
     const detailParts = [`${zone.currentTemp.toFixed(1)}° → ${zone.targetTemp.toFixed(1)}°`];
     if (zone.runtimeTodaySec > 0) {
       detailParts.push(`${formatDurationRo(zone.runtimeTodaySec)} azi`);
@@ -176,11 +278,11 @@ export function computeSystemInsights(
     }
   }
 
-  // Rule 4 — Cold snap advisory
+  // Rule 4 — Cold snap advisory (stable across TPI pauses)
   if (
     state.weather.valid &&
     state.weather.temp <= 0 &&
-    enabledOnlineZones.some((z) => z.duty >= 0.85 && (z.valveOpen || state.boiler.on))
+    enabledOnlineZones.some((z) => z.duty >= 0.85 || z.runtimeTodaySec >= 14400)
   ) {
     insights.push({
       id: 'cold-snap',
@@ -194,50 +296,8 @@ export function computeSystemInsights(
     });
   }
 
-  // Rule 5 — Proactive BLE sensor battery / signal & Wi-Fi
-  const enabledZoneById = new Map<number, ZoneState>();
-  for (const z of state.zones) {
-    if (z.enabled) enabledZoneById.set(z.id, z);
-  }
-  for (const s of state.bleSensors) {
-    if (!s.zoneId || !enabledZoneById.has(s.zoneId)) continue;
-    const z = enabledZoneById.get(s.zoneId)!;
-    const label = s.name || z.sensorName || `Z${z.id}`;
-    if (s.bat > 0 && s.bat <= 15) {
-      insights.push({
-        id: `ble-bat-${s.mac}`,
-        severity: 'watch',
-        category: 'sensor',
-        badge: 'Senzori',
-        title: `Baterie slabă senzor ${label} (${s.bat}%)`,
-        detail: `Asociat cu Z${z.id} (${z.name}). Înlocuiește bateria CR2032 curând pentru a evita pierderea semnalului (DTC-101).`,
-        priority: 78,
-      });
-    }
-    if (s.rssi < 0 && s.rssi <= -84) {
-      insights.push({
-        id: `ble-rssi-${s.mac}`,
-        severity: 'watch',
-        category: 'sensor',
-        badge: 'Senzori',
-        title: `Semnal BLE slab pe ${label} (${s.rssi} dBm)`,
-        detail: `Asociat cu Z${z.id} (${z.name}). Mută senzorul mai aproape de placă sau departe de obiecte metalice care ecranează semnalul.`,
-        priority: 64,
-      });
-    }
-  }
-  if (state.wifiRssi < 0 && state.wifiRssi <= -82) {
-    insights.push({
-      id: 'wifi-weak',
-      severity: 'watch',
-      category: 'sensor',
-      badge: 'Wi-Fi',
-      title: `Semnal Wi-Fi slab pe placă (${state.wifiRssi} dBm)`,
-      detail:
-        'Conexiunea cu routerul este la limită. Verifică distanța față de router sau amplasarea unui repeater.',
-      priority: 64,
-    });
-  }
+  // Note: BLE battery/signal and Wi-Fi RSSI alerts are intentionally owned solely by
+  // Stare sistem (debounced DTC-102 / DTC-105 / DTC-401) to prevent duplicate cards and RSSI jitter flicker.
 
   // Rule 6 — Manual boost forgotten
   for (const zone of state.zones) {

@@ -4,7 +4,7 @@ import gzip as _gzip
 import os as _os
 
 FLOOR = 24576
-MAX_PAGE = 262144  # FR-8.6 (C-48)
+MAX_PAGE = 286720  # FR-8.6 (PB-143, 280 KB)
 
 
 class WebAssetTests:
@@ -33,7 +33,7 @@ class WebAssetTests:
             return TestResult(test_id, name, req, "FAIL", (time.time() - start) * 1000, str(e))
 
     def test_tc38_2_refused_uploads_keep_page(self):
-        """SWE.5-TC38.2: a file that is not gzip -> 400, over 262 144 B -> 413; the old page stays (FR-8.6, C-48)"""
+        """SWE.5-TC38.2: a file that is not gzip -> 400, over 286 720 B -> 413; the old page stays (FR-8.6, PB-143)"""
         test_id, name, req = "SWE.5-TC38.2", "Refused Uploads Keep The Page", "FR-8.6"
         start = time.time()
         try:

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialSystemState } from './heatingEngine';
-import { computeSystemInsights } from './systemInsights';
+import { computeSystemInsights, stabilizeSystemInsights } from './systemInsights';
 
 function makeHealthyState() {
   const s = createInitialSystemState();
@@ -33,15 +33,15 @@ function makeHealthyState() {
   return s;
 }
 
-test('slow heat-up on Z1 emits high-priority action insight with actionable checks', () => {
+test('slow heat-up on Z1 emits high-priority action insight with actionable checks even during TPI pause', () => {
   const s = makeHealthyState();
   s.weather.temp = -1.4;
-  s.boiler.on = true;
+  s.boiler.on = false;
   s.zones[0] = {
     ...s.zones[0],
     currentTemp: 22.0,
     targetTemp: 22.5,
-    valveOpen: true,
+    valveOpen: false, // TPI pause must NOT make insight flicker out
     duty: 1.0,
     runtimeTodaySec: 9 * 3600,
   };
@@ -56,6 +56,35 @@ test('slow heat-up on Z1 emits high-priority action insight with actionable chec
   assert.ok(z1.checks.some((c) => /turului/i.test(c)));
   // Should not emit duplicate hydraulic imbalance for Z1
   assert.equal(items.some((i) => i.id === 'hydraulic-1'), false);
+});
+
+test('slow heat-up and hydraulic insights are suppressed when DTC-202 is active on that zone (zero overlap)', () => {
+  const s = makeHealthyState();
+  s.zones[0] = {
+    ...s.zones[0],
+    currentTemp: 22.0,
+    targetTemp: 22.5,
+    valveOpen: false,
+    duty: 0.2,
+    runtimeTodaySec: 15 * 3600,
+  };
+  s.dtcs = [
+    {
+      code: 'DTC-202',
+      name: 'Zonă fără efect termic',
+      severity: 'danger',
+      active: true,
+      zoneId: 1,
+      zoneIds: [1],
+      at: '15:00',
+      message: '',
+      count: 1,
+    },
+  ];
+  const items = computeSystemInsights(s, false);
+  assert.equal(items.some((i) => i.id === 'slow-zone-1'), false);
+  assert.equal(items.some((i) => i.id === 'hydraulic-1'), false);
+  assert.equal(items.some((i) => i.id === 'system-optimal'), false);
 });
 
 test('hydraulic imbalance triggers when one zone runs >= 3h and >= 2.2x faster satisfied zones without Rule 1', () => {
@@ -88,8 +117,9 @@ test('hydraulic imbalance triggers when one zone runs >= 3h and >= 2.2x faster s
   assert.equal(items.some((i) => i.id === 'slow-zone-1'), false);
 });
 
-test('active open window and low BLE battery / weak RSSI emit proactive watch insights', () => {
+test('active open window emits watch insight while BLE/Wi-Fi RSSI are owned exclusively by Stare sistem', () => {
   const s = makeHealthyState();
+  s.wifiRssi = -88;
   s.zones[0] = { ...s.zones[0], windowDetected: true };
   s.bleSensors = [
     {
@@ -103,9 +133,41 @@ test('active open window and low BLE battery / weak RSSI emit proactive watch in
   ];
   const items = computeSystemInsights(s, false);
   assert.equal(items.find((i) => i.id === 'window-active-1')?.severity, 'watch');
-  assert.equal(items.find((i) => i.id === 'ble-bat-AA:BB:CC:DD:EE:01')?.severity, 'watch');
-  assert.equal(items.find((i) => i.id === 'ble-rssi-AA:BB:CC:DD:EE:01')?.severity, 'watch');
+  assert.equal(items.some((i) => i.id.startsWith('ble-bat-')), false);
+  assert.equal(items.some((i) => i.id.startsWith('ble-rssi-')), false);
+  assert.equal(items.some((i) => i.id === 'wifi-weak'), false);
   assert.equal(items.some((i) => i.id === 'system-optimal'), false);
+});
+
+test('stabilizeSystemInsights holds non-positive insights for holdMs and expires them cleanly', () => {
+  const tip = {
+    id: 'humidity-low',
+    severity: 'tip' as const,
+    category: 'comfort' as const,
+    title: 'Aer uscat',
+    detail: '34%',
+    priority: 48,
+  };
+  const optimal = {
+    id: 'system-optimal',
+    severity: 'positive' as const,
+    category: 'system' as const,
+    title: 'Sistem echilibrat și eficient',
+    detail: 'OK',
+    priority: 100,
+  };
+  const t0 = 1_000_000;
+  const first = stabilizeSystemInsights([tip], [], t0, 600_000);
+  assert.equal(first.items.length, 1);
+
+  // 5 minutes later, tip momentarily disappears -> retained
+  const held = stabilizeSystemInsights([optimal], first.nextEntries, t0 + 300_000, 600_000);
+  assert.equal(held.items.some((i) => i.id === 'humidity-low'), true);
+
+  // 11 minutes later -> expired cleanly
+  const expired = stabilizeSystemInsights([optimal], held.nextEntries, t0 + 660_000, 600_000);
+  assert.equal(expired.items.some((i) => i.id === 'humidity-low'), false);
+  assert.equal(expired.items[0]?.id, 'system-optimal');
 });
 
 test('uncalibrated gas meter emits tip insight and calibrated healthy system emits positive baseline', () => {

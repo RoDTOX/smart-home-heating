@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Cpu, HardDrive, RefreshCw } from 'lucide-react';
 import { apiGet } from '../engine/esp32Api';
+import { AutoScrollText } from './controls';
 
 interface TaskStackInfo {
   name: string;
@@ -346,17 +347,17 @@ export const SystemResourcesCard: React.FC<{
             </div>
             <div className="mt-1.5 space-y-1.5 text-[11px]">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate">
+                <AutoScrollText className="min-w-0 flex-1">
                   OTA {cloudSummary?.fwVersion ? `fw-${cloudSummary.fwVersion}` : ''}
-                </span>
+                </AutoScrollText>
                 <span className="font-mono-tabular shrink-0 font-bold">
                   {cFwUsed > 0 ? `${Math.round(cFwUsed / 1024)} / 1792 KB (${cFwPct}%)` : '1792 KB'}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate">
+                <AutoScrollText className="min-w-0 flex-1">
                   LittleFS {cloudSummary?.uiVersion && cloudSummary.uiVersion !== 'unknown' ? `ui-${cloudSummary.uiVersion}` : ''}
-                </span>
+                </AutoScrollText>
                 <span className="font-mono-tabular shrink-0 font-bold">
                   {cUiUsed > 0 ? `${Math.round(cUiUsed / 1024)} / 448 KB (${cUiPct}%)` : '448 KB'}
                 </span>
@@ -662,7 +663,7 @@ export const SystemResourcesCard: React.FC<{
                     style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
                   >
                     <div className="flex items-center justify-between gap-1 text-[10.5px]">
-                      <span className="font-code truncate font-semibold">{t.name}</span>
+                      <AutoScrollText className="font-code min-w-0 flex-1 font-semibold">{t.name}</AutoScrollText>
                       <span className="font-mono-tabular font-bold" style={{ color: badgeColor }}>
                         {badgeLabel}
                       </span>

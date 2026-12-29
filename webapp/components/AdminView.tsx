@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AutoScrollText } from './controls';
 import {
   AlertTriangle,
   Battery,
@@ -180,6 +181,8 @@ interface AdminViewProps {
   onCloudPair?: () => void;
   onCloudUnpair?: () => void;
   onOpenGuide?: () => void;
+  deviceDisplayName?: string;
+  onRenameDevice?: (name: string) => Promise<boolean>;
 }
 
 const ZoneNameInput: React.FC<{
@@ -279,7 +282,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onCloudPair,
   onCloudUnpair,
   onOpenGuide,
+  deviceDisplayName = '',
+  onRenameDevice,
 }) => {
+  const [deviceNameDraft, setDeviceNameDraft] = useState(deviceDisplayName);
+  const [deviceNameSaving, setDeviceNameSaving] = useState(false);
+  const [deviceNameMsg, setDeviceNameMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    setDeviceNameDraft(deviceDisplayName);
+  }, [deviceDisplayName]);
   const [techMode, setTechMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('shh-tech-mode') === '1';
@@ -820,6 +831,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     simOnly?: boolean;
   }> = [
     { id: 'theme', label: 'Aspect & Temă vizuală', keywords: 'tema culoare dark light mod intunecat deschis aspect', tab: 'zones', matchText: 'Aspect' },
+    { id: 'device-name', label: 'Nume locuință / placă', keywords: 'nume placa locatie casa olari redenumeste denumire titlu header', tab: 'zones', matchText: 'Nume locuință', inputId: 'sh-device-name-input' },
     { id: 'zones', label: 'Camere, zone & offset senzori', keywords: 'camera zona relee offset calibrare sterge adauga redenumeste canal', tab: 'zones', matchText: 'Camere' },
     { id: 'window', label: 'Detecție fereastră / geam deschis', keywords: 'fereastra ferestre geam aerisire window prag scadere pauza', tab: 'zones', matchText: 'Siguranță', inputId: 'param-windowThreshold' },
     { id: 'gas', label: 'Gaze & facturare', keywords: 'gaz facturare ziua pret lei m3 putere centrala contor billing', tab: 'zones', matchText: 'Gaze' },
@@ -1330,7 +1342,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         {themeId && onThemeChange && (
           <section className="sh-card p-3.5" aria-label="Aspect și temă vizuală">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="truncate text-sm font-bold">Aspect &amp; Temă</h2>
+              <h2 className="min-w-0 text-sm font-bold"><AutoScrollText>Aspect &amp; Temă</AutoScrollText></h2>
               <span className="shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>
                 Salvat pe dispozitiv
               </span>
@@ -1368,7 +1380,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         style={{ background: id === 'meteo-live' ? t.tint : t.heat }}
                       />
                     </span>
-                    <span className="truncate whitespace-nowrap">{shortLabel}</span>
+                    <AutoScrollText>{shortLabel}</AutoScrollText>
                   </button>
                 );
               })}
@@ -1390,14 +1402,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
       <div className="sh-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-nowrap items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-base font-semibold tracking-tight sm:text-lg">
-              {techMode ? 'Setări & Inginerie Controler' : 'Setări Sistem'}
+            <h1 className="text-base font-semibold tracking-tight sm:text-lg">
+              <AutoScrollText>{techMode ? 'Setări & Inginerie Controler' : 'Setări Sistem'}</AutoScrollText>
             </h1>
-            <p className="truncate text-[11px] sm:text-xs" style={{ color: 'var(--muted)' }}>
+            <AutoScrollText as="p" className="text-[11px] sm:text-xs" style={{ color: 'var(--muted)' }}>
               {techMode
                 ? `FW v${state.firmwareVersion} · Placă ${state.boardRelayCount} relee · ${state.zones.length} ${state.zones.length === 1 ? 'zonă configurată' : 'zone configurate'}`
                 : `${state.zones.length} ${state.zones.length === 1 ? 'cameră' : 'camere'} · v${state.firmwareVersion}`}
-            </p>
+            </AutoScrollText>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {onOpenGuide && (
@@ -1505,7 +1517,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:opacity-85"
                       style={{ color: 'var(--fg)' }}
                     >
-                      <span className="truncate font-semibold">{item.label}</span>
+                      <AutoScrollText className="min-w-0 flex-1 font-semibold">{item.label}</AutoScrollText>
                       <span
                         className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
                         style={{ background: 'var(--elev)', color: 'var(--muted)' }}
@@ -1531,7 +1543,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         {themeId && onThemeChange && (
           <section className="sh-card p-3.5" aria-label="Aspect și temă vizuală">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="truncate text-sm font-bold">Aspect &amp; Temă</h2>
+              <h2 className="min-w-0 text-sm font-bold"><AutoScrollText>Aspect &amp; Temă</AutoScrollText></h2>
               <span className="shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>
                 Salvat pe dispozitiv
               </span>
@@ -1569,11 +1581,95 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         style={{ background: id === 'meteo-live' ? t.tint : t.heat }}
                       />
                     </span>
-                    <span className="truncate whitespace-nowrap">{shortLabel}</span>
+                    <AutoScrollText>{shortLabel}</AutoScrollText>
                   </button>
                 );
               })}
             </div>
+          </section>
+        )}
+
+        {onRenameDevice && (
+          <section className="sh-card mb-4 p-4 sm:p-5" aria-label="Nume locuință / placă">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold">Nume locuință / placă</h2>
+              <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                Numele afișat sub MySmartHome în bara de sus (ex. Acasă, Olari 16, Mansardă).
+              </p>
+            </div>
+            <form
+              className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = deviceNameDraft.trim();
+                if (!trimmed || trimmed.length > 32) {
+                  setDeviceNameMsg({ ok: false, text: 'Introdu între 1 și 32 de caractere.' });
+                  return;
+                }
+                if (/["\\]/.test(trimmed)) {
+                  setDeviceNameMsg({ ok: false, text: 'Fără ghilimele sau backslash.' });
+                  return;
+                }
+                setDeviceNameSaving(true);
+                setDeviceNameMsg(null);
+                void onRenameDevice(trimmed)
+                  .then((ok) => {
+                    setDeviceNameMsg(
+                      ok
+                        ? { ok: true, text: 'Numele a fost salvat.' }
+                        : { ok: false, text: 'Nu am putut salva numele.' },
+                    );
+                  })
+                  .finally(() => setDeviceNameSaving(false));
+              }}
+            >
+              <input
+                id="sh-device-name-input"
+                type="text"
+                maxLength={32}
+                value={deviceNameDraft}
+                disabled={deviceNameSaving || !canManageDevice || cloudOffline}
+                onChange={(e) => {
+                  setDeviceNameDraft(e.target.value);
+                  if (deviceNameMsg) setDeviceNameMsg(null);
+                }}
+                placeholder="ex. Acasă / Olari 16"
+                aria-label="Nume locuință sau placă"
+                className="min-h-[38px] min-w-0 flex-1 rounded-xl border px-3 text-xs font-semibold outline-none disabled:opacity-50"
+                style={{
+                  background: 'var(--elev)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--fg)',
+                }}
+              />
+              <button
+                type="submit"
+                disabled={
+                  deviceNameSaving ||
+                  !canManageDevice ||
+                  cloudOffline ||
+                  !deviceNameDraft.trim() ||
+                  deviceNameDraft.trim() === deviceDisplayName.trim()
+                }
+                className="sh-spring-tap inline-flex min-h-[38px] shrink-0 items-center justify-center rounded-xl border px-4 text-xs font-semibold disabled:opacity-45"
+                style={{
+                  background: 'var(--tint)',
+                  borderColor: 'var(--tint)',
+                  color: 'var(--tint-fg)',
+                }}
+              >
+                {deviceNameSaving ? 'Se salvează…' : 'Salvează'}
+              </button>
+            </form>
+            {deviceNameMsg && (
+              <p
+                role="status"
+                className="mt-2 text-xs font-medium"
+                style={{ color: deviceNameMsg.ok ? 'var(--ok)' : 'var(--danger)' }}
+              >
+                {deviceNameMsg.text}
+              </p>
+            )}
           </section>
         )}
 
@@ -2858,7 +2954,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       }}
                     >
                       <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{pullLabel}</span>
+                      <AutoScrollText>{pullLabel}</AutoScrollText>
                     </button>
                   )}
                 </div>
@@ -3234,7 +3330,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="truncate font-bold">{s.name}</div>
+                        <AutoScrollText as="div" className="font-bold">{s.name}</AutoScrollText>
                         <div className="font-code text-[10.5px]" style={{ color: 'var(--muted)' }}>
                           {s.mac}
                         </div>
@@ -3575,20 +3671,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <div className="min-w-0">
-                    <div className="truncate font-bold">
+                    <AutoScrollText as="div" className="font-bold">
                       {z.name}{' '}
                       <span className="font-code font-normal" style={{ color: 'var(--muted)' }}>
                         ({z.relayLabel})
                       </span>
-                    </div>
-                    <div className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+                    </AutoScrollText>
+                    <AutoScrollText as="div" className="text-[11px]" style={{ color: 'var(--muted)' }}>
                       Senzor: {z.sensorName || 'Neasociat'} · TPI {z.learnedDuty.toFixed(1)}%
                       {z.valveOpen && (state.boiler.on || state.boiler.overrunRemainingSec > 0) && (
                         <span style={{ color: 'var(--warn)' }}>
                           {' '}· Protecție centrală
                         </span>
                       )}
-                    </div>
+                    </AutoScrollText>
                   </div>
                   <button
                     type="button"

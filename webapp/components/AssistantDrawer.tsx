@@ -15,6 +15,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { AutoScrollText } from './controls';
 import {
   ASSISTANT_TOOL_DECLARATIONS,
   buildSystemSnapshot,
@@ -1089,9 +1090,9 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               <Activity className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--tint)' }} aria-hidden="true" />
               <span>Asistent MySmartHome</span>
             </h2>
-            <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+            <AutoScrollText as="p" className="text-[11px]" style={{ color: 'var(--muted)' }}>
               Control rapid și consum
-            </p>
+            </AutoScrollText>
           </div>
           <div className="flex items-center gap-1.5">
             {tab === 'chat' && assistantHealth?.backend === 'hub' && assistantHealth.quota && (
@@ -1311,9 +1312,9 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                      <span className="truncate font-semibold" style={{ color: 'var(--fg)' }}>
+                      <AutoScrollText className="min-w-0 flex-1 font-semibold" style={{ color: 'var(--fg)' }}>
                         {chatStatus ?? 'Se procesează…'}
-                      </span>
+                      </AutoScrollText>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <span className="font-mono-tabular text-[11px]">{elapsedSec}s</span>
@@ -1333,9 +1334,9 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                       style={{ borderColor: 'var(--border)' }}
                     >
                       {chatTrace.slice(-5).map((line, i) => (
-                        <div key={i} className="truncate">
+                        <AutoScrollText key={i} as="div">
                           {line}
-                        </div>
+                        </AutoScrollText>
                       ))}
                     </div>
                   )}

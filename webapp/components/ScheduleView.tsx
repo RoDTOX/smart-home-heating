@@ -8,7 +8,7 @@ import {
   RotateCcw,
   Thermometer,
 } from 'lucide-react';
-import { HoldToConfirmButton } from './controls';
+import { AutoScrollText, HoldToConfirmButton } from './controls';
 import {
   clamp,
   cloneMoments,
@@ -267,7 +267,7 @@ const MomentsTable: React.FC<MomentsTableProps> = ({
                           className="inline-block h-2 w-2 shrink-0 rounded-full"
                           style={{ background: ZONE_CHART_COLORS[zIdx % ZONE_CHART_COLORS.length] }}
                         />
-                        <span className="truncate">{z.shortName}</span>
+                        <AutoScrollText>{z.shortName}</AutoScrollText>
                       </div>
                       <TempInput
                         value={temp}
@@ -310,7 +310,7 @@ const MomentsTable: React.FC<MomentsTableProps> = ({
                       className="inline-block h-2 w-2 shrink-0 rounded-full"
                       style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
                     />
-                    <span className="max-w-[120px] truncate">{z.shortName}</span>
+                    <AutoScrollText className="max-w-[120px]">{z.shortName}</AutoScrollText>
                   </span>
                 </th>
               ))}
@@ -570,8 +570,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               >
                 <CalendarClock className="h-4 w-4" aria-hidden="true" />
               </span>
-              <h1 className="truncate text-base font-semibold tracking-tight sm:text-lg">
-                Program &amp; Confort
+              <h1 className="min-w-0 flex-1 text-base font-semibold tracking-tight sm:text-lg">
+                <AutoScrollText>Program &amp; Confort</AutoScrollText>
               </h1>
             </div>
           </div>
@@ -633,7 +633,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
                   aria-hidden="true"
                 />
-                <span className="truncate">Pre-încălzire predictivă</span>
+                <AutoScrollText>Pre-încălzire predictivă</AutoScrollText>
               </span>
               <span
                 className="shrink-0 text-[11px] font-bold"
@@ -833,7 +833,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           className="h-2.5 w-2.5 shrink-0 rounded-full"
                           style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
                         />
-                        <span className="truncate text-xs font-bold">{z.name}</span>
+                        <AutoScrollText className="min-w-0 flex-1 text-xs font-bold">{z.name}</AutoScrollText>
                       </div>
                       <div className="font-mono-tabular mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
                         Actual {z.currentTemp.toFixed(1)}°C · 24/7
@@ -960,7 +960,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       className="h-2.5 w-2.5 shrink-0 rounded-full"
                       style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
                     />
-                    <span className="truncate text-xs font-bold">{z.name}</span>
+                    <AutoScrollText className="min-w-0 flex-1 text-xs font-bold">{z.name}</AutoScrollText>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <button

@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { AutoScrollText } from './controls';
 import {
   AlertTriangle,
   BookOpen,
@@ -34,22 +35,22 @@ const DIAL_LEGEND: Array<{
   {
     color: 'var(--heat)',
     icon: <Flame className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />,
-    title: 'Camera se încălzește',
-    desc: 'Robinetul camerei este deschis și intră apă caldă. Sub nume vezi ciclul (%) și timpul estimat până la țintă.',
+    title: 'Încălzire activă',
+    desc: 'Robinetul camerei este deschis și centrala arde acum. Sub nume vezi ciclul (%) și timpul estimat până la țintă.',
   },
   {
-    color: 'var(--muted)',
+    color: 'color-mix(in srgb, var(--warn) 82%, var(--fg))',
     dashed: true,
     icon: <Clock className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />,
-    title: 'Pauză între cicluri',
-    desc: 'Camera se odihnește ca să nu depășească temperatura dorită și repornește singură la ora afișată.',
+    title: 'Pauză TPI / așteptare centrală',
+    desc: 'Camera este în pauză între cicluri (galben pal, inclusiv fail-safe 20%) sau așteaptă pornirea centralei. Repornește singură la ora afișată.',
   },
   {
-    color: 'var(--idle)',
+    color: 'var(--ok)',
     dashed: true,
     icon: <Check className="h-4 w-4" strokeWidth={2.25} aria-hidden="true" />,
     title: 'Temperatură atinsă',
-    desc: 'Este deja suficient de cald în cameră. Sistemul veghează și repornește singur când se răcește.',
+    desc: 'Este deja suficient de cald în cameră (verde calm). Sistemul veghează și repornește singur când se răcește.',
   },
   {
     color: 'var(--muted)',
@@ -142,8 +143,8 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
               <BookOpen className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h2 id="sh-guide-title" className="truncate text-[16px] font-bold tracking-[-0.015em]">
-                Ghid simplu de utilizare
+              <h2 id="sh-guide-title" className="text-[16px] font-bold tracking-[-0.015em]">
+                <AutoScrollText>Ghid simplu de utilizare</AutoScrollText>
               </h2>
               <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
                 Tot ce ai nevoie pentru folosirea de zi cu zi, pe înțelesul tuturor.
@@ -223,7 +224,7 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
               <li className="flex items-start gap-2">
                 <Home className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--tint)' }} aria-hidden="true" />
                 <span>
-                  <strong>Panou:</strong> vezi toate camerele, starea centralei (<strong>ON / OFF</strong>), vremea de afară, consumul de gaz și dacă sunt alarme.
+                  <strong>Panou:</strong> vezi toate camerele, starea reală a centralei (<strong>ON</strong> când arde, <strong>AȘTEPTARE</strong>, <strong>PAUZĂ</strong> la ciclu TPI/fail-safe sau <strong>OFF</strong>), vremea, gazul și <strong>Comparație &amp; istoric 5 zile</strong>.
                 </span>
               </li>
               <li className="flex items-start gap-2">
@@ -235,13 +236,13 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
               <li className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ok)' }} aria-hidden="true" />
                 <span>
-                  <strong>Stare sistem:</strong> dacă scrie <em>„Fără alarme active”</em>, totul funcționează normal și nu ai nimic de făcut.
+                  <strong>Stare sistem vs Feedback inteligent:</strong> în <em>Stare sistem</em> apar alertele active explicate calm cu pași de verificare (ce zonă și cum se rezolvă). În <em>Feedback inteligent</em> apar sfaturi de confort și eficiență, plus buton pentru analiză cu Asistentul AI.
                 </span>
               </li>
               <li className="flex items-start gap-2">
                 <Search className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--tint)' }} aria-hidden="true" />
                 <span>
-                  <strong>Setări:</strong> folosește bara de căutare de sus (<em>„Caută setare…”</em>) ca să găsești rapid orice opțiune (Wi-Fi, senzori, relee, actualizări).
+                  <strong>Setări:</strong> în <em>Camere &amp; Casă</em> poți schimba rapid <strong>Nume locuință / placă</strong> (afișat sub MySmartHome). Folosește bara de căutare de sus pentru orice opțiune (Wi-Fi, senzori, relee, actualizări).
                 </span>
               </li>
               <li className="flex items-start gap-2">

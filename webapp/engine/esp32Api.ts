@@ -596,6 +596,49 @@ export interface LiveFetchResult {
 
 export const ALL_ZONE_IDS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
+export function decodeZoneMask(mask: unknown): number[] {
+  const num = Number(mask);
+  if (!Number.isFinite(num) || num <= 0) return [];
+  const bits = Math.trunc(num);
+  const ids: number[] = [];
+  for (let bit = 0; bit < 12; bit++) {
+    if ((bits & (1 << bit)) !== 0) ids.push(bit + 1);
+  }
+  return ids;
+}
+
+export function mapRawDtcItem(
+  d: Record<string, unknown>,
+  fallbackTime: string,
+  resolveText: (s: string) => string = (s) => s,
+): DtcItem {
+  const code = String(d.code ?? 'DTC');
+  const rawName = d.name ? String(d.name) : '';
+  const friendly = dtcLabel(code);
+  const s = String(d.severity ?? '').toUpperCase();
+  const severity: 'ok' | 'warn' | 'danger' =
+    s === 'DANGER' || s === 'ERROR' || s === 'CRITICAL'
+      ? 'danger'
+      : s === 'WARN' || s === 'WARNING'
+        ? 'warn'
+        : 'ok';
+  const ff = d.freezeFrame ? resolveText(String(d.freezeFrame)) : '';
+  const zoneIds = decodeZoneMask(d.zoneMask);
+  const zoneId = zoneIds[0] ?? (d.zone ? Number(d.zone) : undefined);
+  return {
+    code,
+    name: rawName && rawName !== code ? rawName : friendly,
+    severity,
+    active: Boolean(d.active ?? true),
+    zoneId,
+    zoneIds: zoneIds.length > 0 ? zoneIds : zoneId ? [zoneId] : undefined,
+    at: String(d.at ?? fallbackTime ?? '--:--'),
+    message: resolveText(String(d.message ?? '')),
+    freezeFrame: ff || undefined,
+    count: Number(d.count ?? 1),
+  };
+}
+
 export const VALVE_BIT_BY_ZONE: Record<number, number> = {
   1: 0x04,
   2: 0x08,
@@ -687,7 +730,14 @@ export function parseHist24Points(
     .sort((a, b) => a[0] - b[0])
     .slice(-24);
 
-  for (const [hrEpoch, slice] of sortedHours) {
+  const expectedSlots = Math.max(1, Math.round(3600 / stepSec));
+  const slotMin = stepSec / 60;
+
+  for (let hIdx = 0; hIdx < sortedHours.length; hIdx++) {
+    const [hrEpoch, slice] = sortedHours[hIdx];
+    const isLastHour = hIdx === sortedHours.length - 1;
+    const isPartialHour = isLastHour && slice.length < expectedSlots;
+    const denom = isPartialHour ? expectedSlots : slice.length;
     const d = new Date(hrEpoch * 1000);
     const label = `${String(d.getHours()).padStart(2, '0')}:00`;
     const outVals = slice.map((s) => s.out).filter((v) => Number.isFinite(v) && v > -90);
@@ -696,7 +746,11 @@ export function parseHist24Points(
         ? Math.round((outVals.reduce((a, v) => a + v, 0) / outVals.length) * 10) / 10
         : Number.NaN;
     const boilerOnCount = slice.filter((s) => (s.flags & 0x01) !== 0).length;
-    const boilerDuty = boilerOnCount / slice.length;
+    const boilerDuty = boilerOnCount / denom;
+    const boilerMinutesOn = isPartialHour
+      ? Math.round(boilerOnCount * slotMin)
+      : Math.round(boilerDuty * 60);
+    const elapsedMinutes = Math.round(slice.length * slotMin);
     for (const zi of ALL_ZONE_IDS) {
       if (!hasValidZoneData[zi]) continue;
       const zVals = slice
@@ -706,6 +760,8 @@ export function parseHist24Points(
       const avgZ = zVals.reduce((a, v) => a + v, 0) / zVals.length;
       const vBit = VALVE_BIT_BY_ZONE[zi] ?? 0x01;
       const onCount = slice.filter((s) => (s.flags & vBit) !== 0).length;
+      const valve = onCount / denom;
+      const minutesOn = isPartialHour ? Math.round(onCount * slotMin) : Math.round(valve * 60);
       const zMeta = rawZones.find((rz) => Number(rz.id) === zi);
       const zTarget = zMeta ? Number(zMeta.effectiveTarget ?? zMeta.targetTemp ?? 22) : 22;
       histByZone[zi].push({
@@ -713,8 +769,13 @@ export function parseHist24Points(
         temp: Math.round(avgZ * 10) / 10,
         target: zTarget,
         outdoor: avgOut,
-        valve: onCount / slice.length,
+        valve,
         boilerDuty,
+        slotsCount: slice.length,
+        minutesOn,
+        boilerMinutesOn,
+        elapsedMinutes,
+        isPartialHour,
       });
     }
   }
@@ -1020,13 +1081,6 @@ export async function fetchLiveSystemState(
         ? prev.gas.readings
         : [];
 
-  const mapDtcSeverity = (raw: unknown): 'ok' | 'warn' | 'danger' => {
-    const s = String(raw ?? '').toUpperCase();
-    if (s === 'DANGER' || s === 'ERROR' || s === 'CRITICAL') return 'danger';
-    if (s === 'WARN' || s === 'WARNING') return 'warn';
-    return 'ok';
-  };
-
   const resolveBleSensorsInText = (txt: string): string => {
     if (!txt) return txt;
     let out = txt;
@@ -1045,23 +1099,9 @@ export async function fetchLiveSystemState(
   };
 
   const rawDtcs = Array.isArray(dJson.dtcs) ? (dJson.dtcs as Record<string, unknown>[]) : [];
-  const dtcs: DtcItem[] = rawDtcs.map((d) => {
-    const code = String(d.code ?? 'DTC');
-    const rawName = d.name ? String(d.name) : '';
-    const friendly = dtcLabel(code);
-    const ff = d.freezeFrame ? resolveBleSensorsInText(String(d.freezeFrame)) : '';
-    return {
-      code,
-      name: rawName && rawName !== code ? rawName : friendly,
-      severity: mapDtcSeverity(d.severity),
-      active: Boolean(d.active ?? true),
-      zoneId: d.zone ? Number(d.zone) : undefined,
-      at: String(d.at ?? bJson.time ?? '--:--'),
-      message: resolveBleSensorsInText(String(d.message ?? '')),
-      freezeFrame: ff || undefined,
-      count: Number(d.count ?? 1),
-    };
-  });
+  const dtcs: DtcItem[] = rawDtcs.map((d) =>
+    mapRawDtcItem(d, String(bJson.time ?? '--:--'), resolveBleSensorsInText),
+  );
 
   const events: DiagnosticEvent[] =
     eventsJson && Array.isArray(eventsJson.events)
@@ -1252,6 +1292,10 @@ export async function fetchLiveSystemState(
   const nextState: HeatingSystemState = {
     ...prev,
     firmwareVersion: String(bJson.firmwareVersion ?? prev.firmwareVersion),
+    deviceName:
+      sysCfgJson && typeof sysCfgJson.deviceName === 'string' && sysCfgJson.deviceName.trim()
+        ? sysCfgJson.deviceName.trim()
+        : prev.deviceName,
     zones: hasZonesArray ? zones : prev.zones,
     bleSensors,
     bleSearching:

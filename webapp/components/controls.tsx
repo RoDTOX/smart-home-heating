@@ -223,3 +223,96 @@ export function useDialog(open: boolean, onClose: () => void) {
 
   return ref;
 }
+
+/**
+ * Compact flame with a clock badge in the bottom-right corner.
+ * Signals a zone/boiler in TPI pause, fail-safe pause, or waiting on interlock/anti-cycle.
+ */
+export const FlameClockIcon: React.FC<{ className?: string }> = ({ className = 'h-5 w-5' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M9.5 19.5c-3.1-.7-5-3.2-5-6.2 0-2.7 1.7-5 3.4-6.7.8-.8 1.6-2 1.9-3.1 1.7 1.3 2.9 3.1 3.3 5 .7-.5 1.1-1.3 1.3-2.1 1.2 1.1 2.2 2.5 2.7 4" />
+    <circle cx="17.5" cy="17" r="4.5" fill="var(--surface)" stroke="currentColor" strokeWidth={1.7} />
+    <path d="M17.5 14.9V17l1.4 1" strokeWidth={1.7} />
+  </svg>
+);
+
+interface AutoScrollTextProps {
+  children: React.ReactNode;
+  className?: string;
+  style?: React.CSSProperties;
+  title?: string;
+  as?: 'span' | 'div' | 'p';
+}
+
+/**
+ * Single-line text that gently scrolls back and forth only when it overflows its container.
+ * When it fits, renders completely static with zero animation.
+ */
+export const AutoScrollText: React.FC<AutoScrollTextProps> = ({
+  children,
+  className = '',
+  style,
+  title,
+  as = 'span',
+}) => {
+  const boxRef = useRef<HTMLElement>(null);
+  const innerRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const box = boxRef.current;
+    const inner = innerRef.current;
+    if (!box || !inner) return;
+
+    const measure = () => {
+      const diff = Math.ceil(inner.scrollWidth - box.clientWidth);
+      if (diff > 2) {
+        const dur = Math.max(4.5, Math.min(18, diff / 26 + 3.2)).toFixed(2);
+        box.style.setProperty('--sh-scroll-dist', `-${diff + 6}px`);
+        box.style.setProperty('--sh-scroll-dur', `${dur}s`);
+        box.classList.add('sh-scroll-text-active');
+      } else {
+        box.classList.remove('sh-scroll-text-active');
+        box.style.removeProperty('--sh-scroll-dist');
+        box.style.removeProperty('--sh-scroll-dur');
+      }
+    };
+
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (ro) {
+      ro.observe(box);
+      ro.observe(inner);
+    }
+    return () => {
+      ro?.disconnect();
+    };
+  }, [children]);
+
+  const Tag = as;
+  const setBoxRef = (el: HTMLElement | null) => {
+    (boxRef as React.MutableRefObject<HTMLElement | null>).current = el;
+  };
+  const resolvedTitle = title ?? (typeof children === 'string' ? children : undefined);
+
+  return (
+    <Tag
+      ref={setBoxRef}
+      className={`sh-scroll-text ${className}`}
+      style={style}
+      title={resolvedTitle}
+    >
+      <span ref={innerRef} className="sh-scroll-text-inner">
+        {children}
+      </span>
+    </Tag>
+  );
+};

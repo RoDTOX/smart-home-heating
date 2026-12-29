@@ -101,25 +101,50 @@ uint8_t ZoneController::getOutdoorBand(float outdoorTemp) {
 }
 
 bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, uint32_t now,
-                                 float outdoorTemp, bool weatherValid, float hysteresis) {
+                                 float outdoorTemp, bool weatherValid, float hysteresis,
+                                 float maxDutyCap) {
     if (index >= MAX_ZONES) return false;
     ZoneTpiData& z = _zones[index];
 
+    float cap = clampf(maxDutyCap, 0.0f, 1.0f);
+    uint32_t capOnMs = (uint32_t)(cap * CYCLE_MS);
     float err = target - currentTemp;
     bool cycleDone = z.cycleStartMs != 0 && now - z.cycleStartMs >= CYCLE_MS;
 
     // Deficit rule with hysteresis (FR-47): enter 100% continuous heating at err >= 0.40 C,
     // hold until err <= 0.15 C so cold walls/screed recharge after airing before pulsed TPI.
+    // When maxDutyCap < 1.0 (e.g. DTC-202 20% fail-safe or SolarThrottle), run a real capped 60-min cycle instead.
     if (err >= DEFICIT_ENTER_C || (z.inDeficit && err > DEFICIT_EXIT_C)) {
-        z.inDeficit = true;
-        z.duty = 1.0f;
-        z.onMs = CYCLE_MS;
-        z.cycleStartMs = now;
-        z.target = target;
-        z.lastCycleTemp = currentTemp;
-        z.hasLastCycleTemp = true;
-        z.lastDTerm = 0.0f;
-        return true;
+        if (cap >= 0.999f) {
+            z.inDeficit = true;
+            z.duty = 1.0f;
+            z.onMs = CYCLE_MS;
+            z.cycleStartMs = now;
+            z.target = target;
+            z.lastCycleTemp = currentTemp;
+            z.hasLastCycleTemp = true;
+            z.lastDTerm = 0.0f;
+            return true;
+        }
+        bool leavingUncappedDeficit = z.inDeficit;
+        z.inDeficit = false;
+        if (z.cycleStartMs == 0 || cycleDone) {
+            z.cycleStartMs = now;
+            z.target = target;
+            z.lastCycleTemp = currentTemp;
+            z.hasLastCycleTemp = true;
+            z.lastDTerm = 0.0f;
+        } else if (leavingUncappedDeficit) {
+            z.target = target;
+        }
+        z.duty = cap;
+        z.onMs = capOnMs;
+        if (currentTemp >= target + hysteresis) {
+            z.onMs = now - z.cycleStartMs;
+            z.duty = 0.0f;
+            return false;
+        }
+        return (now - z.cycleStartMs) < z.onMs;
     }
 
     bool leavingDeficit = z.inDeficit;
@@ -161,10 +186,11 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
         }
         float effectiveITerm = z.iTerm * fade;
 
-        z.duty = clampf(err / BAND_C + effectiveITerm + dTerm + outdoorComp, 0.0f, 1.0f);
+        z.duty = clampf(err / BAND_C + effectiveITerm + dTerm + outdoorComp, 0.0f, cap);
         uint32_t onMs = (uint32_t)(z.duty * CYCLE_MS);
         if (onMs < MIN_ON_MS) onMs = 0;
-        else if (CYCLE_MS - onMs < MIN_ON_MS) onMs = CYCLE_MS;
+        else if (cap >= 0.999f && CYCLE_MS - onMs < MIN_ON_MS) onMs = CYCLE_MS;
+        if (onMs > capOnMs) onMs = capOnMs;
 
         if (cycleDone) {
             AlgoCycleRecord rec;
@@ -189,6 +215,10 @@ bool ZoneController::evaluateTpi(size_t index, float currentTemp, float target, 
         z.onMs = onMs;
         z.target = target;
     }
+
+    // Apply dynamic cap mid-cycle (e.g. DTC-202 fail-safe or SolarThrottle engaged mid-hour)
+    if (z.duty > cap) z.duty = cap;
+    if (z.onMs > capOnMs) z.onMs = capOnMs;
 
     // Overshoot cut: stop if temperature exceeds target + hysteresis
     uint32_t elapsed = now - z.cycleStartMs;

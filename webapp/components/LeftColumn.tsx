@@ -23,6 +23,7 @@ import {
 import { formatDurationRo, formatMmSs } from '../engine/heatingEngine';
 import type { HeatingSystemState } from '../engine/types';
 import { GasConsumptionChart } from './Charts';
+import { AutoScrollText, FlameClockIcon } from './controls';
 
 interface WeatherIslandProps {
   state: HeatingSystemState;
@@ -199,25 +200,25 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
             {skyIcon('h-4 w-4 shrink-0')}
             <span className="font-mono-tabular shrink-0 font-bold">{clockHm}</span>
             <span style={{ color: 'var(--muted)' }}>·</span>
-            <span className="truncate font-medium" style={{ color: 'var(--muted)' }}>
+            <AutoScrollText className="min-w-0 flex-1 font-medium" style={{ color: 'var(--muted)' }}>
               Afară{' '}
               <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
                 {outdoorLabel}
               </strong>
               {skyLabel && ` · ${skyLabel}`}
-            </span>
+            </AutoScrollText>
           </div>
         ) : (
           <div className="flex min-w-0 flex-1 items-center justify-between gap-2 text-xs font-semibold" style={{ color: 'var(--muted)' }}>
             <div className="flex min-w-0 items-center gap-2">
               {skyIcon('h-4 w-4 shrink-0')}
-              <span className="truncate">Ora sistem</span>
+              <AutoScrollText>Ora sistem</AutoScrollText>
             </div>
             <div className="flex min-w-0 items-center gap-1 pr-1 text-right" style={{ color: 'var(--fg)' }}>
               {weather.city && (
                 <>
                   <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                  <span className="truncate">{weather.city}</span>
+                  <AutoScrollText>{weather.city}</AutoScrollText>
                 </>
               )}
             </div>
@@ -423,9 +424,35 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
     }
   }
 
-  const activeHeatZones = state.zones.filter(
-    (z) => z.enabled && (z.frostActive || (z.valveOpen && z.duty > 0)),
-  );
+  const activeHeatZones = state.zones
+    .filter((z) => z.enabled && (z.frostActive || (z.valveOpen && z.duty > 0)))
+    .sort((a, b) => {
+      if (a.frostActive !== b.frostActive) return a.frostActive ? -1 : 1;
+      return b.duty - a.duty;
+    });
+  const passiveTpiZones = state.zones
+    .filter(
+      (z) =>
+        z.enabled &&
+        z.sensorOnline &&
+        !z.valveOpen &&
+        !z.windowOpen &&
+        !z.frostActive &&
+        z.duty > 0 &&
+        z.targetTemp - z.currentTemp > 0.05,
+    )
+    .sort((a, b) => {
+      const wa = a.tpiCycleElapsedSec !== undefined && a.tpiCycleElapsedSec < 3600 ? 3600 - a.tpiCycleElapsedSec : 9999;
+      const wb = b.tpiCycleElapsedSec !== undefined && b.tpiCycleElapsedSec < 3600 ? 3600 - b.tpiCycleElapsedSec : 9999;
+      if (wa !== wb) return wa - wb;
+      return b.duty - a.duty;
+    });
+  const noEffectZoneIds = new Set<number>();
+  for (const d of state.dtcs) {
+    if (!d.active || d.code !== 'DTC-202') continue;
+    if (Array.isArray(d.zoneIds)) d.zoneIds.forEach((id) => noEffectZoneIds.add(id));
+    if (d.zoneId) noEffectZoneIds.add(d.zoneId);
+  }
   const activeCount = activeHeatZones.length;
   const anyZoneCallingHeat = activeCount > 0;
   const zonesLabel = activeHeatZones.map((z) => `Z${z.id}`).join(', ');
@@ -433,36 +460,70 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
 
   const boilerTitle = 'Starea centralei';
   let subText = '';
-  let iconKind: 'flame' | 'clock' | 'pause' = 'pause';
+  let iconKind: 'flame' | 'flame-clock' | 'clock' | 'pause' = 'pause';
+  let badgeLabel: '—' | 'ON' | 'OFF' | 'AȘTEPTARE' | 'PAUZĂ' = 'OFF';
+  let isTpiPause = false;
 
   if (stale) {
     subText = `Stare necunoscută · ultima: ${boiler.on ? 'pornită' : 'oprită'}`;
+    badgeLabel = '—';
   } else if (boiler.on) {
-    subText = `${manualPrefix}Încălzește · ${activeCount > 0 ? zonesLabel : 'manual'}`;
+    const burnNote =
+      boiler.currentBurnSec >= 60
+        ? ` · de ${Math.floor(boiler.currentBurnSec / 60)} min`
+        : tpiTimingLabel && tpiTimingValue
+          ? ` · ${tpiTimingValue}`
+          : '';
+    subText = `${manualPrefix}Arde activ · ${activeCount > 0 ? zonesLabel : 'manual'}${burnNote}`;
     iconKind = 'flame';
+    badgeLabel = 'ON';
   } else if (boiler.overrunRemainingSec > 0 && !anyZoneCallingHeat) {
     subText = `Post-circulare · se răcește (${Math.max(1, Math.ceil(boiler.overrunRemainingSec / 60))} min)`;
     iconKind = 'clock';
+    badgeLabel = 'OFF';
   } else if (anyZoneCallingHeat && boiler.interlockRemainingSec > 0) {
-    subText = `Pornește în curând · ${formatMmSs(boiler.interlockRemainingSec)}`;
-    iconKind = 'clock';
+    subText = `Deschidere valve · ${zonesLabel} (${formatMmSs(boiler.interlockRemainingSec)})`;
+    iconKind = 'flame-clock';
+    badgeLabel = 'AȘTEPTARE';
   } else if (anyZoneCallingHeat && boiler.antiCycleRemainingSec > 0) {
-    subText = `Pauză protecție · repornește în ${formatMmSs(boiler.antiCycleRemainingSec)}`;
-    iconKind = 'clock';
+    subText = `Pauză protecție · ${zonesLabel} (${formatMmSs(boiler.antiCycleRemainingSec)})`;
+    iconKind = 'flame-clock';
+    badgeLabel = 'AȘTEPTARE';
   } else if (anyZoneCallingHeat) {
     subText = `Pregătire pornire · ${zonesLabel}`;
-    iconKind = 'clock';
+    iconKind = 'flame-clock';
+    badgeLabel = 'AȘTEPTARE';
+  } else if (passiveTpiZones.length > 0 && boiler.autoMode) {
+    const lead = passiveTpiZones[0];
+    const leadPct = Math.round(lead.duty * 100);
+    const more = passiveTpiZones.length > 1 ? ` +${passiveTpiZones.length - 1}` : '';
+    const waitMin =
+      lead.tpiCycleElapsedSec !== undefined && lead.tpiCycleElapsedSec < 3600
+        ? Math.max(1, Math.ceil((3600 - lead.tpiCycleElapsedSec) / 60))
+        : null;
+    const isFailSafe = noEffectZoneIds.has(lead.id);
+    const waitPart = waitMin !== null ? ` · în ~${waitMin} min` : '';
+    subText = isFailSafe
+      ? `Fail-safe ${leadPct}% (pauză) · Z${lead.id}${more}${waitPart}`
+      : `Pauză ciclu TPI · Z${lead.id}${more} (${leadPct}%)${waitPart}`;
+    iconKind = 'flame-clock';
+    badgeLabel = 'PAUZĂ';
+    isTpiPause = true;
   } else {
     subText = `${manualPrefix}Oprită · ${
       tpiTimingLabel && tpiTimingValue ? `${tpiTimingLabel} ${tpiTimingValue}` : 'fără cerere'
     }`;
     iconKind = 'pause';
+    badgeLabel = 'OFF';
   }
 
   const isHeating = boiler.on && !stale;
+  const isWaiting = !isHeating && !isTpiPause && iconKind === 'flame-clock' && !stale;
   return (
     <section
-      className={`sh-card sh-wall-pad flex items-center justify-between gap-2 px-3 py-3 ${isHeating ? 'sh-boiler-heating' : ''} ${className}`}
+      className={`sh-card sh-wall-pad flex items-center justify-between gap-2 px-3 py-3 ${
+        isHeating ? 'sh-boiler-heating' : isTpiPause ? 'sh-boiler-tpi-pause' : ''
+      } ${className}`}
       style={
         isHeating
           ? {
@@ -479,18 +540,36 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
             isHeating ? 'sh-heat-inner-glow' : ''
           }`}
           style={{
-            background: isHeating ? undefined : 'var(--elev)',
+            background: isHeating
+              ? undefined
+              : isTpiPause
+                ? 'color-mix(in srgb, var(--warn) 10%, var(--elev))'
+                : 'var(--elev)',
             borderColor: isHeating
               ? 'var(--heat)'
-              : iconKind === 'clock' && !stale
-                ? 'color-mix(in srgb, var(--warn) 55%, var(--border))'
-                : 'var(--border)',
-            color: isHeating ? 'var(--heat)' : iconKind === 'clock' ? 'var(--warn)' : 'var(--idle)',
+              : isWaiting
+                ? 'color-mix(in srgb, var(--warn) 65%, var(--border))'
+                : isTpiPause
+                  ? 'color-mix(in srgb, var(--warn) 42%, var(--border))'
+                  : iconKind === 'clock' && !stale
+                    ? 'color-mix(in srgb, var(--warn) 55%, var(--border))'
+                    : 'var(--border)',
+            color: isHeating
+              ? 'var(--heat)'
+              : isWaiting
+                ? 'var(--warn)'
+                : isTpiPause
+                  ? 'color-mix(in srgb, var(--warn) 78%, var(--fg))'
+                  : iconKind === 'clock'
+                    ? 'var(--warn)'
+                    : 'var(--idle)',
           }}
         >
           <span className={`flex ${isHeating ? 'sh-ring-full-icon' : ''}`}>
             {iconKind === 'flame' ? (
               <Flame className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
+            ) : iconKind === 'flame-clock' ? (
+              <FlameClockIcon className="h-5 w-5" />
             ) : iconKind === 'clock' ? (
               <Clock className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
             ) : (
@@ -499,33 +578,51 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
           </span>
         </div>
         <div className="min-w-0 flex-1">
-          <div
-            className="truncate text-[13.5px] leading-tight font-bold tracking-[-0.015em]"
+          <AutoScrollText
+            as="div"
+            className="text-[13.5px] leading-tight font-bold tracking-[-0.015em]"
             title={`${boilerTitle} · ${subText}`}
           >
             {boilerTitle}
-          </div>
-          <div
-            className="mt-0.5 truncate text-[12px] leading-tight font-medium"
+          </AutoScrollText>
+          <AutoScrollText
+            as="div"
+            className="mt-0.5 text-[12px] leading-tight font-medium"
             style={{
-              color: isHeating ? 'color-mix(in srgb, var(--heat) 72%, var(--fg))' : 'var(--muted)',
+              color: isHeating
+                ? 'color-mix(in srgb, var(--heat) 72%, var(--fg))'
+                : isTpiPause || isWaiting
+                  ? 'color-mix(in srgb, var(--warn) 82%, var(--fg))'
+                  : 'var(--muted)',
             }}
             title={subText}
           >
             {subText}
-          </div>
+          </AutoScrollText>
         </div>
       </div>
 
       <span
-        className="font-mono-tabular shrink-0 rounded-full border px-2.5 py-1 text-[11px] leading-none font-bold tracking-[0.04em]"
+        className="font-mono-tabular shrink-0 rounded-full border px-2.5 py-1 text-[10.5px] leading-none font-bold tracking-[0.04em]"
         style={
-          boiler.on && !stale
+          isHeating
             ? { background: 'var(--heat)', borderColor: 'var(--heat)', color: 'var(--heat-fg)' }
-            : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }
+            : isWaiting
+              ? {
+                  background: 'color-mix(in srgb, var(--warn) 16%, transparent)',
+                  borderColor: 'color-mix(in srgb, var(--warn) 65%, var(--border))',
+                  color: 'color-mix(in srgb, var(--warn) 88%, var(--fg))',
+                }
+              : isTpiPause
+                ? {
+                    background: 'color-mix(in srgb, var(--warn) 10%, var(--elev))',
+                    borderColor: 'color-mix(in srgb, var(--warn) 42%, var(--border))',
+                    color: 'color-mix(in srgb, var(--warn) 80%, var(--fg))',
+                  }
+                : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }
         }
       >
-        {stale ? '—' : boiler.on ? 'ON' : 'OFF'}
+        {badgeLabel}
       </span>
     </section>
   );
@@ -651,8 +748,8 @@ export const GasIsland: React.FC<GasIslandProps> = ({ state, stale = false, onOp
             <span>Consum gaz</span>
           </h2>
           {!gasOpen && (
-            <span
-              className="font-mono-tabular truncate text-right text-[11px] font-semibold whitespace-nowrap sm:text-xs"
+            <AutoScrollText
+              className="font-mono-tabular min-w-0 flex-1 text-right text-[11px] font-semibold sm:text-xs"
               style={{ color: 'var(--muted)' }}
             >
               {gasMetric === 'cost' ? (
@@ -672,7 +769,7 @@ export const GasIsland: React.FC<GasIslandProps> = ({ state, stale = false, onOp
                   <span>Factură {billingM3.toFixed(1)} m³</span>
                 </>
               )}
-            </span>
+            </AutoScrollText>
           )}
         </div>
         <ChevronDown
@@ -801,7 +898,7 @@ export const GasIsland: React.FC<GasIslandProps> = ({ state, stale = false, onOp
             className="sh-wall-mt sh-wall-pt mt-3 flex flex-nowrap items-center justify-between gap-2 border-t pt-3"
             style={{ borderColor: 'var(--border)' }}
           >
-            <div className="min-w-0 truncate text-[11px]">
+            <AutoScrollText as="div" className="min-w-0 flex-1 text-[11px]">
               <span style={{ color: 'var(--muted)' }}>ACM: </span>
               <strong className="font-mono-tabular" style={{ color: 'var(--idle)' }}>
                 {(gas.todayDhwM3 ?? 0).toFixed(2)} m³
@@ -809,7 +906,7 @@ export const GasIsland: React.FC<GasIslandProps> = ({ state, stale = false, onOp
               <span className="font-mono-tabular hidden xl:inline" style={{ color: 'var(--muted)' }}>
                 {' '}· {(gas.dhwTotalM3 ?? 0).toFixed(2)} total
               </span>
-            </div>
+            </AutoScrollText>
             <button
               type="button"
               onClick={onOpenGasModal}

@@ -3,12 +3,12 @@ import { AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import { AdminView } from './components/AdminView';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { CloudAuthScreen, CloudEmptyDevices, CloudOfflineBanner, CloudTopBar, CloudVerifyBanner, fmtErr as fmtCloudErr } from './components/CloudShell';
-import { useDialog } from './components/controls';
+import { AutoScrollText, useDialog } from './components/controls';
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, MobileTabBar, type ActiveView } from './components/Header';
 import { BoilerIsland, GasIsland, WeatherIsland } from './components/LeftColumn';
 import { LinkStatusBanner } from './components/LinkStatusBanner';
-import { RightColumn } from './components/RightColumn';
+import { RightColumn, SmartFeedbackIsland } from './components/RightColumn';
 import { ScheduleView } from './components/ScheduleView';
 import { UserGuideModal } from './components/UserGuideModal';
 import { WeatherBackdrop } from './components/WeatherBackdrop';
@@ -69,6 +69,7 @@ import {
   cloudListDevices,
   cloudLogout,
   cloudMe,
+  cloudRenameDevice,
   cloudVerifyEmail,
   detectHubMode,
   fetchLocalCloudStatus,
@@ -2606,7 +2607,13 @@ export const App: React.FC = () => {
                       online: activeCloudDev.online,
                       readOnly: !activeCloudDev.supportsCommands,
                     }
-                  : null
+                  : liveMode && system.deviceName
+                    ? {
+                        name: system.deviceName,
+                        online: !dataStale,
+                        readOnly: false,
+                      }
+                    : null
               }
               rightSlot={
                 isCloudMode && cloudUser ? (
@@ -3014,32 +3021,7 @@ export const App: React.FC = () => {
                   </div>
                 );
               })()}
-              {activeView === 'dashboard' && (() => {
-                const topAlert = system.dtcs.find(
-                  (d) =>
-                    d.active &&
-                    d.code !== 'DTC-402' &&
-                    (d.severity === 'danger' || d.severity === 'warn'),
-                );
-                return (
-                  <>
-                    {topAlert && (
-                      <div className="mb-3 md:hidden">
-                        <button
-                          type="button"
-                          onClick={() => window.dispatchEvent(new Event('shh-open-system-state'))}
-                          className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-left text-xs font-semibold"
-                          style={{
-                            background: 'var(--surface)',
-                            borderColor: topAlert.severity === 'danger' ? 'var(--danger)' : 'var(--warn)',
-                            color: topAlert.severity === 'danger' ? 'var(--danger)' : 'var(--warn)',
-                          }}
-                        >
-                          <span className="truncate">Atenție: {topAlert.name}</span>
-                          <span className="shrink-0 text-[11px] opacity-80">Detalii</span>
-                        </button>
-                      </div>
-                    )}
+              {activeView === 'dashboard' && (
                     <div className="sh-dashboard-grid sh-wall-gap grid grid-cols-1 items-start gap-3 md:grid-cols-[1fr_1.18fr] md:gap-4 lg:grid-cols-[1fr_1.48fr_1fr] lg:gap-4">
                       <div className="sh-left-col sh-wall-gap gap-3 md:gap-4">
                         <WeatherIsland
@@ -3054,15 +3036,23 @@ export const App: React.FC = () => {
                           className="order-1"
                         />
                         <BoilerIsland state={system} stale={dataStale} className="order-2" />
+                        <SmartFeedbackIsland
+                          state={system}
+                          stale={dataStale}
+                          initialLoading={liveMode && !historyReady && !dataStale}
+                          deviceKey={isCloudMode ? (cloudSelectedId ?? 'cloud') : 'lan'}
+                          onOpenAssistant={() => setAssistantOpen(true)}
+                          className="order-3"
+                        />
                         <GasIsland
                           state={system}
                           stale={dataStale}
                           onOpenGasModal={() => setGasModalOpen(true)}
-                          className="order-4"
+                          className="order-5"
                         />
                       </div>
 
-                      <div className="sh-wall-gap order-3 flex min-w-0 flex-col gap-3 md:order-2 md:gap-4">
+                      <div className="sh-wall-gap order-4 flex min-w-0 flex-col gap-3 md:order-2 md:gap-4">
                         {system.zones.map((zone) => (
                           <ZoneCard
                             key={zone.id}
@@ -3070,6 +3060,7 @@ export const App: React.FC = () => {
                             outdoorTemp={system.weather.temp}
                             targetSource={zoneTargetSource}
                             expanded={expandedZoneId === zone.id}
+                            boilerOn={system.boiler.on}
                             stale={dataStale}
                             noEffectActive={system.dtcs.some(
                               (d) =>
@@ -3100,7 +3091,7 @@ export const App: React.FC = () => {
                         ))}
                       </div>
 
-                      <div className="sh-right-col-span order-5 min-w-0 md:order-3 md:col-span-2 lg:col-span-1">
+                      <div className="sh-right-col-span order-6 min-w-0 md:order-3 md:col-span-2 lg:col-span-1">
                         <RightColumn
                           state={system}
                           stale={dataStale}
@@ -3109,9 +3100,7 @@ export const App: React.FC = () => {
                         />
                       </div>
                     </div>
-                  </>
-                );
-              })()}
+              )}
 
               {activeView === 'schedule' && (
                 <ScheduleView
@@ -3258,6 +3247,45 @@ export const App: React.FC = () => {
                   onCloudPair={handleLocalCloudPair}
                   onCloudUnpair={handleLocalCloudUnpair}
                   onOpenGuide={() => setGuideOpen(true)}
+                  deviceDisplayName={
+                    isCloudMode
+                      ? (cloudDevices.find((d) => d.id === cloudSelectedId)?.name ?? '')
+                      : (system.deviceName ?? '')
+                  }
+                  onRenameDevice={async (newName: string) => {
+                    const trimmed = newName.trim();
+                    if (!trimmed) return false;
+                    if (isCloudMode) {
+                      const devId = cloudSelectedId;
+                      if (!devId) return false;
+                      try {
+                        const updated = await cloudRenameDevice(devId, trimmed);
+                        setCloudDevices((prev) =>
+                          prev.map((d) => (d.id === devId ? { ...d, name: updated.name } : d)),
+                        );
+                        setSystem((prev) => ({ ...prev, deviceName: updated.name }));
+                        showToast(`Nume actualizat: ${updated.name}`);
+                        return true;
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'Eroare la redenumire.');
+                        return false;
+                      }
+                    }
+                    if (!liveMode) {
+                      setSystem((prev) => ({ ...prev, deviceName: trimmed }));
+                      showToast(`Nume simulat: ${trimmed}`);
+                      return true;
+                    }
+                    try {
+                      await apiPost('api/config/system', { deviceName: trimmed });
+                      setSystem((prev) => ({ ...prev, deviceName: trimmed }));
+                      showToast(`Nume salvat: ${trimmed}`);
+                      return true;
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Eroare la salvarea numelui.');
+                      return false;
+                    }
+                  }}
                 />
                 )
               )}
@@ -3385,7 +3413,7 @@ export const App: React.FC = () => {
                               className="flex items-center justify-between gap-2 rounded-[12px] px-3 py-2"
                               style={{ background: 'var(--elev)' }}
                             >
-                              <span className="truncate text-xs font-semibold">{z.name}</span>
+                              <AutoScrollText className="min-w-0 flex-1 text-xs font-semibold">{z.name}</AutoScrollText>
                               <div className="flex shrink-0 items-center gap-1.5">
                                 <button
                                   type="button"

@@ -168,7 +168,9 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
             )}
             <span className="whitespace-nowrap">
               <strong style={{ color: activePoint.valve > 0 ? 'var(--heat)' : 'var(--muted)' }}>
-                {Math.round(activePoint.valve * 100)}% ({Math.round(activePoint.valve * 60)}m/h)
+                {activePoint.isPartialHour
+                  ? `Valvă ~${activePoint.minutesOn ?? Math.round(activePoint.valve * 60)}m (în curs)`
+                  : `Valvă ${Math.round(activePoint.valve * 100)}% (${activePoint.minutesOn ?? Math.round(activePoint.valve * 60)}m/h)`}
               </strong>
             </span>
           </>
@@ -465,6 +467,8 @@ interface DynamicTelemetryPoint {
   zoneTemps: Record<number, number>;
   outdoor: number;
   boilerDuty: number; // 0..1 proportion of interval with boiler firing
+  isPartialHour?: boolean;
+  boilerMinutesOn?: number;
 }
 
 /** Zones get a new reference on every countdown tick; only the fields the chart draws matter. */
@@ -546,6 +550,8 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
       const zoneTemps: Record<number, number> = {};
       let maxValveDuty = 0;
       let explicitBoilerDuty: number | undefined;
+      let isPartialHour = false;
+      let boilerMinutesOn: number | undefined;
       let outdoor = baseOutdoorByLabel.get(label) ?? Number.NaN;
       byZoneLabel.forEach(({ z, byLabel }) => {
         const zPt = byLabel.get(label);
@@ -559,6 +565,10 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
         if (typeof zPt.boilerDuty === 'number' && Number.isFinite(zPt.boilerDuty)) {
           explicitBoilerDuty = zPt.boilerDuty;
         }
+        if (zPt.isPartialHour) isPartialHour = true;
+        if (typeof zPt.boilerMinutesOn === 'number' && Number.isFinite(zPt.boilerMinutesOn)) {
+          boilerMinutesOn = zPt.boilerMinutesOn;
+        }
         if ((zPt.valve ?? 0) > maxValveDuty) maxValveDuty = zPt.valve ?? 0;
       });
       const duty =
@@ -570,6 +580,8 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
         zoneTemps,
         outdoor,
         boilerDuty: duty,
+        isPartialHour,
+        boilerMinutesOn,
       };
     });
   }, [range, zones, history5d]);
@@ -669,8 +681,9 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
               <span style={{ color: 'var(--idle)' }}>Ext: {activePoint.outdoor.toFixed(1)}°</span>
             )}
             <span style={{ color: activePoint.boilerDuty > 0 ? 'var(--heat)' : 'var(--muted)' }}>
-              Ardere: {Math.round(activePoint.boilerDuty * 100)}%
-              {range === '24h' ? ` (${Math.round(activePoint.boilerDuty * 60)}m/h)` : ''}
+              {range === '24h' && activePoint.isPartialHour
+                ? `Ardere: ~${activePoint.boilerMinutesOn ?? Math.round(activePoint.boilerDuty * 60)}m (în curs)`
+                : `Ardere: ${Math.round(activePoint.boilerDuty * 100)}%${range === '24h' ? ` (${Math.round(activePoint.boilerDuty * 60)}m/h)` : ''}`}
             </span>
           </>
         ) : (

@@ -27,7 +27,7 @@ import {
 } from '../engine/heatingEngine';
 import type { ZoneState } from '../engine/types';
 import { ZoneMiniChart } from './Charts';
-import { HoldRepeatButton } from './controls';
+import { AutoScrollText, FlameClockIcon, HoldRepeatButton } from './controls';
 
 interface ZoneCardProps {
   zone: ZoneState;
@@ -35,6 +35,8 @@ interface ZoneCardProps {
   /** Where the target comes from when it is not a manual change ("Din program", "Mod Plecat") */
   targetSource: string;
   expanded: boolean;
+  /** True when the boiler RF/relay is currently ON */
+  boilerOn?: boolean;
   /** Board not answering: values are the last known ones, commands are blocked */
   stale?: boolean;
   noEffectActive?: boolean;
@@ -48,23 +50,50 @@ interface ZoneCardProps {
   onResumeWindow: () => void;
 }
 
-type StatusIconKind = 'flame' | 'wind' | 'alert' | 'acquiring' | 'snow' | 'clock' | 'check' | 'off';
+type StatusIconKind = 'flame' | 'flame-clock' | 'wind' | 'alert' | 'acquiring' | 'snow' | 'clock' | 'check' | 'off';
 
-function getStatusVisual(zone: ZoneState, sensorAcquiring = false): { accentVar: string; icon: StatusIconKind } {
-  if (zone.frostActive) return { accentVar: 'var(--frost)', icon: 'snow' };
-  if (!zone.enabled) return { accentVar: 'var(--muted)', icon: 'off' };
+function getStatusVisual(
+  zone: ZoneState,
+  boilerOn = false,
+  sensorAcquiring = false,
+): { accentVar: string; icon: StatusIconKind; isPassiveTpi: boolean; isWaitingBoiler: boolean } {
+  if (zone.frostActive) return { accentVar: 'var(--frost)', icon: 'snow', isPassiveTpi: false, isWaitingBoiler: false };
+  if (!zone.enabled) return { accentVar: 'var(--muted)', icon: 'off', isPassiveTpi: false, isWaitingBoiler: false };
   if (!zone.sensorOnline) {
     return sensorAcquiring
-      ? { accentVar: 'var(--ok)', icon: 'acquiring' }
-      : { accentVar: 'var(--danger)', icon: 'alert' };
+      ? { accentVar: 'var(--ok)', icon: 'acquiring', isPassiveTpi: false, isWaitingBoiler: false }
+      : { accentVar: 'var(--danger)', icon: 'alert', isPassiveTpi: false, isWaitingBoiler: false };
   }
-  if (zone.windowOpen) return { accentVar: 'var(--warn)', icon: 'wind' };
-  if (zone.valveOpen) return { accentVar: 'var(--heat)', icon: 'flame' };
-  return { accentVar: 'var(--idle)', icon: zone.targetTemp - zone.currentTemp > 0.05 ? 'clock' : 'check' };
+  if (zone.windowOpen) return { accentVar: 'var(--warn)', icon: 'wind', isPassiveTpi: false, isWaitingBoiler: false };
+  if (zone.valveOpen && zone.duty > 0) {
+    if (boilerOn) {
+      return { accentVar: 'var(--heat)', icon: 'flame', isPassiveTpi: false, isWaitingBoiler: false };
+    }
+    return {
+      accentVar: 'color-mix(in srgb, var(--warn) 84%, var(--fg))',
+      icon: 'flame-clock',
+      isPassiveTpi: false,
+      isWaitingBoiler: true,
+    };
+  }
+  const delta = zone.targetTemp - zone.currentTemp;
+  if (delta > 0.05 && zone.duty > 0) {
+    return {
+      accentVar: 'color-mix(in srgb, var(--warn) 78%, var(--fg))',
+      icon: 'flame-clock',
+      isPassiveTpi: true,
+      isWaitingBoiler: false,
+    };
+  }
+  if (delta > 0.05) {
+    return { accentVar: 'var(--idle)', icon: 'clock', isPassiveTpi: false, isWaitingBoiler: false };
+  }
+  return { accentVar: 'var(--ok)', icon: 'check', isPassiveTpi: false, isWaitingBoiler: false };
 }
 
 const STATUS_ICONS = {
   flame: Flame,
+  'flame-clock': FlameClockIcon,
   wind: Wind,
   alert: AlertTriangle,
   acquiring: Radio,
@@ -75,6 +104,9 @@ const STATUS_ICONS = {
 };
 
 function StatusIcon({ kind, className }: { kind: StatusIconKind; className: string }) {
+  if (kind === 'flame-clock') {
+    return <FlameClockIcon className={`${className} shrink-0`} />;
+  }
   const Icon = STATUS_ICONS[kind];
   return <Icon className={`${className} shrink-0`} strokeWidth={kind === 'check' ? 2.25 : 1.75} aria-hidden="true" />;
 }
@@ -84,6 +116,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   outdoorTemp,
   targetSource,
   expanded,
+  boilerOn = false,
   stale = false,
   noEffectActive = false,
   sensorAcquiring = false,
@@ -97,7 +130,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   const [chartOpen, setChartOpen] = useState(false);
   const tempValid = zone.sensorOnline && zone.currentTemp > 1;
   const tempDisplay = tempValid ? zone.currentTemp.toFixed(1) : '--.-';
-  const vis = getStatusVisual(zone, sensorAcquiring);
+  const vis = getStatusVisual(zone, boilerOn, sensorAcquiring);
   const eta = computeHeatUpEta(zone, outdoorTemp);
   const dutyPct = Math.round(zone.duty * 100);
 
@@ -119,6 +152,17 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
 
   const delta = Math.round((zone.targetTemp - zone.currentTemp) * 10) / 10;
   const isActivelyHeating = !stale && zone.enabled && (zone.frostActive || (zone.valveOpen && zone.duty > 0));
+  const isPassiveTpi = !stale && vis.isPassiveTpi;
+  const isWaitingBoiler = !stale && vis.isWaitingBoiler;
+  const isAtTarget =
+    !stale &&
+    zone.enabled &&
+    zone.sensorOnline &&
+    !zone.windowOpen &&
+    !zone.frostActive &&
+    !isActivelyHeating &&
+    !isPassiveTpi &&
+    delta <= 0.05;
   let ringFillPct = 0;
   if (!stale && zone.enabled) {
     if (sensorAcquiring) {
@@ -133,25 +177,30 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
       } else {
         ringFillPct = Math.max(8, dutyPct);
       }
-    } else if (delta > 0 && startHm) {
-      ringFillPct = Math.max(8, dutyPct);
+    } else if (isPassiveTpi) {
+      ringFillPct = Math.max(10, dutyPct);
+    } else if (isAtTarget) {
+      ringFillPct = 100;
     }
   }
   const rectPathLen = 100;
   const rectDashOffset = rectPathLen * (1 - ringFillPct / 100);
-  const isRingFullHeat = isActivelyHeating && ringFillPct >= 100;
-  const steadyTone = !isActivelyHeating && !zone.frostActive && !zone.windowOpen && zone.sensorOnline;
+  const steadyTone = !isActivelyHeating && !isPassiveTpi && !zone.frostActive && !zone.windowOpen && zone.sensorOnline;
   const statusColor =
     stale || !zone.enabled
       ? 'var(--muted)'
-      : noEffectActive
-        ? 'var(--warn)'
-        : steadyTone
-          ? 'var(--idle)'
-          : isActivelyHeating && !zone.frostActive
-            ? 'color-mix(in srgb, var(--heat) 76%, var(--fg))'
-            : vis.accentVar;
-  const strongStatusText = zone.frostActive || noEffectActive || (!zone.sensorOnline && !sensorAcquiring);
+      : isAtTarget
+        ? 'color-mix(in srgb, var(--ok) 82%, var(--fg))'
+        : noEffectActive
+          ? 'color-mix(in srgb, var(--warn) 86%, var(--fg))'
+          : isPassiveTpi || isWaitingBoiler
+            ? 'color-mix(in srgb, var(--warn) 82%, var(--fg))'
+            : steadyTone
+              ? 'var(--idle)'
+              : isActivelyHeating && !zone.frostActive
+                ? 'color-mix(in srgb, var(--heat) 76%, var(--fg))'
+                : vis.accentVar;
+  const strongStatusText = zone.frostActive || (noEffectActive && !isAtTarget) || (!zone.sensorOnline && !sensorAcquiring);
   let statusText = 'Temperatură atinsă';
   if (stale) statusText = 'Ultima stare cunoscută';
   else if (zone.frostActive) statusText = 'Protecție anti-îngheț';
@@ -161,26 +210,42 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
       ? 'Se achiziționează datele senzorului…'
       : 'Senzor fără semnal · regim de rezervă';
   }
-  else if (noEffectActive) statusText = 'Fără efect termic · fail-safe 20% (re-evaluare la 6h)';
   else if (zone.windowOpen) statusText = `Fereastră deschisă · ${formatMmSs(zone.windowPauseRemainingSec)}`;
-  else if (zone.valveOpen) {
-    if (eta.needed && (dutyPct >= 95 || (remOnMin !== null && eta.minutes > remOnMin + 5))) {
+  else if (isActivelyHeating) {
+    const activePrefix = dutyPct < 100 ? `Încălzire activă (${dutyPct}%)` : 'Încălzire activă';
+    if (isWaitingBoiler) {
+      statusText = noEffectActive
+        ? `Fail-safe ${dutyPct}% · așteaptă centrala`
+        : 'Cerere activă · centrala pornește în curând';
+    } else if (noEffectActive) {
+      statusText = remOnMin !== null
+        ? `Fail-safe ${dutyPct}% · încălzește activ (~${remOnMin} min)`
+        : `Fail-safe ${dutyPct}% · încălzește activ`;
+    } else if (eta.needed && (dutyPct >= 95 || (remOnMin !== null && eta.minutes > remOnMin + 5))) {
       statusText = eta.stagnating
-        ? `Încălzește · creștere lentă (${formatEtaRo(eta.minutes)})`
-        : `Încălzește · ${formatEtaRo(eta.minutes)} până la țintă`;
+        ? `${activePrefix} · creștere lentă (${formatEtaRo(eta.minutes)})`
+        : `${activePrefix} · ${formatEtaRo(eta.minutes)} până la țintă`;
     } else if (remOnMin !== null) {
-      statusText = `Încălzește · încă ~${remOnMin} min`;
+      statusText = `${activePrefix} · încă ~${remOnMin} min`;
     } else {
-      statusText = 'Încălzește';
+      statusText = activePrefix;
     }
+  } else if (isPassiveTpi) {
+    const restartPart = startHm ? ` · repornește la ${startHm}` : '';
+    statusText = noEffectActive
+      ? `Fail-safe ${dutyPct}% (pauză)${restartPart}`
+      : `Pauză TPI (${dutyPct}%)${restartPart}`;
+  } else if (delta > 0.05) {
+    statusText = startHm ? `Sub țintă · repornește la ${startHm}` : `Sub țintă · ${eta.label}`;
   }
-  else if (delta > 0) statusText = startHm ? `Sub țintă · repornește la ${startHm}` : `Sub țintă · ${eta.label}`;
   const zoneColor = ZONE_CHART_COLORS[(Math.max(1, zone.id) - 1) % ZONE_CHART_COLORS.length];
 
   return (
     <section
-      className={`sh-card relative overflow-hidden p-0 ${isActivelyHeating ? 'sh-zone-heating' : ''}`}
-      style={{ '--zone-acc': isActivelyHeating ? vis.accentVar : 'var(--idle)' } as React.CSSProperties}
+      className={`sh-card relative overflow-hidden p-0 ${
+        isActivelyHeating && !isWaitingBoiler ? 'sh-zone-heating' : isPassiveTpi || isWaitingBoiler ? 'sh-zone-passive' : ''
+      }`}
+      style={{ '--zone-acc': isActivelyHeating ? vis.accentVar : isPassiveTpi ? 'var(--warn)' : 'var(--idle)' } as React.CSSProperties}
       aria-label={`Zonă ${zone.name}`}
     >
       {/* Collapsed / Accordion Header Button */}
@@ -189,24 +254,32 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         onClick={onToggleExpand}
         aria-expanded={expanded}
         aria-label={`${zone.name}, ${tempValid ? `${tempDisplay} grade Celsius` : sensorAcquiring ? 'se achiziționează datele' : 'senzor indisponibil'}, ${statusText}`}
-        className="sh-wall-zone-btn sh-spring-tap relative z-10 flex w-full flex-col gap-1.5 px-3 py-3 text-left sm:px-4"
+        className="sh-wall-zone-btn sh-spring-tap relative z-10 flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left sm:gap-3 sm:px-4"
       >
-        <div className="flex w-full items-center justify-between gap-2 sm:gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           {/* Functional TPI Duty & Zone State Dial (rounded square, inner glow) */}
           <div
             className={`relative flex h-[42px] w-[42px] shrink-0 items-center justify-center overflow-hidden rounded-[12px] sm:h-[46px] sm:w-[46px] sm:rounded-[13px] ${
-              isActivelyHeating ? 'sh-zone-inner-glow' : ''
+              isActivelyHeating && !isWaitingBoiler
+                ? 'sh-zone-inner-glow'
+                : isPassiveTpi || isWaitingBoiler
+                  ? 'sh-zone-passive-glow'
+                  : ''
             }`}
             style={{
-              background: isActivelyHeating
-                ? undefined
-                : 'color-mix(in srgb, var(--elev) 55%, transparent)',
+              background:
+                (isActivelyHeating && !isWaitingBoiler) || isPassiveTpi || isWaitingBoiler
+                  ? undefined
+                  : isAtTarget
+                    ? 'color-mix(in srgb, var(--ok) 8%, var(--elev))'
+                    : 'color-mix(in srgb, var(--elev) 55%, transparent)',
             }}
             title={
               isActivelyHeating
                 ? `Ciclu activ: ${dutyPct}% (${Math.round(zone.duty * 60)} min/h)`
-                : statusText
+                : isPassiveTpi
+                  ? `Pauză TPI: ${dutyPct}% (${Math.round(zone.duty * 60)} min/h)`
+                  : statusText
             }
           >
             <svg
@@ -224,7 +297,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 fill="none"
                 stroke="var(--border)"
                 strokeWidth="2.6"
-                strokeDasharray={steadyTone || stale ? '2.8 2.8' : undefined}
+                strokeDasharray={isPassiveTpi || (steadyTone && !isAtTarget) || stale ? '2.8 2.8' : undefined}
               />
               {ringFillPct > 0 && (
                 <rect
@@ -237,14 +310,18 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   pathLength={rectPathLen}
                   fill="none"
                   stroke={
-                    isActivelyHeating && !zone.frostActive
-                      ? 'color-mix(in srgb, var(--heat) 68%, var(--border))'
-                      : vis.accentVar
+                    isAtTarget
+                      ? 'color-mix(in srgb, var(--ok) 48%, var(--border))'
+                      : isPassiveTpi || isWaitingBoiler
+                        ? 'color-mix(in srgb, var(--warn) 62%, var(--border))'
+                        : isActivelyHeating && !zone.frostActive
+                          ? 'color-mix(in srgb, var(--heat) 68%, var(--border))'
+                          : vis.accentVar
                   }
-                  strokeWidth={isActivelyHeating ? '2.5' : '2.6'}
+                  strokeWidth={isActivelyHeating ? '2.5' : '2.2'}
                   strokeLinecap="round"
-                  strokeDasharray={rectPathLen}
-                  strokeDashoffset={rectDashOffset}
+                  strokeDasharray={isPassiveTpi ? '4 2.5' : rectPathLen}
+                  strokeDashoffset={isPassiveTpi ? 0 : rectDashOffset}
                   className={sensorAcquiring ? 'animate-pulse' : undefined}
                   style={{ transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)' }}
                 />
@@ -272,27 +349,39 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 />
                 Z{zone.id}
               </span>
-              <span className="truncate">{zone.name}</span>
+              <AutoScrollText className="min-w-0 flex-1">{zone.name}</AutoScrollText>
             </h3>
-            {((!stale && zone.humidity > 0) || isActivelyHeating) && (
-              <div className="font-mono-tabular mt-0.5 truncate text-[11px]" style={{ color: 'var(--muted)' }}>
-                {!stale && zone.humidity > 0 && `Umiditate ${Math.round(zone.humidity)}%`}
-                {!stale && zone.humidity > 0 && isActivelyHeating && ' · '}
-                {isActivelyHeating && `Ciclu ${dutyPct}%`}
-              </div>
-            )}
+            <AutoScrollText
+              className={`font-mono-tabular mt-0.5 text-[11.5px] leading-snug sm:text-xs ${
+                strongStatusText ? 'font-semibold' : 'font-medium'
+              }`}
+              style={{ color: statusColor }}
+              title={statusText}
+            >
+              {statusText}
+            </AutoScrollText>
           </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          <div
-            className="sh-display-num text-[30px] font-bold sm:text-[36px]"
-            style={{ color: stale || !zone.enabled ? 'var(--muted)' : undefined }}
-          >
-            {tempDisplay}
-            <span className="ml-0.5 align-top text-sm sm:text-base" style={{ color: 'var(--muted)' }}>
-              °
-            </span>
+          <div className="flex flex-col items-end leading-none">
+            <div
+              className="sh-display-num text-[28px] leading-none font-bold sm:text-[34px]"
+              style={{ color: stale || !zone.enabled ? 'var(--muted)' : undefined }}
+            >
+              {tempDisplay}
+              <span className="ml-0.5 align-top text-sm sm:text-base" style={{ color: 'var(--muted)' }}>
+                °
+              </span>
+            </div>
+            {!stale && zone.humidity > 0 && (
+              <span
+                className="font-mono-tabular mt-1 text-[10.5px] leading-none font-medium"
+                style={{ color: 'var(--muted)' }}
+              >
+                RH {Math.round(zone.humidity)}%
+              </span>
+            )}
           </div>
           <span
             className="flex h-6 w-5 items-center justify-center sm:h-7 sm:w-6"
@@ -306,15 +395,6 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             )}
           </span>
         </div>
-        </div>
-        <div
-          className={`font-mono-tabular w-full text-center text-xs leading-snug sm:text-[12.5px] ${
-            strongStatusText ? 'font-semibold' : 'font-medium'
-          }`}
-          style={{ color: statusColor }}
-        >
-          {statusText}
-        </div>
       </button>
 
       {/* Expanded Body */}
@@ -326,12 +406,12 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
           {/* Expanded controls: runtime + discreet power on the left, target stepper on the right */}
           <div className="sh-wall-zone-ctl flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-col items-start gap-1 text-[11.5px]">
-              <span className="truncate" style={{ color: 'var(--muted)' }}>
+              <AutoScrollText style={{ color: 'var(--muted)' }}>
                 Azi:{' '}
                 <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
                   {formatDurationRo(zone.runtimeTodaySec)}
                 </strong>
-              </span>
+              </AutoScrollText>
               <div className="flex flex-wrap items-center gap-2.5">
                 {onToggleEnabled && (
                   <button
@@ -342,13 +422,19 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                     onClick={onToggleEnabled}
                     title={zone.enabled ? 'Dezactivează zona' : 'Activează zona'}
                     aria-label={zone.enabled ? `Dezactivează zona ${zone.name}` : `Activează zona ${zone.name}`}
-                    className="inline-flex min-h-[28px] items-center gap-1 font-semibold transition-opacity hover:opacity-100 disabled:opacity-40"
-                    style={{ color: zone.enabled ? 'var(--muted)' : 'var(--tint-text)', opacity: zone.enabled ? 0.85 : 1 }}
+                    className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-40"
+                    style={{
+                      background: zone.enabled
+                        ? 'var(--elev)'
+                        : 'color-mix(in srgb, var(--tint) 14%, var(--elev))',
+                      borderColor: zone.enabled ? 'var(--border)' : 'var(--tint)',
+                      color: zone.enabled ? 'var(--fg)' : 'var(--tint-text)',
+                    }}
                   >
                     {zone.enabled ? (
-                      <PowerOff className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                      <PowerOff className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
                     ) : (
-                      <Power className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                      <Power className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
                     )}
                     <span>{zone.enabled ? 'Oprește zona' : 'Pornește zona'}</span>
                   </button>
@@ -470,10 +556,10 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 }}
               >
                 <Wind className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--warn)' }} aria-hidden="true" />
-                <span className="font-mono-tabular truncate">
+                <AutoScrollText className="font-mono-tabular min-w-0 flex-1">
                   Ultima fereastră deschisă: <strong style={{ color: 'var(--fg)' }}>{dayLabel}</strong>
                   {durText ? ` · pauză ${durText}` : ''}
-                </span>
+                </AutoScrollText>
               </div>
             );
           })()}
@@ -533,7 +619,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                       className="inline-block h-2 w-3 rounded-t-full border-t"
                       style={{ background: 'color-mix(in srgb, var(--heat) 32%, transparent)', borderColor: 'var(--heat)' }}
                     />
-                    Încălzire
+                    Valvă
                   </span>
                 </div>
               </div>

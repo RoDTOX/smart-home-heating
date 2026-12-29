@@ -84,9 +84,11 @@ public:
     // Map outdoor temperature to band index 0..6 (AR-12)
     static uint8_t getOutdoorBand(float outdoorTemp);
 
-    // Evaluate TPI for normal control with valid sensor (FR-47)
+    // Evaluate TPI for normal control with valid sensor (FR-47).
+    // Optional maxDutyCap (0..1) caps both reported duty and actual demand pulse (e.g. DTC-202 fail-safe 20%, SolarThrottle).
     bool evaluateTpi(size_t index, float currentTemp, float target, uint32_t now,
-                     float outdoorTemp, bool weatherValid, float hysteresis);
+                     float outdoorTemp, bool weatherValid, float hysteresis,
+                     float maxDutyCap = 1.0f);
 
     // Evaluate FR-51 fallback duty when sensor is lost/timeout (FR-51, PB-23, PB-61)
     bool evaluateFaultDuty(size_t index, uint32_t now, float outdoorTemp, bool weatherValid,

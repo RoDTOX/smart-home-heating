@@ -252,6 +252,72 @@ void test_algo_cycle_log_record_fields(void) {
     TEST_ASSERT_EQUAL_INT16(-50, rec.dTermPm);
 }
 
+// PB-146: DTC-202 20% fail-safe caps demand at 12 min ON / 48 min OFF even in deep deficit
+void test_pb146_max_duty_cap_in_deficit_pulses_correctly(void) {
+    // err = 0.8 C (deep deficit >= 0.40 C), capped at 0.20 (12 min = 720 000 ms)
+    constexpr uint32_t CAP_20_ON_MS = 720000UL;
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.2f, 22.0f, T0, 5.0f, true, 0.3f, 0.20f));
+    TEST_ASSERT_FALSE(zc.isInDeficit(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.20f, zc.getDuty(0));
+    TEST_ASSERT_EQUAL_UINT32(CAP_20_ON_MS, zc.getOnMs(0));
+
+    // At 11m59s elapsed -> still ON and cycleElapsedMs advances (never reset to 0)
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.2f, 22.0f, T0 + CAP_20_ON_MS - 1000UL, 5.0f, true, 0.3f, 0.20f));
+    TEST_ASSERT_EQUAL_UINT32(CAP_20_ON_MS - 1000UL, zc.getCycleElapsedMs(0, T0 + CAP_20_ON_MS - 1000UL));
+
+    // At 12m00s elapsed -> OFF for remaining 48 min of the 60 min cycle
+    TEST_ASSERT_FALSE(zc.evaluateTpi(0, 21.2f, 22.0f, T0 + CAP_20_ON_MS, 5.0f, true, 0.3f, 0.20f));
+    TEST_ASSERT_FALSE(zc.evaluateTpi(0, 21.2f, 22.0f, T0 + TPI_CYCLE_MS - 1000UL, 5.0f, true, 0.3f, 0.20f));
+
+    // At t = 60 min -> fresh 12 min pulse starts
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.2f, 22.0f, T0 + TPI_CYCLE_MS, 5.0f, true, 0.3f, 0.20f));
+    TEST_ASSERT_EQUAL_UINT32(0UL, zc.getCycleElapsedMs(0, T0 + TPI_CYCLE_MS));
+    TEST_ASSERT_EQUAL_UINT32(CAP_20_ON_MS, zc.getOnMs(0));
+}
+
+// PB-146: mid-cycle cap drop (deficit 100% or high TPI 80% -> 20% after 15 min) cuts demand immediately
+void test_pb146_mid_cycle_cap_drop_cuts_demand(void) {
+    // Zone 0 enters normal deficit (100%) at T0
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.0f, 22.0f, T0, 5.0f, true, 0.3f));
+    TEST_ASSERT_TRUE(zc.isInDeficit(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, zc.getDuty(0));
+
+    // After 15 min, DTC-202 fail-safe drops cap to 0.20 -> restarts capped cycle? No: cuts demand immediately
+    // NOTE: when transitioning out of deficit at 15 min elapsed (z.inDeficit == true), plan specifies starting a
+    // clean cycle OR cutting demand immediately. We check immediate demand=false, duty=0.20, onMs=720000ms.
+    TEST_ASSERT_FALSE(zc.evaluateTpi(0, 21.0f, 22.0f, T0 + 900000UL, 5.0f, true, 0.3f, 0.20f));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.20f, zc.getDuty(0));
+    TEST_ASSERT_EQUAL_UINT32(720000UL, zc.getOnMs(0));
+
+    // Zone 1 starts normal TPI cycle at ~50% duty (err=0.35->0.233, outdoor=-5->0.30 -> 0.533)
+    TEST_ASSERT_TRUE(zc.evaluateTpi(1, 21.65f, 22.0f, T0, -5.0f, true, 0.3f));
+    TEST_ASSERT_GREATER_THAN_FLOAT(0.45f, zc.getDuty(1));
+    // After 15 min (900 000 ms), cap drops to 0.20 -> demand immediately false
+    TEST_ASSERT_FALSE(zc.evaluateTpi(1, 21.65f, 22.0f, T0 + 900000UL, -5.0f, true, 0.3f, 0.20f));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.20f, zc.getDuty(1));
+    TEST_ASSERT_EQUAL_UINT32(720000UL, zc.getOnMs(1));
+}
+
+// PB-146: SolarThrottle cap (0.50) limits demand to 30 min ON / 30 min OFF
+void test_pb146_solar_throttle_cap_limits_demand(void) {
+    constexpr uint32_t CAP_50_ON_MS = 1800000UL;
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.0f, 22.0f, T0, 5.0f, true, 0.3f, 0.50f));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.50f, zc.getDuty(0));
+    TEST_ASSERT_EQUAL_UINT32(CAP_50_ON_MS, zc.getOnMs(0));
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.0f, 22.0f, T0 + CAP_50_ON_MS - 1000UL, 5.0f, true, 0.3f, 0.50f));
+    TEST_ASSERT_FALSE(zc.evaluateTpi(0, 21.0f, 22.0f, T0 + CAP_50_ON_MS, 5.0f, true, 0.3f, 0.50f));
+}
+
+// PB-146: default maxDutyCap = 1.0 preserves continuous deficit behavior
+void test_pb146_default_cap_preserves_continuous_deficit(void) {
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.0f, 22.0f, T0, 5.0f, true, 0.3f));
+    TEST_ASSERT_TRUE(zc.isInDeficit(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, zc.getDuty(0));
+    TEST_ASSERT_EQUAL_UINT32(TPI_CYCLE_MS, zc.getOnMs(0));
+    TEST_ASSERT_TRUE(zc.evaluateTpi(0, 21.0f, 22.0f, T0 + 2 * TPI_CYCLE_MS, 5.0f, true, 0.3f));
+    TEST_ASSERT_TRUE(zc.isInDeficit(0));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_outdoor_band_boundaries_ar12);
@@ -267,5 +333,9 @@ int main(int argc, char** argv) {
     RUN_TEST(test_fr47_bounded_i_eliminates_droop_and_fades_above_target);
     RUN_TEST(test_fr47_meteo_attenuates_above_target);
     RUN_TEST(test_algo_cycle_log_record_fields);
+    RUN_TEST(test_pb146_max_duty_cap_in_deficit_pulses_correctly);
+    RUN_TEST(test_pb146_mid_cycle_cap_drop_cuts_demand);
+    RUN_TEST(test_pb146_solar_throttle_cap_limits_demand);
+    RUN_TEST(test_pb146_default_cap_preserves_continuous_deficit);
     return UNITY_END();
 }

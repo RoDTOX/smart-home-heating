@@ -1115,23 +1115,15 @@ bool ThermalZoneManager::evaluateTpi(size_t index, float target, uint32_t now) {
     float temp = _statuses[index].currentTemp;
     float outT = timeAndWeather.getEffectiveOutdoorTemp();
     bool weatherValid = timeAndWeather.isWeatherValid() && !faultInjector.isWeatherLost();
-    bool demand = zoneController.evaluateTpi(index, temp, target, now, outT, weatherValid, _hysteresis);
-    float duty = zoneController.getDuty(index);
-    // FR-70: SolarThrottle factor
-    float solarFactor = solarThrottle.getThrottleFactor(index);
-    duty *= solarFactor;
-    uint32_t onMs = (solarFactor >= 0.999f)
-        ? zoneController.getOnMs(index)
-        : (uint32_t)((float)zoneController.getOnMs(index) * solarFactor); // TPI cycle is 60 min (ZoneController::CYCLE_MS)
-    // DTC-202 fail-safe: cap duty at 20% (12 min/h) when zone has active no-effect fault,
-    // while keeping FR-16.1 frost protection unaffected at full power.
-    if (plantMonitor.isZoneNoEffect(index) && !_statuses[index].frostActive && duty > 0.20f) {
-        duty = 0.20f;
-        static constexpr uint32_t FAILSAFE_MAX_ON_MS = 720000UL; // 12 min / 60 min
-        if (onMs > FAILSAFE_MAX_ON_MS) onMs = FAILSAFE_MAX_ON_MS;
+    // FR-70: SolarThrottle factor + PB-146/DTC-202 20% fail-safe cap applied inside ZoneController
+    // so both reported duty and actual demand pulse are capped (FR-16.1 frost protection unaffected).
+    float maxDutyCap = solarThrottle.getThrottleFactor(index);
+    if (plantMonitor.isZoneNoEffect(index) && !_statuses[index].frostActive && maxDutyCap > 0.20f) {
+        maxDutyCap = 0.20f;
     }
-    _tpi[index].duty = duty;
-    _tpi[index].onMs = onMs;
+    bool demand = zoneController.evaluateTpi(index, temp, target, now, outT, weatherValid, _hysteresis, maxDutyCap);
+    _tpi[index].duty = zoneController.getDuty(index);
+    _tpi[index].onMs = zoneController.getOnMs(index);
     return demand;
 }
 

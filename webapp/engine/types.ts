@@ -27,6 +27,11 @@ export interface ZoneHistoryPoint {
   outdoor: number;
   valve: number; // 0..1 duty proportion
   boilerDuty?: number; // 0..1 boiler firing proportion in this hour
+  slotsCount?: number;
+  minutesOn?: number;
+  boilerMinutesOn?: number;
+  elapsedMinutes?: number;
+  isPartialHour?: boolean;
 }
 
 export interface ZoneState {
@@ -169,6 +174,7 @@ export interface DtcItem {
   severity: 'ok' | 'warn' | 'danger';
   active: boolean;
   zoneId?: number;
+  zoneIds?: number[];
   at: string;
   message: string;
   freezeFrame?: string;
@@ -310,6 +316,7 @@ export interface ZoneAlgoHistory {
 export interface HeatingSystemState {
   firmwareVersion: string;
   uiVersion: string;
+  deviceName?: string;
   uptimeSec: number;
   wifiRssi: number;
   freeHeapBytes: number;

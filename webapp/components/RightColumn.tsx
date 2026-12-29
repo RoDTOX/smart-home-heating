@@ -1,11 +1,239 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, Lightbulb, Sparkles, Trash2, WifiOff } from 'lucide-react';
+import { Activity, AlertCircle, AlertTriangle, Bot, CheckCircle2, ChevronDown, Lightbulb, Sparkles, Trash2, WifiOff } from 'lucide-react';
+import { getDtcGuide } from '../engine/dtcGuides';
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
-import { computeSystemInsights } from '../engine/systemInsights';
+import {
+  computeSystemInsights,
+  loadInsightStabilityCache,
+  saveInsightStabilityCache,
+  stabilizeSystemInsights,
+} from '../engine/systemInsights';
 import type { HeatingSystemState } from '../engine/types';
 import { GlobalTelemetryChart } from './Charts';
-import { HoldToConfirmButton } from './controls';
+import { AutoScrollText, HoldToConfirmButton } from './controls';
 import { getCollapsibleKey, isDesktopExpandedViewport } from './LeftColumn';
+
+interface SmartFeedbackIslandProps {
+  state: HeatingSystemState;
+  stale?: boolean;
+  initialLoading?: boolean;
+  deviceKey?: string;
+  onOpenAssistant?: () => void;
+  className?: string;
+}
+
+export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
+  state,
+  stale = false,
+  initialLoading = false,
+  deviceKey = 'lan',
+  onOpenAssistant,
+  className = '',
+}) => {
+  const rawInsights = React.useMemo(() => computeSystemInsights(state, stale), [state, stale]);
+  const [insights, setInsights] = useState(() => {
+    const cached = loadInsightStabilityCache(deviceKey);
+    return stabilizeSystemInsights(rawInsights, cached, Date.now()).items;
+  });
+  useEffect(() => {
+    if (initialLoading) return;
+    const cached = loadInsightStabilityCache(deviceKey);
+    const { items, nextEntries } = stabilizeSystemInsights(rawInsights, cached, Date.now());
+    setInsights(items);
+    if (!stale) {
+      saveInsightStabilityCache(deviceKey, nextEntries);
+    }
+  }, [rawInsights, initialLoading, deviceKey, stale]);
+  const actionCount = insights.filter((i) => i.severity === 'action').length;
+  const watchCount = insights.filter((i) => i.severity === 'watch').length;
+  const alertInsightCount = actionCount + watchCount;
+  const [insightsOpen, setInsightsOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(getCollapsibleKey('shh-ui-insights-open'));
+      if (saved === '1' || saved === '0') return saved === '1';
+    } catch {
+      // ignore
+    }
+    return alertInsightCount > 0 || isDesktopExpandedViewport();
+  });
+  const [showAllInsights, setShowAllInsights] = useState(false);
+  const handleToggleInsights = () => {
+    const next = !insightsOpen;
+    setInsightsOpen(next);
+    try {
+      localStorage.setItem(getCollapsibleKey('shh-ui-insights-open'), next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  };
+  const visibleInsights = showAllInsights ? insights : insights.slice(0, 3);
+
+  return (
+    <section
+      id="sh-smart-feedback"
+      className={`sh-card sh-wall-pad p-4 ${className}`}
+      aria-label="Feedback inteligent"
+    >
+      <button
+        type="button"
+        onClick={handleToggleInsights}
+        aria-expanded={insightsOpen}
+        className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
+      >
+        <h2 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold">
+          <Sparkles
+            className="h-4 w-4 shrink-0"
+            strokeWidth={1.75}
+            style={{
+              color: stale
+                ? 'var(--muted)'
+                : actionCount > 0
+                  ? 'var(--warn)'
+                  : watchCount > 0
+                    ? 'var(--tint)'
+                    : 'var(--ok)',
+            }}
+            aria-hidden="true"
+          />
+          <AutoScrollText className="min-w-0 flex-1">Feedback inteligent</AutoScrollText>
+        </h2>
+        <div className="flex shrink-0 items-center gap-2">
+          {!insightsOpen && (
+            <span
+              className="font-mono-tabular text-xs font-semibold"
+              style={{
+                color: stale
+                  ? 'var(--muted)'
+                  : actionCount > 0
+                    ? 'var(--warn)'
+                    : watchCount > 0
+                      ? 'var(--tint-text)'
+                      : 'var(--ok)',
+              }}
+            >
+              {stale
+                ? 'Offline'
+                : alertInsightCount > 0
+                  ? `${alertInsightCount} ${alertInsightCount === 1 ? 'sugestie' : 'sugestii'}`
+                  : 'Optim'}
+            </span>
+          )}
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 transition-transform duration-200 ${insightsOpen ? 'rotate-180' : ''}`}
+            strokeWidth={1.75}
+            style={{ color: 'var(--muted)' }}
+            aria-hidden="true"
+          />
+        </div>
+      </button>
+
+      {insightsOpen && (
+        <div className="sh-wall-mt mt-3 flex min-w-0 flex-col gap-2">
+          {initialLoading ? (
+            <div className="flex flex-col gap-2" role="status" aria-label="Se analizează datele live">
+              <div className="h-12 animate-pulse rounded-xl" style={{ background: 'var(--elev)' }} />
+              <div className="h-10 animate-pulse rounded-xl" style={{ background: 'var(--elev)', opacity: 0.7 }} />
+            </div>
+          ) : (
+            visibleInsights.map((item) => {
+              const accent =
+                item.severity === 'action'
+                  ? 'var(--warn)'
+                  : item.severity === 'positive'
+                    ? 'var(--ok)'
+                    : 'var(--tint)';
+              const ItemIcon =
+                item.severity === 'action'
+                  ? AlertCircle
+                  : item.severity === 'positive'
+                    ? CheckCircle2
+                    : Lightbulb;
+              return (
+                <article
+                  key={item.id}
+                  className="min-w-0 rounded-xl border px-3 py-2.5"
+                  style={{
+                    background: `color-mix(in srgb, ${accent} 6%, var(--elev))`,
+                    borderColor: `color-mix(in srgb, ${accent} 24%, var(--border))`,
+                  }}
+                >
+                  <div className="flex items-start gap-2">
+                    <ItemIcon
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                      strokeWidth={2}
+                      style={{ color: accent }}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[12.5px] leading-snug font-semibold" style={{ color: 'var(--fg)' }}>
+                          {item.title}
+                        </span>
+                        {item.badge && (
+                          <span
+                            className="font-mono-tabular shrink-0 rounded-md px-1.5 py-0.5 text-[10px] leading-none font-semibold"
+                            style={{
+                              background: `color-mix(in srgb, ${accent} 14%, transparent)`,
+                              color: accent === 'var(--tint)' ? 'var(--tint-text)' : accent,
+                            }}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11.5px] leading-snug" style={{ color: 'var(--muted)' }}>
+                        {item.detail}
+                      </p>
+                      {item.checks && item.checks.length > 0 && (
+                        <ul className="mt-1.5 flex flex-col gap-1 text-[11px] leading-snug" style={{ color: 'var(--fg)' }}>
+                          {item.checks.map((chk) => (
+                            <li key={chk} className="flex items-start gap-1.5">
+                              <span
+                                className="mt-[5px] inline-block h-1 w-1 shrink-0 rounded-full"
+                                style={{ background: accent }}
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0">{chk}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })
+          )}
+          {!initialLoading && insights.length > 3 && (
+            <button
+              type="button"
+              onClick={() => setShowAllInsights((v) => !v)}
+              className="sh-spring-tap self-start rounded-lg px-2 py-1 text-[11px] font-semibold"
+              style={{ color: 'var(--tint-text)' }}
+            >
+              {showAllInsights ? 'Arată mai puține' : `Vezi toate (${insights.length})`}
+            </button>
+          )}
+          {!stale && onOpenAssistant && (
+            <button
+              type="button"
+              onClick={onOpenAssistant}
+              className="sh-spring-tap mt-0.5 inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-colors hover:brightness-110"
+              style={{
+                background: 'var(--elev)',
+                borderColor: 'var(--border)',
+                color: 'var(--fg)',
+              }}
+            >
+              <Bot className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--tint-text)' }} aria-hidden="true" />
+              <span>Analiză detaliată cu Asistent AI</span>
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
 
 interface RightColumnProps {
   state: HeatingSystemState;
@@ -21,7 +249,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({
   historyLoading = false,
   onClearEvents,
 }) => {
-  const [range, setRange] = useState<'24h' | '5d'>('24h');
+  const [range, setRange] = useState<'24h' | '5d'>('5d');
   const [chartOpen, setChartOpen] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(getCollapsibleKey('shh-ui-chart-open'));
@@ -104,30 +332,6 @@ export const RightColumn: React.FC<RightColumnProps> = ({
       window.removeEventListener('resize', updateEventsFade);
     };
   }, [systemOpen, visibleEvents.length, updateEventsFade]);
-  const insights = React.useMemo(() => computeSystemInsights(state, stale), [state, stale]);
-  const actionCount = insights.filter((i) => i.severity === 'action').length;
-  const watchCount = insights.filter((i) => i.severity === 'watch').length;
-  const alertInsightCount = actionCount + watchCount;
-  const [insightsOpen, setInsightsOpen] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem(getCollapsibleKey('shh-ui-insights-open'));
-      if (saved === '1' || saved === '0') return saved === '1';
-    } catch {
-      // ignore
-    }
-    return alertInsightCount > 0 || isDesktopExpandedViewport();
-  });
-  const [showAllInsights, setShowAllInsights] = useState(false);
-  const handleToggleInsights = () => {
-    const next = !insightsOpen;
-    setInsightsOpen(next);
-    try {
-      localStorage.setItem(getCollapsibleKey('shh-ui-insights-open'), next ? '1' : '0');
-    } catch {
-      // ignore
-    }
-  };
-  const visibleInsights = showAllInsights ? insights : insights.slice(0, 3);
   const hasDangerAlert = visibleDtcs.some((d) => d.active && d.severity === 'danger');
   const hasWarnAlert = visibleDtcs.some((d) => d.active && d.severity === 'warn');
   const chartEmpty =
@@ -145,14 +349,22 @@ export const RightColumn: React.FC<RightColumnProps> = ({
         >
           <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
             <Activity className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
-            <span className="truncate">Istoric camere</span>
+            <AutoScrollText className="min-w-0 flex-1">Comparație &amp; istoric 5 zile</AutoScrollText>
           </h2>
-          <ChevronDown
-            className={`h-4 w-4 shrink-0 transition-transform duration-200 ${chartOpen ? 'rotate-180' : ''}`}
-            strokeWidth={1.75}
-            style={{ color: 'var(--muted)' }}
-            aria-hidden="true"
-          />
+          <div className="flex shrink-0 items-center gap-2">
+            {!chartOpen && (
+              <span className="font-mono-tabular text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+                {range === '5d' ? '5 zile' : '24 h'}
+                {state.zones.length > 0 ? ` · Z1–Z${state.zones.length}` : ''}
+              </span>
+            )}
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 transition-transform duration-200 ${chartOpen ? 'rotate-180' : ''}`}
+              strokeWidth={1.75}
+              style={{ color: 'var(--muted)' }}
+              aria-hidden="true"
+            />
+          </div>
         </button>
 
         {chartOpen && (
@@ -167,7 +379,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({
                 className="flex items-center gap-0.5 rounded-[10px] p-0.5"
                 style={{ background: 'var(--elev)' }}
               >
-                {(['24h', '5d'] as const).map((r) => (
+                {(['5d', '24h'] as const).map((r) => (
                   <button
                     key={r}
                     type="button"
@@ -220,145 +432,6 @@ export const RightColumn: React.FC<RightColumnProps> = ({
               </span>
             </div>
           </>
-        )}
-      </section>
-
-      {/* Smart Advisor Feedback (before DTCs) */}
-      <section id="sh-smart-feedback" className="sh-card sh-wall-pad p-4" aria-label="Feedback inteligent">
-        <button
-          type="button"
-          onClick={handleToggleInsights}
-          aria-expanded={insightsOpen}
-          className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
-        >
-          <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-            <Sparkles
-              className="h-4 w-4 shrink-0"
-              strokeWidth={1.75}
-              style={{
-                color: stale
-                  ? 'var(--muted)'
-                  : actionCount > 0
-                    ? 'var(--warn)'
-                    : watchCount > 0
-                      ? 'var(--tint)'
-                      : 'var(--ok)',
-              }}
-              aria-hidden="true"
-            />
-            <span className="truncate">Feedback inteligent</span>
-          </h2>
-          <div className="flex shrink-0 items-center gap-2">
-            {!insightsOpen && (
-              <span
-                className="font-mono-tabular text-xs font-semibold"
-                style={{
-                  color: stale
-                    ? 'var(--muted)'
-                    : actionCount > 0
-                      ? 'var(--warn)'
-                      : watchCount > 0
-                        ? 'var(--tint-text)'
-                        : 'var(--ok)',
-                }}
-              >
-                {stale
-                  ? 'Offline'
-                  : alertInsightCount > 0
-                    ? `${alertInsightCount} ${alertInsightCount === 1 ? 'sugestie' : 'sugestii'}`
-                    : 'Optim'}
-              </span>
-            )}
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 transition-transform duration-200 ${insightsOpen ? 'rotate-180' : ''}`}
-              strokeWidth={1.75}
-              style={{ color: 'var(--muted)' }}
-              aria-hidden="true"
-            />
-          </div>
-        </button>
-
-        {insightsOpen && (
-          <div className="sh-wall-mt mt-3 flex min-w-0 flex-col gap-2">
-            {visibleInsights.map((item) => {
-              const accent =
-                item.severity === 'action'
-                  ? 'var(--warn)'
-                  : item.severity === 'positive'
-                    ? 'var(--ok)'
-                    : 'var(--tint)';
-              const ItemIcon =
-                item.severity === 'action'
-                  ? AlertCircle
-                  : item.severity === 'positive'
-                    ? CheckCircle2
-                    : Lightbulb;
-              return (
-                <article
-                  key={item.id}
-                  className="min-w-0 rounded-xl border px-3 py-2.5"
-                  style={{
-                    background: `color-mix(in srgb, ${accent} 6%, var(--elev))`,
-                    borderColor: `color-mix(in srgb, ${accent} 24%, var(--border))`,
-                  }}
-                >
-                  <div className="flex items-start gap-2">
-                    <ItemIcon
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                      strokeWidth={2}
-                      style={{ color: accent }}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[12.5px] leading-snug font-semibold" style={{ color: 'var(--fg)' }}>
-                          {item.title}
-                        </span>
-                        {item.badge && (
-                          <span
-                            className="font-mono-tabular shrink-0 rounded-md px-1.5 py-0.5 text-[10px] leading-none font-semibold"
-                            style={{
-                              background: `color-mix(in srgb, ${accent} 14%, transparent)`,
-                              color: accent === 'var(--tint)' ? 'var(--tint-text)' : accent,
-                            }}
-                          >
-                            {item.badge}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-[11.5px] leading-snug" style={{ color: 'var(--muted)' }}>
-                        {item.detail}
-                      </p>
-                      {item.checks && item.checks.length > 0 && (
-                        <ul className="mt-1.5 flex flex-col gap-1 text-[11px] leading-snug" style={{ color: 'var(--fg)' }}>
-                          {item.checks.map((chk) => (
-                            <li key={chk} className="flex items-start gap-1.5">
-                              <span
-                                className="mt-[5px] inline-block h-1 w-1 shrink-0 rounded-full"
-                                style={{ background: accent }}
-                                aria-hidden="true"
-                              />
-                              <span className="min-w-0">{chk}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-            {insights.length > 3 && (
-              <button
-                type="button"
-                onClick={() => setShowAllInsights((v) => !v)}
-                className="sh-spring-tap self-start rounded-lg px-2 py-1 text-[11px] font-semibold"
-                style={{ color: 'var(--tint-text)' }}
-              >
-                {showAllInsights ? 'Arată mai puține' : `Vezi toate (${insights.length})`}
-              </button>
-            )}
-          </div>
         )}
       </section>
 
@@ -436,52 +509,84 @@ export const RightColumn: React.FC<RightColumnProps> = ({
                   )}
                 </li>
               ) : (
-                visibleDtcs.map((d, idx) => (
-                  <li
-                    key={`${d.code}-${idx}`}
-                    className="py-2 first:pt-0 last:pb-0"
-                    style={{ borderColor: 'var(--border)' }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className="inline-block h-2 w-2 shrink-0 rounded-full"
-                          style={{
-                            background:
-                              d.severity === 'danger'
-                                ? 'var(--danger)'
-                                : d.severity === 'warn'
-                                  ? 'var(--warn)'
-                                  : 'var(--ok)',
-                          }}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate text-xs font-semibold">{d.name}</span>
-                      </div>
-                      <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[11px]" style={{ color: 'var(--muted)' }}>
-                        {d.active ? 'Activ' : 'Istoric'} · {d.at}
-                      </span>
-                    </div>
-                    {d.freezeFrame ? (
-                      <p
-                        className="mt-1 rounded-lg border px-2 py-1 font-mono-tabular text-[11px] leading-snug"
+                visibleDtcs.map((d, idx) => {
+                  const guide = getDtcGuide(d, state.zones);
+                  const accent =
+                    !d.active
+                      ? 'var(--muted)'
+                      : guide.tone === 'critical'
+                        ? 'color-mix(in srgb, var(--danger) 78%, var(--warn))'
+                        : 'var(--warn)';
+                  return (
+                    <li
+                      key={`${d.code}-${idx}`}
+                      className="border-none py-1.5 first:pt-0 last:pb-0"
+                    >
+                      <article
+                        className="min-w-0 rounded-xl border px-3 py-2.5"
                         style={{
-                          background: 'var(--elev)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--fg)',
+                          background: `color-mix(in srgb, ${accent} ${d.active ? '6%' : '3%'}, var(--elev))`,
+                          borderColor: `color-mix(in srgb, ${accent} ${d.active ? '28%' : '14%'}, var(--border))`,
                         }}
                       >
-                        {d.freezeFrame}
-                      </p>
-                    ) : (
-                      d.message && (
-                        <p className="mt-0.5 text-xs leading-snug" style={{ color: 'var(--muted)' }}>
-                          {d.message}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span
+                              className="inline-block h-2 w-2 shrink-0 rounded-full"
+                              style={{ background: accent }}
+                              aria-hidden="true"
+                            />
+                            <span className="text-[12.5px] leading-snug font-semibold" style={{ color: 'var(--fg)' }}>
+                              {guide.title}
+                            </span>
+                            {guide.zoneBadges.map((zb) => (
+                              <span
+                                key={zb}
+                                className="font-mono-tabular shrink-0 rounded-md px-1.5 py-0.5 text-[10px] leading-none font-semibold"
+                                style={{
+                                  background: `color-mix(in srgb, ${accent} 14%, transparent)`,
+                                  color: accent,
+                                }}
+                              >
+                                {zb}
+                              </span>
+                            ))}
+                          </div>
+                          <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                            {d.active ? 'Activ' : 'Istoric'} · {d.at}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-[11.5px] leading-snug" style={{ color: 'var(--muted)' }}>
+                          {guide.summary}
                         </p>
-                      )
-                    )}
-                  </li>
-                ))
+                        {guide.checks.length > 0 && d.active && (
+                          <ul className="mt-1.5 flex flex-col gap-1 text-[11px] leading-snug" style={{ color: 'var(--fg)' }}>
+                            {guide.checks.map((chk) => (
+                              <li key={chk} className="flex items-start gap-1.5">
+                                <span
+                                  className="mt-[5px] inline-block h-1 w-1 shrink-0 rounded-full"
+                                  style={{ background: accent }}
+                                  aria-hidden="true"
+                                />
+                                <span className="min-w-0">{chk}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {d.freezeFrame && (
+                          <AutoScrollText
+                            as="p"
+                            className="mt-1.5 font-mono-tabular text-[10px]"
+                            style={{ color: 'var(--muted)' }}
+                            title={d.freezeFrame}
+                          >
+                            Detalii: {d.freezeFrame}
+                          </AutoScrollText>
+                        )}
+                      </article>
+                    </li>
+                  );
+                })
               )}
             </ul>
 

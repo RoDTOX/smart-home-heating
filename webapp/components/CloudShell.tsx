@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { HelpCircle, Layers, LogOut, Menu, Plus, RefreshCw, Shield, Trash2, UserCog, Users, WifiOff } from 'lucide-react';
+import { AutoScrollText } from './controls';
 import {
   cloudAddMember,
   cloudChangePassword,
@@ -649,7 +650,7 @@ export const CloudTopBar: React.FC<{
       style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
     >
       <div className="border-b px-2.5 py-2" style={{ borderColor: 'var(--border)' }}>
-        <p className="truncate text-xs font-semibold">{user.email}</p>
+        <AutoScrollText as="p" className="text-xs font-semibold">{user.email}</AutoScrollText>
         {user.role === 'superadmin' && (
           <p className="mt-0.5 text-[10px] font-semibold" style={{ color: 'var(--tint-text)' }}>
             Administrator server
@@ -688,7 +689,7 @@ export const CloudTopBar: React.FC<{
                       style={{ background: d.online ? 'var(--ok)' : 'var(--muted)' }}
                       aria-hidden="true"
                     />
-                    <span className="truncate">{d.name}</span>
+                    <AutoScrollText className="min-w-0 flex-1">{d.name}</AutoScrollText>
                   </span>
                   <span className="shrink-0 text-[10px]" style={{ color: active ? 'var(--tint-text)' : 'var(--muted)' }}>
                     {formatSeenAgo(d.online, d.lastSeenSecAgo)}
@@ -1392,11 +1393,11 @@ const NearbyBoardList: React.FC<{
           style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
         >
           <div className="min-w-0">
-            <div className="truncate text-xs font-bold">{d.name || 'MySmartHome'}</div>
-            <div className="font-code truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+            <AutoScrollText as="div" className="text-xs font-bold">{d.name || 'MySmartHome'}</AutoScrollText>
+            <AutoScrollText as="div" className="font-code text-[11px]" style={{ color: 'var(--muted)' }}>
               {d.serial}
               {d.lanIp ? ` • ${d.lanIp}` : ''}
-            </div>
+            </AutoScrollText>
           </div>
           <button
             type="button"

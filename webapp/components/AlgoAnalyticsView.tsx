@@ -11,6 +11,7 @@ import {
   Sun,
   Thermometer,
 } from 'lucide-react';
+import { AutoScrollText } from './controls';
 import {
   buildAlgoResearchCsv,
   computeHumidityCompReduction,
@@ -213,7 +214,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
                 style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
               >
                 <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">Simulează 60m</span>
+                <AutoScrollText>Simulează 60m</AutoScrollText>
               </button>
             )}
             <button
@@ -223,7 +224,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
             >
               <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">Export CSV</span>
+              <AutoScrollText>Export CSV</AutoScrollText>
             </button>
           </div>
         </div>
@@ -259,7 +260,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} />
-                  <span className="truncate">{z.name}</span>
+                  <AutoScrollText>{z.name}</AutoScrollText>
                 </span>
                 <span className="font-mono-tabular shrink-0 text-[11px]" style={{ color: 'var(--muted)' }}>
                   {z.sensorOnline && z.currentTemp > 1 ? `${z.currentTemp.toFixed(1)}°` : '--.-°'} → {z.targetTemp.toFixed(1)}°
@@ -422,7 +423,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
           >
             <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
               <Droplets className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--frost)' }} aria-hidden="true" />
-              <span className="truncate">Compensări</span>
+              <AutoScrollText>Compensări</AutoScrollText>
             </div>
             <div className="font-mono-tabular mt-1 flex items-center gap-1.5 text-xs font-bold">
               <span>RH {zone.humidity > 0 ? `${Math.round(zone.humidity)}%` : '—'}:</span>
@@ -432,7 +433,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
             </div>
             <div className="mt-0.5 flex items-center gap-1 text-[11px]" style={{ color: 'var(--muted)' }}>
               <Sun className="h-3 w-3 shrink-0" style={{ color: solarActive ? 'var(--warn)' : 'var(--muted)' }} aria-hidden="true" />
-              <span className="truncate">Solar: {solarActive ? 'activ' : 'inactiv'}</span>
+              <AutoScrollText>Solar: {solarActive ? 'activ' : 'inactiv'}</AutoScrollText>
             </div>
           </div>
         </div>
