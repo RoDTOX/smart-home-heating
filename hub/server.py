@@ -1073,13 +1073,23 @@ class HubHandler(BaseHTTPRequestHandler):
                 if isinstance(manifest, dict) and manifest.get("version"):
                     hub_ver = str(manifest.get("version") or "")
                     cur_ver = str(data.get("currentVersion") or "")
-                    hub_newer = _is_newer_version(hub_ver, cur_ver)
-                    data["hubLatestVersion"] = hub_ver
+                    hub_ui_ver = str(manifest.get("uiVersion") or "")
+                    cur_ui_ver = str(data.get("uiVersion") or "")
+                    fw_newer = _is_newer_version(hub_ver, cur_ver)
+                    ui_newer = bool(
+                        hub_ui_ver
+                        and cur_ui_ver
+                        and _is_newer_version(hub_ui_ver, cur_ui_ver)
+                    )
+                    hub_newer = fw_newer or ui_newer
+                    data["hubLatestVersion"] = hub_ui_ver if (ui_newer and not fw_newer) else hub_ver
+                    data["hubLatestUiVersion"] = hub_ui_ver
                     data["hubReleaseNotes"] = str(manifest.get("notes") or "")
-                    data["hubCritical"] = bool(manifest.get("critical", False))
+                    data["hubCritical"] = bool(manifest.get("critical", False)) if fw_newer else False
                     data["hubUpdateAvailable"] = hub_newer
                     data["manifestStale"] = bool(
-                        hub_newer and str(data.get("latestVersion") or "") != hub_ver
+                        (fw_newer and str(data.get("latestVersion") or "") != hub_ver)
+                        or (ui_newer and str(data.get("latestUiVersion") or "") != hub_ui_ver)
                     )
                 self.send_json(200, data)
                 return

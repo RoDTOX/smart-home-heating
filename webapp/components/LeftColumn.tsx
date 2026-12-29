@@ -428,43 +428,33 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
   );
   const activeCount = activeHeatZones.length;
   const anyZoneCallingHeat = activeCount > 0;
-  const zonesLabel =
-    activeCount === 1
-      ? activeHeatZones[0].name
-      : `${activeCount} ${activeCount === 1 ? 'cameră' : 'camere'}`;
+  const zonesLabel = activeHeatZones.map((z) => `Z${z.id}`).join(', ');
   const manualPrefix = boiler.autoMode ? '' : 'Manual · ';
 
-  let boilerTitle = 'Centrală';
+  const boilerTitle = 'Starea centralei';
   let subText = '';
   let iconKind: 'flame' | 'clock' | 'pause' = 'pause';
 
   if (stale) {
-    boilerTitle = 'Stare necunoscută';
-    subText = `Ultima stare: ${boiler.on ? 'pornită' : 'oprită'}`;
+    subText = `Stare necunoscută · ultima: ${boiler.on ? 'pornită' : 'oprită'}`;
   } else if (boiler.on) {
-    boilerTitle = 'Încălzește';
-    subText = `${manualPrefix}${activeCount > 0 ? zonesLabel : 'Pornită manual'}`;
+    subText = `${manualPrefix}Încălzește · ${activeCount > 0 ? zonesLabel : 'manual'}`;
     iconKind = 'flame';
   } else if (boiler.overrunRemainingSec > 0 && !anyZoneCallingHeat) {
-    boilerTitle = 'Post-circulare';
-    subText = `Se răcește · ${Math.max(1, Math.ceil(boiler.overrunRemainingSec / 60))} min`;
+    subText = `Post-circulare · se răcește (${Math.max(1, Math.ceil(boiler.overrunRemainingSec / 60))} min)`;
     iconKind = 'clock';
   } else if (anyZoneCallingHeat && boiler.interlockRemainingSec > 0) {
-    boilerTitle = 'Pornește în curând';
-    subText = `Deschide circuitele · ${formatMmSs(boiler.interlockRemainingSec)}`;
+    subText = `Pornește în curând · ${formatMmSs(boiler.interlockRemainingSec)}`;
     iconKind = 'clock';
   } else if (anyZoneCallingHeat && boiler.antiCycleRemainingSec > 0) {
-    boilerTitle = 'Pauză protecție';
-    subText = `Repornește în ${formatMmSs(boiler.antiCycleRemainingSec)}`;
+    subText = `Pauză protecție · repornește în ${formatMmSs(boiler.antiCycleRemainingSec)}`;
     iconKind = 'clock';
   } else if (anyZoneCallingHeat) {
-    boilerTitle = 'Pregătire pornire';
-    subText = `Vane deschise · ${zonesLabel}`;
+    subText = `Pregătire pornire · ${zonesLabel}`;
     iconKind = 'clock';
   } else {
-    boilerTitle = 'Centrală oprită';
-    subText = `${manualPrefix}${
-      tpiTimingLabel && tpiTimingValue ? `${tpiTimingLabel} ${tpiTimingValue}` : 'Fără cerere'
+    subText = `${manualPrefix}Oprită · ${
+      tpiTimingLabel && tpiTimingValue ? `${tpiTimingLabel} ${tpiTimingValue}` : 'fără cerere'
     }`;
     iconKind = 'pause';
   }
@@ -475,22 +465,30 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
       className={`sh-card sh-wall-pad flex items-center justify-between gap-2 px-3 py-2.5 ${isHeating ? 'sh-boiler-heating' : ''} ${className}`}
       aria-label="Stare centrală termică"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <div
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"
+          className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 ${
+            isHeating ? 'sh-heat-inner-glow' : ''
+          }`}
           style={{
-            background: 'var(--elev)',
-            borderColor: boiler.on && !stale ? 'var(--heat)' : 'var(--border)',
-            color: boiler.on && !stale ? 'var(--heat)' : iconKind === 'clock' ? 'var(--warn)' : 'var(--idle)',
+            background: isHeating ? undefined : 'var(--elev)',
+            borderColor: isHeating
+              ? 'var(--heat)'
+              : iconKind === 'clock' && !stale
+                ? 'color-mix(in srgb, var(--warn) 55%, var(--border))'
+                : 'var(--border)',
+            color: isHeating ? 'var(--heat)' : iconKind === 'clock' ? 'var(--warn)' : 'var(--idle)',
           }}
         >
-          {iconKind === 'flame' ? (
-            <Flame className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
-          ) : iconKind === 'clock' ? (
-            <Clock className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
-          ) : (
-            <PauseCircle className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
-          )}
+          <span className={`flex ${isHeating ? 'sh-ring-full-icon' : ''}`}>
+            {iconKind === 'flame' ? (
+              <Flame className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+            ) : iconKind === 'clock' ? (
+              <Clock className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+            ) : (
+              <PauseCircle className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+            )}
+          </span>
         </div>
         <div className="min-w-0 flex-1">
           <div

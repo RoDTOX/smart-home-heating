@@ -137,13 +137,9 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
       ringFillPct = Math.max(8, dutyPct);
     }
   }
-  const ringCircumference = 135.09;
-  const ringDashOffset = ringCircumference * (1 - ringFillPct / 100);
-  const showLoadingTip = isActivelyHeating && ringFillPct > 0 && ringFillPct < 100;
+  const rectPathLen = 100;
+  const rectDashOffset = rectPathLen * (1 - ringFillPct / 100);
   const isRingFullHeat = isActivelyHeating && ringFillPct >= 100;
-  const tipAngle = (ringFillPct / 100) * Math.PI * 2;
-  const tipX = 24 + 21.5 * Math.cos(tipAngle);
-  const tipY = 24 + 21.5 * Math.sin(tipAngle);
   const steadyTone = !isActivelyHeating && !zone.frostActive && !zone.windowOpen && zone.sensorOnline;
   const statusColor = stale || !zone.enabled ? 'var(--muted)' : noEffectActive ? 'var(--warn)' : steadyTone ? 'var(--idle)' : vis.accentVar;
   let statusText = 'Temperatură atinsă';
@@ -187,9 +183,16 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
       >
         <div className="flex w-full items-center justify-between gap-2 sm:gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          {/* Functional TPI Duty & Zone State Dial */}
+          {/* Functional TPI Duty & Zone State Dial (rounded square, inner glow) */}
           <div
-            className="relative flex h-[48px] w-[48px] shrink-0 items-center justify-center sm:h-[52px] sm:w-[52px]"
+            className={`relative flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-[14px] sm:h-[52px] sm:w-[52px] sm:rounded-[15px] ${
+              isActivelyHeating ? 'sh-heat-inner-glow' : ''
+            }`}
+            style={{
+              background: isActivelyHeating
+                ? undefined
+                : 'color-mix(in srgb, var(--elev) 55%, transparent)',
+            }}
             title={
               isActivelyHeating
                 ? `Ciclu activ: ${dutyPct}% (${Math.round(zone.duty * 60)} min/h)`
@@ -198,65 +201,44 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
           >
             <svg
               viewBox="0 0 48 48"
-              className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+              className="pointer-events-none absolute inset-0 h-full w-full"
               aria-hidden="true"
             >
-              <circle
-                cx="24"
-                cy="24"
-                r="21.5"
-                fill={isActivelyHeating ? 'color-mix(in srgb, var(--heat) 10%, var(--surface))' : 'var(--elev)'}
-                fillOpacity={isActivelyHeating ? '1' : '0.5'}
+              <rect
+                x="2.25"
+                y="2.25"
+                width="43.5"
+                height="43.5"
+                rx="12"
+                ry="12"
+                fill="none"
                 stroke="var(--border)"
-                strokeWidth="3"
-                strokeDasharray={steadyTone || stale ? '2.7 2.7' : undefined}
+                strokeWidth="2.8"
+                strokeDasharray={steadyTone || stale ? '2.8 2.8' : undefined}
               />
               {ringFillPct > 0 && (
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="21.5"
+                <rect
+                  x="2.25"
+                  y="2.25"
+                  width="43.5"
+                  height="43.5"
+                  rx="12"
+                  ry="12"
+                  pathLength={rectPathLen}
                   fill="none"
                   stroke={vis.accentVar}
-                  strokeWidth={isRingFullHeat ? '3.8' : '3.5'}
+                  strokeWidth={isRingFullHeat ? '3.4' : '3.1'}
                   strokeLinecap="round"
-                  strokeDasharray={ringCircumference}
-                  strokeDashoffset={ringDashOffset}
-                  className={isRingFullHeat ? 'sh-ring-full-glow' : sensorAcquiring ? 'sh-ota-spin' : undefined}
-                  style={
-                    sensorAcquiring
-                      ? {
-                          transformOrigin: '24px 24px',
-                          animationDuration: '1800ms',
-                          transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)',
-                        }
-                      : { transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)' }
-                  }
+                  strokeDasharray={rectPathLen}
+                  strokeDashoffset={rectDashOffset}
+                  className={isRingFullHeat ? 'sh-ring-full-glow' : sensorAcquiring ? 'animate-pulse' : undefined}
+                  style={{ transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)' }}
                 />
-              )}
-              {showLoadingTip && (
-                <>
-                  <circle
-                    cx={tipX}
-                    cy={tipY}
-                    r="4.4"
-                    fill={vis.accentVar}
-                    className="sh-ring-dot-halo"
-                  />
-                  <circle
-                    cx={tipX}
-                    cy={tipY}
-                    r="2.4"
-                    fill="#fff"
-                    stroke={vis.accentVar}
-                    strokeWidth="1.2"
-                  />
-                </>
               )}
             </svg>
 
             <span
-              className={`relative z-10 flex ${isRingFullHeat ? 'sh-ring-full-icon' : sensorAcquiring ? 'animate-pulse' : ''}`}
+              className={`relative z-10 flex ${isActivelyHeating ? 'sh-ring-full-icon' : sensorAcquiring ? 'animate-pulse' : ''}`}
               style={{ color: statusColor }}
             >
               <StatusIcon kind={stale ? 'clock' : vis.icon} className="h-5 w-5" />

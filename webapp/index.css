@@ -678,33 +678,52 @@ body {
   animation: sh-ring-dot-halo 1.5s ease-in-out infinite;
 }
 
-@keyframes sh-ring-full-glow {
+@keyframes sh-heat-inner-pulse {
   0%, 100% {
-    filter: drop-shadow(0 0 2px var(--heat));
-    opacity: 0.92;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--heat) 20%, transparent),
+                inset 0 0 10px -2px color-mix(in srgb, var(--heat) 24%, transparent);
+    background-color: color-mix(in srgb, var(--heat) 7%, var(--surface));
   }
   50% {
-    filter: drop-shadow(0 0 6px var(--heat));
-    opacity: 1;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--heat) 38%, transparent),
+                inset 0 0 16px 0 color-mix(in srgb, var(--heat) 34%, transparent);
+    background-color: color-mix(in srgb, var(--heat) 13%, var(--surface));
   }
+}
+
+.sh-heat-inner-glow {
+  animation: sh-heat-inner-pulse 2.8s ease-in-out infinite;
 }
 
 .sh-ring-full-glow {
-  animation: sh-ring-full-glow 2.2s ease-in-out infinite;
+  opacity: 0.96;
 }
 
 .sh-ring-full-icon {
-  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--heat) 65%, transparent));
+  animation: sh-heat-icon-pulse 2.8s ease-in-out infinite;
+}
+
+@keyframes sh-heat-icon-pulse {
+  0%, 100% {
+    opacity: 0.86;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+[data-mode="light"] .sh-heat-inner-glow {
+  animation: sh-heat-inner-pulse 3.2s ease-in-out infinite;
 }
 
 [data-mode="light"] .sh-ring-full-glow {
-  animation: none;
-  filter: none;
   opacity: 0.95;
 }
 
 [data-mode="light"] .sh-ring-full-icon {
-  filter: none;
+  animation: sh-heat-icon-pulse 3.2s ease-in-out infinite;
 }
 
 /* ============================================================================
@@ -736,6 +755,8 @@ body {
   .sh-sync-dot,
   .sh-ring-dot-halo,
   .sh-ring-full-glow,
+  .sh-ring-full-icon,
+  .sh-heat-inner-glow,
   .sh-boiler-heating {
     animation: none !important;
   }

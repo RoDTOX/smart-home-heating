@@ -977,7 +977,17 @@ export const App: React.FC = () => {
     };
     if (!otaBusy) {
       void loadOta();
-      return;
+      // Keep checking periodically & on tab focus so newly published updates appear without manual refresh
+      const idleId = setInterval(() => void loadOta(), 30_000);
+      const onVis = () => {
+        if (document.visibilityState === 'visible') void loadOta();
+      };
+      document.addEventListener('visibilitychange', onVis);
+      return () => {
+        cancelled = true;
+        clearInterval(idleId);
+        document.removeEventListener('visibilitychange', onVis);
+      };
     }
     const id = setInterval(() => void loadOta(), 1000);
     return () => {
