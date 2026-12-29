@@ -9,6 +9,7 @@ import {
   FileText,
   Flame,
   HelpCircle,
+  Info,
   KeyRound,
   Layers,
   LineChart,
@@ -299,6 +300,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   }, [techMode, tab]);
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
   const [paramError, setParamError] = useState<string | null>(null);
+  const [openParamInfo, setOpenParamInfo] = useState<string | null>(null);
   const [coordsDraft, setCoordsDraft] = useState<string | null>(null);
   const [showManualCoords, setShowManualCoords] = useState(false);
   const [cityQuery, setCityQuery] = useState('');
@@ -915,9 +917,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
           >
             <div>
               <div className="flex items-center justify-between gap-2">
-                <label htmlFor={`param-${spec.key}`} className="text-xs font-bold">
-                  {spec.label}
-                </label>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <label htmlFor={`param-${spec.key}`} className="text-xs font-bold">
+                    {spec.label}
+                  </label>
+                  <button
+                    type="button"
+                    aria-label={`Detalii pentru ${spec.label}`}
+                    aria-expanded={openParamInfo === spec.key}
+                    onClick={() => setOpenParamInfo((cur) => (cur === spec.key ? null : spec.key))}
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                    style={{ color: openParamInfo === spec.key ? 'var(--tint)' : 'var(--muted)' }}
+                  >
+                    <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
                 {spec.safetyCritical && (
                   <span
                     className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase"
@@ -927,9 +941,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-                {spec.description}
-              </p>
+              {openParamInfo === spec.key && (
+                <div
+                  className="mt-1.5 rounded-lg border px-2.5 py-2 text-[11px] leading-snug"
+                  style={{
+                    background: 'var(--surface)',
+                    borderColor: 'color-mix(in srgb, var(--tint) 38%, var(--border))',
+                    color: 'var(--fg)',
+                  }}
+                >
+                  {spec.description}
+                  <div className="mt-1 font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                    Interval: {spec.min}–{spec.max} {spec.unit} · Implicit: {spec.defaultValue} {spec.unit}
+                  </div>
+                </div>
+              )}
+              {openParamInfo !== spec.key && (
+                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {spec.description}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -1225,10 +1256,37 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
               >
                 <div>
-                  <div className="text-xs font-bold">{spec.label}</div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="text-xs font-bold">{spec.label}</div>
+                    <button
+                      type="button"
+                      aria-label={`Detalii pentru ${spec.label}`}
+                      aria-expanded={openParamInfo === `gas-${spec.key}`}
+                      onClick={() => setOpenParamInfo((cur) => (cur === `gas-${spec.key}` ? null : `gas-${spec.key}`))}
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                      style={{ color: openParamInfo === `gas-${spec.key}` ? 'var(--tint)' : 'var(--muted)' }}
+                    >
+                      <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
                   <div className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
                     {spec.min}–{spec.max} {spec.unit}
                   </div>
+                  {openParamInfo === `gas-${spec.key}` && (
+                    <div
+                      className="mt-1.5 rounded-lg border px-2 py-1.5 text-[11px] leading-snug"
+                      style={{
+                        background: 'var(--surface)',
+                        borderColor: 'color-mix(in srgb, var(--tint) 38%, var(--border))',
+                        color: 'var(--fg)',
+                      }}
+                    >
+                      {spec.description}
+                      <div className="mt-0.5 font-mono-tabular text-[10px]" style={{ color: 'var(--muted)' }}>
+                        Implicit: {spec.defaultValue} {spec.unit}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-1 sm:gap-1.5">
                   <input

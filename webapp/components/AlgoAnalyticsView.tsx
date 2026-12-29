@@ -33,7 +33,7 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
   onSelectZone,
   onRunTpiLearningCycle,
 }) => {
-  const [selectedZoneId, setSelectedZoneId] = useState<number>(state.zones[2]?.id ?? state.zones[0]?.id ?? 1);
+  const [selectedZoneId, setSelectedZoneId] = useState<number>(state.zones[0]?.id ?? 1);
   const [hoverCycleIdx, setHoverCycleIdx] = useState<number | null>(null);
   const [hoverStackIdx, setHoverStackIdx] = useState<number | null>(null);
   const [hoverHeatIdx, setHoverHeatIdx] = useState<number | null>(null);
@@ -270,14 +270,49 @@ export const AlgoAnalyticsView: React.FC<AlgoAnalyticsViewProps> = ({
         </div>
 
         {/* 6 Live KPI Summary Tiles */}
-        {!hasHist ? (
+        {!hasHist && (
           <div
-            className="mt-4 rounded-xl border p-4 text-xs"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+            className="mt-4 rounded-xl border p-3.5 text-xs"
+            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
-            Nu există date algoritmice disponibile pentru zona selectată ({zone.name}). Selectează altă zonă mai sus.
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>Exterior</div>
+                <div className="font-mono-tabular mt-0.5 text-sm font-bold">
+                  {state.weather.temp.toFixed(1)}°C
+                </div>
+              </div>
+              <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>Eroare (țintă − actual)</div>
+                <div className="font-mono-tabular mt-0.5 text-sm font-bold">
+                  {(zone.targetTemp - zone.currentTemp) >= 0 ? '+' : ''}
+                  {(zone.targetTemp - zone.currentTemp).toFixed(1)}°C
+                </div>
+              </div>
+              <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>Duty TPI activ</div>
+                <div className="font-mono-tabular mt-0.5 text-sm font-bold" style={{ color: zone.valveOpen ? 'var(--heat)' : 'var(--idle)' }}>
+                  {Math.round(zone.duty * 100)}% ({Math.round(zone.duty * 60)} min/h)
+                </div>
+              </div>
+              <div className="rounded-lg border p-2.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>Pre-încălzire / RH</div>
+                <div className="font-mono-tabular mt-0.5 text-sm font-bold">
+                  ~{preHeatMin}m · -{rhReduction.toFixed(1)}%
+                </div>
+              </div>
+            </div>
+            <div className="mt-2.5 grid grid-cols-3 gap-2 text-[11px] font-mono-tabular" style={{ color: 'var(--muted)' }}>
+              <span>P (eroare): <strong style={{ color: 'var(--fg)' }}>{breakdown.pTermPct.toFixed(1)}%</strong></span>
+              <span>Vreme: <strong style={{ color: 'var(--fg)' }}>{breakdown.weatherCompPct.toFixed(1)}%</strong></span>
+              <span>Tăiere overshoot: <strong style={{ color: 'var(--fg)' }}>{(zone.targetTemp + state.params.hysteresis).toFixed(1)}°C</strong></span>
+            </div>
+            <p className="mt-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+              Valorile live sunt calculate din telemetria curentă a plăcii. Graficul complet cu istoricul ciclurilor TPI (ultimele cicluri memorate) este disponibil în rețeaua locală (LAN) — pe Cloud placa nu sincronizează încă snapshot-ul <code>algo</code>.
+            </p>
           </div>
-        ) : (
+        )}
+        {hasHist && (
         <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           <div
             className="rounded-xl border p-3"

@@ -148,14 +148,14 @@ export const PARAM_SPECS: ParamSpec[] = [
   },
   {
     key: 'hysteresis',
-    label: 'Histerezis global',
+    label: 'Prag tăiere depășire țintă (overshoot)',
     unit: '°C',
     min: 0.1,
     max: 1.0,
     step: 0.1,
     defaultValue: 0.3,
     safetyCritical: false,
-    description: 'Prag de decupare supratemperatură peste țintă în ciclul TPI.',
+    description: 'Nu este histerezis clasic ON/OFF. TPI modulează continuu; dacă camera trece peste țintă + această valoare, taie vana imediat și reduce termenul I.',
   },
   {
     key: 'windowThreshold',
@@ -221,7 +221,7 @@ export const PARAM_SPECS: ParamSpec[] = [
     step: 0.05,
     defaultValue: 0.6,
     safetyCritical: false,
-    description: 'Debit de referință folosit înainte de calibrarea din citirile contorului.',
+    description: 'Valoare de pornire (fallback) folosita DOAR pana calibrezi centrala din 2 citiri ale contorului. Dupa calibrare se foloseste debitul real masurat; nu afecteaza incalzirea, ci doar estimarea consumului in m³/Lei.',
   },
 ];
 
