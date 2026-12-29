@@ -462,12 +462,20 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
   const isHeating = boiler.on && !stale;
   return (
     <section
-      className={`sh-card sh-wall-pad flex items-center justify-between gap-2 px-3 py-2.5 ${isHeating ? 'sh-boiler-heating' : ''} ${className}`}
+      className={`sh-card sh-wall-pad flex items-center justify-between gap-2 px-3 py-3 ${isHeating ? 'sh-boiler-heating' : ''} ${className}`}
+      style={
+        isHeating
+          ? {
+              background:
+                'linear-gradient(135deg, color-mix(in srgb, var(--heat) 9%, var(--surface)) 0%, var(--surface) 64%)',
+            }
+          : undefined
+      }
       aria-label="Stare centrală termică"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <div
-          className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 ${
+          className={`flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 ${
             isHeating ? 'sh-heat-inner-glow' : ''
           }`}
           style={{
@@ -482,24 +490,26 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
         >
           <span className={`flex ${isHeating ? 'sh-ring-full-icon' : ''}`}>
             {iconKind === 'flame' ? (
-              <Flame className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+              <Flame className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
             ) : iconKind === 'clock' ? (
-              <Clock className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+              <Clock className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
             ) : (
-              <PauseCircle className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+              <PauseCircle className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
             )}
           </span>
         </div>
         <div className="min-w-0 flex-1">
           <div
-            className="truncate text-[13px] leading-tight font-bold tracking-[-0.015em]"
+            className="truncate text-[13.5px] leading-tight font-bold tracking-[-0.015em]"
             title={`${boilerTitle} · ${subText}`}
           >
             {boilerTitle}
           </div>
           <div
-            className="mt-0.5 truncate text-[11px] leading-tight"
-            style={{ color: 'var(--muted)' }}
+            className="mt-0.5 truncate text-[12px] leading-tight font-medium"
+            style={{
+              color: isHeating ? 'color-mix(in srgb, var(--heat) 72%, var(--fg))' : 'var(--muted)',
+            }}
             title={subText}
           >
             {subText}

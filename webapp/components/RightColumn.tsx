@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, ChevronDown, Trash2, WifiOff } from 'lucide-react';
+import { Activity, AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, Lightbulb, Sparkles, Trash2, WifiOff } from 'lucide-react';
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
+import { computeSystemInsights } from '../engine/systemInsights';
 import type { HeatingSystemState } from '../engine/types';
 import { GlobalTelemetryChart } from './Charts';
 import { HoldToConfirmButton } from './controls';
@@ -103,6 +104,30 @@ export const RightColumn: React.FC<RightColumnProps> = ({
       window.removeEventListener('resize', updateEventsFade);
     };
   }, [systemOpen, visibleEvents.length, updateEventsFade]);
+  const insights = React.useMemo(() => computeSystemInsights(state, stale), [state, stale]);
+  const actionCount = insights.filter((i) => i.severity === 'action').length;
+  const watchCount = insights.filter((i) => i.severity === 'watch').length;
+  const alertInsightCount = actionCount + watchCount;
+  const [insightsOpen, setInsightsOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(getCollapsibleKey('shh-ui-insights-open'));
+      if (saved === '1' || saved === '0') return saved === '1';
+    } catch {
+      // ignore
+    }
+    return alertInsightCount > 0 || isDesktopExpandedViewport();
+  });
+  const [showAllInsights, setShowAllInsights] = useState(false);
+  const handleToggleInsights = () => {
+    const next = !insightsOpen;
+    setInsightsOpen(next);
+    try {
+      localStorage.setItem(getCollapsibleKey('shh-ui-insights-open'), next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  };
+  const visibleInsights = showAllInsights ? insights : insights.slice(0, 3);
   const hasDangerAlert = visibleDtcs.some((d) => d.active && d.severity === 'danger');
   const hasWarnAlert = visibleDtcs.some((d) => d.active && d.severity === 'warn');
   const chartEmpty =
@@ -195,6 +220,145 @@ export const RightColumn: React.FC<RightColumnProps> = ({
               </span>
             </div>
           </>
+        )}
+      </section>
+
+      {/* Smart Advisor Feedback (before DTCs) */}
+      <section id="sh-smart-feedback" className="sh-card sh-wall-pad p-4" aria-label="Feedback inteligent">
+        <button
+          type="button"
+          onClick={handleToggleInsights}
+          aria-expanded={insightsOpen}
+          className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
+        >
+          <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+            <Sparkles
+              className="h-4 w-4 shrink-0"
+              strokeWidth={1.75}
+              style={{
+                color: stale
+                  ? 'var(--muted)'
+                  : actionCount > 0
+                    ? 'var(--warn)'
+                    : watchCount > 0
+                      ? 'var(--tint)'
+                      : 'var(--ok)',
+              }}
+              aria-hidden="true"
+            />
+            <span className="truncate">Feedback inteligent</span>
+          </h2>
+          <div className="flex shrink-0 items-center gap-2">
+            {!insightsOpen && (
+              <span
+                className="font-mono-tabular text-xs font-semibold"
+                style={{
+                  color: stale
+                    ? 'var(--muted)'
+                    : actionCount > 0
+                      ? 'var(--warn)'
+                      : watchCount > 0
+                        ? 'var(--tint-text)'
+                        : 'var(--ok)',
+                }}
+              >
+                {stale
+                  ? 'Offline'
+                  : alertInsightCount > 0
+                    ? `${alertInsightCount} ${alertInsightCount === 1 ? 'sugestie' : 'sugestii'}`
+                    : 'Optim'}
+              </span>
+            )}
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 transition-transform duration-200 ${insightsOpen ? 'rotate-180' : ''}`}
+              strokeWidth={1.75}
+              style={{ color: 'var(--muted)' }}
+              aria-hidden="true"
+            />
+          </div>
+        </button>
+
+        {insightsOpen && (
+          <div className="sh-wall-mt mt-3 flex min-w-0 flex-col gap-2">
+            {visibleInsights.map((item) => {
+              const accent =
+                item.severity === 'action'
+                  ? 'var(--warn)'
+                  : item.severity === 'positive'
+                    ? 'var(--ok)'
+                    : 'var(--tint)';
+              const ItemIcon =
+                item.severity === 'action'
+                  ? AlertCircle
+                  : item.severity === 'positive'
+                    ? CheckCircle2
+                    : Lightbulb;
+              return (
+                <article
+                  key={item.id}
+                  className="min-w-0 rounded-xl border px-3 py-2.5"
+                  style={{
+                    background: `color-mix(in srgb, ${accent} 6%, var(--elev))`,
+                    borderColor: `color-mix(in srgb, ${accent} 24%, var(--border))`,
+                  }}
+                >
+                  <div className="flex items-start gap-2">
+                    <ItemIcon
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                      strokeWidth={2}
+                      style={{ color: accent }}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[12.5px] leading-snug font-semibold" style={{ color: 'var(--fg)' }}>
+                          {item.title}
+                        </span>
+                        {item.badge && (
+                          <span
+                            className="font-mono-tabular shrink-0 rounded-md px-1.5 py-0.5 text-[10px] leading-none font-semibold"
+                            style={{
+                              background: `color-mix(in srgb, ${accent} 14%, transparent)`,
+                              color: accent === 'var(--tint)' ? 'var(--tint-text)' : accent,
+                            }}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11.5px] leading-snug" style={{ color: 'var(--muted)' }}>
+                        {item.detail}
+                      </p>
+                      {item.checks && item.checks.length > 0 && (
+                        <ul className="mt-1.5 flex flex-col gap-1 text-[11px] leading-snug" style={{ color: 'var(--fg)' }}>
+                          {item.checks.map((chk) => (
+                            <li key={chk} className="flex items-start gap-1.5">
+                              <span
+                                className="mt-[5px] inline-block h-1 w-1 shrink-0 rounded-full"
+                                style={{ background: accent }}
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0">{chk}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+            {insights.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setShowAllInsights((v) => !v)}
+                className="sh-spring-tap self-start rounded-lg px-2 py-1 text-[11px] font-semibold"
+                style={{ color: 'var(--tint-text)' }}
+              >
+                {showAllInsights ? 'Arată mai puține' : `Vezi toate (${insights.length})`}
+              </button>
+            )}
+          </div>
         )}
       </section>
 

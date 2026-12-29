@@ -141,7 +141,17 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   const rectDashOffset = rectPathLen * (1 - ringFillPct / 100);
   const isRingFullHeat = isActivelyHeating && ringFillPct >= 100;
   const steadyTone = !isActivelyHeating && !zone.frostActive && !zone.windowOpen && zone.sensorOnline;
-  const statusColor = stale || !zone.enabled ? 'var(--muted)' : noEffectActive ? 'var(--warn)' : steadyTone ? 'var(--idle)' : vis.accentVar;
+  const statusColor =
+    stale || !zone.enabled
+      ? 'var(--muted)'
+      : noEffectActive
+        ? 'var(--warn)'
+        : steadyTone
+          ? 'var(--idle)'
+          : isActivelyHeating && !zone.frostActive
+            ? 'color-mix(in srgb, var(--heat) 76%, var(--fg))'
+            : vis.accentVar;
+  const strongStatusText = zone.frostActive || noEffectActive || (!zone.sensorOnline && !sensorAcquiring);
   let statusText = 'Temperatură atinsă';
   if (stale) statusText = 'Ultima stare cunoscută';
   else if (zone.frostActive) statusText = 'Protecție anti-îngheț';
@@ -185,8 +195,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           {/* Functional TPI Duty & Zone State Dial (rounded square, inner glow) */}
           <div
-            className={`relative flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-[14px] sm:h-[52px] sm:w-[52px] sm:rounded-[15px] ${
-              isActivelyHeating ? 'sh-heat-inner-glow' : ''
+            className={`relative flex h-[42px] w-[42px] shrink-0 items-center justify-center overflow-hidden rounded-[12px] sm:h-[46px] sm:w-[46px] sm:rounded-[13px] ${
+              isActivelyHeating ? 'sh-zone-inner-glow' : ''
             }`}
             style={{
               background: isActivelyHeating
@@ -213,7 +223,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 ry="12"
                 fill="none"
                 stroke="var(--border)"
-                strokeWidth="2.8"
+                strokeWidth="2.6"
                 strokeDasharray={steadyTone || stale ? '2.8 2.8' : undefined}
               />
               {ringFillPct > 0 && (
@@ -226,22 +236,26 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   ry="12"
                   pathLength={rectPathLen}
                   fill="none"
-                  stroke={vis.accentVar}
-                  strokeWidth={isRingFullHeat ? '3.4' : '3.1'}
+                  stroke={
+                    isActivelyHeating && !zone.frostActive
+                      ? 'color-mix(in srgb, var(--heat) 68%, var(--border))'
+                      : vis.accentVar
+                  }
+                  strokeWidth={isActivelyHeating ? '2.5' : '2.6'}
                   strokeLinecap="round"
                   strokeDasharray={rectPathLen}
                   strokeDashoffset={rectDashOffset}
-                  className={isRingFullHeat ? 'sh-ring-full-glow' : sensorAcquiring ? 'animate-pulse' : undefined}
+                  className={sensorAcquiring ? 'animate-pulse' : undefined}
                   style={{ transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)' }}
                 />
               )}
             </svg>
 
             <span
-              className={`relative z-10 flex ${isActivelyHeating ? 'sh-ring-full-icon' : sensorAcquiring ? 'animate-pulse' : ''}`}
+              className={`relative z-10 flex ${sensorAcquiring ? 'animate-pulse' : ''}`}
               style={{ color: statusColor }}
             >
-              <StatusIcon kind={stale ? 'clock' : vis.icon} className="h-5 w-5" />
+              <StatusIcon kind={stale ? 'clock' : vis.icon} className="h-[18px] w-[18px]" />
             </span>
           </div>
 
@@ -294,7 +308,9 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         </div>
         </div>
         <div
-          className="font-mono-tabular w-full text-center text-xs leading-snug font-semibold sm:text-[12.5px]"
+          className={`font-mono-tabular w-full text-center text-xs leading-snug sm:text-[12.5px] ${
+            strongStatusText ? 'font-semibold' : 'font-medium'
+          }`}
           style={{ color: statusColor }}
         >
           {statusText}

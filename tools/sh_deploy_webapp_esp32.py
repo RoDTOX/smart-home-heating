@@ -141,6 +141,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Pack and upload React webapp to ESP32 LittleFS.")
     parser.add_argument("--skip-build", action="store_true", help="Skip npm run build and pack existing dist/")
     parser.add_argument("--pack-only", action="store_true", help="Write .pio/build/index.html.gz without uploading")
+    parser.add_argument("--ui-version", default="", help="Override UI version (default: computed from git commits today)")
     args = parser.parse_args()
 
     if not args.skip_build:
@@ -170,7 +171,7 @@ def main() -> int:
         print("Error: set SH_OTA_USER/SH_OTA_PASS or define OTA_USER/OTA_PASS in include/secrets.h")
         return 1
 
-    ui_ver = compute_ui_version()
+    ui_ver = args.ui_version.strip() or compute_ui_version()
     params = {"uiVersion": ui_ver} if ui_ver and ui_ver != "unknown" else None
     r = None
     for u, p in candidates:
