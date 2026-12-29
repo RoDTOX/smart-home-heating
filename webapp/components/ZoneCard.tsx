@@ -10,6 +10,7 @@ import {
   Plus,
   Power,
   PowerOff,
+  Radio,
   RotateCcw,
   Snowflake,
   Wind,
@@ -37,6 +38,8 @@ interface ZoneCardProps {
   /** Board not answering: values are the last known ones, commands are blocked */
   stale?: boolean;
   noEffectActive?: boolean;
+  /** True during post-reboot / initial BLE acquisition window (calm green, not an error/DTC) */
+  sensorAcquiring?: boolean;
   historyLoading?: boolean;
   onToggleExpand: () => void;
   onSetTarget: (target: number) => void;
@@ -45,18 +48,31 @@ interface ZoneCardProps {
   onResumeWindow: () => void;
 }
 
-type StatusIconKind = 'flame' | 'wind' | 'alert' | 'snow' | 'clock' | 'check' | 'off';
+type StatusIconKind = 'flame' | 'wind' | 'alert' | 'acquiring' | 'snow' | 'clock' | 'check' | 'off';
 
-function getStatusVisual(zone: ZoneState): { accentVar: string; icon: StatusIconKind } {
+function getStatusVisual(zone: ZoneState, sensorAcquiring = false): { accentVar: string; icon: StatusIconKind } {
   if (zone.frostActive) return { accentVar: 'var(--frost)', icon: 'snow' };
   if (!zone.enabled) return { accentVar: 'var(--muted)', icon: 'off' };
-  if (!zone.sensorOnline) return { accentVar: 'var(--danger)', icon: 'alert' };
+  if (!zone.sensorOnline) {
+    return sensorAcquiring
+      ? { accentVar: 'var(--ok)', icon: 'acquiring' }
+      : { accentVar: 'var(--danger)', icon: 'alert' };
+  }
   if (zone.windowOpen) return { accentVar: 'var(--warn)', icon: 'wind' };
   if (zone.valveOpen) return { accentVar: 'var(--heat)', icon: 'flame' };
   return { accentVar: 'var(--idle)', icon: zone.targetTemp - zone.currentTemp > 0.05 ? 'clock' : 'check' };
 }
 
-const STATUS_ICONS = { flame: Flame, wind: Wind, alert: AlertTriangle, snow: Snowflake, clock: Clock, check: Check, off: PowerOff };
+const STATUS_ICONS = {
+  flame: Flame,
+  wind: Wind,
+  alert: AlertTriangle,
+  acquiring: Radio,
+  snow: Snowflake,
+  clock: Clock,
+  check: Check,
+  off: PowerOff,
+};
 
 function StatusIcon({ kind, className }: { kind: StatusIconKind; className: string }) {
   const Icon = STATUS_ICONS[kind];
@@ -70,6 +86,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   expanded,
   stale = false,
   noEffectActive = false,
+  sensorAcquiring = false,
   historyLoading = false,
   onToggleExpand,
   onSetTarget,
@@ -80,7 +97,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   const [chartOpen, setChartOpen] = useState(false);
   const tempValid = zone.sensorOnline && zone.currentTemp > 1;
   const tempDisplay = tempValid ? zone.currentTemp.toFixed(1) : '--.-';
-  const vis = getStatusVisual(zone);
+  const vis = getStatusVisual(zone, sensorAcquiring);
   const eta = computeHeatUpEta(zone, outdoorTemp);
   const dutyPct = Math.round(zone.duty * 100);
 
@@ -104,7 +121,9 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   const isActivelyHeating = !stale && zone.enabled && (zone.frostActive || (zone.valveOpen && zone.duty > 0));
   let ringFillPct = 0;
   if (!stale && zone.enabled) {
-    if (zone.frostActive || zone.windowOpen || !zone.sensorOnline) {
+    if (sensorAcquiring) {
+      ringFillPct = 30;
+    } else if (zone.frostActive || zone.windowOpen || !zone.sensorOnline) {
       ringFillPct = 100;
     } else if (isActivelyHeating) {
       if (dutyPct >= 99) {
@@ -131,7 +150,11 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   if (stale) statusText = 'Ultima stare cunoscută';
   else if (zone.frostActive) statusText = 'Protecție anti-îngheț';
   else if (!zone.enabled) statusText = 'Zonă dezactivată';
-  else if (!zone.sensorOnline) statusText = 'Senzor fără semnal · regim de rezervă';
+  else if (!zone.sensorOnline) {
+    statusText = sensorAcquiring
+      ? 'Se achiziționează datele senzorului…'
+      : 'Senzor fără semnal · regim de rezervă';
+  }
   else if (noEffectActive) statusText = 'Fără efect termic · fail-safe 20% (re-evaluare la 6h)';
   else if (zone.windowOpen) statusText = `Fereastră deschisă · ${formatMmSs(zone.windowPauseRemainingSec)}`;
   else if (zone.valveOpen) {
@@ -159,7 +182,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
         type="button"
         onClick={onToggleExpand}
         aria-expanded={expanded}
-        aria-label={`${zone.name}, ${tempValid ? `${tempDisplay} grade Celsius` : 'senzor indisponibil'}, ${statusText}`}
+        aria-label={`${zone.name}, ${tempValid ? `${tempDisplay} grade Celsius` : sensorAcquiring ? 'se achiziționează datele' : 'senzor indisponibil'}, ${statusText}`}
         className="sh-wall-zone-btn sh-spring-tap relative z-10 flex w-full flex-col gap-1.5 px-3 py-3 text-left sm:px-4"
       >
         <div className="flex w-full items-center justify-between gap-2 sm:gap-3">
@@ -199,8 +222,16 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   strokeLinecap="round"
                   strokeDasharray={ringCircumference}
                   strokeDashoffset={ringDashOffset}
-                  className={isRingFullHeat ? 'sh-ring-full-glow' : undefined}
-                  style={{ transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+                  className={isRingFullHeat ? 'sh-ring-full-glow' : sensorAcquiring ? 'sh-ota-spin' : undefined}
+                  style={
+                    sensorAcquiring
+                      ? {
+                          transformOrigin: '24px 24px',
+                          animationDuration: '1800ms',
+                          transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        }
+                      : { transition: 'stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1)' }
+                  }
                 />
               )}
               {showLoadingTip && (
@@ -225,7 +256,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             </svg>
 
             <span
-              className={`relative z-10 flex ${isRingFullHeat ? 'sh-ring-full-icon' : ''}`}
+              className={`relative z-10 flex ${isRingFullHeat ? 'sh-ring-full-icon' : sensorAcquiring ? 'animate-pulse' : ''}`}
               style={{ color: statusColor }}
             >
               <StatusIcon kind={stale ? 'clock' : vis.icon} className="h-5 w-5" />

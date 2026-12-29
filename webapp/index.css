@@ -213,6 +213,20 @@ body {
   }
 }
 
+.sh-modal-in {
+  animation: sh-modal-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sh-ota-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sh-ota-spin {
+  animation: sh-ota-spin 900ms linear infinite;
+}
+
 .sh-popover-in {
   transform-origin: top right;
   animation: sh-popover-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;

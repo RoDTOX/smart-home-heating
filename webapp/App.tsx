@@ -13,6 +13,7 @@ import { ScheduleView } from './components/ScheduleView';
 import { UserGuideModal } from './components/UserGuideModal';
 import { WeatherBackdrop } from './components/WeatherBackdrop';
 import { ZoneCard } from './components/ZoneCard';
+import { OtaInstallModal, type OtaModalPhase } from './components/OtaInstallModal';
 import type { AssistantToolContext } from './engine/assistantTools';
 import {
   APP_UI_LABEL,
@@ -366,6 +367,13 @@ export const App: React.FC = () => {
   const otaFromVerRef = useRef<string>('');
   const otaInstallStartedAtRef = useRef<number>(0);
   const [otaElapsedSec, setOtaElapsedSec] = useState(0);
+  const [otaModalPhase, setOtaModalPhase] = useState<OtaModalPhase>('none');
+  const [otaModalMinimized, setOtaModalMinimized] = useState(false);
+  const [otaModalTotalSec, setOtaModalTotalSec] = useState(0);
+  const otaModalStartMsRef = useRef<number>(0);
+  const otaModalTargetVerRef = useRef<string>('');
+  const otaModalNotesRef = useRef<string>('');
+  const otaSawBoilerWaitRef = useRef<boolean>(false);
   const [hubModeChecked, setHubModeChecked] = useState<boolean>(() => isSimForced());
   const [isCloudMode, setIsCloudMode] = useState(false);
   const [cloudSmtpConfigured, setCloudSmtpConfigured] = useState(true);
@@ -811,6 +819,12 @@ export const App: React.FC = () => {
     setOtaNotesOpen(false);
     otaAutoPullRef.current = null;
     otaWasInstallingRef.current = null;
+    setOtaModalPhase('none');
+    setOtaModalMinimized(false);
+    setOtaModalTotalSec(0);
+    otaSawBoilerWaitRef.current = false;
+    otaModalTargetVerRef.current = '';
+    otaModalNotesRef.current = '';
   }, [isCloudMode, cloudSelectedId]);
 
   // Poll Pull-OTA status on live mode (fast 2s while checking/downloading/waiting/rebooting)
@@ -840,15 +854,19 @@ export const App: React.FC = () => {
             otaAutoPullRef.current = null;
             if (st.state === 'error') {
               setOtaStatus(st);
-              showToast(friendlyOtaError(st.lastError));
+              setOtaModalPhase('error');
             } else if (st.updateAvailable || st.uiOnlyUpdate) {
               // Transition directly to downloading in the same render (never flash back to "Instalează")
-              otaWasInstallingRef.current = st.latestVersion || st.latestUiVersion || 'nouă';
+              const nextTarget = st.latestVersion || st.latestUiVersion || 'nouă';
+              otaWasInstallingRef.current = nextTarget;
+              otaModalTargetVerRef.current = nextTarget;
+              otaModalNotesRef.current = st.releaseNotes || otaModalNotesRef.current;
               otaInstallStartedAtRef.current = Date.now();
               setOtaElapsedSec(0);
               setOtaStatus({ ...st, state: 'downloading', progressPct: 0, lastError: '' });
               void triggerOtaPull()
                 .then((res) => {
+                  if (res.state === 'waiting_boiler_off') otaSawBoilerWaitRef.current = true;
                   const nextState =
                     res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
                   setOtaStatus((prev) =>
@@ -857,15 +875,39 @@ export const App: React.FC = () => {
                 })
                 .catch((err) => {
                   otaWasInstallingRef.current = null;
-                  setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
-                  showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.');
+                  setOtaStatus((prev) =>
+                    prev
+                      ? { ...prev, state: 'error', lastError: err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.' }
+                      : prev,
+                  );
+                  setOtaModalPhase('error');
                 });
             } else {
               setOtaStatus(st);
+              setOtaModalPhase('none');
               showToast('Placa este deja la ultima versiune.');
             }
           }
           return;
+        }
+        if (st.state === 'waiting_boiler_off') {
+          otaSawBoilerWaitRef.current = true;
+        }
+        if (
+          st.state === 'waiting_boiler_off' ||
+          st.state === 'downloading' ||
+          st.state === 'rebooting'
+        ) {
+          if (!otaModalTargetVerRef.current) {
+            otaModalTargetVerRef.current = st.latestVersion || st.latestUiVersion || st.currentVersion;
+          }
+          if (!otaModalNotesRef.current && st.releaseNotes) {
+            otaModalNotesRef.current = st.releaseNotes;
+          }
+          if (!otaModalStartMsRef.current) {
+            otaModalStartMsRef.current = Date.now();
+          }
+          setOtaModalPhase((prev) => (prev === 'none' ? 'installing' : prev));
         }
         if (otaWasInstallingRef.current) {
           const elapsedSec = otaInstallStartedAtRef.current
@@ -874,7 +916,7 @@ export const App: React.FC = () => {
           if (st.state === 'error') {
             otaWasInstallingRef.current = null;
             setOtaStatus(st);
-            showToast(friendlyOtaError(st.lastError));
+            setOtaModalPhase('error');
             return;
           }
           if (st.state === 'idle' && !resolveOtaDisplay(st).hasUpdate && !st.uiOnlyUpdate) {
@@ -884,10 +926,22 @@ export const App: React.FC = () => {
               toVer: st.currentVersion,
               ts: Date.now(),
             };
+            const durSec = otaModalStartMsRef.current
+              ? Math.max(1, Math.round((Date.now() - otaModalStartMsRef.current) / 1000))
+              : 0;
+            otaModalTargetVerRef.current = st.currentVersion;
             otaWasInstallingRef.current = null;
             otaFromVerRef.current = '';
+            setOtaModalTotalSec(durSec);
             setOtaStatus(st);
             setOtaLastSuccess(info);
+            setOtaModalPhase('loading_live');
+            setOtaModalMinimized(false);
+            void livePullRef.current(true).finally(() => {
+              setTimeout(() => {
+                setOtaModalPhase((prev) => (prev === 'loading_live' ? 'done' : prev));
+              }, 900);
+            });
             try {
               localStorage.setItem(`sh_ota_last_success:${devKey}`, JSON.stringify(info));
             } catch {
@@ -912,7 +966,7 @@ export const App: React.FC = () => {
           if (st.state === 'idle' && elapsedSec >= 150) {
             otaWasInstallingRef.current = null;
             setOtaStatus(st);
-            showToast('Actualizarea nu a fost confirmată încă. Verifică starea plăcii.');
+            setOtaModalPhase('error');
             return;
           }
         }
@@ -1027,6 +1081,14 @@ export const App: React.FC = () => {
   const handleOtaPull = () => {
     if (!liveMode) return;
     const disp = resolveOtaDisplay(otaStatus);
+    otaModalTargetVerRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
+    otaFromVerRef.current = otaStatus?.currentVersion || '';
+    otaModalNotesRef.current = disp.releaseNotes || otaStatus?.releaseNotes || '';
+    otaSawBoilerWaitRef.current = false;
+    otaModalStartMsRef.current = Date.now();
+    setOtaModalTotalSec(0);
+    setOtaModalMinimized(false);
+    setOtaModalPhase('installing');
     if (disp.needsRefreshBeforePull) {
       otaAutoPullRef.current = {
         active: true,
@@ -1039,13 +1101,16 @@ export const App: React.FC = () => {
       void triggerOtaCheck()
         .catch((err) => {
           otaAutoPullRef.current = null;
-          setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
-          showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.');
+          setOtaStatus((prev) =>
+            prev
+              ? { ...prev, state: 'error', lastError: err instanceof Error ? err.message : 'Eroare verificare actualizare.' }
+              : prev,
+          );
+          setOtaModalPhase('error');
         });
       return;
     }
     otaWasInstallingRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
-    otaFromVerRef.current = otaStatus?.currentVersion || '';
     otaInstallStartedAtRef.current = Date.now();
     setOtaElapsedSec(0);
     setOtaStatus((prev) =>
@@ -1053,6 +1118,7 @@ export const App: React.FC = () => {
     );
     void triggerOtaPull()
       .then((res) => {
+        if (res.state === 'waiting_boiler_off') otaSawBoilerWaitRef.current = true;
         const nextState = res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
         setOtaStatus((prev) =>
           prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
@@ -1060,8 +1126,12 @@ export const App: React.FC = () => {
       })
       .catch((err) => {
         otaWasInstallingRef.current = null;
-        setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
-        showToast(err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.');
+        setOtaStatus((prev) =>
+          prev
+            ? { ...prev, state: 'error', lastError: err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.' }
+            : prev,
+        );
+        setOtaModalPhase('error');
       });
   };
 
@@ -2857,6 +2927,24 @@ export const App: React.FC = () => {
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
+                        {otaModalMinimized &&
+                          (otaStatus.state === 'checking' ||
+                            otaStatus.state === 'downloading' ||
+                            otaStatus.state === 'rebooting' ||
+                            otaStatus.state === 'waiting_boiler_off') && (
+                            <button
+                              type="button"
+                              onClick={() => setOtaModalMinimized(false)}
+                              className="rounded-lg border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap"
+                              style={{
+                                borderColor: 'var(--border)',
+                                background: 'var(--surface)',
+                                color: 'var(--fg)',
+                              }}
+                            >
+                              Vezi pașii
+                            </button>
+                          )}
                         {otaStatus.state !== 'checking' &&
                           otaStatus.state !== 'downloading' &&
                           otaStatus.state !== 'rebooting' &&
@@ -2966,6 +3054,17 @@ export const App: React.FC = () => {
                                 d.code === 'DTC-202' &&
                                 (d.zoneId === zone.id || (d.freezeFrame ? d.freezeFrame.includes(zone.name) : false)),
                             )}
+                            sensorAcquiring={
+                              !zone.sensorOnline &&
+                              !system.dtcs.some(
+                                (d) =>
+                                  d.active &&
+                                  d.code === 'DTC-101' &&
+                                  (d.zoneId === zone.id || (d.freezeFrame ? d.freezeFrame.includes(zone.name) : false)),
+                              ) &&
+                              (system.uptimeSec < Math.max(300, system.params.sensorTimeout || 900) ||
+                                (otaLastSuccess !== null && Date.now() - otaLastSuccess.ts < 300_000))
+                            }
                             historyLoading={!historyReady}
                             onToggleExpand={() =>
                               setExpandedZoneId((cur) => (cur === zone.id ? null : zone.id))
@@ -3527,6 +3626,53 @@ export const App: React.FC = () => {
             </div>
           );
         })()}
+      {liveMode && otaModalPhase !== 'none' && !otaModalMinimized && otaStatus && (() => {
+        const disp = resolveOtaDisplay(otaStatus);
+        const activeBoardName = isCloudMode
+          ? (cloudDevices.find((d) => d.id === cloudSelectedId)?.name ?? 'Placă')
+          : 'Controller local';
+        const activeCloudOnline =
+          !isCloudMode || (cloudDevices.find((d) => d.id === cloudSelectedId)?.online ?? true);
+        const cloudRebooting =
+          isCloudMode &&
+          otaStatus.state === 'downloading' &&
+          otaStatus.progressPct === 0 &&
+          (!activeCloudOnline || otaElapsedSec >= 48);
+        const estCloudPct =
+          otaElapsedSec <= 5
+            ? Math.min(14, 4 + otaElapsedSec * 2)
+            : otaElapsedSec < 48
+              ? Math.min(89, Math.round(14 + ((otaElapsedSec - 5) / 43) * 75))
+              : 95;
+        const isCloudEst =
+          isCloudMode && otaStatus.state === 'downloading' && otaStatus.progressPct === 0;
+        return (
+          <OtaInstallModal
+            open
+            boardName={activeBoardName}
+            fromVersion={otaFromVerRef.current || otaStatus.currentVersion}
+            targetVersion={otaModalTargetVerRef.current || disp.targetVersion || otaStatus.latestVersion || otaStatus.currentVersion}
+            phase={otaModalPhase}
+            otaState={otaStatus.state}
+            progressPct={isCloudEst ? estCloudPct : otaStatus.progressPct}
+            isCloudEst={isCloudEst}
+            cloudRebooting={cloudRebooting}
+            elapsedSec={otaElapsedSec}
+            totalSec={otaModalTotalSec}
+            sawBoilerWait={otaSawBoilerWaitRef.current}
+            boilerOn={system.boiler.on}
+            quietReason={otaStatus.quietReason || ''}
+            errorText={otaStatus.lastError ? friendlyOtaError(otaStatus.lastError) : 'Actualizarea nu a putut fi finalizată.'}
+            releaseNotes={otaModalNotesRef.current || disp.releaseNotes || ''}
+            onMinimize={() => setOtaModalMinimized(true)}
+            onCloseDone={() => {
+              setOtaModalPhase('none');
+              setOtaModalMinimized(false);
+            }}
+            onRetry={handleOtaPull}
+          />
+        );
+      })()}
     </div>
   );
 };
