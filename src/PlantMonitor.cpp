@@ -103,7 +103,8 @@ PlantMonitor::ZoneEvalResult PlantMonitor::evaluateZone(
     } else {
         tr.highDutySinceMs = 0;
         if (tr.noEffectDetectedMs != 0) {
-            if (curTemp >= tr.highDutyStartTemp + noEffectRiseMin) {
+            static constexpr uint32_t NO_EFFECT_RETRY_MS = 6UL * 3600UL * 1000UL; // 6h auto re-evaluation
+            if (curTemp >= tr.highDutyStartTemp + noEffectRiseMin || (now - tr.noEffectDetectedMs >= NO_EFFECT_RETRY_MS)) {
                 tr.noEffectDetectedMs = 0;
                 res.clearNoEffect = true;
             }
@@ -199,8 +200,9 @@ void PlantMonitor::update(uint32_t now) {
         }
     }
 
-    // --- 3. FR-57: Boiler Not Heating Check (evaluated before per-zone DTC-202 to avoid duplicate faults) ---
-    if (anyDemandActive && demandingCount > 0 && boilerOn) {
+    // --- 3. FR-57: Boiler Not Heating Check (global fault only when >= 2 demanding zones stagnate;
+    // single stagnant zone stays DTC-202 on that specific zone so the user always sees which room failed) ---
+    if (anyDemandActive && demandingCount >= 2 && boilerOn) {
         if (_boilerDemandingSinceMs == 0) {
             _boilerDemandingSinceMs = now;
             _boilerResendAttempted = false;

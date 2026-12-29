@@ -12,6 +12,7 @@
 #include "ZoneController.h"
 #include "FaultInjector.h"
 #include "HeatUpModel.h"
+#include "PlantMonitor.h"
 #include "SolarThrottle.h"
 #include <time.h>
 #include <algorithm>
@@ -1119,10 +1120,18 @@ bool ThermalZoneManager::evaluateTpi(size_t index, float target, uint32_t now) {
     // FR-70: SolarThrottle factor
     float solarFactor = solarThrottle.getThrottleFactor(index);
     duty *= solarFactor;
-    _tpi[index].duty = duty;
-    _tpi[index].onMs = (solarFactor >= 0.999f)
+    uint32_t onMs = (solarFactor >= 0.999f)
         ? zoneController.getOnMs(index)
         : (uint32_t)((float)zoneController.getOnMs(index) * solarFactor); // TPI cycle is 60 min (ZoneController::CYCLE_MS)
+    // DTC-202 fail-safe: cap duty at 20% (12 min/h) when zone has active no-effect fault,
+    // while keeping FR-16.1 frost protection unaffected at full power.
+    if (plantMonitor.isZoneNoEffect(index) && !_statuses[index].frostActive && duty > 0.20f) {
+        duty = 0.20f;
+        static constexpr uint32_t FAILSAFE_MAX_ON_MS = 720000UL; // 12 min / 60 min
+        if (onMs > FAILSAFE_MAX_ON_MS) onMs = FAILSAFE_MAX_ON_MS;
+    }
+    _tpi[index].duty = duty;
+    _tpi[index].onMs = onMs;
     return demand;
 }
 

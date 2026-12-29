@@ -298,10 +298,23 @@ export const RightColumn: React.FC<RightColumnProps> = ({
                         {d.active ? 'Activ' : 'Istoric'} · {d.at}
                       </span>
                     </div>
-                    {d.message && (
-                      <p className="mt-0.5 text-xs leading-snug" style={{ color: 'var(--muted)' }}>
-                        {d.message}
+                    {d.freezeFrame ? (
+                      <p
+                        className="mt-1 rounded-lg border px-2 py-1 font-mono-tabular text-[11px] leading-snug"
+                        style={{
+                          background: 'var(--elev)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--fg)',
+                        }}
+                      >
+                        {d.freezeFrame}
                       </p>
+                    ) : (
+                      d.message && (
+                        <p className="mt-0.5 text-xs leading-snug" style={{ color: 'var(--muted)' }}>
+                          {d.message}
+                        </p>
+                      )
                     )}
                   </li>
                 ))

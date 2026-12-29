@@ -2960,6 +2960,12 @@ export const App: React.FC = () => {
                             targetSource={zoneTargetSource}
                             expanded={expandedZoneId === zone.id}
                             stale={dataStale}
+                            noEffectActive={system.dtcs.some(
+                              (d) =>
+                                d.active &&
+                                d.code === 'DTC-202' &&
+                                (d.zoneId === zone.id || (d.freezeFrame ? d.freezeFrame.includes(zone.name) : false)),
+                            )}
                             historyLoading={!historyReady}
                             onToggleExpand={() =>
                               setExpandedZoneId((cur) => (cur === zone.id ? null : zone.id))

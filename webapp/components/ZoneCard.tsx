@@ -36,6 +36,7 @@ interface ZoneCardProps {
   expanded: boolean;
   /** Board not answering: values are the last known ones, commands are blocked */
   stale?: boolean;
+  noEffectActive?: boolean;
   historyLoading?: boolean;
   onToggleExpand: () => void;
   onSetTarget: (target: number) => void;
@@ -68,6 +69,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   targetSource,
   expanded,
   stale = false,
+  noEffectActive = false,
   historyLoading = false,
   onToggleExpand,
   onSetTarget,
@@ -124,12 +126,13 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   const tipX = 24 + 21.5 * Math.cos(tipAngle);
   const tipY = 24 + 21.5 * Math.sin(tipAngle);
   const steadyTone = !isActivelyHeating && !zone.frostActive && !zone.windowOpen && zone.sensorOnline;
-  const statusColor = stale || !zone.enabled ? 'var(--muted)' : steadyTone ? 'var(--idle)' : vis.accentVar;
+  const statusColor = stale || !zone.enabled ? 'var(--muted)' : noEffectActive ? 'var(--warn)' : steadyTone ? 'var(--idle)' : vis.accentVar;
   let statusText = 'Temperatură atinsă';
   if (stale) statusText = 'Ultima stare cunoscută';
   else if (zone.frostActive) statusText = 'Protecție anti-îngheț';
   else if (!zone.enabled) statusText = 'Zonă dezactivată';
   else if (!zone.sensorOnline) statusText = 'Senzor fără semnal · regim de rezervă';
+  else if (noEffectActive) statusText = 'Fără efect termic · fail-safe 20% (re-evaluare la 6h)';
   else if (zone.windowOpen) statusText = `Fereastră deschisă · ${formatMmSs(zone.windowPauseRemainingSec)}`;
   else if (zone.valveOpen) {
     if (eta.needed && (dutyPct >= 95 || (remOnMin !== null && eta.minutes > remOnMin + 5))) {
