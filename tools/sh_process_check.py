@@ -1004,7 +1004,11 @@ FILE_MODULES = {
     "main": ("L1", "App"), "DiagnosticEngine": ("L1", "Diagnostics"),
     "BleSensorScanner": ("L2", "SensorHub"), "TimeAndWeatherService": ("L2", "Weather"),
     "BoilerRadioTrigger": ("L2", "BoilerLink"), "ThermalZoneManager": ("L4", None),
-    "WebApi": ("L6", "WebApi"), "ConsoleCommands": ("L6", "Console"), "NetworkConsole": ("L6", "Console"),
+    "WebApi": ("L6", "WebApi"), "WebApiInternal": ("L6", "WebApi"),
+    "WebApiSchedule": ("L6", "WebApi"), "WebApiDiag": ("L6", "WebApi"),
+    "WebApiOtaCloud": ("L6", "WebApi"), "WebApiWifiAuth": ("L6", "WebApi"),
+    "WebApiConfig": ("L6", "WebApi"),
+    "ConsoleCommands": ("L6", "Console"), "NetworkConsole": ("L6", "Console"),
     "TelemetryHistoryManager": ("L6", "History"),
     "Rf433Link": ("L2", "BoilerLink"), "ContactLink": ("L2", "BoilerLink"), "ReceiverLink": ("L2", "BoilerLink"),
 }
@@ -1038,6 +1042,7 @@ ARCH_RULES = [
 # Pure control/supervisor/advisor modules (migration steps I-2, I-4, I-5): module stem -> host test folder under test/.
 # Single source of truth for R-A9 (no millis(), no Arduino.h in headers or unguarded .cpp, host test present).
 PURE_MODULES = {
+    "WebApiValidators": "test_webapi_validators",
     "SafetySupervisor": "test_safety",
     "Schedule": "test_schedule",
     "ModeManager": "test_mode_manager",
