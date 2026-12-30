@@ -47,7 +47,7 @@ export function tickLiveTimers1s(prev: HeatingSystemState): HeatingSystemState {
     antiCycleRemainingSec: b.antiCycleRemainingSec > 0 ? b.antiCycleRemainingSec - 1 : 0,
     overrunRemainingSec: b.overrunRemainingSec > 0 ? b.overrunRemainingSec - 1 : 0,
     currentBurnSec: b.on ? b.currentBurnSec + 1 : 0,
-    todaySec: b.on ? b.todaySec + 1 : 0,
+    todaySec: b.on ? b.todaySec + 1 : b.todaySec,
   };
   let zonesChanged = false;
   const zones = prev.zones.map((z) => {
