@@ -6,24 +6,27 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 function computeUiVersion(): { uiVersion: string; uiCommit: string } {
   const inputs = 'webapp vite.config.ts package.json';
-  let uiVersion = '2.00.00.00';
+  const envVer = process.env.SH_UI_VERSION?.trim();
+  let uiVersion = envVer || '26.00.00.00';
   let uiCommit = 'unknown';
   try {
     const head = execSync('git rev-parse --short=7 HEAD', { encoding: 'utf8' }).trim();
     const dirty = execSync(`git status --porcelain -- ${inputs}`, { encoding: 'utf8' }).trim();
     if (head) uiCommit = head + (dirty ? '-dirty' : '');
 
-    const datesRaw = execSync(`git log HEAD --format=%cd --date=format:%m.%d -- ${inputs}`, {
-      encoding: 'utf8',
-    }).trim();
-    if (datesRaw) {
-      const days = datesRaw.split(/\r?\n/);
-      let count = 0;
-      for (const day of days) {
-        if (day !== days[0]) break;
-        count++;
+    if (!envVer) {
+      const datesRaw = execSync(`git log HEAD --format=%cd --date=format:%y.%m.%d -- ${inputs}`, {
+        encoding: 'utf8',
+      }).trim();
+      if (datesRaw) {
+        const days = datesRaw.split(/\r?\n/);
+        let count = 0;
+        for (const day of days) {
+          if (day !== days[0]) break;
+          count++;
+        }
+        uiVersion = `${days[0]}.${String(count).padStart(2, '0')}`;
       }
-      uiVersion = `2.${days[0]}.${String(count).padStart(2, '0')}`;
     }
   } catch {
     // Fallback when git metadata is unavailable
