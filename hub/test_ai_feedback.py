@@ -148,6 +148,99 @@ class HubDbAiFeedbackTests(unittest.TestCase):
         # No-op when unchanged
         self.assertFalse(self.database.sync_device_name_from_board("dev_sync1", "Otopeni Casa"))
 
+    def test_multi_tenant_device_isolation_and_release_cleanup(self):
+        base = 1_800_000_000
+        user_a, err_a = self.database.create_user("owner.a@example.test", "StrongPassA1!", "Owner A")
+        user_b, err_b = self.database.create_user("owner.b@example.test", "StrongPassB2!", "Owner B")
+        self.assertIsNone(err_a)
+        self.assertIsNone(err_b)
+
+        self.database._conn.execute(
+            "INSERT INTO devices (id, mac, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("dev_tga", "AA:BB:CC:DD:EE:11", "Tg-Jiu", "tok_a", base),
+        )
+        self.database._conn.execute(
+            "INSERT INTO devices (id, mac, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("dev_otb", "AA:BB:CC:DD:EE:22", "Otopeni", "tok_b", base),
+        )
+        self.database._conn.execute(
+            "INSERT INTO device_members (device_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)",
+            ("dev_tga", user_a["id"], base),
+        )
+        self.database._conn.execute(
+            "INSERT INTO device_members (device_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)",
+            ("dev_otb", user_b["id"], base),
+        )
+        self.database._conn.execute(
+            "INSERT INTO device_snapshots (device_id, key, payload, updated_at) VALUES (?, 'zones', '{\"z\":1}', ?)",
+            ("dev_tga", base),
+        )
+        self.database._conn.execute(
+            "INSERT INTO device_snapshots (device_id, key, payload, updated_at) VALUES (?, 'zones', '{\"z\":2}', ?)",
+            ("dev_otb", base),
+        )
+        self.database._conn.execute(
+            "INSERT INTO device_history (device_id, bucket_ts, z1, outdoor, flags) VALUES (?, ?, 22.1, 4.0, 1)",
+            ("dev_tga", base),
+        )
+        self.database._conn.execute(
+            "INSERT INTO device_history (device_id, bucket_ts, z1, outdoor, flags) VALUES (?, ?, 21.4, 6.2, 0)",
+            ("dev_otb", base),
+        )
+        self.database._conn.commit()
+
+        self.database.save_ai_feedback_report(
+            "dev_tga",
+            user_a["id"],
+            "gemini-test",
+            "Raport Tg-Jiu",
+            [{"severity": "action", "title": "Z1 Tg-Jiu", "detail": "Secret A"}],
+            now_ts=base,
+        )
+        self.database.save_ai_feedback_report(
+            "dev_otb",
+            user_b["id"],
+            "gemini-test",
+            "Raport Otopeni",
+            [{"severity": "positive", "title": "Z1 Otopeni", "detail": "Secret B"}],
+            now_ts=base + 5,
+        )
+
+        # Cross-tenant role checks must fail closed
+        self.assertEqual(self.database.get_user_device_role(user_a["id"], "dev_tga"), "owner")
+        self.assertEqual(self.database.get_user_device_role(user_b["id"], "dev_otb"), "owner")
+        self.assertIsNone(self.database.get_user_device_role(user_a["id"], "dev_otb"))
+        self.assertIsNone(self.database.get_user_device_role(user_b["id"], "dev_tga"))
+
+        # AI feedback reports remain strictly isolated per device
+        fb_a = self.database.get_ai_feedback_state("dev_tga", now_ts=base + 10)
+        fb_b = self.database.get_ai_feedback_state("dev_otb", now_ts=base + 10)
+        self.assertEqual(fb_a["report"]["summary"], "Raport Tg-Jiu")
+        self.assertEqual(fb_b["report"]["summary"], "Raport Otopeni")
+
+        # Releasing dev_tga wipes its snapshots, history, and AI reports; dev_otb stays intact
+        self.assertTrue(self.database.release_device("dev_tga"))
+        self.assertIsNone(self.database.get_device_snapshot("dev_tga", "zones"))
+        self.assertEqual(
+            self.database._conn.execute(
+                "SELECT COUNT(*) AS n FROM device_history WHERE device_id = 'dev_tga'"
+            ).fetchone()["n"],
+            0,
+        )
+        self.assertIsNone(self.database.get_ai_feedback_state("dev_tga", now_ts=base + 20)["report"])
+
+        self.assertEqual(self.database.get_device_snapshot("dev_otb", "zones"), '{"z":2}')
+        self.assertEqual(
+            self.database._conn.execute(
+                "SELECT COUNT(*) AS n FROM device_history WHERE device_id = 'dev_otb'"
+            ).fetchone()["n"],
+            1,
+        )
+        self.assertEqual(
+            self.database.get_ai_feedback_state("dev_otb", now_ts=base + 20)["report"]["summary"],
+            "Raport Otopeni",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Info } from 'lucide-react';
 import { PARAM_SPECS } from '../../engine/heatingEngine';
+import { billingDayKeyFor } from '../../engine/tenantStorage';
 import type { SystemParams } from '../../engine/types';
 
 export interface AdminGasBillingCardProps {
   params: SystemParams;
+  deviceKey?: string;
   includeHysteresis: boolean;
   paramDraft: Record<string, string>;
   setParamDraft: React.Dispatch<React.SetStateAction<Record<string, string>>>;
@@ -18,6 +20,7 @@ export interface AdminGasBillingCardProps {
 
 export const AdminGasBillingCard: React.FC<AdminGasBillingCardProps> = ({
   params,
+  deviceKey = 'lan',
   includeHysteresis,
   paramDraft,
   setParamDraft,
@@ -28,11 +31,12 @@ export const AdminGasBillingCard: React.FC<AdminGasBillingCardProps> = ({
   onUpdateParam,
   handleParamSave,
 }) => {
+  const billingStorageKey = billingDayKeyFor(deviceKey);
   const [billingDay, setBillingDay] = useState<number>(() => {
     const remote = Number(params.gasBillingDay);
     if (Number.isFinite(remote) && remote >= 1 && remote <= 28) return remote;
     try {
-      const saved = Number(localStorage.getItem('shh-billing-day'));
+      const saved = Number(localStorage.getItem(billingStorageKey));
       return Number.isFinite(saved) && saved >= 1 && saved <= 28 ? saved : 1;
     } catch {
       return 1;
@@ -44,12 +48,19 @@ export const AdminGasBillingCard: React.FC<AdminGasBillingCardProps> = ({
     if (Number.isFinite(remote) && remote >= 1 && remote <= 28) {
       setBillingDay(remote);
       try {
-        localStorage.setItem('shh-billing-day', String(remote));
+        localStorage.setItem(billingStorageKey, String(remote));
       } catch {
         // ignore
       }
+      return;
     }
-  }, [params.gasBillingDay]);
+    try {
+      const saved = Number(localStorage.getItem(billingStorageKey));
+      setBillingDay(Number.isFinite(saved) && saved >= 1 && saved <= 28 ? saved : 1);
+    } catch {
+      setBillingDay(1);
+    }
+  }, [params.gasBillingDay, billingStorageKey]);
 
   const paramKeys: Array<keyof SystemParams> = includeHysteresis
     ? ['hysteresis', 'gasPrice', 'gasFlameRate']
@@ -82,7 +93,7 @@ export const AdminGasBillingCard: React.FC<AdminGasBillingCardProps> = ({
               const d = Number(e.target.value);
               setBillingDay(d);
               try {
-                localStorage.setItem('shh-billing-day', String(d));
+                localStorage.setItem(billingStorageKey, String(d));
                 window.dispatchEvent(new Event('shh-billing-day-change'));
               } catch {
                 // ignore

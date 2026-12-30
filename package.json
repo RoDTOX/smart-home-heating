@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "tsc --noEmit",
-    "test": "tsx --test webapp/engine/heatingEngine.test.ts webapp/engine/assistantTools.test.ts webapp/engine/esp32Api.test.ts webapp/engine/systemInsights.test.ts webapp/engine/dtcGuides.test.ts webapp/engine/aiFeedback.test.ts webapp/hooks/useLiveThemeAndCache.test.ts webapp/components/admin/adminHelpers.test.ts webapp/engine/scheduleModules.test.ts"
+    "test": "tsx --test webapp/engine/heatingEngine.test.ts webapp/engine/assistantTools.test.ts webapp/engine/esp32Api.test.ts webapp/engine/systemInsights.test.ts webapp/engine/dtcGuides.test.ts webapp/engine/aiFeedback.test.ts webapp/hooks/useLiveThemeAndCache.test.ts webapp/components/admin/adminHelpers.test.ts webapp/engine/scheduleModules.test.ts webapp/engine/tenantStorage.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

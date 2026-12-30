@@ -85,6 +85,10 @@ import {
   type CloudUser,
   type LocalCloudStatus,
 } from './engine/cloudApi';
+import {
+  buildTenantDeviceKey,
+  clearAllTenantClientCaches,
+} from './engine/tenantStorage';
 import type {
   HeatingSystemState,
   ScheduleMode,
@@ -319,6 +323,13 @@ export const App: React.FC = () => {
   });
   const [cloudWaitingHeartbeat, setCloudWaitingHeartbeat] = useState(false);
   const [loadedCloudDeviceId, setLoadedCloudDeviceId] = useState<string | null>(null);
+  const tenantDeviceKey = buildTenantDeviceKey(isCloudMode, cloudUser?.id, cloudSelectedId);
+  const selectCloudDevice = (id: string | null) => {
+    setLoadedCloudDeviceId(null);
+    setCloudSelectedId(id);
+    setCloudDeviceId(id);
+    setCloudWaitingHeartbeat(false);
+  };
   const [localCloudStatus, setLocalCloudStatus] = useState<LocalCloudStatus | null>(null);
   const [system, setSystem] = useState<HeatingSystemState>(
     () => initialCache ?? (isSimForced() ? createInitialSystemState() : createLiveSeedState()),
@@ -603,11 +614,10 @@ export const App: React.FC = () => {
               (cloudSelectedId && devs.some((d) => d.id === cloudSelectedId)
                 ? cloudSelectedId
                 : (devs[0]?.id ?? null));
-            setCloudSelectedId(pick);
-            setCloudDeviceId(pick);
+            selectCloudDevice(pick);
           }
         } else {
-          setCloudDeviceId(null);
+          selectCloudDevice(null);
         }
         setLiveReady(true);
       }
@@ -629,6 +639,7 @@ export const App: React.FC = () => {
           setCloudSelectedId((prev) => {
             if (prev && devs.some((d) => d.id === prev)) return prev;
             const next = devs[0]?.id ?? null;
+            setLoadedCloudDeviceId(null);
             setCloudDeviceId(next);
             try {
               if (next) localStorage.setItem('shh-cloud-device-v1', next);
@@ -652,6 +663,7 @@ export const App: React.FC = () => {
       return;
     }
     if (isCloudMode && cloudSelectedId) {
+      setLoadedCloudDeviceId(null);
       setCloudDeviceId(cloudSelectedId);
       invalidateWeatherCache();
       pendingTargetsRef.current = {};
@@ -812,6 +824,9 @@ export const App: React.FC = () => {
   };
 
   const handleCloudAuthed = async (u: CloudUser) => {
+    clearAllTenantClientCaches();
+    invalidateWeatherCache();
+    setLoadedCloudDeviceId(null);
     setCloudUser(u);
     let devs = await cloudListDevices().catch(() => [] as CloudDevice[]);
     let autoClaimedId: string | null = null;
@@ -837,21 +852,23 @@ export const App: React.FC = () => {
     }
     setCloudDevices(devs);
     const pick = autoClaimedId ?? (devs[0]?.id ?? null);
-    setCloudSelectedId(pick);
-    setCloudDeviceId(pick);
+    selectCloudDevice(pick);
+    if (autoClaimedId) setCloudWaitingHeartbeat(true);
   };
 
   const handleCloudLogout = () => {
     void cloudLogout().finally(() => {
+      clearAllTenantClientCaches();
+      invalidateWeatherCache();
       setCloudUser(null);
       setCloudDevices([]);
-      setCloudSelectedId(null);
-      setCloudDeviceId(null);
-      try {
-        localStorage.removeItem('shh-cloud-device-v1');
-      } catch {
-        // ignore
-      }
+      selectCloudDevice(null);
+      const seed = createLiveSeedState();
+      systemRef.current = seed;
+      setSystem(seed);
+      setHistoryReady(false);
+      setLastSyncAt(0);
+      setLiveFw(null);
       setLiveMode(false);
       setCloudWaitingHeartbeat(false);
       setAssistantOpen(false);
@@ -2175,15 +2192,12 @@ export const App: React.FC = () => {
             devices={cloudDevices}
             selectedId={cloudSelectedId}
             onSelectDevice={(id) => {
-              setCloudSelectedId(id);
-              setCloudDeviceId(id);
-              setCloudWaitingHeartbeat(false);
+              selectCloudDevice(id);
             }}
             onDevicesChanged={(devs, selectId) => {
               setCloudDevices(devs);
               if (selectId) {
-                setCloudSelectedId(selectId);
-                setCloudDeviceId(selectId);
+                selectCloudDevice(selectId);
               }
             }}
             onLogout={handleCloudLogout}
@@ -2227,16 +2241,12 @@ export const App: React.FC = () => {
                     devices={cloudDevices}
                     selectedId={cloudSelectedId}
                     onSelectDevice={(id) => {
-                      setLoadedCloudDeviceId(null);
-                      setCloudSelectedId(id);
-                      setCloudDeviceId(id);
-                      setCloudWaitingHeartbeat(false);
+                      selectCloudDevice(id);
                     }}
                     onDevicesChanged={(devs, selectId) => {
                       setCloudDevices(devs);
                       if (selectId) {
-                        setCloudSelectedId(selectId);
-                        setCloudDeviceId(selectId);
+                        selectCloudDevice(selectId);
                       }
                     }}
                     onLogout={handleCloudLogout}
@@ -2320,8 +2330,7 @@ export const App: React.FC = () => {
             <CloudEmptyDevices
               onClaimed={(dev) => {
                 setCloudDevices([dev]);
-                setCloudSelectedId(dev.id);
-                setCloudDeviceId(dev.id);
+                selectCloudDevice(dev.id);
                 setCloudWaitingHeartbeat(true);
                 showToast(`Dispozitivul „${dev.name}” a fost adăugat!`);
               }}
@@ -2650,10 +2659,11 @@ export const App: React.FC = () => {
                         />
                         <BoilerIsland state={system} stale={dataStale} onEditAway={openAwayModal} className="order-2" />
                         <SmartFeedbackIsland
+                          key={tenantDeviceKey}
                           state={system}
                           stale={dataStale}
                           initialLoading={liveMode && !historyReady && !dataStale}
-                          deviceKey={isCloudMode ? (cloudSelectedId ?? 'cloud') : 'lan'}
+                          deviceKey={tenantDeviceKey}
                           deviceSynced={!isCloudMode || loadedCloudDeviceId === cloudSelectedId}
                           cloudDeviceId={isCloudMode ? cloudSelectedId : null}
                           liveMode={liveMode}
@@ -2666,8 +2676,10 @@ export const App: React.FC = () => {
                           className="order-3"
                         />
                         <GasIsland
+                          key={tenantDeviceKey}
                           state={system}
                           stale={dataStale}
+                          deviceKey={tenantDeviceKey}
                           onOpenGasModal={() => setGasModalOpen(true)}
                           className="order-5"
                         />
@@ -2791,6 +2803,7 @@ export const App: React.FC = () => {
                 ) : (
                 <AdminView
                   state={system}
+                  deviceKey={tenantDeviceKey}
                   liveMode={liveMode}
                   onUpdateParam={handleUpdateParam}
                   onToggleWindowGuard={() => handleScheduleFlag('windowGuard')}
@@ -3012,6 +3025,8 @@ export const App: React.FC = () => {
 
         {showDashboardChrome && (
           <AssistantDrawer
+            key={tenantDeviceKey}
+            storageKey={tenantDeviceKey}
             open={assistantOpen}
             onClose={() => setAssistantOpen(false)}
             toolContext={assistantToolContext}

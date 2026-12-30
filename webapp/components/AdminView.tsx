@@ -95,6 +95,7 @@ interface AdminViewProps {
   isCloudMode?: boolean;
   canManageDevice?: boolean;
   cloudDeviceId?: string | null;
+  deviceKey?: string;
   cloudOffline?: boolean;
   localCloudStatus?: LocalCloudStatus | null;
   themeId?: ThemeId;
@@ -143,6 +144,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   isCloudMode = false,
   canManageDevice = true,
   cloudDeviceId = null,
+  deviceKey = 'lan',
   cloudOffline = false,
   localCloudStatus,
   themeId,
@@ -841,6 +843,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const renderGasBillingCard = (includeHysteresis: boolean) => (
     <AdminGasBillingCard
       params={state.params}
+      deviceKey={deviceKey}
       includeHysteresis={includeHysteresis}
       paramDraft={paramDraft}
       setParamDraft={setParamDraft}

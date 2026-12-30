@@ -23,6 +23,7 @@ import {
   type AssistantToolContext,
 } from '../engine/assistantTools';
 import { apiPost, authHeaders } from '../engine/esp32Api';
+import { chatHistoryKeyFor } from '../engine/tenantStorage';
 
 interface AssistantDrawerProps {
   open: boolean;
@@ -31,6 +32,7 @@ interface AssistantDrawerProps {
   onVoiceActiveChange?: (active: boolean) => void;
   initialDraft?: string | null;
   onInitialDraftConsumed?: () => void;
+  storageKey?: string;
 }
 
 type DrawerTab = 'chat' | 'voice';
@@ -67,7 +69,6 @@ interface GeminiContent {
 
 const GEMINI_KEY_STORAGE = 'shh-gemini-api-key';
 const GEMINI_MODEL_STORAGE = 'shh-gemini-model';
-const CHAT_HISTORY_STORAGE = 'shh-assistant-chat-v1';
 const MAX_STORED_CHAT_MESSAGES = 40;
 const DEFAULT_GEMINI_MODEL = 'auto';
 
@@ -124,9 +125,9 @@ function loadBrowserModel(): string {
   }
 }
 
-function loadStoredChatMessages(): ChatMessageItem[] {
+function loadStoredChatMessages(storageKey: string): ChatMessageItem[] {
   try {
-    const raw = localStorage.getItem(CHAT_HISTORY_STORAGE);
+    const raw = localStorage.getItem(chatHistoryKeyFor(storageKey));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -146,14 +147,15 @@ function loadStoredChatMessages(): ChatMessageItem[] {
   }
 }
 
-function saveStoredChatMessages(items: ChatMessageItem[]): void {
+function saveStoredChatMessages(storageKey: string, items: ChatMessageItem[]): void {
   try {
+    const key = chatHistoryKeyFor(storageKey);
     if (items.length === 0) {
-      localStorage.removeItem(CHAT_HISTORY_STORAGE);
+      localStorage.removeItem(key);
       return;
     }
     const compact = items.slice(-MAX_STORED_CHAT_MESSAGES).map(({ trace: _t, ...rest }) => rest);
-    localStorage.setItem(CHAT_HISTORY_STORAGE, JSON.stringify(compact));
+    localStorage.setItem(key, JSON.stringify(compact));
   } catch {
     // Ignore storage quota / private mode errors
   }
@@ -341,6 +343,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   onVoiceActiveChange,
   initialDraft = null,
   onInitialDraftConsumed,
+  storageKey = 'lan',
 }) => {
   const [tab, setTab] = useState<DrawerTab>('chat');
   const [assistantHealth, setAssistantHealth] = useState<{
@@ -359,8 +362,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   const [selectedModel, setSelectedModel] = useState<string>(() => loadBrowserModel());
   const [keyPanelOpen, setKeyPanelOpen] = useState<boolean>(false);
 
-  // Text Chat state (persisted in localStorage per device)
-  const [messages, setMessages] = useState<ChatMessageItem[]>(() => loadStoredChatMessages());
+  // Text Chat state (persisted in localStorage per tenant+device)
+  const [messages, setMessages] = useState<ChatMessageItem[]>(() => loadStoredChatMessages(storageKey));
   const [inputText, setInputText] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [chatStatus, setChatStatus] = useState<string | null>(null);
@@ -368,13 +371,32 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [chatError, setChatError] = useState<string | null>(null);
   const historyRef = useRef<GeminiContent[]>(buildGeminiHistoryFromMessages(messages));
+  const loadedStorageKeyRef = useRef<string>(storageKey);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const busyStartMsRef = useRef<number>(0);
   const abortCtrlRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    saveStoredChatMessages(messages);
-  }, [messages]);
+    if (loadedStorageKeyRef.current !== storageKey) {
+      abortCtrlRef.current?.abort('device_switch');
+      abortCtrlRef.current = null;
+      const nextMsgs = loadStoredChatMessages(storageKey);
+      loadedStorageKeyRef.current = storageKey;
+      setMessages(nextMsgs);
+      historyRef.current = buildGeminiHistoryFromMessages(nextMsgs);
+      setChatBusy(false);
+      setChatStatus(null);
+      setChatTrace([]);
+      setChatError(null);
+      setVoiceFeed([]);
+      setInputText('');
+    }
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (loadedStorageKeyRef.current !== storageKey) return;
+    saveStoredChatMessages(storageKey, messages);
+  }, [messages, storageKey]);
 
   useEffect(() => {
     if (!chatBusy) {
@@ -1068,7 +1090,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     historyRef.current = [];
     setMessages([]);
     setChatError(null);
-    saveStoredChatMessages([]);
+    saveStoredChatMessages(storageKey, []);
   };
 
   if (!open) return null;

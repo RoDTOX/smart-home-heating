@@ -37,6 +37,12 @@ interface SmartFeedbackIslandProps {
   className?: string;
 }
 
+const emptyAiFeedbackState = (cloudDeviceId: string | null): AiFeedbackState => ({
+  configured: Boolean(cloudDeviceId),
+  quota: { used: 0, limit: 2, remaining: 2, windowDays: 7, nextResetAt: null },
+  report: null,
+});
+
 export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
   state,
   stale = false,
@@ -51,22 +57,19 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
   className = '',
 }) => {
   const [aiState, setAiState] = useState<AiFeedbackState>(() => (
-    loadCachedAiFeedback(deviceKey) ?? {
-      configured: Boolean(cloudDeviceId),
-      quota: { used: 0, limit: 2, remaining: 2, windowDays: 7, nextResetAt: null },
-      report: null,
-    }
+    loadCachedAiFeedback(deviceKey) ?? emptyAiFeedbackState(cloudDeviceId)
   ));
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const activeDeviceKeyRef = useRef(deviceKey);
+  activeDeviceKeyRef.current = deviceKey;
 
   useEffect(() => {
     let cancelled = false;
+    setAiLoading(false);
     setAiError(null);
     const cached = loadCachedAiFeedback(deviceKey);
-    if (cached) {
-      setAiState(cached);
-    }
+    setAiState(cached ?? emptyAiFeedbackState(cloudDeviceId));
     if (stale) return;
     fetchAiFeedbackState(cloudDeviceId, deviceKey).then((fresh) => {
       if (!cancelled) setAiState(fresh);
@@ -78,6 +81,7 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
 
   const rawInsights = React.useMemo(() => computeSystemInsights(state, stale), [state, stale]);
   const [insights, setInsights] = useState(() => {
+    if (!deviceSynced) return [];
     const cached = loadInsightStabilityCache(deviceKey);
     return stabilizeSystemInsights(rawInsights, cached, Date.now()).items;
   });
@@ -125,16 +129,18 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
   const isAiLanBlocked = !cloudDeviceId && !hasBrowserGeminiKey();
   const handleGenerateAiFeedback = async () => {
     if (aiLoading || stale || quotaExhausted || isAiLanBlocked) return;
+    const reqDeviceKey = deviceKey;
     setAiLoading(true);
     setAiError(null);
     const res = await requestAiFeedbackAnalysis({
       cloudDeviceId,
-      deviceKey,
+      deviceKey: reqDeviceKey,
       state,
       liveMode,
       liveFw,
       localInsights: insights,
     });
+    if (activeDeviceKeyRef.current !== reqDeviceKey) return;
     setAiLoading(false);
     if (res.state) {
       setAiState(res.state);

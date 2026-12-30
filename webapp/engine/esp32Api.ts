@@ -59,6 +59,7 @@ export function invalidateWeatherCache(): void {
   cachedOpenMeteo = null;
   cachedLocationCoords = null;
   weatherFailure = null;
+  cachedHeatUpRates = {};
 }
 
 /**

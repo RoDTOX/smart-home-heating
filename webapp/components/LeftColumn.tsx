@@ -22,6 +22,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { formatDurationRo, formatMmSs } from '../engine/heatingEngine';
+import { billingDayKeyFor } from '../engine/tenantStorage';
 import type { HeatingSystemState } from '../engine/types';
 import { GasConsumptionChart } from './Charts';
 import { AutoScrollText, FlameClockIcon } from './controls';
@@ -49,6 +50,7 @@ interface BoilerIslandProps {
 interface GasIslandProps {
   state: HeatingSystemState;
   stale?: boolean;
+  deviceKey?: string;
   onOpenGasModal: () => void;
   className?: string;
 }
@@ -710,14 +712,21 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
   );
 };
 
-export const GasIsland: React.FC<GasIslandProps> = ({ state, stale = false, onOpenGasModal, className = '' }) => {
+export const GasIsland: React.FC<GasIslandProps> = ({
+  state,
+  stale = false,
+  deviceKey = 'lan',
+  onOpenGasModal,
+  className = '',
+}) => {
+  const billingStorageKey = billingDayKeyFor(deviceKey);
   const [gasMetric, setGasMetric] = useState<'cost' | 'm3'>('cost');
   const [gasRange, setGasRange] = useState<'days' | 'months'>('days');
   const [billingDay, setBillingDay] = useState<number>(() => {
     const remote = Number(state.params.gasBillingDay);
     if (Number.isFinite(remote) && remote >= 1 && remote <= 28) return remote;
     try {
-      const saved = Number(localStorage.getItem('shh-billing-day'));
+      const saved = Number(localStorage.getItem(billingStorageKey));
       return Number.isFinite(saved) && saved >= 1 && saved <= 28 ? saved : 1;
     } catch {
       return 1;
@@ -729,17 +738,24 @@ export const GasIsland: React.FC<GasIslandProps> = ({ state, stale = false, onOp
     if (Number.isFinite(remote) && remote >= 1 && remote <= 28) {
       setBillingDay(remote);
       try {
-        localStorage.setItem('shh-billing-day', String(remote));
+        localStorage.setItem(billingStorageKey, String(remote));
       } catch {
         // ignore
       }
+      return;
     }
-  }, [state.params.gasBillingDay]);
+    try {
+      const saved = Number(localStorage.getItem(billingStorageKey));
+      setBillingDay(Number.isFinite(saved) && saved >= 1 && saved <= 28 ? saved : 1);
+    } catch {
+      setBillingDay(1);
+    }
+  }, [state.params.gasBillingDay, billingStorageKey]);
 
   React.useEffect(() => {
     const syncBillingDay = () => {
       try {
-        const saved = Number(localStorage.getItem('shh-billing-day'));
+        const saved = Number(localStorage.getItem(billingStorageKey));
         if (Number.isFinite(saved) && saved >= 1 && saved <= 28) setBillingDay(saved);
       } catch {
         // ignore
@@ -751,7 +767,7 @@ export const GasIsland: React.FC<GasIslandProps> = ({ state, stale = false, onOp
       window.removeEventListener('shh-billing-day-change', syncBillingDay);
       window.removeEventListener('storage', syncBillingDay);
     };
-  }, []);
+  }, [billingStorageKey]);
 
   const [gasOpen, setGasOpen] = useState<boolean>(() => {
     try {
