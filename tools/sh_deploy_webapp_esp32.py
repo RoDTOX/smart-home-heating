@@ -144,8 +144,12 @@ def main() -> int:
     parser.add_argument("--ui-version", default="", help="Override UI version (default: computed from git commits today)")
     args = parser.parse_args()
 
+    ui_ver = args.ui_version.strip() or compute_ui_version()
     if not args.skip_build:
-        subprocess.run("npm run build", shell=True, check=True)
+        build_env = os.environ.copy()
+        if ui_ver and ui_ver != "unknown":
+            build_env["SH_UI_VERSION"] = ui_ver
+        subprocess.run("npm run build", shell=True, check=True, env=build_env)
     gz_bytes = inline_dist_html("dist")
     validate_ui_gzip(gz_bytes)
 
@@ -171,7 +175,6 @@ def main() -> int:
         print("Error: set SH_OTA_USER/SH_OTA_PASS or define OTA_USER/OTA_PASS in include/secrets.h")
         return 1
 
-    ui_ver = args.ui_version.strip() or compute_ui_version()
     params = {"uiVersion": ui_ver} if ui_ver and ui_ver != "unknown" else None
     r = None
     for u, p in candidates:
