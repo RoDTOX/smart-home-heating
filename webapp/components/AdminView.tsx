@@ -1,8 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AutoScrollText } from './controls';
 import {
-  AlertTriangle,
-  Battery,
   Bluetooth,
   Cpu,
   FileText,
@@ -10,25 +8,21 @@ import {
   Info,
   Layers,
   LineChart,
-  MapPin,
-  Plus,
-  RefreshCw,
-  RotateCcw,
   Search,
-  Trash2,
   X,
 } from 'lucide-react';
 import { AlgoAnalyticsView } from './AlgoAnalyticsView';
 import { AdminAuditTab } from './admin/AdminAuditTab';
-import {
-  AdminBleTab,
-  formatSensorShortTag,
-  isMi3Mini,
-} from './admin/AdminBleTab';
+import { AdminBatteryChart } from './admin/AdminBatteryChart';
+import { AdminBleScanBanner } from './admin/AdminBleScanBanner';
+import { AdminBleTab, isMi3Mini } from './admin/AdminBleTab';
 import { AdminCloudCard } from './admin/AdminCloudCard';
+import { AdminGasBillingCard } from './admin/AdminGasBillingCard';
 import { AdminOtaCard } from './admin/AdminOtaCard';
 import { AdminSecurityBackupCard } from './admin/AdminSecurityBackupCard';
 import { AdminSimTab } from './admin/AdminSimTab';
+import { AdminWeatherSafetyCard } from './admin/AdminWeatherSafetyCard';
+import { AdminZonesCard } from './admin/AdminZonesCard';
 import { ThemeSelectorCard } from './admin/ThemeSelectorCard';
 import {
   buildAuditCsv,
@@ -53,7 +47,6 @@ import {
   PARAM_SPECS,
   RELAY_CHANNELS,
   validateNumericParam,
-  ZONE_CHART_COLORS,
   type ZoneConfigPatch,
 } from '../engine/heatingEngine';
 import type { BleBatteryRecord, BleSensorInfo, HeatingSystemState, SystemParams } from '../engine/types';
@@ -113,59 +106,6 @@ interface AdminViewProps {
   onRenameDevice?: (name: string) => Promise<boolean>;
 }
 
-const ZoneNameInput: React.FC<{
-  id: string;
-  value: string;
-  onCommit: (nextName: string) => void;
-}> = ({ id, value, onCommit }) => {
-  const [draft, setDraft] = useState(value);
-  const editingRef = useRef(false);
-
-  useEffect(() => {
-    if (!editingRef.current) setDraft(value);
-  }, [value]);
-
-  const commit = () => {
-    editingRef.current = false;
-    const cleaned = draft.trim();
-    if (!cleaned) {
-      setDraft(value);
-      return;
-    }
-    if (cleaned !== value) {
-      onCommit(cleaned);
-    }
-  };
-
-  return (
-    <input
-      id={id}
-      type="text"
-      value={draft}
-      onFocus={() => {
-        editingRef.current = true;
-      }}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.currentTarget.blur();
-        } else if (e.key === 'Escape') {
-          setDraft(value);
-          editingRef.current = false;
-          e.currentTarget.blur();
-        }
-      }}
-      className="w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
-      style={{
-        background: 'var(--surface)',
-        borderColor: 'var(--border)',
-        color: 'var(--fg)',
-      }}
-    />
-  );
-};
-
 export const AdminView: React.FC<AdminViewProps> = ({
   state,
   liveMode = false,
@@ -213,12 +153,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
   deviceDisplayName = '',
   onRenameDevice,
 }) => {
-  const [deviceNameDraft, setDeviceNameDraft] = useState(deviceDisplayName);
-  const [deviceNameSaving, setDeviceNameSaving] = useState(false);
-  const [deviceNameMsg, setDeviceNameMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    setDeviceNameDraft(deviceDisplayName);
-  }, [deviceDisplayName]);
   const [techMode, setTechMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('shh-tech-mode') === '1';
@@ -240,61 +174,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
   const [paramError, setParamError] = useState<string | null>(null);
   const [openParamInfo, setOpenParamInfo] = useState<string | null>(null);
-  const [coordsDraft, setCoordsDraft] = useState<string | null>(null);
-  const [showManualCoords, setShowManualCoords] = useState(false);
-  const [cityQuery, setCityQuery] = useState('');
-  const [cityLookupMsg, setCityLookupMsg] = useState<string | null>(null);
-  const coordsDirty = coordsDraft !== null && coordsDraft.trim() !== state.weather.coords;
-
-  const handleCitySearch = async () => {
-    const q = cityQuery.trim();
-    if (q.length < 2) {
-      setCityLookupMsg('Introduceți minim 2 caractere.');
-      return;
-    }
-    setCityLookupMsg('Caut...');
-    try {
-      const res = await fetch(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=ro`,
-        { signal: AbortSignal.timeout(4000) },
-      );
-      if (!res.ok) throw new Error('HTTP');
-      const data = (await res.json()) as {
-        results?: Array<{ name: string; country?: string; latitude: number; longitude: number }>;
-      };
-      const hit = data.results?.[0];
-      if (!hit) {
-        setCityLookupMsg(`Orașul „${q}” nu a fost găsit.`);
-        return;
-      }
-      setCoordsDraft(`${hit.latitude.toFixed(4)},${hit.longitude.toFixed(4)}`);
-      setCityLookupMsg(`Găsit: ${hit.name}${hit.country ? `, ${hit.country}` : ''}`);
-    } catch {
-      setCityLookupMsg('Eroare la căutarea orașului.');
-    }
-  };
   const [batteryHistory, setBatteryHistory] = useState<BleBatteryRecord[]>([]);
-  const [billingDay, setBillingDay] = useState<number>(() => {
-    const remote = Number(state.params.gasBillingDay);
-    if (Number.isFinite(remote) && remote >= 1 && remote <= 28) return remote;
-    try {
-      const saved = Number(localStorage.getItem('shh-billing-day'));
-      return Number.isFinite(saved) && saved >= 1 && saved <= 28 ? saved : 1;
-    } catch {
-      return 1;
-    }
-  });
-  useEffect(() => {
-    const remote = Number(state.params.gasBillingDay);
-    if (Number.isFinite(remote) && remote >= 1 && remote <= 28) {
-      setBillingDay(remote);
-      try {
-        localStorage.setItem('shh-billing-day', String(remote));
-      } catch {
-        // ignore
-      }
-    }
-  }, [state.params.gasBillingDay]);
   const [importText, setImportText] = useState('');
   const [importReport, setImportReport] = useState<{
     ok: boolean;
@@ -532,47 +412,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
     onUpdateZoneConfig(targetZoneId, { sensorMac: mac });
   };
 
-  const renderBleScanBanner = () => {
-    if (!isBleScanning) return null;
-    const rem = Math.max(0, Math.round(state.bleSearchRemainingSec ?? 0));
-    const mm = Math.floor(rem / 60);
-    const ss = String(rem % 60).padStart(2, '0');
-    return (
-      <div
-        role="status"
-        className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
-        style={{ background: 'var(--elev)', borderColor: 'var(--frost)', color: 'var(--fg)' }}
-        data-testid="ble-scan-banner"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: 'var(--frost)' }} aria-hidden="true" />
-          <span className="leading-snug">
-            {techMode ? (
-              <>
-                <strong>Scanare pasivă BLE activă</strong>
-                {rem > 0 ? ` (${mm}:${ss})` : ''} — PVVX/BTHome apar în 15–60s, Xiaomi Mi3 Mini la 2–5 min. Lista se actualizează automat.
-              </>
-            ) : (
-              <>
-                <strong>Scanare senzori activă</strong>
-                {rem > 0 ? ` (${mm}:${ss})` : ''} — senzorii noi apar în 15–60s (unele modele în 2–5 min). Lista se actualizează automat.
-              </>
-            )}
-          </span>
-        </div>
-        {onStopBleScan && (
-          <button
-            type="button"
-            onClick={onStopBleScan}
-            className="shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
-            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-          >
-            Oprește
-          </button>
-        )}
-      </div>
-    );
-  };
+  const renderBleScanBanner = () => (
+    <AdminBleScanBanner
+      isBleScanning={isBleScanning}
+      remainingSec={state.bleSearchRemainingSec}
+      techMode={techMode}
+      onStopBleScan={onStopBleScan}
+    />
+  );
 
   const refreshBindkeys = async () => {
     if (!liveMode) return;
@@ -982,278 +829,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
     </button>
   );
 
-  const renderBatteryChart = () => {
-    // Group monthly records by MAC and sort months chronologically
-    const allMonths = Array.from(new Set(batteryHistory.map((r) => r.month))).sort();
-    const byMac = new Map<string, Map<string, number>>();
-    for (const r of batteryHistory) {
-      if (!byMac.has(r.mac)) byMac.set(r.mac, new Map());
-      byMac.get(r.mac)!.set(r.month, r.pct);
-    }
-    const series = Array.from(byMac.entries()).map(([mac, map], idx) => {
-      const zone = state.zones.find((z) => z.sensorMac.toUpperCase() === mac.toUpperCase());
-      const ble = state.bleSensors.find((s) => s.mac.toUpperCase() === mac.toUpperCase());
-      const shortMac = mac.replace(/:/g, '').slice(-4);
-      const label = zone ? `${zone.name} (${shortMac})` : ble ? `${ble.name} (${shortMac})` : `BLE-${shortMac}`;
-      return { mac, label, color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length], map };
-    });
+  const renderBatteryChart = () => (
+    <AdminBatteryChart
+      batteryHistory={batteryHistory}
+      zones={state.zones}
+      bleSensors={state.bleSensors}
+      techMode={techMode}
+    />
+  );
 
-    const W = 560;
-    const H = 176;
-    const padL = 36;
-    const padR = 12;
-    const padT = 12;
-    const padB = 24;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-    const yOf = (pct: number) => padT + ((100 - Math.min(100, Math.max(0, pct))) / 100) * plotH;
-    const xOf = (i: number) => (allMonths.length <= 1 ? padL + plotW / 2 : padL + (i / (allMonths.length - 1)) * plotW);
-
-    return (
-      <section
-        className="sh-card p-5 lg:col-span-2"
-        aria-label={techMode ? 'Istoric baterie senzori BLE' : 'Istoric baterie senzori'}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-2 text-sm font-bold">
-              <Battery className="h-4 w-4" style={{ color: 'var(--ok)' }} aria-hidden="true" />
-              <span>
-                {techMode
-                  ? 'Istoric baterie senzori BLE (1 dată / lună · max 36 luni)'
-                  : 'Istoric baterie senzori (1 dată / lună · max 36 luni)'}
-              </span>
-            </h2>
-            <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-              {techMode
-              ? 'Evoluția lunară salvată în flash pentru fiecare senzor Xiaomi BLE. Prag avertizare baterie slabă: 20%.'
-              : 'Evoluția lunară a bateriei pentru fiecare senzor wireless. Prag avertizare baterie slabă: 20%.'}
-            </p>
-          </div>
-        </div>
-
-        {allMonths.length === 0 ? (
-          <div
-            className="mt-4 rounded-xl border p-4 text-center text-xs"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
-          >
-            Încă nu există eșantioane lunare salvate. Primul eșantion se înregistrează automat după sincronizarea orei și recepția senzorilor{techMode ? ' BLE' : ' wireless'}.
-          </div>
-        ) : (
-          <div className="mt-4 overflow-x-auto">
-            <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto max-h-[210px] w-full min-w-[400px] sm:min-w-0 overflow-visible" role="img" aria-label={techMode ? 'Grafic evoluție baterie senzori BLE' : 'Grafic evoluție baterie senzori'}>
-              {[100, 60, 20, 0].map((v) => {
-                const y = yOf(v);
-                return (
-                  <g key={v}>
-                    <line
-                      x1={padL}
-                      y1={y}
-                      x2={W - padR}
-                      y2={y}
-                      stroke={v === 20 ? 'var(--warn)' : 'var(--border)'}
-                      strokeDasharray={v === 20 ? '4 4' : '2 3'}
-                      strokeOpacity={v === 20 ? 0.75 : 0.6}
-                    />
-                    <text
-                      x={padL - 6}
-                      y={y + 3.5}
-                      textAnchor="end"
-                      fontSize="10"
-                      fill={v === 20 ? 'var(--warn)' : 'var(--muted)'}
-                      className="font-mono-tabular"
-                    >
-                      {v}%
-                    </text>
-                  </g>
-                );
-              })}
-
-              {allMonths.map((mo, i) => {
-                const step = Math.max(1, Math.ceil(allMonths.length / 8));
-                if (i % step !== 0 && i !== allMonths.length - 1) return null;
-                const [yr, m] = mo.split('-');
-                return (
-                  <text
-                    key={mo}
-                    x={xOf(i)}
-                    y={H - 8}
-                    textAnchor="middle"
-                    fontSize="10"
-                    fill="var(--muted)"
-                    className="font-mono-tabular"
-                  >
-                    {m}.{yr?.slice(2)}
-                  </text>
-                );
-              })}
-
-              {series.map((s) => {
-                const pts = allMonths
-                  .map((m, i) => {
-                    const v = s.map.get(m);
-                    return v !== undefined ? { x: xOf(i), y: yOf(v), v, m } : null;
-                  })
-                  .filter((p): p is { x: number; y: number; v: number; m: string } => p !== null);
-                const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-                return (
-                  <g key={s.mac}>
-                    {pts.length > 1 && (
-                      <path d={d} fill="none" stroke={s.color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-                    )}
-                    {pts.map((p) => (
-                      <circle key={p.m} cx={p.x} cy={p.y} r="3.2" fill={s.color}>
-                        <title>{`${s.label} · ${p.m}: ${p.v}%`}</title>
-                      </circle>
-                    ))}
-                  </g>
-                );
-              })}
-            </svg>
-
-            <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-[11px]" style={{ color: 'var(--muted)' }}>
-              {series.map((s) => {
-                const lastMonth = allMonths[allMonths.length - 1];
-                const lastPct = s.map.get(lastMonth);
-                return (
-                  <span key={s.mac} className="inline-flex items-center gap-1.5 font-medium">
-                    <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
-                    <span style={{ color: 'var(--fg)' }}>{s.label}</span>
-                    {lastPct !== undefined && <span className="font-mono-tabular">({lastPct}%)</span>}
-                  </span>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </section>
-    );
-  };
-
-  const renderGasBillingCard = (includeHysteresis: boolean) => {
-    const paramKeys: Array<keyof SystemParams> = includeHysteresis
-      ? ['hysteresis', 'gasPrice', 'gasFlameRate']
-      : ['gasPrice', 'gasFlameRate'];
-    return (
-      <section className="sh-card p-4" aria-label="Gaze și facturare">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-bold">Gaze &amp; Facturare</h2>
-          {paramError && (
-            <span role="alert" className="text-xs font-semibold" style={{ color: 'var(--danger)' }}>
-              {paramError}
-            </span>
-          )}
-        </div>
-
-        <div className={`mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5 ${includeHysteresis ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
-          {/* Zi facturare */}
-          <div
-            className="flex flex-col justify-between gap-2 rounded-xl border p-2 sm:p-2.5"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-          >
-            <div>
-              <div className="text-xs font-bold">Zi factură gaz</div>
-              <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>Ziua lunară (1–28)</div>
-            </div>
-            <select
-              aria-label="Ziua de facturare a gazului"
-              value={billingDay}
-              onChange={(e) => {
-                const d = Number(e.target.value);
-                setBillingDay(d);
-                try {
-                  localStorage.setItem('shh-billing-day', String(d));
-                  window.dispatchEvent(new Event('shh-billing-day-change'));
-                } catch {
-                  // ignore
-                }
-                const res = onUpdateParam('gasBillingDay', d);
-                if (!res.ok) setParamError(res.error ?? 'Valoare invalidă');
-                else setParamError(null);
-              }}
-              className="font-mono-tabular w-full rounded-lg border px-2 py-1.5 text-xs font-bold"
-              style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-            >
-              {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
-                <option key={d} value={d} style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
-                  Ziua {d}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {PARAM_SPECS.filter((s) => paramKeys.includes(s.key)).map((spec) => {
-            const currentVal = state.params[spec.key] as number;
-            const draftVal = paramDraft[spec.key] ?? String(currentVal);
-            const dirty = paramDraft[spec.key] !== undefined && Number(draftVal) !== currentVal;
-            return (
-              <div
-                key={spec.key}
-                className="flex flex-col justify-between gap-2 rounded-xl border p-2 sm:p-2.5"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="text-xs font-bold">{spec.label}</div>
-                    <button
-                      type="button"
-                      aria-label={`Detalii pentru ${spec.label}`}
-                      aria-expanded={openParamInfo === `gas-${spec.key}`}
-                      onClick={() => setOpenParamInfo((cur) => (cur === `gas-${spec.key}` ? null : `gas-${spec.key}`))}
-                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
-                      style={{ color: openParamInfo === `gas-${spec.key}` ? 'var(--tint)' : 'var(--muted)' }}
-                    >
-                      <Info className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                  <div className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                    {spec.min}–{spec.max} {spec.unit}
-                  </div>
-                  {openParamInfo === `gas-${spec.key}` && (
-                    <div
-                      className="mt-1.5 rounded-lg border px-2 py-1.5 text-[11px] leading-snug"
-                      style={{
-                        background: 'var(--surface)',
-                        borderColor: 'color-mix(in srgb, var(--tint) 38%, var(--border))',
-                        color: 'var(--fg)',
-                      }}
-                    >
-                      {spec.description}
-                      <div className="mt-0.5 font-mono-tabular text-[10px]" style={{ color: 'var(--muted)' }}>
-                        Implicit: {spec.defaultValue} {spec.unit}
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-1 sm:gap-1.5">
-                  <input
-                    type="number"
-                    step={spec.step}
-                    min={spec.min}
-                    max={spec.max}
-                    value={draftVal}
-                    onChange={(e) => setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }))}
-                    aria-label={spec.label}
-                    className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-1.5 py-1.5 text-right text-xs font-bold sm:px-2"
-                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                  />
-                  <button
-                    type="button"
-                    disabled={!dirty}
-                    onClick={() => handleParamSave(spec.key)}
-                    className="shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-bold disabled:opacity-40 sm:px-2.5"
-                    style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-                  >
-                    OK
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-    );
-  };
+  const renderGasBillingCard = (includeHysteresis: boolean) => (
+    <AdminGasBillingCard
+      params={state.params}
+      includeHysteresis={includeHysteresis}
+      paramDraft={paramDraft}
+      setParamDraft={setParamDraft}
+      paramError={paramError}
+      setParamError={setParamError}
+      openParamInfo={openParamInfo}
+      setOpenParamInfo={setOpenParamInfo}
+      onUpdateParam={onUpdateParam}
+      handleParamSave={handleParamSave}
+    />
+  );
 
   if (!canManageDevice) {
     return (
@@ -1434,694 +1032,39 @@ export const AdminView: React.FC<AdminViewProps> = ({
           <ThemeSelectorCard themeId={themeId} onThemeChange={onThemeChange} />
         )}
 
-        {onRenameDevice && (
-          <section className="sh-card mb-4 p-4 sm:p-5" aria-label="Nume locuință / placă">
-            <div className="min-w-0">
-              <h2 className="text-sm font-bold">Nume locuință / placă</h2>
-              <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                Numele afișat sub MySmartHome în bara de sus (ex. Acasă, Olari 16, Mansardă).
-              </p>
-            </div>
-            <form
-              className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const trimmed = deviceNameDraft.trim();
-                if (!trimmed || trimmed.length > 32) {
-                  setDeviceNameMsg({ ok: false, text: 'Introdu între 1 și 32 de caractere.' });
-                  return;
-                }
-                if (/["\\]/.test(trimmed)) {
-                  setDeviceNameMsg({ ok: false, text: 'Fără ghilimele sau backslash.' });
-                  return;
-                }
-                setDeviceNameSaving(true);
-                setDeviceNameMsg(null);
-                void onRenameDevice(trimmed)
-                  .then((ok) => {
-                    setDeviceNameMsg(
-                      ok
-                        ? { ok: true, text: 'Numele a fost salvat.' }
-                        : { ok: false, text: 'Nu am putut salva numele.' },
-                    );
-                  })
-                  .finally(() => setDeviceNameSaving(false));
-              }}
-            >
-              <input
-                id="sh-device-name-input"
-                type="text"
-                maxLength={32}
-                value={deviceNameDraft}
-                disabled={deviceNameSaving || !canManageDevice || cloudOffline}
-                onChange={(e) => {
-                  setDeviceNameDraft(e.target.value);
-                  if (deviceNameMsg) setDeviceNameMsg(null);
-                }}
-                placeholder="ex. Acasă / Olari 16"
-                aria-label="Nume locuință sau placă"
-                className="min-h-[38px] min-w-0 flex-1 rounded-xl border px-3 text-xs font-semibold outline-none disabled:opacity-50"
-                style={{
-                  background: 'var(--elev)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--fg)',
-                }}
-              />
-              <button
-                type="submit"
-                disabled={
-                  deviceNameSaving ||
-                  !canManageDevice ||
-                  cloudOffline ||
-                  !deviceNameDraft.trim() ||
-                  deviceNameDraft.trim() === deviceDisplayName.trim()
-                }
-                className="sh-spring-tap inline-flex min-h-[38px] shrink-0 items-center justify-center rounded-xl border px-4 text-xs font-semibold disabled:opacity-45"
-                style={{
-                  background: 'var(--tint)',
-                  borderColor: 'var(--tint)',
-                  color: 'var(--tint-fg)',
-                }}
-              >
-                {deviceNameSaving ? 'Se salvează…' : 'Salvează'}
-              </button>
-            </form>
-            {deviceNameMsg && (
-              <p
-                role="status"
-                className="mt-2 text-xs font-medium"
-                style={{ color: deviceNameMsg.ok ? 'var(--ok)' : 'var(--danger)' }}
-              >
-                {deviceNameMsg.text}
-              </p>
-            )}
-          </section>
-        )}
+        <AdminZonesCard
+          state={state}
+          techMode={techMode}
+          liveMode={liveMode}
+          canManageDevice={canManageDevice}
+          cloudOffline={cloudOffline}
+          deviceDisplayName={deviceDisplayName}
+          onRenameDevice={onRenameDevice}
+          isBleScanning={isBleScanning}
+          triggerBleScan={triggerBleScan}
+          renderBleScanBanner={renderBleScanBanner}
+          canAddZone={canAddZone}
+          availableChannels={availableChannels}
+          deletingZoneId={deletingZoneId}
+          onSetBoardRelayCount={onSetBoardRelayCount}
+          onAddZone={onAddZone}
+          onRemoveZone={onRemoveZone}
+          onUpdateZoneConfig={onUpdateZoneConfig}
+          onSwapZoneRelays={onSwapZoneRelays}
+        />
 
-        <section className="sh-card p-4 sm:p-5" aria-label="Camere și senzori">
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <h2 className="flex items-center gap-2 text-sm font-bold">
-                <Layers className="h-4 w-4 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                <span>{techMode ? 'Configurare Zone & Placă de Relee' : 'Camere & Senzori'}</span>
-              </h2>
-              <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                {techMode
-                  ? 'Numărul de zone este complet configurabil (1–8 zone), indiferent dacă folosești o placă cu 2, 4, 6 sau 8 relee. Zonele adăugate apar automat în Panou, Program și grafice.'
-                  : 'Redenumește camerele, asociază senzorii de temperatură și ajustează corecția (offset). Pentru modificarea numărului de relee sau a pinilor, activează Mod Tehnic.'}
-              </p>
-            </div>
-
-            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-              <button
-                type="button"
-                onClick={triggerBleScan}
-                className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold sm:w-auto"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isBleScanning ? 'animate-spin' : ''}`} aria-hidden="true" />
-                <span>
-                  {isBleScanning
-                    ? techMode ? 'Scanez BLE…' : 'Scanez senzori…'
-                    : techMode ? 'Scanează BLE' : 'Scanează senzori'}
-                </span>
-              </button>
-              {techMode && (
-                <button
-                  type="button"
-                  disabled={!canAddZone}
-                  onClick={onAddZone}
-                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-45 sm:w-auto"
-                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-                  title={
-                    canAddZone
-                      ? 'Adaugă o zonă nouă de încălzire'
-                      : `Limita plăcii de ${state.boardRelayCount} relee a fost atinsă`
-                  }
-                >
-                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Adaugă zonă ({state.zones.length}/{state.boardRelayCount})</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {renderBleScanBanner()}
-
-          {/* Relay board capacity selector (simulator only; real board topology is fixed in firmware) */}
-          {techMode && !liveMode && (
-          <div
-            className="mt-4 flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-          >
-            <div>
-              <div className="text-xs font-bold">Capacitate placă relee ESP32</div>
-              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Alege tipul plăcii instalate pentru a debloca canalele GPIO corespunzătoare.
-              </div>
-            </div>
-            <div
-              role="radiogroup"
-              aria-label="Capacitate placă relee"
-              className="grid w-full grid-cols-4 gap-1.5 sm:flex sm:w-auto sm:items-center"
-            >
-              {([2, 4, 6, 8] as const).map((cnt) => {
-                const active = state.boardRelayCount === cnt;
-                return (
-                  <button
-                    key={cnt}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => onSetBoardRelayCount(cnt)}
-                    className="font-mono-tabular min-h-[36px] whitespace-nowrap rounded-xl border px-2 py-1 text-center text-xs font-bold transition-colors sm:px-3"
-                    style={
-                      active
-                        ? { background: 'var(--tint)', borderColor: 'transparent', color: 'var(--tint-fg)' }
-                        : { background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }
-                    }
-                  >
-                    {cnt} relee
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          )}
-
-          {/* Configured zones list */}
-          <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
-            {state.zones.map((z, idx) => (
-              <div
-                key={z.id}
-                className="flex flex-col gap-3 rounded-2xl border p-4"
-                style={{
-                  background: 'var(--elev)',
-                  borderColor: z.enabled ? 'var(--border)' : 'var(--warn)',
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="h-3 w-3 shrink-0 rounded-full"
-                      style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
-                    />
-                    <span className="font-mono-tabular text-xs font-bold" style={{ color: 'var(--muted)' }}>
-                      Z{z.id}
-                    </span>
-                    <span className="font-mono-tabular text-xs font-bold">
-                      {z.currentTemp.toFixed(1)}°C → {z.targetTemp.toFixed(1)}°C
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={z.enabled}
-                      onClick={() => onUpdateZoneConfig(z.id, { enabled: !z.enabled })}
-                      className="font-mono-tabular rounded-lg px-2.5 py-1 text-[11px] font-bold"
-                      style={
-                        z.enabled
-                          ? { background: 'var(--ok)', color: 'var(--ok-fg)' }
-                          : { background: 'var(--surface)', color: 'var(--muted)' }
-                      }
-                    >
-                      {z.enabled ? 'ACTIVĂ' : 'OPRITĂ'}
-                    </button>
-                    {techMode && (
-                      <button
-                        type="button"
-                        disabled={state.zones.length <= 1 || deletingZoneId === z.id}
-                        onClick={() => onRemoveZone(z.id)}
-                        aria-label={`Șterge zona ${z.name}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border disabled:opacity-35"
-                        style={{
-                          background: 'var(--surface)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--danger)',
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor={`zone-name-${z.id}`}
-                      className="mb-1 block text-[11px] font-semibold"
-                      style={{ color: 'var(--muted)' }}
-                    >
-                      Nume zonă
-                    </label>
-                    <ZoneNameInput
-                      id={`zone-name-${z.id}`}
-                      value={z.name}
-                      onCommit={(nextName) => onUpdateZoneConfig(z.id, { name: nextName })}
-                    />
-                  </div>
-
-                  {techMode && (
-                  <div>
-                    <label
-                      htmlFor={`zone-relay-${z.id}`}
-                      className="mb-1 block text-[11px] font-semibold"
-                      style={{ color: 'var(--muted)' }}
-                    >
-                      Canal releu / GPIO
-                    </label>
-                    <select
-                      id={`zone-relay-${z.id}`}
-                      value={z.relayPin}
-                      onChange={(e) => {
-                        const nextPin = Number(e.target.value);
-                        if (nextPin === z.relayPin) return;
-                        const other = state.zones.find((o) => o.id !== z.id && o.relayPin === nextPin);
-                        if (other && onSwapZoneRelays) {
-                          onSwapZoneRelays(z.id, other.id);
-                        } else {
-                          onUpdateZoneConfig(z.id, { relayPin: nextPin });
-                        }
-                      }}
-                      className="font-code w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
-                      style={{
-                        background: 'var(--surface)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--fg)',
-                      }}
-                    >
-                      {availableChannels.map((ch) => {
-                        const owner = state.zones.find((o) => o.id !== z.id && o.relayPin === ch.pin);
-                        return (
-                          <option
-                            key={ch.pin}
-                            value={ch.pin}
-                            style={{ background: 'var(--surface)', color: 'var(--fg)' }}
-                          >
-                            {owner ? `${ch.label} (⇄ Z${owner.id})` : ch.label}
-                          </option>
-                        );
-                      })}
-                    </select>
-                    {onSwapZoneRelays && (
-                      <p className="mt-1 text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                        Selectarea unui releu cu ⇄ face swap atomic (ambele vane trebuie închise).
-                      </p>
-                    )}
-                  </div>
-                  )}
-
-                  <div>
-                    <label
-                      htmlFor={`zone-sensor-${z.id}`}
-                      className="mb-1 block text-[11px] font-semibold"
-                      style={{ color: 'var(--muted)' }}
-                    >
-                      {techMode ? 'Senzor Xiaomi BLE' : 'Senzor cameră'}
-                    </label>
-                    <select
-                      id={`zone-sensor-${z.id}`}
-                      value={z.sensorMac}
-                      onChange={(e) => onUpdateZoneConfig(z.id, { sensorMac: e.target.value })}
-                      className="w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
-                      style={{
-                        background: 'var(--surface)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--fg)',
-                      }}
-                    >
-                      <option value="" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
-                        Neasociat (fără senzor)
-                      </option>
-                      {z.sensorMac &&
-                        !state.bleSensors.some((s) => s.mac.toUpperCase() === z.sensorMac.toUpperCase()) && (
-                          <option
-                            value={z.sensorMac}
-                            style={{ background: 'var(--surface)', color: 'var(--fg)' }}
-                          >
-                            {z.sensorMac} (offline)
-                          </option>
-                        )}
-                      {state.bleSensors.map((s) => {
-                        const tag = formatSensorShortTag(s, techMode);
-                        const reading =
-                          s.valid === false
-                            ? s.decryptFail
-                              ? 'cheie invalidă'
-                              : s.encrypted && !s.hasKey
-                                ? 'necesită cheie'
-                                : 'așteaptă pachet'
-                            : `${s.temp.toFixed(1)}°C`;
-                        return (
-                          <option
-                            key={s.mac}
-                            value={s.mac}
-                            style={{ background: 'var(--surface)', color: 'var(--fg)' }}
-                          >
-                            {s.name} [{tag}] — {reading}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-0.5 sm:block sm:pt-0">
-                    <label
-                      htmlFor={`zone-offset-${z.id}`}
-                      className="text-[11px] font-semibold sm:mb-1 sm:block"
-                      style={{ color: 'var(--muted)' }}
-                    >
-                      Offset senzor <span className="font-mono-tabular">(±3.0°C)</span>
-                    </label>
-                    <div className="inline-flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-label={`Scade offset pentru ${z.name}`}
-                        onClick={() =>
-                          onUpdateZoneConfig(z.id, {
-                            tempOffset: Math.round((z.tempOffset - 0.1) * 10) / 10,
-                          })
-                        }
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-bold"
-                        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                      >
-                        −
-                      </button>
-                      <input
-                        id={`zone-offset-${z.id}`}
-                        type="number"
-                        step="0.1"
-                        min={-3.0}
-                        max={3.0}
-                        value={z.tempOffset}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v)) {
-                            onUpdateZoneConfig(z.id, { tempOffset: v });
-                          }
-                        }}
-                        className="font-mono-tabular w-16 rounded-xl border px-2 py-1.5 text-center text-xs font-bold"
-                        style={{
-                          background: 'var(--surface)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--fg)',
-                        }}
-                      />
-                      <button
-                        type="button"
-                        aria-label={`Crește offset pentru ${z.name}`}
-                        onClick={() =>
-                          onUpdateZoneConfig(z.id, {
-                            tempOffset: Math.round((z.tempOffset + 0.1) * 10) / 10,
-                          })
-                        }
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-bold"
-                        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                      >
-                        +
-                      </button>
-                      <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-                        °C
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="sh-card mt-4 p-4 sm:p-5" aria-label={techMode ? 'Locație meteo și protecție ferestre' : 'Locație meteo'}>
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-sm font-bold">
-                {techMode ? 'Locație Meteo, Ferestre & Protecții Hidraulice' : 'Locație Meteo'}
-              </h2>
-              <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                {techMode
-                  ? 'Valorile din afara limitelor de siguranță sunt respinse automat fără a modifica configurația activă.'
-                  : 'Stabilește localitatea pentru prognoza exterioară și compensarea meteo.'}
-              </p>
-            </div>
-            {techMode && (
-            <button
-              type="button"
-              onClick={() => {
-                setParamDraft({});
-                setParamError(null);
-                onResetSafetyParams();
-              }}
-              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold sm:w-auto"
-              style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-            >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Valori implicite §6</span>
-            </button>
-            )}
-          </div>
-
-          {paramError && (
-            <div
-              role="alert"
-              className="mt-3 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold"
-              style={{
-                background: 'var(--elev)',
-                borderColor: 'var(--danger)',
-                color: 'var(--danger)',
-              }}
-            >
-              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{paramError}</span>
-            </div>
-          )}
-
-          {/* Outdoor Weather Location (FR-9.2) */}
-          <div
-            className="mt-3.5 space-y-2.5 rounded-2xl border p-3"
-            style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1 text-xs font-bold">
-                  {techMode ? 'Locație meteo (Open-Meteo · lat, lon)' : 'Locație meteo'}
-                </div>
-                {techMode ? (
-                  <span
-                    className="font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
-                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                  >
-                    <MapPin className="h-3 w-3 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                    <span>{state.weather.city || 'Activă'} · {state.weather.temp.toFixed(1)}°C</span>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    aria-expanded={showManualCoords}
-                    title="Apasă pentru editare manuală coordonate"
-                    onClick={() => setShowManualCoords((v) => !v)}
-                    className="sh-spring-tap font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
-                    style={{ background: 'var(--surface)', borderColor: showManualCoords ? 'var(--tint)' : 'var(--border)', color: 'var(--fg)' }}
-                  >
-                    <MapPin className="h-3 w-3 shrink-0" style={{ color: 'var(--heat)' }} aria-hidden="true" />
-                    <span>{state.weather.city || 'Activă'} · {state.weather.temp.toFixed(1)}°C</span>
-                  </button>
-                )}
-              </div>
-              <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-                Temperatură exterioară, tendință +2 h și prognoză pe 4 zile.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                aria-label="Caută oraș meteo"
-                value={cityQuery}
-                onChange={(e) => setCityQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleCitySearch();
-                  }
-                }}
-                placeholder="Caută oraș (ex. Cluj)"
-                className="min-h-[36px] min-w-0 flex-1 rounded-lg border px-2.5 text-xs"
-                style={{
-                  background: 'var(--surface)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--fg)',
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => void handleCitySearch()}
-                className="sh-spring-tap min-h-[36px] shrink-0 rounded-lg border px-3 text-xs font-semibold"
-                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-              >
-                Caută
-              </button>
-              {typeof window !== 'undefined' && window.isSecureContext && 'geolocation' in navigator && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.geolocation.getCurrentPosition(
-                      (pos) => {
-                        setCoordsDraft(`${pos.coords.latitude.toFixed(4)},${pos.coords.longitude.toFixed(4)}`);
-                        setCityLookupMsg('Coordonate GPS preluate');
-                      },
-                      () => {
-                        setCityLookupMsg('GPS indisponibil; folosiți căutarea după oraș.');
-                      },
-                      { timeout: 5000 },
-                    );
-                  }}
-                  className="sh-spring-tap min-h-[36px] shrink-0 rounded-lg border px-3 text-xs font-semibold"
-                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                >
-                  GPS
-                </button>
-              )}
-            </div>
-
-            {!techMode && coordsDirty && !showManualCoords && (
-              <div
-                className="flex flex-col gap-2 rounded-xl border px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
-                style={{ background: 'var(--surface)', borderColor: 'var(--tint)' }}
-              >
-                <span className="min-w-0 font-semibold" style={{ color: 'var(--fg)' }}>
-                  {cityLookupMsg ?? `Coordonate noi: ${coordsDraft?.trim()}`}
-                </span>
-                <div className="flex shrink-0 items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const val = (coordsDraft ?? state.weather.coords).trim();
-                      onSetLocation?.(val);
-                      setCoordsDraft(null);
-                      setCityLookupMsg(null);
-                    }}
-                    className="sh-spring-tap min-h-[32px] rounded-lg px-3 text-xs font-bold"
-                    style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-                  >
-                    Salvează locația
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCoordsDraft(null);
-                      setCityLookupMsg(null);
-                    }}
-                    className="sh-spring-tap min-h-[32px] rounded-lg border px-2.5 text-xs font-semibold"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
-                  >
-                    Anulează
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {(techMode || showManualCoords) && (
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  aria-label="Coordonate locație meteo (lat,lon)"
-                  value={coordsDraft ?? state.weather.coords}
-                  onChange={(e) => setCoordsDraft(e.target.value)}
-                  placeholder="44.43,26.10"
-                  className="font-mono-tabular min-h-[36px] min-w-0 flex-1 rounded-lg border px-2.5 text-xs font-bold"
-                  style={{
-                    background: 'var(--surface)',
-                    borderColor: coordsDirty ? 'var(--tint)' : 'var(--border)',
-                    color: 'var(--fg)',
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={!coordsDirty}
-                  onClick={() => {
-                    const val = (coordsDraft ?? state.weather.coords).trim();
-                    onSetLocation?.(val);
-                    setCoordsDraft(null);
-                    setCityLookupMsg(null);
-                  }}
-                  className="sh-spring-tap min-h-[36px] shrink-0 rounded-lg px-3 text-xs font-bold transition-opacity disabled:opacity-45"
-                  style={
-                    coordsDirty
-                      ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
-                      : { background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--border)' }
-                  }
-                >
-                  Salvează
-                </button>
-              </div>
-            )}
-
-            {cityLookupMsg && (!coordsDirty || techMode || showManualCoords) && (
-              <p className="text-[11px] font-semibold" style={{ color: 'var(--heat)' }}>
-                {cityLookupMsg}
-              </p>
-            )}
-          </div>
-
-          {techMode && onToggleWindowGuard && (
-            <div className="mb-3">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={state.schedule.windowGuard}
-                onClick={onToggleWindowGuard}
-                className="flex w-full items-center justify-between gap-2 rounded-xl border p-3 text-left text-xs font-semibold"
-                style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
-              >
-                <span className="flex flex-col">
-                  <span>Detecție geam deschis</span>
-                  <span className="mt-0.5 text-[10.5px] font-normal" style={{ color: 'var(--muted)' }}>
-                    Pune automat camera în pauză 30 min când temperatura scade brusc.
-                  </span>
-                </span>
-                <span
-                  className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
-                  style={{ background: state.schedule.windowGuard ? 'var(--ok)' : 'var(--border)' }}
-                >
-                  <span
-                    className="inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform"
-                    style={{ transform: state.schedule.windowGuard ? 'translateX(18px)' : 'translateX(3px)' }}
-                  />
-                </span>
-              </button>
-            </div>
-          )}
-
-          {techMode && renderParamGrid(['windowThreshold', 'windowFloorPauseMin', 'frostTemp', 'interlockDelay', 'overrun', 'burnerMinRun', 'burnerMinPause'])}
-
-          {techMode && (
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {renderSwitch({
-              key: 'openLoopBypass',
-              label: 'Bypass buclă deschisă',
-              val: state.params.openLoopBypass,
-            })}
-            {renderSwitch({
-              key: 'pumpControlEnabled',
-              label: 'Pompă auxiliară (Releu 4)',
-              val: state.params.pumpControlEnabled,
-              disabled: state.params.boilerRelayWired,
-              hint: state.params.boilerRelayWired ? 'Blocat: Releul 4 este alocat centralei.' : undefined,
-            })}
-            <div className="sm:col-span-2 grid grid-cols-1">
-              {renderSwitch({
-                key: 'boilerRelayWired',
-                label: 'Centrală pe ultimul releu (Releu 4 — contact uscat NO)',
-                val: state.params.boilerRelayWired,
-                hint: 'Când e activ, oprește RF 433 MHz și rezervă ultimul releu (GPIO26) pentru pornire/oprire centrală.',
-              })}
-            </div>
-          </div>
-          )}
-        </section>
+        <AdminWeatherSafetyCard
+          state={state}
+          techMode={techMode}
+          paramError={paramError}
+          setParamError={setParamError}
+          setParamDraft={setParamDraft}
+          onResetSafetyParams={onResetSafetyParams}
+          onSetLocation={onSetLocation}
+          onToggleWindowGuard={onToggleWindowGuard}
+          renderParamGrid={renderParamGrid}
+          renderSwitch={renderSwitch}
+        />
 
         {!techMode && renderGasBillingCard(false)}
 
