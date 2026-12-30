@@ -4,6 +4,51 @@
 #include <stddef.h>
 #include <stdint.h>
 
+static constexpr int16_t WINDOW_BUCKET_EMPTY = -32768;
+
+struct WindowDetectionState {
+    float baselineTemp;
+    uint32_t baselineMs;
+    uint32_t bucketStartMs;
+    uint32_t pauseStartMs;
+    float pauseMinTemp;
+    uint32_t lastDetectionEpoch;
+    uint32_t lastDetectionDurationSec;
+    int16_t bucketMaxC100[15]; // PB-134: peak per 60 s bucket in 0.01 C (-32768 = empty; saves 1 KB DRAM)
+    uint8_t bucketHead;
+    bool pauseActive;
+    bool dropInsightLogged;
+};
+
+enum class WindowEvalEvent : uint8_t {
+    None = 0,
+    DisabledCleared,
+    DetectedFast,
+    DetectedAdaptive,
+    DropInsight,
+    ClearedTimeout,
+    ClearedRebound
+};
+
+struct WindowEvalInput {
+    float currentTemp;
+    float outdoorTemp;
+    float dropThreshold;
+    uint32_t nowMs;
+    uint32_t nowEpoch;
+    uint32_t floorPauseDelayMs;
+    bool enabled;
+    bool isFloor;
+};
+
+struct WindowEvalResult {
+    WindowEvalEvent event;
+    float peakTemp;
+    float dropC;
+    uint32_t peakAgeSec;
+    uint32_t durationSec;
+};
+
 // FR-40.2: Smart Window Detection Advisor (Layer 4)
 // Evaluates temperature slope, absolute humidity (via Magnus formula),
 // and room-to-outdoor temperature difference (dT).
@@ -28,6 +73,13 @@ public:
 
     // FR-40.2: detection is suspended when weather is missing or (room - outdoor) < 5.0 C
     static bool isDetectionSuspended(bool weatherValid, float roomTempC, float outdoorTempC);
+
+    // Pure open-window detection state machine (FR-40)
+    static void resetState(WindowDetectionState& w);
+    static WindowEvalResult evaluate(WindowDetectionState& w, const WindowEvalInput& in);
+    static bool isPauseEnforced(const WindowDetectionState& w, bool isFloor, uint32_t floorPauseDelayMs, uint32_t nowMs);
+    static uint32_t pauseRemainingSec(const WindowDetectionState& w, bool isFloor, uint32_t floorPauseDelayMs, uint32_t nowMs);
+    static bool clearPause(WindowDetectionState& w, float currentTemp, uint32_t nowMs);
 
 private:
     uint32_t _lastUpdateMs;

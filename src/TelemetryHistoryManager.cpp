@@ -365,6 +365,14 @@ size_t TelemetryHistoryManager::loadAdminBackup(void* buf, size_t maxLen) const 
     return loadAtomicBackup("/admin_cfg.bin", buf, maxLen);
 }
 
+bool TelemetryHistoryManager::saveZoneRuntimeBackup(const void* data, size_t len) {
+    return saveAtomicBackup("/zone_runtime.bin", "/zone_runtime.tmp", data, len);
+}
+
+size_t TelemetryHistoryManager::loadZoneRuntimeBackup(void* buf, size_t maxLen) const {
+    return loadAtomicBackup("/zone_runtime.bin", buf, maxLen);
+}
+
 void TelemetryHistoryManager::begin() {
     // Check RTC survival from previous run before resetting
     if (rtc_magic == SH_RTC_MAGIC && rtc_lastAliveEpoch > 1700000000UL) {

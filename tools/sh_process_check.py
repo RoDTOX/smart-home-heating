@@ -1004,6 +1004,7 @@ FILE_MODULES = {
     "main": ("L1", "App"), "DiagnosticEngine": ("L1", "Diagnostics"),
     "BleSensorScanner": ("L2", "SensorHub"), "TimeAndWeatherService": ("L2", "Weather"),
     "BoilerRadioTrigger": ("L2", "BoilerLink"), "ThermalZoneManager": ("L4", None),
+    "ThermalZoneConfig": ("L4", None), "ThermalZoneSchedule": ("L4", None),
     "WebApi": ("L6", "WebApi"), "WebApiInternal": ("L6", "WebApi"),
     "WebApiSchedule": ("L6", "WebApi"), "WebApiDiag": ("L6", "WebApi"),
     "WebApiOtaCloud": ("L6", "WebApi"), "WebApiWifiAuth": ("L6", "WebApi"),

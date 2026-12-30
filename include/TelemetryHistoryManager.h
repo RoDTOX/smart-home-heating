@@ -43,6 +43,8 @@ public:
     size_t loadScheduleBackup(void* buf, size_t maxLen) const;
     bool saveAdminBackup(const void* data, size_t len);
     size_t loadAdminBackup(void* buf, size_t maxLen) const;
+    bool saveZoneRuntimeBackup(const void* data, size_t len);
+    size_t loadZoneRuntimeBackup(void* buf, size_t maxLen) const;
 
     // Periodic processing loop called from main loop()
     void update();

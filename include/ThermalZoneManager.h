@@ -9,6 +9,7 @@
 #include "SafetySupervisor.h"
 #include "Schedule.h"
 #include "ModeManager.h"
+#include "SmartWindow.h"
 
 #define MAX_THERMAL_ZONES 12  // zone slots reserved statically (FR-69); the zones in use are getZoneCount()
 
@@ -40,22 +41,6 @@ enum ZoneState {
 enum HeatingType : uint8_t {
     HEATING_TYPE_FLOOR = 0,
     HEATING_TYPE_RADIATORS = 1
-};
-
-static constexpr int16_t WINDOW_BUCKET_EMPTY = -32768;
-
-struct WindowDetectionState {
-    float baselineTemp;
-    uint32_t baselineMs;
-    uint32_t bucketStartMs;
-    uint32_t pauseStartMs;
-    float pauseMinTemp;
-    uint32_t lastDetectionEpoch;
-    uint32_t lastDetectionDurationSec;
-    int16_t bucketMaxC100[15]; // PB-134: peak per 60 s bucket in 0.01 C (-32768 = empty; saves 1 KB DRAM)
-    uint8_t bucketHead;
-    bool pauseActive;
-    bool dropInsightLogged;
 };
 
 struct ThermalZoneConfig {
