@@ -196,6 +196,7 @@ export const App: React.FC = () => {
     }
   }, [expandedZoneId]);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantDraft, setAssistantDraft] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [gasModalOpen, setGasModalOpen] = useState(false);
@@ -3041,7 +3042,14 @@ export const App: React.FC = () => {
                           stale={dataStale}
                           initialLoading={liveMode && !historyReady && !dataStale}
                           deviceKey={isCloudMode ? (cloudSelectedId ?? 'cloud') : 'lan'}
+                          cloudDeviceId={isCloudMode ? cloudSelectedId : null}
+                          liveMode={liveMode}
+                          liveFw={liveFw}
                           onOpenAssistant={() => setAssistantOpen(true)}
+                          onContinueInChat={(prompt) => {
+                            if (prompt) setAssistantDraft(prompt);
+                            setAssistantOpen(true);
+                          }}
                           className="order-3"
                         />
                         <GasIsland
@@ -3613,6 +3621,8 @@ export const App: React.FC = () => {
             onClose={() => setAssistantOpen(false)}
             toolContext={assistantToolContext}
             onVoiceActiveChange={setVoiceActive}
+            initialDraft={assistantDraft}
+            onInitialDraftConsumed={() => setAssistantDraft(null)}
           />
         )}
 

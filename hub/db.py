@@ -256,6 +256,17 @@ class HubDB:
                 count INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (user_id, day)
             );
+            CREATE TABLE IF NOT EXISTS ai_feedback_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                device_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                model TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                items_json TEXT NOT NULL DEFAULT '[]'
+            );
+            CREATE INDEX IF NOT EXISTS idx_ai_feedback_dev_ts
+                ON ai_feedback_reports(device_id, created_at DESC);
             CREATE TABLE IF NOT EXISTS audit_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 created_at INTEGER NOT NULL,
@@ -1107,6 +1118,7 @@ class HubDB:
         with self._lock:
             cur = self._conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
             self._conn.execute("DELETE FROM pair_sessions WHERE claimed_device_id = ?", (device_id,))
+            self._conn.execute("DELETE FROM ai_feedback_reports WHERE device_id = ?", (device_id,))
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -1780,6 +1792,7 @@ class HubDB:
         pool_limit = _int_val("daily_pool_limit", "AI_DAILY_POOL_LIMIT", 500, 1, 100000)
         min_daily = _int_val("user_min_daily", "AI_USER_MIN_DAILY", 20, 1, 1000)
         max_daily = _int_val("user_max_daily", "AI_USER_MAX_DAILY", 30, min_daily, 1000)
+        weekly_fb_limit = _int_val("weekly_feedback_limit", "AI_WEEKLY_FEEDBACK_LIMIT", 2, 1, 14)
         rr_index = _int_val("rr_index", "", 0, 0, 1_000_000_000)
         return {
             "apiKeys": keys,
@@ -1788,6 +1801,7 @@ class HubDB:
             "dailyPoolLimit": pool_limit,
             "userMinDaily": min_daily,
             "userMaxDaily": max_daily,
+            "weeklyFeedbackLimit": weekly_fb_limit,
             "rrIndex": rr_index,
         }
 
@@ -1815,6 +1829,7 @@ class HubDB:
             ("dailyPoolLimit", "daily_pool_limit", 1, 100000),
             ("userMinDaily", "user_min_daily", 1, 1000),
             ("userMaxDaily", "user_max_daily", 1, 1000),
+            ("weeklyFeedbackLimit", "weekly_feedback_limit", 1, 14),
         ):
             if src_k in patch:
                 try:
@@ -1895,6 +1910,88 @@ class HubDB:
             )
             self._conn.commit()
         return self.get_ai_quota_status(user_id)
+
+    def get_ai_feedback_state(self, device_id: str, now_ts: int | None = None) -> dict:
+        settings = self.get_ai_settings()
+        limit = int(settings.get("weeklyFeedbackLimit", 2))
+        now = int(now_ts if now_ts is not None else time.time())
+        window_days = 7
+        cutoff = now - window_days * 86400
+        with self._lock:
+            window_rows = self._conn.execute(
+                "SELECT created_at FROM ai_feedback_reports "
+                "WHERE device_id = ? AND created_at >= ? ORDER BY created_at ASC",
+                (device_id, cutoff),
+            ).fetchall()
+            latest = self._conn.execute(
+                "SELECT id, device_id, user_id, created_at, model, summary, items_json "
+                "FROM ai_feedback_reports WHERE device_id = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT 1",
+                (device_id,),
+            ).fetchone()
+        used = len(window_rows)
+        remaining = max(0, limit - used)
+        next_reset = (int(window_rows[0]["created_at"]) + window_days * 86400) if (remaining == 0 and window_rows) else None
+        report: dict | None = None
+        if latest:
+            try:
+                parsed_items = json.loads(str(latest["items_json"] or "[]"))
+                if not isinstance(parsed_items, list):
+                    parsed_items = []
+            except Exception:
+                parsed_items = []
+            report = {
+                "id": int(latest["id"]),
+                "deviceId": str(latest["device_id"]),
+                "userId": str(latest["user_id"]),
+                "createdAt": int(latest["created_at"]),
+                "model": str(latest["model"] or ""),
+                "summary": str(latest["summary"] or ""),
+                "items": parsed_items,
+            }
+        return {
+            "quota": {
+                "used": used,
+                "limit": limit,
+                "remaining": remaining,
+                "windowDays": window_days,
+                "nextResetAt": next_reset,
+            },
+            "report": report,
+        }
+
+    def save_ai_feedback_report(
+        self,
+        device_id: str,
+        user_id: str,
+        model: str,
+        summary: str,
+        items: list[dict],
+        now_ts: int | None = None,
+    ) -> dict:
+        now = int(now_ts if now_ts is not None else time.time())
+        clean_items = items if isinstance(items, list) else []
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO ai_feedback_reports(device_id, user_id, created_at, model, summary, items_json) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    str(device_id),
+                    str(user_id),
+                    now,
+                    str(model or "")[:80],
+                    str(summary or "")[:360],
+                    json.dumps(clean_items, ensure_ascii=False),
+                ),
+            )
+            self._conn.execute(
+                "DELETE FROM ai_feedback_reports WHERE device_id = ? AND id NOT IN ("
+                "SELECT id FROM ai_feedback_reports WHERE device_id = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT 10)",
+                (str(device_id), str(device_id)),
+            )
+            self._conn.commit()
+        return self.get_ai_feedback_state(device_id, now)
 
     # ---------------- Audit Trail ----------------
     def record_audit(

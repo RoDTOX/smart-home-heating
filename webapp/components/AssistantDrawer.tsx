@@ -29,6 +29,8 @@ interface AssistantDrawerProps {
   onClose: () => void;
   toolContext: AssistantToolContext;
   onVoiceActiveChange?: (active: boolean) => void;
+  initialDraft?: string | null;
+  onInitialDraftConsumed?: () => void;
 }
 
 type DrawerTab = 'chat' | 'voice';
@@ -337,6 +339,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   onClose,
   toolContext,
   onVoiceActiveChange,
+  initialDraft = null,
+  onInitialDraftConsumed,
 }) => {
   const [tab, setTab] = useState<DrawerTab>('chat');
   const [assistantHealth, setAssistantHealth] = useState<{
@@ -429,6 +433,13 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open || !initialDraft) return;
+    setTab('chat');
+    setInputText(initialDraft);
+    onInitialDraftConsumed?.();
+  }, [open, initialDraft, onInitialDraftConsumed]);
 
   // Detect backend capabilities (Node full voice+chat vs ESP32 direct HTTP chat-only)
   useEffect(() => {

@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, AlertCircle, AlertTriangle, Bot, CheckCircle2, ChevronDown, Lightbulb, Sparkles, Trash2, WifiOff } from 'lucide-react';
+import { Activity, AlertCircle, AlertTriangle, Bot, CheckCircle2, ChevronDown, Lightbulb, MessageSquare, RefreshCw, Sparkles, Trash2, WifiOff } from 'lucide-react';
+import {
+  buildChatFollowupPrompt,
+  fetchAiFeedbackState,
+  formatRelativeFeedbackAge,
+  formatResetCountdown,
+  loadCachedAiFeedback,
+  requestAiFeedbackAnalysis,
+  type AiFeedbackState,
+} from '../engine/aiFeedback';
 import { getDtcGuide } from '../engine/dtcGuides';
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
 import {
@@ -18,7 +27,11 @@ interface SmartFeedbackIslandProps {
   stale?: boolean;
   initialLoading?: boolean;
   deviceKey?: string;
+  cloudDeviceId?: string | null;
+  liveMode?: boolean;
+  liveFw?: string | null;
   onOpenAssistant?: () => void;
+  onContinueInChat?: (draftPrompt: string) => void;
   className?: string;
 }
 
@@ -27,9 +40,39 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
   stale = false,
   initialLoading = false,
   deviceKey = 'lan',
+  cloudDeviceId = null,
+  liveMode = false,
+  liveFw = null,
   onOpenAssistant,
+  onContinueInChat,
   className = '',
 }) => {
+  const [aiState, setAiState] = useState<AiFeedbackState>(() => (
+    loadCachedAiFeedback(deviceKey) ?? {
+      configured: Boolean(cloudDeviceId),
+      quota: { used: 0, limit: 2, remaining: 2, windowDays: 7, nextResetAt: null },
+      report: null,
+    }
+  ));
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setAiError(null);
+    const cached = loadCachedAiFeedback(deviceKey);
+    if (cached) {
+      setAiState(cached);
+    }
+    if (stale) return;
+    fetchAiFeedbackState(cloudDeviceId, deviceKey).then((fresh) => {
+      if (!cancelled) setAiState(fresh);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudDeviceId, deviceKey, stale]);
+
   const rawInsights = React.useMemo(() => computeSystemInsights(state, stale), [state, stale]);
   const [insights, setInsights] = useState(() => {
     const cached = loadInsightStabilityCache(deviceKey);
@@ -67,6 +110,43 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
     }
   };
   const visibleInsights = showAllInsights ? insights : insights.slice(0, 3);
+  const aiQuota = aiState.quota;
+  const aiReport = aiState.report;
+  const quotaExhausted = aiQuota.remaining <= 0;
+  const resetHint = quotaExhausted ? formatResetCountdown(aiQuota.nextResetAt) : '';
+
+  const handleGenerateAiFeedback = async () => {
+    if (aiLoading || stale || quotaExhausted) return;
+    setAiLoading(true);
+    setAiError(null);
+    const res = await requestAiFeedbackAnalysis({
+      cloudDeviceId,
+      deviceKey,
+      state,
+      liveMode,
+      liveFw,
+      localInsights: insights,
+    });
+    setAiLoading(false);
+    if (res.state) {
+      setAiState(res.state);
+    }
+    if (!res.ok) {
+      setAiError(res.error ?? 'Nu s-a putut genera analiza AI.');
+    }
+  };
+
+  const handleChatAction = () => {
+    if (aiReport && onContinueInChat) {
+      onContinueInChat(buildChatFollowupPrompt(aiReport));
+      return;
+    }
+    if (onOpenAssistant) {
+      onOpenAssistant();
+    } else if (onContinueInChat) {
+      onContinueInChat('');
+    }
+  };
 
   return (
     <section
@@ -214,20 +294,162 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
               {showAllInsights ? 'Arată mai puține' : `Vezi toate (${insights.length})`}
             </button>
           )}
-          {!stale && onOpenAssistant && (
-            <button
-              type="button"
-              onClick={onOpenAssistant}
-              className="sh-spring-tap mt-0.5 inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-colors hover:brightness-110"
+          {!stale && (
+            <div
+              className="mt-1 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5"
               style={{
-                background: 'var(--elev)',
-                borderColor: 'var(--border)',
-                color: 'var(--fg)',
+                background: 'color-mix(in srgb, var(--tint) 5%, var(--elev))',
+                borderColor: 'color-mix(in srgb, var(--tint) 22%, var(--border))',
               }}
             >
-              <Bot className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--tint-text)' }} aria-hidden="true" />
-              <span>Analiză detaliată cu Asistent AI</span>
-            </button>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-semibold" style={{ color: 'var(--fg)' }}>
+                  <Bot className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--tint-text)' }} aria-hidden="true" />
+                  <AutoScrollText className="min-w-0">Analiză AI săptămânală</AutoScrollText>
+                </span>
+                <span className="font-mono-tabular shrink-0 text-[10.5px] font-semibold" style={{ color: quotaExhausted ? 'var(--warn)' : 'var(--muted)' }}>
+                  {aiQuota.remaining}/{aiQuota.limit} rămase{resetHint ? ` · ${resetHint}` : ''}
+                </span>
+              </div>
+
+              {aiLoading && (
+                <div className="flex flex-col gap-1.5" role="status" aria-label="Se generează analiza AI">
+                  <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    Se analizează parametrii, istoricul 24h/5 zile și zonele cu AI…
+                  </div>
+                  <div className="h-9 animate-pulse rounded-lg" style={{ background: 'var(--surface)' }} />
+                  <div className="h-9 animate-pulse rounded-lg" style={{ background: 'var(--surface)', opacity: 0.7 }} />
+                </div>
+              )}
+
+              {!aiLoading && aiReport && (
+                <div className="flex min-w-0 flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                    <span>Actualizat {formatRelativeFeedbackAge(aiReport.createdAt)}</span>
+                    {aiReport.model && (
+                      <span className="font-mono-tabular rounded px-1.5 py-0.5" style={{ background: 'var(--surface)' }}>
+                        {aiReport.model}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11.5px] leading-snug font-medium" style={{ color: 'var(--fg)' }}>
+                    {aiReport.summary}
+                  </p>
+                  {aiReport.items.map((item, idx) => {
+                    const accent =
+                      item.severity === 'action'
+                        ? 'var(--warn)'
+                        : item.severity === 'positive'
+                          ? 'var(--ok)'
+                          : 'var(--tint)';
+                    const ItemIcon =
+                      item.severity === 'action'
+                        ? AlertCircle
+                        : item.severity === 'positive'
+                          ? CheckCircle2
+                          : Lightbulb;
+                    return (
+                      <article
+                        key={`${idx}-${item.title}`}
+                        className="min-w-0 rounded-lg border px-2.5 py-2"
+                        style={{
+                          background: `color-mix(in srgb, ${accent} 6%, var(--surface))`,
+                          borderColor: `color-mix(in srgb, ${accent} 24%, var(--border))`,
+                        }}
+                      >
+                        <div className="flex items-start gap-2">
+                          <ItemIcon
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                            strokeWidth={2}
+                            style={{ color: accent }}
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <AutoScrollText className="min-w-0 text-[12px] leading-snug font-semibold" style={{ color: 'var(--fg)' }}>
+                                {item.title}
+                              </AutoScrollText>
+                              {item.badge && (
+                                <span
+                                  className="font-mono-tabular shrink-0 rounded-md px-1.5 py-0.5 text-[10px] leading-none font-semibold"
+                                  style={{
+                                    background: `color-mix(in srgb, ${accent} 14%, transparent)`,
+                                    color: accent === 'var(--tint)' ? 'var(--tint-text)' : accent,
+                                  }}
+                                >
+                                  {item.badge}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1 text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                              {item.detail}
+                            </p>
+                            {item.checks && item.checks.length > 0 && (
+                              <ul className="mt-1 flex flex-col gap-0.5 text-[11px] leading-snug" style={{ color: 'var(--fg)' }}>
+                                {item.checks.map((chk) => (
+                                  <li key={chk} className="flex items-start gap-1.5">
+                                    <span
+                                      className="mt-[5px] inline-block h-1 w-1 shrink-0 rounded-full"
+                                      style={{ background: accent }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="min-w-0">{chk}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+
+              {aiError && (
+                <p className="text-[11px] leading-snug" style={{ color: 'var(--warn)' }} role="alert">
+                  {aiError}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleGenerateAiFeedback}
+                  disabled={aiLoading || quotaExhausted}
+                  className="sh-spring-tap inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-opacity disabled:opacity-50"
+                  style={{
+                    background: 'color-mix(in srgb, var(--tint) 16%, var(--surface))',
+                    borderColor: 'color-mix(in srgb, var(--tint) 38%, var(--border))',
+                    color: 'var(--tint-text)',
+                  }}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${aiLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>
+                    {aiLoading
+                      ? 'Se analizează…'
+                      : aiReport
+                        ? 'Actualizează analiza AI'
+                        : 'Generează analiză AI'}
+                  </span>
+                </button>
+                {(onContinueInChat || onOpenAssistant) && (
+                  <button
+                    type="button"
+                    onClick={handleChatAction}
+                    className="sh-spring-tap inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-colors hover:brightness-110"
+                    style={{
+                      background: 'var(--surface)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--fg)',
+                    }}
+                  >
+                    <MessageSquare className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--tint-text)' }} aria-hidden="true" />
+                    <span>Continuă în chat</span>
+                  </button>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}

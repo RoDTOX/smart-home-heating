@@ -302,6 +302,68 @@ def list_ota_history(ota_dir: Path) -> list:
     return out
 
 
+_VALID_AI_FEEDBACK_SEVERITIES = ("action", "watch", "positive")
+
+
+def parse_ai_feedback_json(raw_text: str) -> dict | None:
+    if not isinstance(raw_text, str):
+        return None
+    text = raw_text.strip()
+    if not text:
+        return None
+    # Strip optional markdown code fences
+    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
+    if fence:
+        text = fence.group(1).strip()
+    # Extract outermost JSON object if extra text surrounds it
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return None
+    try:
+        data = json.loads(text[start : end + 1])
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    summary = str(data.get("summary") or "").strip()[:360]
+    raw_items = data.get("items")
+    if not summary or not isinstance(raw_items, list):
+        return None
+    items: list[dict] = []
+    for raw_item in raw_items[:4]:
+        if not isinstance(raw_item, dict):
+            continue
+        title = str(raw_item.get("title") or "").strip()[:90]
+        detail = str(raw_item.get("detail") or "").strip()[:320]
+        if not title or not detail:
+            continue
+        sev = str(raw_item.get("severity") or "watch").strip().lower()
+        if sev not in _VALID_AI_FEEDBACK_SEVERITIES:
+            sev = "watch"
+        badge = str(raw_item.get("badge") or "").strip()[:40]
+        raw_checks = raw_item.get("checks")
+        checks: list[str] = []
+        if isinstance(raw_checks, list):
+            for c in raw_checks[:3]:
+                cs = str(c or "").strip()[:140]
+                if cs:
+                    checks.append(cs)
+        item_out: dict = {
+            "severity": sev,
+            "title": title,
+            "detail": detail,
+        }
+        if badge:
+            item_out["badge"] = badge
+        if checks:
+            item_out["checks"] = checks
+        items.append(item_out)
+    if not items:
+        return None
+    return {"summary": summary, "items": items}
+
+
 class HubHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -499,6 +561,76 @@ class HubHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         self.send_json(200, {"status": "ok", "count": len(rows), "events": rows})
+
+    def _call_gemini_generate(self, payload_bytes: bytes, timeout_s: int = 25) -> tuple[dict | None, int, str]:
+        st = self.db.get_ai_settings()
+        keys = st["apiKeys"]
+        if not keys:
+            return None, 503, "Asistentul AI nu este configurat încă pe server."
+        candidates: list[str] = []
+        for m in [st["model"], *st["fallbackModels"]]:
+            if m and m not in candidates:
+                candidates.append(m)
+        start_idx = self.db.next_ai_key_index(len(keys))
+        last_status = 502
+        last_err = "Eroare la apelul Gemini API."
+        for m in candidates:
+            for offset in range(len(keys)):
+                api_key = keys[(start_idx + offset) % len(keys)]
+                url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{m}:generateContent"
+                )
+                req = UrlRequest(
+                    url,
+                    data=payload_bytes,
+                    method="POST",
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": api_key,
+                    },
+                )
+                try:
+                    with urlopen(req, timeout=timeout_s) as r:
+                        raw = json.loads(r.read().decode("utf-8"))
+                    cands = raw.get("candidates") or []
+                    content = cands[0].get("content") if cands else None
+                    parts = content.get("parts") if isinstance(content, dict) else []
+                    reply_text = ""
+                    fn_calls = []
+                    for p in parts if isinstance(parts, list) else []:
+                        if isinstance(p, dict):
+                            if isinstance(p.get("text"), str) and not p.get("thought"):
+                                reply_text += p["text"]
+                            fc = p.get("functionCall")
+                            if isinstance(fc, dict):
+                                item = {"name": fc.get("name", ""), "args": fc.get("args", {})}
+                                if fc.get("id"):
+                                    item["id"] = fc["id"]
+                                fn_calls.append(item)
+                    return {
+                        "text": reply_text,
+                        "functionCalls": fn_calls,
+                        "modelContent": content,
+                        "model": m,
+                    }, 200, ""
+                except HTTPError as he:
+                    last_status = he.code
+                    try:
+                        err_json = json.loads(he.read().decode("utf-8", errors="replace"))
+                        last_err = str((err_json.get("error") or {}).get("message") or f"HTTP {he.code}")
+                    except Exception:
+                        last_err = f"HTTP {he.code}"
+                    if he.code in (429, 403):
+                        continue  # try next key
+                    if he.code in (404, 503):
+                        break  # try next model
+                    return None, he.code, last_err
+                except (URLError, TimeoutError, OSError) as ue:
+                    last_status = 504
+                    last_err = f"Eroare rețea către Gemini API: {ue}"
+                    continue
+        return None, last_status, last_err
 
     @property
     def hub_priv_key(self):
@@ -1009,6 +1141,27 @@ class HubHandler(BaseHTTPRequestHandler):
             self._send_audit_response(rows, fmt, f"audit-{safe_id}.csv")
             return
 
+        m_dev_ai_fb = re.match(r"^/api/devices/([^/]+)/ai-feedback$", path)
+        if m_dev_ai_fb:
+            user = self.require_user()
+            if not user:
+                return
+            dev_id = unquote(m_dev_ai_fb.group(1))
+            if not self.db.get_user_device_role(user["id"], dev_id):
+                self.send_json(403, {"status": "error", "error": "forbidden"})
+                return
+            st = self.db.get_ai_settings()
+            fb = self.db.get_ai_feedback_state(dev_id)
+            self.send_json(
+                200,
+                {
+                    "configured": len(st["apiKeys"]) > 0,
+                    "quota": fb["quota"],
+                    "report": fb["report"],
+                },
+            )
+            return
+
         m_snap = re.match(r"^/api/devices/([^/]+)/api/(.+)$", path)
         if m_snap:
             user = self.require_user()
@@ -1288,79 +1441,13 @@ class HubHandler(BaseHTTPRequestHandler):
             if isinstance(tools, list) and tools:
                 payload_obj["tools"] = [{"functionDeclarations": tools}]
             payload_bytes = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
-
-            candidates: list[str] = []
-            for m in [st["model"], *st["fallbackModels"]]:
-                if m and m not in candidates:
-                    candidates.append(m)
-
-            start_idx = self.db.next_ai_key_index(len(keys))
-            last_status = 502
-            last_err = "Eroare la apelul Gemini API."
-            for m in candidates:
-                for offset in range(len(keys)):
-                    api_key = keys[(start_idx + offset) % len(keys)]
-                    url = (
-                        f"https://generativelanguage.googleapis.com/v1beta/models/"
-                        f"{m}:generateContent"
-                    )
-                    req = UrlRequest(
-                        url,
-                        data=payload_bytes,
-                        method="POST",
-                        headers={
-                            "Content-Type": "application/json",
-                            "x-goog-api-key": api_key,
-                        },
-                    )
-                    try:
-                        with urlopen(req, timeout=25) as r:
-                            raw = json.loads(r.read().decode("utf-8"))
-                        cands = raw.get("candidates") or []
-                        content = cands[0].get("content") if cands else None
-                        parts = content.get("parts") if isinstance(content, dict) else []
-                        reply_text = ""
-                        fn_calls = []
-                        for p in parts if isinstance(parts, list) else []:
-                            if isinstance(p, dict):
-                                if isinstance(p.get("text"), str) and not p.get("thought"):
-                                    reply_text += p["text"]
-                                fc = p.get("functionCall")
-                                if isinstance(fc, dict):
-                                    item = {"name": fc.get("name", ""), "args": fc.get("args", {})}
-                                    if fc.get("id"):
-                                        item["id"] = fc["id"]
-                                    fn_calls.append(item)
-                        new_quota = self.db.increment_ai_usage(user["id"])
-                        self.send_json(
-                            200,
-                            {
-                                "text": reply_text,
-                                "functionCalls": fn_calls,
-                                "modelContent": content,
-                                "model": m,
-                                "quota": new_quota,
-                            },
-                        )
-                        return
-                    except HTTPError as he:
-                        last_status = he.code
-                        try:
-                            err_json = json.loads(he.read().decode("utf-8", errors="replace"))
-                            last_err = str((err_json.get("error") or {}).get("message") or f"HTTP {he.code}")
-                        except Exception:
-                            last_err = f"HTTP {he.code}"
-                        if he.code in (429, 403):
-                            continue  # try next key
-                        if he.code in (404, 503):
-                            break  # try next model
-                        self.send_json(he.code, {"error": last_err})
-                        return
-                    except (URLError, TimeoutError, OSError) as ue:
-                        last_status = 504
-                        last_err = f"Eroare rețea către Gemini API: {ue}"
-                        continue
-            self.send_json(last_status, {"error": last_err})
+            result, err_status, err_msg = self._call_gemini_generate(payload_bytes, timeout_s=25)
+            if result is None:
+                self.send_json(err_status, {"error": err_msg})
+                return
+            new_quota = self.db.increment_ai_usage(user["id"])
+            result["quota"] = new_quota
+            self.send_json(200, result)
             return
 
         if path == "/api/admin/login":
@@ -2254,6 +2341,135 @@ class HubHandler(BaseHTTPRequestHandler):
                 detail=f"role={str(body.get('role', 'member')).strip()}",
             )
             self.send_json(200, {"status": "ok", "device": dev})
+            return
+
+        m_dev_ai_fb_post = re.match(r"^/api/devices/([^/]+)/ai-feedback$", path)
+        if m_dev_ai_fb_post:
+            user = self.require_user()
+            if not user:
+                return
+            dev_id = unquote(m_dev_ai_fb_post.group(1))
+            role = self.db.get_user_device_role(user["id"], dev_id)
+            if not role:
+                self.send_json(403, {"status": "error", "error": "forbidden"})
+                return
+            if role == "viewer":
+                self.send_json(
+                    403,
+                    {"error": "Doar proprietarul sau operatorul poate genera o analiză AI nouă."},
+                )
+                return
+            st = self.db.get_ai_settings()
+            if not st["apiKeys"]:
+                self.send_json(503, {"error": "Asistentul AI nu este configurat încă pe server."})
+                return
+            fb = self.db.get_ai_feedback_state(dev_id)
+            if fb["quota"]["remaining"] <= 0:
+                self.send_json(
+                    429,
+                    {
+                        "error": f"Limita săptămânală ({fb['quota']['limit']} analize/7 zile) a fost atinsă pentru această locuință.",
+                        "quota": fb["quota"],
+                        "report": fb["report"],
+                    },
+                )
+                return
+            daily_quota = self.db.get_ai_quota_status(user["id"])
+            if daily_quota["remaining"] <= 0:
+                self.send_json(
+                    429,
+                    {
+                        "error": f"Ai atins limita zilnică ({daily_quota['limit']} cereri/zi). Revino mâine.",
+                        "quota": fb["quota"],
+                        "report": fb["report"],
+                    },
+                )
+                return
+            body, err = self.read_json_body(256 * 1024)
+            if err:
+                self.send_json(400, {"error": err})
+                return
+            snapshot = body.get("systemSnapshot")
+            if not isinstance(snapshot, dict):
+                self.send_json(400, {"error": "invalid_snapshot"})
+                return
+            local_insights = body.get("localInsights") if isinstance(body.get("localInsights"), list) else []
+            history_summary = body.get("historySummary") if isinstance(body.get("historySummary"), dict) else {}
+            sys_prompt = (
+                "Ești un inginer senior HVAC pentru încălzire în pardoseală (SmartHeat). "
+                "Analizează datele complete primite (zone, TPI duty, deficite termice, răspuns termic 24h/5 zile, "
+                "compensație meteo, timp funcționare centrală, consum gaz, programări, DTC-uri, parametri) și "
+                "oferă recomandări concrete, calibrate cu cifre reale din snapshot. "
+                "Evită generalitățile și nu repeta mecanic alertele DTC deja afișate în Stare sistem decât dacă oferi "
+                "un sfat de reglaj mai profund. "
+                "Răspunde STRICT în limba română (cu diacritice) și returnează EXCLUSIV un obiect JSON valid cu schema: "
+                '{"summary": "rezumat concis 1-2 propoziții (max 320 caractere)", '
+                '"items": [{"severity": "action"|"watch"|"positive", "title": "titlu scurt max 80 car.", '
+                '"badge": "opțional Z1/TPI/Gaz/Meteo max 32 car.", "detail": "explicație cu cifre concrete max 300 car.", '
+                '"checks": ["acțiune concretă 1", "acțiune concretă 2"]}]} '
+                "(1 până la 4 itemi, cel mai important primul)."
+            )
+            user_ctx = {
+                "systemSnapshot": snapshot,
+                "historySummary": history_summary,
+                "localInsights": local_insights[:8],
+            }
+            payload_obj = {
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "text": "Generează raportul săptămânal de optimizare SmartHeat pe baza acestor date:\n"
+                                + json.dumps(user_ctx, ensure_ascii=False)[:24000]
+                            }
+                        ],
+                    }
+                ],
+                "systemInstruction": {"parts": [{"text": sys_prompt}]},
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "temperature": 0.25,
+                },
+            }
+            payload_bytes = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
+            result, err_status, err_msg = self._call_gemini_generate(payload_bytes, timeout_s=30)
+            if result is None:
+                self.send_json(err_status, {"error": err_msg})
+                return
+            parsed_fb = parse_ai_feedback_json(str(result.get("text") or ""))
+            if not parsed_fb:
+                self.send_json(
+                    502,
+                    {"error": "Răspunsul AI nu a putut fi interpretat. Încearcă din nou (nu s-a consumat cota)."},
+                )
+                return
+            used_model = str(result.get("model") or "")
+            self.db.increment_ai_usage(user["id"])
+            saved = self.db.save_ai_feedback_report(
+                dev_id,
+                user["id"],
+                used_model,
+                parsed_fb["summary"],
+                parsed_fb["items"],
+            )
+            self._audit(
+                "ai",
+                "ai_feedback",
+                actor_user_id=user["id"],
+                actor_email=user["email"],
+                actor_role=role,
+                device_id=dev_id,
+                detail=f"model={used_model} items={len(parsed_fb['items'])}",
+            )
+            self.send_json(
+                200,
+                {
+                    "configured": True,
+                    "quota": saved["quota"],
+                    "report": saved["report"],
+                },
+            )
             return
 
         m_cmd = re.match(r"^/api/devices/([^/]+)/api/(.+)$", path)
