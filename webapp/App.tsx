@@ -2,10 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import { AdminView } from './components/AdminView';
 import { AssistantDrawer } from './components/AssistantDrawer';
+import { AwayModal } from './components/AwayModal';
 import { CloudAuthScreen, CloudEmptyDevices, CloudOfflineBanner, CloudTopBar, CloudVerifyBanner, fmtErr as fmtCloudErr } from './components/CloudShell';
-import { AutoScrollText, useDialog } from './components/controls';
+import { useDialog } from './components/controls';
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, MobileTabBar, type ActiveView } from './components/Header';
+import { LanAuthModal } from './components/LanAuthModal';
 import { BoilerIsland, GasIsland, WeatherIsland } from './components/LeftColumn';
 import { LinkStatusBanner } from './components/LinkStatusBanner';
 import { RightColumn, SmartFeedbackIsland } from './components/RightColumn';
@@ -13,7 +15,14 @@ import { ScheduleView } from './components/ScheduleView';
 import { UserGuideModal } from './components/UserGuideModal';
 import { WeatherBackdrop } from './components/WeatherBackdrop';
 import { ZoneCard } from './components/ZoneCard';
-import { OtaInstallModal, type OtaModalPhase } from './components/OtaInstallModal';
+import { OtaInstallModal } from './components/OtaInstallModal';
+import {
+  loadCachedLiveState,
+  saveCachedLiveState,
+  tickLiveTimers1s,
+  useThemeSync,
+} from './hooks/useLiveThemeAndCache';
+import { useOtaManager } from './hooks/useOtaManager';
 import type { AssistantToolContext } from './engine/assistantTools';
 import {
   APP_UI_LABEL,
@@ -45,7 +54,6 @@ import {
   applyWeatherCache,
   clearAdminPassword,
   fetchLiveSystemState,
-  fetchOtaStatus,
   friendlyOtaError,
   getPendingWritesCount,
   hasAdminPassword,
@@ -56,13 +64,9 @@ import {
   setAdminPassword,
   setAuthRequiredHandler,
   setCloudDeviceId,
-  setOtaConfig,
-  triggerOtaCheck,
-  triggerOtaPull,
   triggerSystemReboot,
   type LiveFetchResult,
   type LiveSnapshot,
-  type OtaPullStatus,
 } from './engine/esp32Api';
 import {
   cloudClaimDevice,
@@ -79,7 +83,6 @@ import {
   type CloudUser,
   type LocalCloudStatus,
 } from './engine/cloudApi';
-import { applyThemeTokens, THEMES, type ThemeId } from './engine/themes';
 import type {
   HeatingSystemState,
   ScheduleMode,
@@ -104,78 +107,18 @@ const MONTHS_RO = [
   'Decembrie',
 ];
 
-function loadSavedTheme(): ThemeId {
-  try {
-    const raw = localStorage.getItem('shh-theme') as ThemeId | null;
-    if (raw && THEMES[raw]) return raw;
-  } catch {
-    // ignore storage errors
-  }
-  return 'smartiva-glass';
-}
-
-const LIVE_CACHE_KEY = 'shh-live-cache-v2';
 const SYNC_MAX_AGE_MS = 45 * 1000;
-const LIVE_CACHE_TTL_MS = 2 * 60 * 1000; // Ignore cached snapshot older than 2 min so stale charts never flash
 
 const isSimForced = (): boolean =>
   typeof window !== 'undefined' && window.location.search.includes('sim=1');
 
-function loadCachedLiveState(): HeatingSystemState | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(LIVE_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { savedAt?: number; state?: HeatingSystemState };
-    if (!parsed?.savedAt || Date.now() - parsed.savedAt > LIVE_CACHE_TTL_MS) return null;
-    if (!parsed.state || !Array.isArray(parsed.state.zones) || parsed.state.zones.length === 0) return null;
-    return parsed.state;
-  } catch {
-    return null;
-  }
-}
 
-function saveCachedLiveState(state: HeatingSystemState): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), state }));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-// Smooth 1 Hz client-side interpolation for live countdowns/elapsed timers between 5s ESP32 syncs
-function tickLiveTimers1s(prev: HeatingSystemState): HeatingSystemState {
-  const b = prev.boiler;
-  const boiler = {
-    ...b,
-    interlockRemainingSec: b.interlockRemainingSec > 0 ? b.interlockRemainingSec - 1 : 0,
-    antiCycleRemainingSec: b.antiCycleRemainingSec > 0 ? b.antiCycleRemainingSec - 1 : 0,
-    overrunRemainingSec: b.overrunRemainingSec > 0 ? b.overrunRemainingSec - 1 : 0,
-    currentBurnSec: b.on ? b.currentBurnSec + 1 : 0,
-    todaySec: b.on ? b.todaySec + 1 : b.todaySec,
-  };
-  let zonesChanged = false;
-  const zones = prev.zones.map((z) => {
-    const nextWin = z.windowPauseRemainingSec > 0 ? z.windowPauseRemainingSec - 1 : 0;
-    const nextElap =
-      z.tpiCycleElapsedSec !== undefined && z.tpiCycleElapsedSec < 3600
-        ? z.tpiCycleElapsedSec + 1
-        : z.tpiCycleElapsedSec;
-    if (nextWin !== z.windowPauseRemainingSec || nextElap !== z.tpiCycleElapsedSec) {
-      zonesChanged = true;
-      return { ...z, windowPauseRemainingSec: nextWin, tpiCycleElapsedSec: nextElap };
-    }
-    return z;
-  });
-  return { ...prev, boiler, zones: zonesChanged ? zones : prev.zones };
-}
 
 export const App: React.FC = () => {
   const [initialCache] = useState<HeatingSystemState | null>(() =>
     isSimForced() ? null : loadCachedLiveState(),
   );
-  const [themeId, setThemeId] = useState<ThemeId>(loadSavedTheme);
+  const [themeId, setThemeId] = useThemeSync();
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [expandedZoneId, setExpandedZoneId] = useState<number | null>(() => {
     try {
@@ -360,22 +303,6 @@ export const App: React.FC = () => {
   const [pollFailures, setPollFailures] = useState(0);
   const [historyReady, setHistoryReady] = useState<boolean>(() => isSimForced());
   const livePullRef = useRef<(forceHeavy?: boolean) => Promise<void>>(async () => {});
-  const [otaStatus, setOtaStatus] = useState<OtaPullStatus | null>(null);
-  const [otaDismissedVer, setOtaDismissedVer] = useState<string | null>(null);
-  const [otaNotesOpen, setOtaNotesOpen] = useState<boolean>(false);
-  const [otaLastSuccess, setOtaLastSuccess] = useState<{ fromVer: string; toVer: string; ts: number } | null>(null);
-  const otaAutoPullRef = useRef<{ active: boolean; targetVer: string; startedAt: number } | null>(null);
-  const otaWasInstallingRef = useRef<string | null>(null);
-  const otaFromVerRef = useRef<string>('');
-  const otaInstallStartedAtRef = useRef<number>(0);
-  const [otaElapsedSec, setOtaElapsedSec] = useState(0);
-  const [otaModalPhase, setOtaModalPhase] = useState<OtaModalPhase>('none');
-  const [otaModalMinimized, setOtaModalMinimized] = useState(false);
-  const [otaModalTotalSec, setOtaModalTotalSec] = useState(0);
-  const otaModalStartMsRef = useRef<number>(0);
-  const otaModalTargetVerRef = useRef<string>('');
-  const otaModalNotesRef = useRef<string>('');
-  const [otaSawBoilerWait, setOtaSawBoilerWait] = useState<boolean>(false);
   const [hubModeChecked, setHubModeChecked] = useState<boolean>(() => isSimForced());
   const [isCloudMode, setIsCloudMode] = useState(false);
   const [cloudSmtpConfigured, setCloudSmtpConfigured] = useState(true);
@@ -404,22 +331,45 @@ export const App: React.FC = () => {
     setToast({ id: toastSeqRef.current, msg });
   };
 
+  const {
+    otaStatus,
+    otaDismissedVer,
+    setOtaDismissedVer,
+    otaNotesOpen,
+    setOtaNotesOpen,
+    otaLastSuccess,
+    setOtaLastSuccess,
+    otaAutoPullRef,
+    otaFromVerRef,
+    otaElapsedSec,
+    otaModalPhase,
+    setOtaModalPhase,
+    otaModalMinimized,
+    setOtaModalMinimized,
+    otaModalTotalSec,
+    otaModalTargetVerRef,
+    otaModalNotesRef,
+    otaSawBoilerWait,
+    otaBusy,
+    handleOtaCheck,
+    handleOtaPull,
+    handleOtaToggleEnabled,
+    handleOtaToggleAutoInstall,
+  } = useOtaManager({
+    liveMode,
+    isCloudMode,
+    cloudSelectedId,
+    boilerOn: system.boiler.on,
+    livePullRef,
+    showToast,
+  });
+
   useEffect(() => {
     if (!toast) return;
     const isErr = /eroare|eșuat|nu pot|invalid|expirat|refuz|blocat/i.test(toast.msg);
     const t = setTimeout(() => setToast(null), isErr ? 4500 : 3200);
     return () => clearTimeout(t);
   }, [toast]);
-
-  // Apply theme CSS tokens and persist
-  useEffect(() => {
-    applyThemeTokens(themeId);
-    try {
-      localStorage.setItem('shh-theme', themeId);
-    } catch {
-      // ignore storage errors
-    }
-  }, [themeId]);
 
   // Automatic single-screen proportional fit for ALL tablet landscape viewports (720px–1366px wide, 441px–770px tall)
   const [wallZoom, setWallZoom] = useState<number>(1);
@@ -813,380 +763,6 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [hubModeChecked, isCloudMode, cloudUser?.id, cloudSelectedId]);
-
-  // Reset OTA UI state when switching Cloud board or mode
-  useEffect(() => {
-    setOtaStatus(null);
-    setOtaDismissedVer(null);
-    setOtaNotesOpen(false);
-    otaAutoPullRef.current = null;
-    otaWasInstallingRef.current = null;
-    setOtaModalPhase('none');
-    setOtaModalMinimized(false);
-    setOtaModalTotalSec(0);
-    setOtaSawBoilerWait(false);
-    otaModalTargetVerRef.current = '';
-    otaModalNotesRef.current = '';
-  }, [isCloudMode, cloudSelectedId]);
-
-  // Poll Pull-OTA status on live mode (fast 2s while checking/downloading/waiting/rebooting)
-  const otaBusy =
-    otaStatus?.state === 'checking' ||
-    otaStatus?.state === 'downloading' ||
-    otaStatus?.state === 'waiting_boiler_off' ||
-    otaStatus?.state === 'rebooting' ||
-    Boolean(otaAutoPullRef.current?.active);
-  useEffect(() => {
-    if (!liveMode) return;
-    let cancelled = false;
-    const loadOta = async () => {
-      try {
-        const st = await fetchOtaStatus();
-        if (cancelled) return;
-        if (otaAutoPullRef.current?.active) {
-          const elapsedMs = Date.now() - otaAutoPullRef.current.startedAt;
-          if (elapsedMs > 35000) {
-            otaAutoPullRef.current = null;
-            setOtaStatus(st);
-            showToast('Verificarea actualizării a expirat. Reîncearcă.');
-          } else if (st.state === 'checking' || (st.state === 'idle' && elapsedMs < 3500 && st.lastCheckSecAgo > 10)) {
-            // Keep smooth checking state while ESP32 picks up the check command (no flicker to idle)
-            setOtaStatus({ ...st, state: 'checking', lastError: '' });
-          } else {
-            otaAutoPullRef.current = null;
-            if (st.state === 'error') {
-              setOtaStatus(st);
-              setOtaModalPhase('error');
-            } else if (st.updateAvailable || st.uiOnlyUpdate) {
-              // Transition directly to downloading/waiting in the same render (never flash back to "Instalează")
-              const nextTarget =
-                st.uiOnlyUpdate && st.latestUiVersion
-                  ? st.latestUiVersion
-                  : st.hubLatestUiVersion && (!st.latestVersion || st.latestVersion === st.currentVersion)
-                    ? st.hubLatestUiVersion
-                    : st.latestVersion || st.latestUiVersion || 'nouă';
-              otaWasInstallingRef.current = nextTarget;
-              if (!otaModalTargetVerRef.current || st.uiOnlyUpdate) {
-                otaModalTargetVerRef.current = nextTarget;
-              }
-              otaModalNotesRef.current = otaModalNotesRef.current || st.hubReleaseNotes || st.releaseNotes;
-              otaInstallStartedAtRef.current = Date.now();
-              setOtaElapsedSec(0);
-              const preWait = Boolean(!st.canStartOta || st.quietReason);
-              if (preWait) setOtaSawBoilerWait(true);
-              setOtaStatus({ ...st, state: preWait ? 'waiting_boiler_off' : 'downloading', progressPct: 0, lastError: '' });
-              void triggerOtaPull()
-                .then((res) => {
-                  if (res.state === 'waiting_boiler_off') setOtaSawBoilerWait(true);
-                  const nextState =
-                    res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
-                  setOtaStatus((prev) =>
-                    prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
-                  );
-                })
-                .catch((err) => {
-                  otaWasInstallingRef.current = null;
-                  setOtaStatus((prev) =>
-                    prev
-                      ? { ...prev, state: 'error', lastError: err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.' }
-                      : prev,
-                  );
-                  setOtaModalPhase('error');
-                });
-            } else {
-              setOtaStatus(st);
-              setOtaModalPhase('none');
-              showToast('Placa este deja la ultima versiune.');
-            }
-          }
-          return;
-        }
-        if (st.state === 'waiting_boiler_off') {
-          setOtaSawBoilerWait(true);
-        }
-        if (
-          st.state === 'waiting_boiler_off' ||
-          st.state === 'downloading' ||
-          st.state === 'rebooting'
-        ) {
-          if (!otaModalTargetVerRef.current) {
-            otaModalTargetVerRef.current =
-              st.uiOnlyUpdate && st.latestUiVersion
-                ? st.latestUiVersion
-                : st.latestVersion || st.latestUiVersion || st.currentVersion;
-          }
-          if (!otaModalNotesRef.current && (st.hubReleaseNotes || st.releaseNotes)) {
-            otaModalNotesRef.current = st.hubReleaseNotes || st.releaseNotes;
-          }
-          if (!otaModalStartMsRef.current) {
-            otaModalStartMsRef.current = Date.now();
-          }
-          setOtaModalPhase((prev) => (prev === 'none' ? 'installing' : prev));
-        }
-        if (otaWasInstallingRef.current) {
-          const elapsedSec = otaInstallStartedAtRef.current
-            ? Math.floor((Date.now() - otaInstallStartedAtRef.current) / 1000)
-            : 0;
-          if (st.state === 'error') {
-            otaWasInstallingRef.current = null;
-            setOtaStatus(st);
-            setOtaModalPhase('error');
-            return;
-          }
-          if (st.state === 'idle' && !resolveOtaDisplay(st).hasUpdate && !st.uiOnlyUpdate) {
-            const devKey = isCloudMode && cloudSelectedId ? cloudSelectedId : 'lan';
-            const finalVer = otaModalTargetVerRef.current || st.uiVersion || st.currentVersion;
-            const info = {
-              fromVer: otaFromVerRef.current || st.currentVersion,
-              toVer: finalVer,
-              ts: Date.now(),
-            };
-            const durSec = otaModalStartMsRef.current
-              ? Math.max(1, Math.round((Date.now() - otaModalStartMsRef.current) / 1000))
-              : 0;
-            otaModalTargetVerRef.current = finalVer;
-            otaWasInstallingRef.current = null;
-            otaFromVerRef.current = '';
-            setOtaModalTotalSec(durSec);
-            setOtaStatus(st);
-            setOtaLastSuccess(info);
-            setOtaModalPhase('loading_live');
-            setOtaModalMinimized(false);
-            void livePullRef.current(true).finally(() => {
-              setTimeout(() => {
-                setOtaModalPhase((prev) => (prev === 'loading_live' ? 'done' : prev));
-              }, 900);
-            });
-            try {
-              localStorage.setItem(`sh_ota_last_success:${devKey}`, JSON.stringify(info));
-            } catch {
-              // ignore storage errors
-            }
-            return;
-          }
-          if (st.state === 'idle' && elapsedSec < 150) {
-            // Never overwrite active install UI with a stale Cloud cached heartbeat ('idle')
-            setOtaStatus((prev) =>
-              prev
-                ? {
-                    ...st,
-                    state: prev.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading',
-                    progressPct: Math.max(prev.progressPct, st.progressPct),
-                    lastError: '',
-                  }
-                : { ...st, state: 'downloading', lastError: '' },
-            );
-            return;
-          }
-          if (st.state === 'idle' && elapsedSec >= 150) {
-            otaWasInstallingRef.current = null;
-            setOtaStatus(st);
-            setOtaModalPhase('error');
-            return;
-          }
-        }
-        setOtaStatus(st);
-      } catch {
-        // ignore transient network errors during reboot/offline
-      }
-    };
-    if (!otaBusy) {
-      void loadOta();
-      // Keep checking periodically & on tab focus so newly published updates appear without manual refresh
-      const idleId = setInterval(() => void loadOta(), 30_000);
-      const onVis = () => {
-        if (document.visibilityState === 'visible') void loadOta();
-      };
-      document.addEventListener('visibilitychange', onVis);
-      return () => {
-        cancelled = true;
-        clearInterval(idleId);
-        document.removeEventListener('visibilitychange', onVis);
-      };
-    }
-    const id = setInterval(() => void loadOta(), 1000);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, [liveMode, otaBusy, isCloudMode, cloudSelectedId]);
-
-  useEffect(() => {
-    const devKey = isCloudMode && cloudSelectedId ? cloudSelectedId : 'lan';
-    const lsKey = `sh_ota_phase_ts:${devKey}`;
-    if (!otaStatus) return; // Never wipe saved phase timer before first status fetch returns on refresh
-    const stateName = otaStatus.state;
-    if (!otaBusy) {
-      otaInstallStartedAtRef.current = 0;
-      setOtaElapsedSec(0);
-      try {
-        localStorage.removeItem(lsKey);
-      } catch {
-        // ignore storage errors
-      }
-      return;
-    }
-    let startedAt = otaInstallStartedAtRef.current;
-    try {
-      const raw = localStorage.getItem(lsKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { state?: string; ts?: number };
-        const now = Date.now();
-        if (
-          parsed.state === stateName &&
-          typeof parsed.ts === 'number' &&
-          parsed.ts > 1_000_000_000_000 &&
-          parsed.ts <= now
-        ) {
-          startedAt = parsed.ts;
-        } else {
-          startedAt = now;
-        }
-      } else if (!startedAt || startedAt < 1_000_000_000_000) {
-        startedAt = Date.now();
-      }
-      localStorage.setItem(lsKey, JSON.stringify({ state: stateName, ts: startedAt }));
-    } catch {
-      if (!startedAt || startedAt < 1_000_000_000_000) startedAt = Date.now();
-    }
-    otaInstallStartedAtRef.current = startedAt;
-    const phaseStart = startedAt;
-    setOtaElapsedSec(Math.max(0, Math.floor((Date.now() - phaseStart) / 1000)));
-    const tick = setInterval(() => {
-      const ts = otaInstallStartedAtRef.current;
-      if (!ts || ts < 1_000_000_000_000) {
-        setOtaElapsedSec(0);
-        return;
-      }
-      setOtaElapsedSec(Math.max(0, Math.floor((Date.now() - ts) / 1000)));
-    }, 1000);
-    return () => clearInterval(tick);
-  }, [otaBusy, otaStatus?.state, isCloudMode, cloudSelectedId]);
-
-  useEffect(() => {
-    const devKey = isCloudMode && cloudSelectedId ? cloudSelectedId : 'lan';
-    const lsKey = `sh_ota_last_success:${devKey}`;
-    try {
-      const raw = localStorage.getItem(lsKey);
-      if (!raw) {
-        setOtaLastSuccess(null);
-        return;
-      }
-      const parsed = JSON.parse(raw) as { fromVer?: string; toVer?: string; ts?: number };
-      if (
-        typeof parsed.toVer === 'string' &&
-        typeof parsed.ts === 'number' &&
-        Date.now() - parsed.ts < 86_400_000 &&
-        parsed.ts <= Date.now()
-      ) {
-        setOtaLastSuccess({
-          fromVer: typeof parsed.fromVer === 'string' ? parsed.fromVer : parsed.toVer,
-          toVer: parsed.toVer,
-          ts: parsed.ts,
-        });
-      } else {
-        localStorage.removeItem(lsKey);
-        setOtaLastSuccess(null);
-      }
-    } catch {
-      setOtaLastSuccess(null);
-    }
-  }, [isCloudMode, cloudSelectedId]);
-
-  const handleOtaCheck = () => {
-    if (!liveMode) return;
-    setOtaStatus((prev) => (prev ? { ...prev, state: 'checking', lastError: '' } : prev));
-    void triggerOtaCheck()
-      .catch((err) => {
-        setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
-        showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.');
-      });
-  };
-
-  const handleOtaPull = () => {
-    if (!liveMode) return;
-    const disp = resolveOtaDisplay(otaStatus);
-    otaModalTargetVerRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
-    otaFromVerRef.current = otaStatus?.currentVersion || '';
-    otaModalNotesRef.current = disp.releaseNotes || otaStatus?.hubReleaseNotes || otaStatus?.releaseNotes || '';
-    setOtaSawBoilerWait(Boolean(system.boiler.on || (otaStatus && (!otaStatus.canStartOta || otaStatus.quietReason))));
-    otaModalStartMsRef.current = Date.now();
-    setOtaModalTotalSec(0);
-    setOtaModalMinimized(false);
-    setOtaModalPhase('installing');
-    if (disp.needsRefreshBeforePull) {
-      otaAutoPullRef.current = {
-        active: true,
-        targetVer: disp.targetVersion,
-        startedAt: Date.now(),
-      };
-      setOtaStatus((prev) =>
-        prev ? { ...prev, state: 'checking', progressPct: 0, lastError: '' } : prev,
-      );
-      void triggerOtaCheck()
-        .catch((err) => {
-          otaAutoPullRef.current = null;
-          setOtaStatus((prev) =>
-            prev
-              ? { ...prev, state: 'error', lastError: err instanceof Error ? err.message : 'Eroare verificare actualizare.' }
-              : prev,
-          );
-          setOtaModalPhase('error');
-        });
-      return;
-    }
-    otaWasInstallingRef.current = disp.targetVersion || otaStatus?.latestVersion || 'nouă';
-    otaInstallStartedAtRef.current = Date.now();
-    setOtaElapsedSec(0);
-    setOtaStatus((prev) =>
-      prev ? { ...prev, state: 'downloading', progressPct: 0, lastError: '' } : prev,
-    );
-    void triggerOtaPull()
-      .then((res) => {
-        if (res.state === 'waiting_boiler_off') setOtaSawBoilerWait(true);
-        const nextState = res.state === 'waiting_boiler_off' ? 'waiting_boiler_off' : 'downloading';
-        setOtaStatus((prev) =>
-          prev ? { ...prev, state: nextState, progressPct: 0, lastError: '' } : prev,
-        );
-      })
-      .catch((err) => {
-        otaWasInstallingRef.current = null;
-        setOtaStatus((prev) =>
-          prev
-            ? { ...prev, state: 'error', lastError: err instanceof Error ? err.message : 'Nu pot porni actualizarea acum.' }
-            : prev,
-        );
-        setOtaModalPhase('error');
-      });
-  };
-
-  const handleOtaToggleEnabled = (enabled: boolean) => {
-    if (!liveMode) return;
-    void setOtaConfig(enabled, undefined, otaStatus?.autoInstall)
-      .then((st) => {
-        setOtaStatus(st);
-        showToast(
-          enabled
-            ? 'Verificare automată a actualizărilor activată (1x/zi).'
-            : 'Mod 100% local activat (fără verificări automate).',
-        );
-      })
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare salvare configurare actualizări.'));
-  };
-
-  const handleOtaToggleAutoInstall = (autoInstall: boolean) => {
-    if (!liveMode) return;
-    void setOtaConfig(otaStatus?.checkEnabled ?? true, undefined, autoInstall)
-      .then((st) => {
-        setOtaStatus(st);
-        showToast(
-          autoInstall
-            ? 'Instalare automată activată (FW & UI, când centrala e oprită).'
-            : 'Instalare automată dezactivată (doar manual).',
-        );
-      })
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Eroare salvare configurare actualizări.'));
-  };
 
   // Poll local ESP32 Cloud pairing/sync status
   const localCloudPolling = Boolean(localCloudStatus?.pairingActive || localCloudStatus?.busy);
@@ -3347,187 +2923,24 @@ export const App: React.FC = () => {
         />
 
         {awayModalOpen && (
-          <div
-            ref={awayDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Configurare Mod Plecat"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setAwayModalOpen(false);
-            }}
-          >
-            {/* Solid Layer 1 Modal Sheet (Concentric: 24px outer, 20px pad -> 12px inner) */}
-            <div
-              className="sh-modal-in w-full max-w-md rounded-[24px] border p-5"
-              style={{
-                background: 'var(--surface)',
-                borderColor: 'var(--border)',
-                color: 'var(--fg)',
-                boxShadow: 'var(--glass-shadow)',
-              }}
-            >
-              <h2 className="sh-heading text-lg font-bold">Mod Plecat</h2>
-              <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-                Setează temperatura de economisire și când te întorci. Încălzirea va porni automat din timp
-                (conform modelului termic), ca la sosire casa să fie deja la temperatura din program.
-              </p>
-
-              <div className="mt-4 space-y-4">
-                <div>
-                  {!awayPerRoomDraft ? (
-                    <>
-                      <div className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-                        Temperatură pe durata plecării (toate zonele)
-                      </div>
-                      <div
-                        className="mt-2 flex items-center justify-between gap-3 rounded-[16px] p-2"
-                        style={{ background: 'var(--elev)' }}
-                      >
-                        <button
-                          type="button"
-                          aria-label="Scade temperatura de plecare"
-                          onClick={() => setAwayTempDraft((t) => round1(Math.max(5, t - 0.5)))}
-                          className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border text-base font-bold"
-                          style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                        >
-                          −
-                        </button>
-                        <div className="sh-display-num text-center text-2xl font-bold" style={{ color: 'var(--frost)' }}>
-                          {awayTempDraft.toFixed(1)}°C
-                        </div>
-                        <button
-                          type="button"
-                          aria-label="Crește temperatura de plecare"
-                          onClick={() => setAwayTempDraft((t) => round1(Math.min(25, t + 0.5)))}
-                          className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border text-base font-bold"
-                          style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                        >
-                          +
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-                        Temperatură Plecat per cameră
-                      </div>
-                      <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
-                        {system.zones.map((z) => {
-                          const zTemp = awayPerZoneDraft[z.id] ?? awayTempDraft;
-                          return (
-                            <div
-                              key={z.id}
-                              className="flex items-center justify-between gap-2 rounded-[12px] px-3 py-2"
-                              style={{ background: 'var(--elev)' }}
-                            >
-                              <AutoScrollText className="min-w-0 flex-1 text-xs font-semibold">{z.name}</AutoScrollText>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  aria-label={`Scade temperatura de plecare pentru ${z.name}`}
-                                  onClick={() =>
-                                    setAwayPerZoneDraft((prev) => ({
-                                      ...prev,
-                                      [z.id]: round1(Math.max(5, zTemp - 0.5)),
-                                    }))
-                                  }
-                                  className="flex h-8 w-8 items-center justify-center rounded-lg border text-sm font-bold"
-                                  style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                                >
-                                  −
-                                </button>
-                                <span className="font-mono-tabular w-12 text-center text-xs font-bold" style={{ color: 'var(--frost)' }}>
-                                  {zTemp.toFixed(1)}°C
-                                </span>
-                                <button
-                                  type="button"
-                                  aria-label={`Crește temperatura de plecare pentru ${z.name}`}
-                                  onClick={() =>
-                                    setAwayPerZoneDraft((prev) => ({
-                                      ...prev,
-                                      [z.id]: round1(Math.min(25, zTemp + 0.5)),
-                                    }))
-                                  }
-                                  className="flex h-8 w-8 items-center justify-center rounded-lg border text-sm font-bold"
-                                  style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                  <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
-                    <input
-                      type="checkbox"
-                      checked={awayPerRoomDraft}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setAwayPerRoomDraft(checked);
-                        if (checked) {
-                          const synced: Record<number, number> = {};
-                          for (const z of system.zones) {
-                            synced[z.id] = awayPerZoneDraft[z.id] ?? awayTempDraft;
-                          }
-                          setAwayPerZoneDraft(synced);
-                        }
-                      }}
-                      className="h-4 w-4 rounded"
-                    />
-                    <span>Personalizează pe fiecare cameră</span>
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold" style={{ color: 'var(--muted)' }}>
-                    Data și ora întoarcerii
-                  </label>
-                  <input
-                    type="datetime-local"
-                    disabled={awayNoReturnDate}
-                    value={awayReturnLocal}
-                    onChange={(e) => setAwayReturnLocal(e.target.value)}
-                    className="font-mono-tabular mt-2 min-h-[44px] w-full rounded-[12px] border px-3 py-2 text-xs font-semibold disabled:opacity-40"
-                    style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--fg)' }}
-                  />
-                  <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
-                    <input
-                      type="checkbox"
-                      checked={awayNoReturnDate}
-                      onChange={(e) => setAwayNoReturnDate(e.target.checked)}
-                      className="h-4 w-4 rounded"
-                    />
-                    <span>Fără dată fixă (revin manual)</span>
-                  </label>
-                </div>
-              </div>
-
-              <div className="mt-5 grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-end">
-                <button
-                  type="button"
-                  disabled={awayBusy}
-                  onClick={() => setAwayModalOpen(false)}
-                  className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold disabled:opacity-50 sm:min-h-[36px]"
-                  style={{ background: 'var(--elev)', color: 'var(--fg)' }}
-                >
-                  Anulează
-                </button>
-                <button
-                  type="button"
-                  disabled={awayBusy}
-                  onClick={handleActivateAway}
-                  className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold disabled:opacity-50 sm:min-h-[36px]"
-                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-                >
-                  {awayBusy ? 'Se aplică...' : 'Activează Mod Plecat'}
-                </button>
-              </div>
-            </div>
-          </div>
+          <AwayModal
+            open
+            dialogRef={awayDialogRef}
+            zones={system.zones}
+            awayTempDraft={awayTempDraft}
+            setAwayTempDraft={setAwayTempDraft}
+            awayPerRoomDraft={awayPerRoomDraft}
+            setAwayPerRoomDraft={setAwayPerRoomDraft}
+            awayPerZoneDraft={awayPerZoneDraft}
+            setAwayPerZoneDraft={setAwayPerZoneDraft}
+            awayNoReturnDate={awayNoReturnDate}
+            setAwayNoReturnDate={setAwayNoReturnDate}
+            awayReturnLocal={awayReturnLocal}
+            setAwayReturnLocal={setAwayReturnLocal}
+            awayBusy={awayBusy}
+            onClose={() => setAwayModalOpen(false)}
+            onActivate={handleActivateAway}
+          />
         )}
 
         <UserGuideModal
@@ -3536,84 +2949,24 @@ export const App: React.FC = () => {
           isCloudMode={isCloudMode}
         />
 
-        {authModalOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Autentificare Admin"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
-          >
-            <form
-              onSubmit={(e) => void handleAuthSubmit(e)}
-              onClick={(e) => e.stopPropagation()}
-              onMouseDown={(e) => e.stopPropagation()}
-              className="sh-card sh-modal-in w-full max-w-xs p-5"
-            >
-              <h2 className="text-base font-bold tracking-[-0.015em]">Acces Admin</h2>
-              <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                Această acțiune necesită parola de administrator. Se memorează doar pe acest dispozitiv.
-              </p>
-              <input
-                type="password"
-                autoFocus
-                autoComplete="current-password"
-                value={authPassInput}
-                onChange={(e) => setAuthPassInput(e.target.value)}
-                placeholder="Parolă Admin"
-                className="mt-3 min-h-[44px] w-full rounded-[12px] border px-3 py-2 text-sm font-semibold outline-none"
-                style={{ background: 'var(--elev)', borderColor: authError ? 'var(--danger)' : 'var(--border)', color: 'var(--fg)' }}
-              />
-              {authError && (
-                <p className="mt-2 text-xs font-semibold" style={{ color: 'var(--danger)' }}>
-                  {authError}
-                </p>
-              )}
-              <div className="mt-4 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthModalOpen(false);
-                    setAuthPassInput('');
-                    setAuthError(null);
-                    setShowForgotHint(false);
-                    const queue = pendingAuthQueueRef.current.splice(0);
-                    queue.forEach((item) => item.cancel?.());
-                  }}
-                  className="sh-spring-tap min-h-[40px] rounded-[12px] px-3 py-2 text-xs font-semibold"
-                  style={{ background: 'var(--elev)', color: 'var(--fg)' }}
-                >
-                  Anulează
-                </button>
-                <button
-                  type="submit"
-                  disabled={authBusy}
-                  className="sh-spring-tap min-h-[42px] rounded-[12px] px-3 py-2 text-xs font-semibold disabled:opacity-50"
-                  style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
-                >
-                  {authBusy ? 'Verific…' : 'Deblochează'}
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowForgotHint((v) => !v)}
-                className="mt-3 w-full text-center text-[11px] font-medium underline opacity-75 hover:opacity-100"
-                style={{ color: 'var(--muted)' }}
-              >
-                Ai uitat parola?
-              </button>
-              {showForgotHint && (
-                <p
-                  className="mt-2 rounded-[10px] border p-2.5 text-[11px] leading-relaxed"
-                  style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
-                >
-                  Ține apăsat butonul fizic <strong style={{ color: 'var(--fg)' }}>BOOT</strong> de pe controler timp de{' '}
-                  <strong style={{ color: 'var(--fg)' }}>10 secunde</strong> (LED-ul clipește de 3 ori). Parola revine la{' '}
-                  <code className="font-code font-bold" style={{ color: 'var(--fg)' }}>smarthome</code> fără să șteargă zonele sau programul.
-                </p>
-              )}
-            </form>
-          </div>
-        )}
+        <LanAuthModal
+          open={authModalOpen}
+          authPassInput={authPassInput}
+          setAuthPassInput={setAuthPassInput}
+          authError={authError}
+          authBusy={authBusy}
+          showForgotHint={showForgotHint}
+          setShowForgotHint={setShowForgotHint}
+          onSubmit={(e) => void handleAuthSubmit(e)}
+          onCancel={() => {
+            setAuthModalOpen(false);
+            setAuthPassInput('');
+            setAuthError(null);
+            setShowForgotHint(false);
+            const queue = pendingAuthQueueRef.current.splice(0);
+            queue.forEach((item) => item.cancel?.());
+          }}
+        />
 
         {showDashboardChrome && (
           <AssistantDrawer
