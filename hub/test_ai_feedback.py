@@ -130,6 +130,24 @@ class HubDbAiFeedbackTests(unittest.TestCase):
         latest = self.database.get_ai_feedback_state("dev_prune", now_ts=base + 13 * 60)["report"]
         self.assertEqual(latest["summary"], "R12")
 
+    def test_sync_device_name_from_board(self):
+        self.database._conn.execute(
+            "INSERT INTO devices (id, serial, mac, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            ("dev_sync1", "SER1", "AA:BB:CC:DD:EE:01", "Old Name", "tok1", 1_800_000_000),
+        )
+        self.database._conn.commit()
+        # Reject empty / too-long names
+        self.assertFalse(self.database.sync_device_name_from_board("dev_sync1", "   "))
+        self.assertFalse(self.database.sync_device_name_from_board("dev_sync1", "X" * 33))
+        # Accept valid name and strip control/quote chars
+        self.assertTrue(self.database.sync_device_name_from_board("dev_sync1", '  "Acasă\\n"  '))
+        row = self.database._conn.execute("SELECT name FROM devices WHERE id = 'dev_sync1'").fetchone()
+        self.assertEqual(row["name"], "Acasăn")
+        # Valid clean name update
+        self.assertTrue(self.database.sync_device_name_from_board("dev_sync1", "Otopeni Casa"))
+        # No-op when unchanged
+        self.assertFalse(self.database.sync_device_name_from_board("dev_sync1", "Otopeni Casa"))
+
 
 if __name__ == "__main__":
     unittest.main()

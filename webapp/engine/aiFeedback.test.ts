@@ -6,6 +6,7 @@ import {
   buildHistorySummary,
   computeLocalWeeklyQuota,
   formatRelativeFeedbackAge,
+  hasBrowserGeminiKey,
   parseAiFeedbackResponseText,
 } from './aiFeedback';
 import { createInitialSystemState } from './heatingEngine';
@@ -103,4 +104,27 @@ test('formatRelativeFeedbackAge and buildChatFollowupPrompt format Romanian text
   });
   assert.match(prompt, /Rezumat test\./);
   assert.match(prompt, /\[Z1\] Ajustare debit/);
+});
+
+test('hasBrowserGeminiKey returns false cleanly when localStorage is empty or unavailable', () => {
+  assert.equal(hasBrowserGeminiKey(), false);
+  const prev = globalThis.localStorage;
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    },
+  });
+  try {
+    assert.equal(hasBrowserGeminiKey(), false);
+    store.set('shh-gemini-api-key', '   ');
+    assert.equal(hasBrowserGeminiKey(), false);
+    store.set('shh-gemini-api-key', 'AIzaTestKey');
+    assert.equal(hasBrowserGeminiKey(), true);
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prev });
+  }
 });

@@ -18,8 +18,10 @@ export interface AwayModalProps {
   awayReturnLocal: string;
   setAwayReturnLocal: React.Dispatch<React.SetStateAction<string>>;
   awayBusy: boolean;
+  isAwayActive?: boolean;
   onClose: () => void;
   onActivate: () => void;
+  onDeactivate?: () => void;
 }
 
 export const AwayModal: React.FC<AwayModalProps> = ({
@@ -37,8 +39,10 @@ export const AwayModal: React.FC<AwayModalProps> = ({
   awayReturnLocal,
   setAwayReturnLocal,
   awayBusy,
+  isAwayActive = false,
   onClose,
   onActivate,
+  onDeactivate,
 }) => {
   if (!open) return null;
 
@@ -62,7 +66,9 @@ export const AwayModal: React.FC<AwayModalProps> = ({
           boxShadow: 'var(--glass-shadow)',
         }}
       >
-        <h2 className="sh-heading text-lg font-bold">Mod Plecat</h2>
+        <h2 className="sh-heading text-lg font-bold">
+          {isAwayActive ? 'Mod Plecat · Activ' : 'Mod Plecat'}
+        </h2>
         <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
           Setează temperatura de economisire și când te întorci. Încălzirea va porni automat din timp
           (conform modelului termic), ca la sosire casa să fie deja la temperatura din program.
@@ -201,7 +207,22 @@ export const AwayModal: React.FC<AwayModalProps> = ({
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-end">
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+          {isAwayActive && onDeactivate && (
+            <button
+              type="button"
+              disabled={awayBusy}
+              onClick={onDeactivate}
+              className="sh-spring-tap mr-auto min-h-[44px] rounded-[12px] border px-3.5 py-2 text-xs font-semibold disabled:opacity-50 sm:min-h-[36px]"
+              style={{
+                background: 'color-mix(in srgb, var(--danger) 12%, var(--elev))',
+                borderColor: 'color-mix(in srgb, var(--danger) 38%, var(--border))',
+                color: 'var(--danger)',
+              }}
+            >
+              Dezactivează Mod Plecat
+            </button>
+          )}
           <button
             type="button"
             disabled={awayBusy}
@@ -209,7 +230,7 @@ export const AwayModal: React.FC<AwayModalProps> = ({
             className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold disabled:opacity-50 sm:min-h-[36px]"
             style={{ background: 'var(--elev)', color: 'var(--fg)' }}
           >
-            Anulează
+            {isAwayActive ? 'Închide' : 'Anulează'}
           </button>
           <button
             type="button"
@@ -218,7 +239,11 @@ export const AwayModal: React.FC<AwayModalProps> = ({
             className="sh-spring-tap min-h-[44px] rounded-[12px] px-4 py-2 text-xs font-semibold disabled:opacity-50 sm:min-h-[36px]"
             style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
           >
-            {awayBusy ? 'Se aplică...' : 'Activează Mod Plecat'}
+            {awayBusy
+              ? 'Se aplică...'
+              : isAwayActive
+                ? 'Salvează modificările'
+                : 'Activează Mod Plecat'}
           </button>
         </div>
       </div>

@@ -1300,6 +1300,23 @@ class HubDB:
             self._conn.commit()
             return True, None
 
+    def sync_device_name_from_board(self, device_id: str, raw_name: str) -> bool:
+        """Accept validated deviceName pushed by the ESP32 heartbeat for 1:1 LAN<->Cloud parity."""
+        if not isinstance(raw_name, str):
+            return False
+        cleaned = "".join(ch for ch in raw_name if ord(ch) >= 0x20 and ord(ch) != 0x7F and ch not in ('"', "\\")).strip()
+        if not (1 <= len(cleaned) <= 32):
+            return False
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE devices SET name = ? WHERE id = ? AND name != ?",
+                (cleaned, device_id, cleaned),
+            )
+            if cur.rowcount > 0:
+                self._conn.commit()
+                return True
+            return False
+
     def admin_get_device_snapshots(self, device_id: str) -> dict | None:
         with self._lock:
             dev = self._conn.execute(

@@ -517,6 +517,7 @@ void handleApiBoilerGasMeter() {
       paramStore.saveState(StateKey::GasMeterBaseSec, boilerRadio.getRuntimeTotalSec());
       paramStore.saveState(StateKey::GasMeterBaseEpoch, epoch);
     }
+    cloudClient.markConfigDirty(0x04);
   }
   char resp[768];
   const char* gm = getGasMeterJson();
@@ -602,6 +603,7 @@ void handleApiGasReadingDelete() {
     server.send(404, "application/json", F("{\"status\":\"error\",\"error\":\"reading not found or delete failed\"}"));
     return;
   }
+  cloudClient.markConfigDirty(0x04);
   server.send(200, "application/json", F("{\"status\":\"ok\",\"deleted\":true}"));
 }
 
@@ -627,6 +629,7 @@ void handleApiGasReadingUpdate() {
     server.send(404, "application/json", F("{\"status\":\"error\",\"error\":\"reading not found or update failed\"}"));
     return;
   }
+  cloudClient.markConfigDirty(0x04);
   server.send(200, "application/json", F("{\"status\":\"ok\",\"updated\":true}"));
 }
 

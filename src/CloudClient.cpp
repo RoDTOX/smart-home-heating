@@ -337,6 +337,12 @@ void CloudClient::getSerial(char* out, size_t cap) const {
   snprintf(out, cap, "SH-%02X%02X%02X", mac[3], mac[4], mac[5]);
 }
 
+void CloudClient::markConfigDirty(uint8_t mask) {
+  if (!_paired || mask == 0) return;
+  _followupDirtyMask |= mask;
+  _fastFollowupPending = true;
+}
+
 void CloudClient::setDeviceName(const char* name) {
   char clean[36];
   size_t n = 0;
@@ -356,6 +362,8 @@ void CloudClient::setDeviceName(const char* name) {
   nr.magic = CLOUD_NAME_MAGIC;
   strlcpy(nr.name, _deviceName, sizeof(nr.name));
   paramStore.saveBlob("cldname", &nr, sizeof(nr));
+  _deviceNameDirty = true;
+  markConfigDirty(0x02);
 }
 
 void CloudClient::getDeviceName(char* out, size_t cap) const {
@@ -695,6 +703,14 @@ void CloudClient::update() {
     _pendingPayload += ",\"configSystem\":";
     { String s = buildConfigSystemJson(); _pendingPayload += s; }
   }
+  if (_deviceNameDirty && _deviceName[0] != '\0') {
+    _pendingPayload += ",\"deviceName\":\"";
+    _pendingPayload += _deviceName;
+    _pendingPayload += "\"";
+    _inFlightDeviceName = true;
+  } else {
+    _inFlightDeviceName = false;
+  }
   if (includeFull || (dirty & 0x08)) {
     _pendingPayload += ",\"bindkeys\":";
     { String s = buildBleBindkeysJson(); _pendingPayload += s; }
@@ -1032,6 +1048,10 @@ void CloudClient::runHeartbeatTask() {
     }
     _followupDirtyMask &= (uint8_t)~_inFlightDirtyMask;
     _inFlightDirtyMask = 0;
+    if (_inFlightDeviceName) {
+      _deviceNameDirty = false;
+      _inFlightDeviceName = false;
+    }
     _consecNetFails = 0;
     _consecAuthFails = 0;
     _wifiRecoveryRequested = false;

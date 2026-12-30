@@ -263,6 +263,14 @@ export function formatResetCountdown(nextResetAtSec: number | null, nowMs: numbe
   return `în ${days} ${days === 1 ? 'zi' : 'zile'}`;
 }
 
+export function hasBrowserGeminiKey(): boolean {
+  try {
+    return Boolean(localStorage.getItem(GEMINI_KEY_STORAGE)?.trim());
+  } catch {
+    return false;
+  }
+}
+
 export function buildChatFollowupPrompt(report: AiFeedbackReport): string {
   const lines = [
     `Continuă analiza raportului AI generat (${formatRelativeFeedbackAge(report.createdAt)}):`,

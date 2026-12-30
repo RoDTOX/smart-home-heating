@@ -8,6 +8,7 @@ import { useDialog } from './components/controls';
 import { GasReadingModal } from './components/GasReadingModal';
 import { Header, MobileTabBar, type ActiveView } from './components/Header';
 import { LanAuthModal } from './components/LanAuthModal';
+import { LanMenuButton } from './components/LanMenuButton';
 import { BoilerIsland, GasIsland, WeatherIsland } from './components/LeftColumn';
 import { LinkStatusBanner } from './components/LinkStatusBanner';
 import { RightColumn, SmartFeedbackIsland } from './components/RightColumn';
@@ -28,6 +29,7 @@ import {
   APP_UI_LABEL,
   addZone,
   applyConfigImport,
+  epochToLocalDatetimeValue,
   applyScheduleToZones,
   clearZoneBoost,
   createInitialSystemState,
@@ -316,6 +318,7 @@ export const App: React.FC = () => {
     }
   });
   const [cloudWaitingHeartbeat, setCloudWaitingHeartbeat] = useState(false);
+  const [loadedCloudDeviceId, setLoadedCloudDeviceId] = useState<string | null>(null);
   const [localCloudStatus, setLocalCloudStatus] = useState<LocalCloudStatus | null>(null);
   const [system, setSystem] = useState<HeatingSystemState>(
     () => initialCache ?? (isSimForced() ? createInitialSystemState() : createLiveSeedState()),
@@ -683,6 +686,9 @@ export const App: React.FC = () => {
       if (writeEpochRef.current !== startEpoch || getPendingWritesCount() > 0) return false;
       const nextState = applyPendingLocks(res.state);
       setCloudWaitingHeartbeat(false);
+      if (isCloudMode && cloudSelectedId) {
+        setLoadedCloudDeviceId(cloudSelectedId);
+      }
       setLiveMode(true);
       setLiveReady(true);
       setLiveFw(`${res.fwVersion} (${res.gitCommit})`);
@@ -984,45 +990,46 @@ export const App: React.FC = () => {
     showToast('Încălzirea zonei a fost reluată.');
   };
 
-  const handleToggleAway = () => {
+  const handleDeactivateAway = () => {
     if (awayBusy) return;
-    if (system.schedule.away) {
-      // Currently away -> return immediately
-      if (!liveMode) {
-        setSystem((prev) => ({
-          ...toggleAwayMode(prev, false),
-          schedule: { ...toggleAwayMode(prev, false).schedule, awayUntilEpoch: 0 },
-        }));
-        showToast('Mod Plecat dezactivat.');
-      } else {
-        const prevAway = system.schedule.away;
-        const prevUntil = system.schedule.awayUntilEpoch ?? 0;
-        writeEpochRef.current++;
-        pendingAwayRef.current = { away: false, untilEpoch: 0, holdUntil: Date.now() + 8000 };
-        setAwayBusy(true);
-        setSystem((prev) => ({
-          ...prev,
-          schedule: { ...prev.schedule, away: false, awayUntilEpoch: 0 },
-        }));
-        void apiPost('api/schedule/enable', { away: 0, until: 0 })
-          .then(() => {
-            showToast('Mod Plecat dezactivat.');
-            triggerLiveRefresh();
-          })
-          .catch((e) => {
-            pendingAwayRef.current = null;
-            setSystem((prev) => ({
-              ...prev,
-              schedule: { ...prev.schedule, away: prevAway, awayUntilEpoch: prevUntil },
-            }));
-            showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`);
-          })
-          .finally(() => {
-            setTimeout(() => setAwayBusy(false), 600);
-          });
-      }
+    setAwayModalOpen(false);
+    if (!liveMode) {
+      setSystem((prev) => ({
+        ...toggleAwayMode(prev, false),
+        schedule: { ...toggleAwayMode(prev, false).schedule, awayUntilEpoch: 0 },
+      }));
+      showToast('Mod Plecat dezactivat.');
       return;
     }
+    const prevAway = system.schedule.away;
+    const prevUntil = system.schedule.awayUntilEpoch ?? 0;
+    writeEpochRef.current++;
+    pendingAwayRef.current = { away: false, untilEpoch: 0, holdUntil: Date.now() + 8000 };
+    setAwayBusy(true);
+    setSystem((prev) => ({
+      ...prev,
+      schedule: { ...prev.schedule, away: false, awayUntilEpoch: 0 },
+    }));
+    void apiPost('api/schedule/enable', { away: 0, until: 0 })
+      .then(() => {
+        showToast('Mod Plecat dezactivat.');
+        triggerLiveRefresh();
+      })
+      .catch((e) => {
+        pendingAwayRef.current = null;
+        setSystem((prev) => ({
+          ...prev,
+          schedule: { ...prev.schedule, away: prevAway, awayUntilEpoch: prevUntil },
+        }));
+        showToast(`Eroare Mod Plecat: ${e instanceof Error ? e.message : String(e)}`);
+      })
+      .finally(() => {
+        setTimeout(() => setAwayBusy(false), 600);
+      });
+  };
+
+  const openAwayModal = () => {
+    if (awayBusy) return;
     const firstAway = Object.values(system.schedule.awayTemps)[0];
     setAwayTempDraft(typeof firstAway === 'number' ? firstAway : 16.0);
     const zAwayMap: Record<number, number> = {};
@@ -1033,11 +1040,31 @@ export const App: React.FC = () => {
     const divergent =
       system.zones.length > 1 && new Set(Object.values(zAwayMap)).size > 1;
     setAwayPerRoomDraft(divergent);
+    if (system.schedule.away) {
+      const existingUntil = system.schedule.awayUntilEpoch ?? 0;
+      if (existingUntil > 0) {
+        setAwayNoReturnDate(false);
+        setAwayReturnLocal(epochToLocalDatetimeValue(existingUntil));
+      } else {
+        setAwayNoReturnDate(true);
+      }
+    } else {
+      const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
+      tomorrow.setHours(18, 0, 0, 0);
+      setAwayNoReturnDate(false);
+      setAwayReturnLocal(epochToLocalDatetimeValue(Math.floor(tomorrow.getTime() / 1000)));
+    }
     setAwayModalOpen(true);
+  };
+
+  const handleToggleAway = () => {
+    openAwayModal();
   };
 
   const handleActivateAway = () => {
     if (awayBusy) return;
+    const wasAway = system.schedule.away;
+    const verb = wasAway ? 'actualizat' : 'activat';
     const clampedTemp = round1(Math.min(25, Math.max(5, awayTempDraft)));
     let untilEpoch = 0;
     if (!awayNoReturnDate && awayReturnLocal) {
@@ -1099,8 +1126,8 @@ export const App: React.FC = () => {
             triggerLiveRefresh();
             showToast(
               untilEpoch > 0
-                ? 'Mod Plecat activat (temperaturi per cameră) până la întoarcere.'
-                : 'Mod Plecat activat (temperaturi per cameră).',
+                ? `Mod Plecat ${verb} (temperaturi per cameră) până la întoarcere.`
+                : `Mod Plecat ${verb} (temperaturi per cameră).`,
             );
           } catch (e) {
             pendingAwayRef.current = null;
@@ -1118,8 +1145,8 @@ export const App: React.FC = () => {
       setAwayModalOpen(false);
       showToast(
         untilEpoch > 0
-          ? 'Mod Plecat activat (temperaturi per cameră) până la întoarcere.'
-          : 'Mod Plecat activat (temperaturi per cameră).',
+          ? `Mod Plecat ${verb} (temperaturi per cameră) până la întoarcere.`
+          : `Mod Plecat ${verb} (temperaturi per cameră).`,
       );
       return;
     }
@@ -1141,8 +1168,8 @@ export const App: React.FC = () => {
       setAwayModalOpen(false);
       showToast(
         untilEpoch > 0
-          ? `Mod Plecat activat (${clampedTemp.toFixed(1)}°C) până la întoarcere.`
-          : `Mod Plecat activat (${clampedTemp.toFixed(1)}°C).`,
+          ? `Mod Plecat ${verb} (${clampedTemp.toFixed(1)}°C) până la întoarcere.`
+          : `Mod Plecat ${verb} (${clampedTemp.toFixed(1)}°C).`,
       );
     } else {
       const prevAway = system.schedule.away;
@@ -1164,8 +1191,8 @@ export const App: React.FC = () => {
           triggerLiveRefresh();
           showToast(
             untilEpoch > 0
-              ? `Mod Plecat activat (${clampedTemp.toFixed(1)}°C) până la întoarcere.`
-              : `Mod Plecat activat (${clampedTemp.toFixed(1)}°C).`,
+              ? `Mod Plecat ${verb} (${clampedTemp.toFixed(1)}°C) până la întoarcere.`
+              : `Mod Plecat ${verb} (${clampedTemp.toFixed(1)}°C).`,
           );
         })
         .catch((e) => {
@@ -2200,6 +2227,7 @@ export const App: React.FC = () => {
                     devices={cloudDevices}
                     selectedId={cloudSelectedId}
                     onSelectDevice={(id) => {
+                      setLoadedCloudDeviceId(null);
                       setCloudSelectedId(id);
                       setCloudDeviceId(id);
                       setCloudWaitingHeartbeat(false);
@@ -2215,7 +2243,15 @@ export const App: React.FC = () => {
                     onToast={showToast}
                     onOpenGuide={() => setGuideOpen(true)}
                   />
-                ) : undefined
+                ) : (
+                  <LanMenuButton
+                    deviceName={system.deviceName}
+                    fwLabel={liveFw}
+                    uiLabel={APP_UI_LABEL}
+                    onOpenGuide={() => setGuideOpen(true)}
+                    onOpenSettings={() => setActiveView('admin')}
+                  />
+                )
               }
               onViewChange={setActiveView}
               onToggleAway={handleToggleAway}
@@ -2612,12 +2648,13 @@ export const App: React.FC = () => {
                           onSelectWeatherScene={handleSelectWeatherScene}
                           className="order-1"
                         />
-                        <BoilerIsland state={system} stale={dataStale} className="order-2" />
+                        <BoilerIsland state={system} stale={dataStale} onEditAway={openAwayModal} className="order-2" />
                         <SmartFeedbackIsland
                           state={system}
                           stale={dataStale}
                           initialLoading={liveMode && !historyReady && !dataStale}
                           deviceKey={isCloudMode ? (cloudSelectedId ?? 'cloud') : 'lan'}
+                          deviceSynced={!isCloudMode || loadedCloudDeviceId === cloudSelectedId}
                           cloudDeviceId={isCloudMode ? cloudSelectedId : null}
                           liveMode={liveMode}
                           liveFw={liveFw}
@@ -2691,6 +2728,7 @@ export const App: React.FC = () => {
                   state={system}
                   awayBusy={awayBusy}
                   onToggleFlag={handleScheduleFlag}
+                  onEditAway={openAwayModal}
                   onUpdateSchedule={handleUpdateSchedule}
                   onFactoryReset={handleScheduleFactoryReset}
                 />
@@ -2848,6 +2886,8 @@ export const App: React.FC = () => {
                           prev.map((d) => (d.id === devId ? { ...d, name: updated.name } : d)),
                         );
                         setSystem((prev) => ({ ...prev, deviceName: updated.name }));
+                        // Mirror rename onto the ESP32 NVS for 1:1 LAN<->Cloud parity
+                        void apiPost('api/config/system', { deviceName: updated.name }).catch(() => {});
                         showToast(`Nume actualizat: ${updated.name}`);
                         return true;
                       } catch (err) {
@@ -2938,8 +2978,10 @@ export const App: React.FC = () => {
             awayReturnLocal={awayReturnLocal}
             setAwayReturnLocal={setAwayReturnLocal}
             awayBusy={awayBusy}
+            isAwayActive={system.schedule.away}
             onClose={() => setAwayModalOpen(false)}
             onActivate={handleActivateAway}
+            onDeactivate={handleDeactivateAway}
           />
         )}
 

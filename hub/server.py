@@ -2163,6 +2163,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 ):
                     self.send_json(409, {"status": "error", "error": "replay_rejected"})
                     return
+                if isinstance(body.get("deviceName"), str) and body["deviceName"].strip():
+                    self.db.sync_device_name_from_board(dev["id"], body["deviceName"])
                 with self.server.cmd_lock:  # type: ignore[attr-defined]
                     self.server.ota_hb_gen[dev["id"]] = self.server.ota_hb_gen.get(dev["id"], 0) + 1  # type: ignore[attr-defined]
                 if supports_cmd:
@@ -2192,6 +2194,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 lan_ip = str(body["boilerStatus"].get("ip", "")).strip()
             snapshots = {k: body[k] for k in SNAPSHOT_KEYS if k in body}
             self.db.save_heartbeat(dev["id"], fw, snapshots, lan_ip=lan_ip)
+            if isinstance(body.get("deviceName"), str) and body["deviceName"].strip():
+                self.db.sync_device_name_from_board(dev["id"], body["deviceName"])
             with self.server.cmd_lock:  # type: ignore[attr-defined]
                 self.server.ota_hb_gen[dev["id"]] = self.server.ota_hb_gen.get(dev["id"], 0) + 1  # type: ignore[attr-defined]
             self.send_json(200, {"status": "ok", "pollSec": IDLE_POLL_SEC})

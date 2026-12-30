@@ -10,7 +10,7 @@ import {
 } from './heatingEngine';
 import { validateNumericParam } from './paramsSpec';
 import { computeTpiDuty } from './tpiMath';
-import { cloneMoments, resolveScheduleTargetForZone } from './scheduleLogic';
+import { cloneMoments, epochToLocalDatetimeValue, resolveScheduleTargetForZone } from './scheduleLogic';
 import { buildConfigExport } from './configTransfer';
 import type { DayOfWeek, ScheduleMoment } from './types';
 
@@ -56,4 +56,15 @@ test('legacy daily schedule mode still resolves targets and migrates cleanly via
   }
   const migrated7 = { ...legacySched, mode: '7days' as const, daysMoments };
   assert.equal(resolveScheduleTargetForZone(migrated7, 1, evening), 22.5);
+});
+
+test('epochToLocalDatetimeValue formats local datetime-local values and rejects invalid/zero epochs', () => {
+  assert.equal(epochToLocalDatetimeValue(0), '');
+  assert.equal(epochToLocalDatetimeValue(-10), '');
+  assert.equal(epochToLocalDatetimeValue(Number.NaN), '');
+
+  const local = new Date(2027, 0, 5, 18, 30, 0);
+  const epochSec = Math.floor(local.getTime() / 1000);
+  assert.equal(epochToLocalDatetimeValue(epochSec), '2027-01-05T18:30');
+  assert.equal(new Date(epochToLocalDatetimeValue(epochSec)).getTime(), local.getTime());
 });

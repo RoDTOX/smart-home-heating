@@ -755,10 +755,12 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     }
   }, [appendVoiceTranscript, onVoiceActiveChange, schedulePcmPlayback, stopPlaybackQueue, stopVoiceSession]);
 
+  const isLanAiUnavailable = Boolean(assistantHealth && assistantHealth.backend !== 'hub');
+
   const sendChatMessage = useCallback(
     async (rawText: string) => {
       const text = rawText.trim();
-      if (!text || chatBusy) return;
+      if (!text || chatBusy || isLanAiUnavailable) return;
 
       setChatError(null);
       setInputText('');
@@ -1196,12 +1198,24 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         {/* CHAT TEXT TAB */}
         {tab === 'chat' && (
           <>
-            {assistantHealth && assistantHealth.backend !== 'hub' && (
+            {isLanAiUnavailable && (
               <div
-                className="border-b px-4 py-3 text-xs"
+                className="space-y-2 border-b px-4 py-3 text-xs leading-relaxed"
                 style={{ background: 'rgba(245,158,11,0.08)', borderColor: 'var(--border)', color: 'var(--warn)' }}
               >
-                Asistentul AI este disponibil doar în modul Cloud (<strong>heating.mysmarthome.cc</strong>) cu acces la internet.
+                <p>
+                  Asistentul AI rulează prin serverul Cloud (cheia API Gemini este protejată pe server, spre deosebire
+                  de datele meteo publice). Conectează-te din Cloud pentru chat și analiză AI.
+                </p>
+                <a
+                  href="https://g.mysmarthome.cc"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[32px] items-center rounded-lg border px-3 py-1 text-[11.5px] font-semibold"
+                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--tint-text)' }}
+                >
+                  Deschide în Cloud (g.mysmarthome.cc)
+                </a>
               </div>
             )}
             {assistantHealth?.backend === 'hub' && !assistantHealth.configured && (
@@ -1214,7 +1228,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             )}
 
             <div ref={chatScrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-              {messages.length === 0 && (
+              {messages.length === 0 && !isLanAiUnavailable && (
                 <div className="space-y-3">
                   <div
                     className="rounded-2xl border p-3.5 text-xs leading-relaxed"
@@ -1402,9 +1416,13 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                       void sendChatMessage(inputText);
                     }
                   }}
-                  placeholder="Întreabă sau dă o comandă…"
+                  placeholder={
+                    isLanAiUnavailable
+                      ? 'Disponibil doar în modul Cloud (g.mysmarthome.cc)'
+                      : 'Întreabă sau dă o comandă…'
+                  }
                   aria-label="Mesaj pentru asistent"
-                  disabled={chatBusy}
+                  disabled={chatBusy || isLanAiUnavailable}
                   className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border px-3 py-2 text-xs leading-relaxed outline-none disabled:opacity-50"
                   style={{
                     background: 'var(--elev)',
@@ -1414,7 +1432,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                 />
                 <button
                   type="submit"
-                  disabled={chatBusy || !inputText.trim()}
+                  disabled={chatBusy || isLanAiUnavailable || !inputText.trim()}
                   aria-label="Trimite mesajul"
                   className="sh-spring-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] font-semibold disabled:opacity-40"
                   style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}

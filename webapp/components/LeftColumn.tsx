@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Briefcase,
   ChevronDown,
   Clock,
   Cloud,
@@ -41,6 +42,7 @@ interface BoilerIslandProps {
   state: HeatingSystemState;
   /** Board not answering: never claim that the boiler is burning now */
   stale?: boolean;
+  onEditAway?: () => void;
   className?: string;
 }
 
@@ -335,8 +337,24 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
   );
 };
 
-export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false, className = '' }) => {
-  const { boiler } = state;
+export const BoilerIsland: React.FC<BoilerIslandProps> = ({
+  state,
+  stale = false,
+  onEditAway,
+  className = '',
+}) => {
+  const { boiler, schedule } = state;
+  const awayActive = schedule.away && !stale;
+  const awayFirstTemp = Object.values(schedule.awayTemps)[0];
+  const awayReturnText =
+    awayActive && schedule.awayUntilEpoch && schedule.awayUntilEpoch > 0
+      ? new Date(schedule.awayUntilEpoch * 1000).toLocaleString('ro-RO', {
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '';
 
   const guardLabelFull =
     boiler.interlockRemainingSec > 0
@@ -521,7 +539,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
   const isWaiting = !isHeating && !isTpiPause && iconKind === 'flame-clock' && !stale;
   return (
     <section
-      className={`sh-card sh-wall-pad flex items-center justify-between gap-2 px-3 py-3 ${
+      className={`sh-card sh-wall-pad flex flex-col gap-2.5 px-3 py-3 ${
         isHeating ? 'sh-boiler-heating' : isTpiPause ? 'sh-boiler-tpi-pause' : ''
       } ${className}`}
       style={
@@ -530,100 +548,164 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({ state, stale = false
               background:
                 'linear-gradient(135deg, color-mix(in srgb, var(--heat) 9%, var(--surface)) 0%, var(--surface) 64%)',
             }
-          : undefined
+          : awayActive
+            ? {
+                background:
+                  'linear-gradient(135deg, color-mix(in srgb, var(--frost) 10%, var(--surface)) 0%, var(--surface) 68%)',
+                borderColor: 'color-mix(in srgb, var(--frost) 48%, var(--border))',
+              }
+            : undefined
       }
       aria-label="Stare centrală termică"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 ${
-            isHeating ? 'sh-heat-inner-glow' : ''
-          }`}
-          style={{
-            background: isHeating
-              ? undefined
-              : isTpiPause
-                ? 'color-mix(in srgb, var(--warn) 10%, var(--elev))'
-                : 'var(--elev)',
-            borderColor: isHeating
-              ? 'var(--heat)'
-              : isWaiting
-                ? 'color-mix(in srgb, var(--warn) 65%, var(--border))'
-                : isTpiPause
-                  ? 'color-mix(in srgb, var(--warn) 42%, var(--border))'
-                  : iconKind === 'clock' && !stale
-                    ? 'color-mix(in srgb, var(--warn) 55%, var(--border))'
-                    : 'var(--border)',
-            color: isHeating
-              ? 'var(--heat)'
-              : isWaiting
-                ? 'var(--warn)'
-                : isTpiPause
-                  ? 'color-mix(in srgb, var(--warn) 78%, var(--fg))'
-                  : iconKind === 'clock'
-                    ? 'var(--warn)'
-                    : 'var(--idle)',
-          }}
-        >
-          <span className={`flex ${isHeating ? 'sh-ring-full-icon' : ''}`}>
-            {iconKind === 'flame' ? (
-              <Flame className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
-            ) : iconKind === 'flame-clock' ? (
-              <FlameClockIcon className="h-5 w-5" />
-            ) : iconKind === 'clock' ? (
-              <Clock className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
-            ) : (
-              <PauseCircle className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="relative h-11 w-11 shrink-0">
+            <div
+              className={`flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 ${
+                isHeating ? 'sh-heat-inner-glow' : ''
+              }`}
+              style={{
+                background: isHeating
+                  ? undefined
+                  : awayActive && iconKind === 'pause'
+                    ? 'color-mix(in srgb, var(--frost) 16%, var(--elev))'
+                    : isTpiPause
+                      ? 'color-mix(in srgb, var(--warn) 10%, var(--elev))'
+                      : 'var(--elev)',
+                borderColor: isHeating
+                  ? 'var(--heat)'
+                  : awayActive && iconKind === 'pause'
+                    ? 'color-mix(in srgb, var(--frost) 72%, var(--border))'
+                    : isWaiting
+                      ? 'color-mix(in srgb, var(--warn) 65%, var(--border))'
+                      : isTpiPause
+                        ? 'color-mix(in srgb, var(--warn) 42%, var(--border))'
+                        : iconKind === 'clock' && !stale
+                          ? 'color-mix(in srgb, var(--warn) 55%, var(--border))'
+                          : 'var(--border)',
+                color: isHeating
+                  ? 'var(--heat)'
+                  : awayActive && iconKind === 'pause'
+                    ? 'var(--frost)'
+                    : isWaiting
+                      ? 'var(--warn)'
+                      : isTpiPause
+                        ? 'color-mix(in srgb, var(--warn) 78%, var(--fg))'
+                        : iconKind === 'clock'
+                          ? 'var(--warn)'
+                          : 'var(--idle)',
+              }}
+            >
+              <span className={`flex ${isHeating ? 'sh-ring-full-icon' : ''}`}>
+                {iconKind === 'flame' ? (
+                  <Flame className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
+                ) : iconKind === 'flame-clock' ? (
+                  <FlameClockIcon className="h-5 w-5" />
+                ) : iconKind === 'clock' ? (
+                  <Clock className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
+                ) : awayActive ? (
+                  <Briefcase className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
+                ) : (
+                  <PauseCircle className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
+                )}
+              </span>
+            </div>
+            {awayActive && iconKind !== 'pause' && (
+              <span
+                className="absolute -right-0.5 -bottom-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full border"
+                style={{
+                  background: 'var(--frost)',
+                  borderColor: 'var(--surface)',
+                  color: 'var(--frost-fg)',
+                }}
+                aria-hidden="true"
+              >
+                <Briefcase className="h-2.5 w-2.5" strokeWidth={2.2} />
+              </span>
             )}
-          </span>
+          </div>
+          <div className="min-w-0 flex-1">
+            <AutoScrollText
+              as="div"
+              className="text-[13.5px] leading-tight font-bold tracking-[-0.015em]"
+              title={`${boilerTitle} · ${subText}`}
+            >
+              {boilerTitle}
+            </AutoScrollText>
+            <AutoScrollText
+              as="div"
+              className="mt-0.5 text-[12px] leading-tight font-medium"
+              style={{
+                color: isHeating
+                  ? 'color-mix(in srgb, var(--heat) 72%, var(--fg))'
+                  : isTpiPause || isWaiting
+                    ? 'color-mix(in srgb, var(--warn) 82%, var(--fg))'
+                    : 'var(--muted)',
+              }}
+              title={subText}
+            >
+              {subText}
+            </AutoScrollText>
+          </div>
         </div>
-        <div className="min-w-0 flex-1">
-          <AutoScrollText
-            as="div"
-            className="text-[13.5px] leading-tight font-bold tracking-[-0.015em]"
-            title={`${boilerTitle} · ${subText}`}
-          >
-            {boilerTitle}
-          </AutoScrollText>
-          <AutoScrollText
-            as="div"
-            className="mt-0.5 text-[12px] leading-tight font-medium"
-            style={{
-              color: isHeating
-                ? 'color-mix(in srgb, var(--heat) 72%, var(--fg))'
-                : isTpiPause || isWaiting
-                  ? 'color-mix(in srgb, var(--warn) 82%, var(--fg))'
-                  : 'var(--muted)',
-            }}
-            title={subText}
-          >
-            {subText}
-          </AutoScrollText>
-        </div>
+
+        <span
+          className="font-mono-tabular shrink-0 rounded-full border px-2.5 py-1 text-[10.5px] leading-none font-bold tracking-[0.04em]"
+          style={
+            isHeating
+              ? { background: 'var(--heat)', borderColor: 'var(--heat)', color: 'var(--heat-fg)' }
+              : isWaiting
+                ? {
+                    background: 'color-mix(in srgb, var(--warn) 16%, transparent)',
+                    borderColor: 'color-mix(in srgb, var(--warn) 65%, var(--border))',
+                    color: 'color-mix(in srgb, var(--warn) 88%, var(--fg))',
+                  }
+                : isTpiPause
+                  ? {
+                      background: 'color-mix(in srgb, var(--warn) 10%, var(--elev))',
+                      borderColor: 'color-mix(in srgb, var(--warn) 42%, var(--border))',
+                      color: 'color-mix(in srgb, var(--warn) 80%, var(--fg))',
+                    }
+                  : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }
+          }
+        >
+          {badgeLabel}
+        </span>
       </div>
 
-      <span
-        className="font-mono-tabular shrink-0 rounded-full border px-2.5 py-1 text-[10.5px] leading-none font-bold tracking-[0.04em]"
-        style={
-          isHeating
-            ? { background: 'var(--heat)', borderColor: 'var(--heat)', color: 'var(--heat-fg)' }
-            : isWaiting
-              ? {
-                  background: 'color-mix(in srgb, var(--warn) 16%, transparent)',
-                  borderColor: 'color-mix(in srgb, var(--warn) 65%, var(--border))',
-                  color: 'color-mix(in srgb, var(--warn) 88%, var(--fg))',
-                }
-              : isTpiPause
-                ? {
-                    background: 'color-mix(in srgb, var(--warn) 10%, var(--elev))',
-                    borderColor: 'color-mix(in srgb, var(--warn) 42%, var(--border))',
-                    color: 'color-mix(in srgb, var(--warn) 80%, var(--fg))',
-                  }
-                : { background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }
-        }
-      >
-        {badgeLabel}
-      </span>
+      {awayActive && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[11.5px]"
+          style={{
+            background: 'color-mix(in srgb, var(--frost) 14%, var(--elev))',
+            borderColor: 'color-mix(in srgb, var(--frost) 45%, var(--border))',
+          }}
+        >
+          <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-semibold" style={{ color: 'var(--fg)' }}>
+            <Briefcase className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--frost)' }} aria-hidden="true" />
+            <AutoScrollText className="min-w-0">
+              Mod Plecat
+              {typeof awayFirstTemp === 'number' ? ` · ${awayFirstTemp.toFixed(1)}°C` : ''}
+              {awayReturnText ? ` · până pe ${awayReturnText}` : ' · fără dată fixă'}
+            </AutoScrollText>
+          </span>
+          {onEditAway && (
+            <button
+              type="button"
+              onClick={onEditAway}
+              className="sh-spring-tap shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-bold"
+              style={{
+                background: 'var(--surface)',
+                borderColor: 'color-mix(in srgb, var(--frost) 55%, var(--border))',
+                color: 'var(--frost)',
+              }}
+            >
+              Editează
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 };

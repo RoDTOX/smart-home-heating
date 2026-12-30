@@ -333,6 +333,7 @@ void handleApiConfigSystemPost() {
     server.send(500, "application/json", F("{\"status\":\"error\",\"error\":\"NVS write failed\"}"));
     return;
   }
+  cloudClient.markConfigDirty(0x02);
   handleApiConfigSystemGet();
 }
 

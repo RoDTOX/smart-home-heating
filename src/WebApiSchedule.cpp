@@ -24,6 +24,7 @@
 #include "SmartWindow.h"
 #include "StatusModel.h"
 #include "CloudClient.h"
+#include "CloudClient.h"
 #include "OtaPullClient.h"
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -79,6 +80,7 @@ void handleApiScheduleEnable() {
     uint32_t untilEpoch = server.hasArg("until") ? (uint32_t)strtoul(server.arg("until").c_str(), nullptr, 10) : 0u;
     thermalZones.setAway(awayOn, untilEpoch);
   }
+  cloudClient.markConfigDirty(0x01);
   sendScheduleJson();
 }
 
@@ -98,6 +100,7 @@ void handleApiScheduleLevel() {
       thermalZones.setLevelTemp(i, (ComfortLevel)level, temp);
     }
     thermalZones.endScheduleBatch();
+    cloudClient.markConfigDirty(0x01);
     sendScheduleJson();
     return;
   }
@@ -107,6 +110,7 @@ void handleApiScheduleLevel() {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use zone=1..3, level=day|night|away, temp=5..28\"}"));
     return;
   }
+  cloudClient.markConfigDirty(0x01);
   sendScheduleJson();
 }
 
@@ -117,12 +121,14 @@ void handleApiScheduleSlots() {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use slots=HH:MM=day|night|away,... (max 8)\"}"));
     return;
   }
+  cloudClient.markConfigDirty(0x01);
   sendScheduleJson();
 }
 
 void handleApiScheduleReset() {
   sendCorsHeaders();
   thermalZones.resetScheduleToDefault();
+  cloudClient.markConfigDirty(0x01);
   sendScheduleJson();
 }
 
@@ -139,6 +145,7 @@ void handleApiScheduleMode() {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use mode=5+2|constant|unified|7day\"}"));
     return;
   }
+  cloudClient.markConfigDirty(0x01);
   sendScheduleJson();
 }
 
@@ -184,6 +191,7 @@ void handleApiScheduleConstant() {
     server.send(400, "application/json", F("{\"status\":\"error\",\"error\":\"Use temps JSON or zone=1..N&temp=5..28\"}"));
     return;
   }
+  cloudClient.markConfigDirty(0x01);
   sendScheduleJson();
 }
 
@@ -213,6 +221,7 @@ void handleApiScheduleMoment() {
         int h = 0, m = 0;
         if (sscanf(timeStr.c_str(), "%d:%d", &h, &m) == 2 && moment >= 1 && moment <= 4 && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
           if (thermalZones.setMomentForGroup(day.c_str(), (uint8_t)(moment - 1), (uint8_t)h, (uint8_t)m, tArr)) {
+            cloudClient.markConfigDirty(0x01);
             sendScheduleJson();
             return;
           }
@@ -230,6 +239,7 @@ void handleApiScheduleMoment() {
         tArr[i] = server.hasArg(key) ? server.arg(key).toFloat() : -1.0f;
       }
       if (thermalZones.setMomentForGroup(day.c_str(), (uint8_t)(moment - 1), (uint8_t)h, (uint8_t)m, tArr)) {
+        cloudClient.markConfigDirty(0x01);
         sendScheduleJson();
         return;
       }
@@ -249,12 +259,14 @@ void handleApiScheduleNames() {
         for (size_t i = 0; i < arr.size() && i < MAX_SCHEDULE_MOMENTS; i++) {
           thermalZones.setMomentName((uint8_t)i, arr[i].as<const char*>());
         }
+        cloudClient.markConfigDirty(0x01);
         sendScheduleJson();
         return;
       } else if (doc.containsKey("moment") && doc.containsKey("name")) {
         int m = doc["moment"].as<int>();
         if (m >= 1 && m <= MAX_SCHEDULE_MOMENTS) {
           thermalZones.setMomentName((uint8_t)(m - 1), doc["name"].as<const char*>());
+          cloudClient.markConfigDirty(0x01);
           sendScheduleJson();
           return;
         }
@@ -273,6 +285,7 @@ void handleApiScheduleNames() {
       thermalZones.setMomentName((uint8_t)(m - 1), server.arg("name").c_str());
     }
   }
+  cloudClient.markConfigDirty(0x01);
   sendScheduleJson();
 }
 

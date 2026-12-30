@@ -32,6 +32,7 @@ interface ScheduleViewProps {
   state: HeatingSystemState;
   awayBusy?: boolean;
   onToggleFlag: (flag: 'enabled' | 'preheat' | 'windowGuard' | 'away') => void;
+  onEditAway?: () => void;
   onUpdateSchedule: (nextSchedule: ScheduleState, toastMsg?: string) => void;
   onFactoryReset: () => void;
 }
@@ -58,6 +59,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   state,
   awayBusy = false,
   onToggleFlag,
+  onEditAway,
   onUpdateSchedule,
   onFactoryReset,
 }) => {
@@ -227,7 +229,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
           <p className="mt-1.5 text-xs" style={{ color: 'var(--muted)' }}>
             {zones.length} {zones.length === 1 ? 'cameră' : 'camere'}
-            {schedule.mode !== 'constant' && schedule.preheat && (
+            {schedule.preheat && (
               <>
                 {' · '}Pre-încălzire{' '}
                 <strong className="font-mono-tabular">~{preHeatLead} min</strong>
@@ -250,48 +252,66 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 Mod Plecat activ{returnLabel ? ` până pe ${returnLabel}` : ''}
               </span>
             </span>
-            <button
-              type="button"
-              disabled={awayBusy}
-              onClick={() => onToggleFlag('away')}
-              className="sh-spring-tap inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
-              style={{ background: 'var(--frost)', color: 'var(--frost-fg)' }}
-            >
-              {awayBusy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
-              <span>{awayBusy ? 'Se aplică...' : 'Dezactivează'}</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onEditAway && (
+                <button
+                  type="button"
+                  disabled={awayBusy}
+                  onClick={onEditAway}
+                  className="sh-spring-tap inline-flex min-h-[30px] shrink-0 items-center rounded-lg border px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
+                  style={{
+                    background: 'var(--surface)',
+                    borderColor: 'color-mix(in srgb, var(--frost) 55%, var(--border))',
+                    color: 'var(--frost)',
+                  }}
+                >
+                  Editează
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={awayBusy}
+                onClick={() => onToggleFlag('away')}
+                className="sh-spring-tap inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
+                style={{ background: 'var(--frost)', color: 'var(--frost-fg)' }}
+              >
+                {awayBusy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                <span>{awayBusy ? 'Se aplică...' : 'Dezactivează'}</span>
+              </button>
+            </div>
           </div>
         )}
 
         <div className="mt-3">
-          {schedule.mode !== 'constant' && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={schedule.preheat}
-              onClick={() => onToggleFlag('preheat')}
-              className="sh-spring-tap mb-3 flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold"
-              style={{
-                background: 'var(--elev)',
-                borderColor: schedule.preheat ? 'var(--heat)' : 'var(--border)',
-              }}
-            >
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <Flame
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
-                  aria-hidden="true"
-                />
-                <AutoScrollText>Pre-încălzire predictivă</AutoScrollText>
-              </span>
-              <span
-                className="shrink-0 text-[11px] font-bold"
+          <button
+            type="button"
+            role="switch"
+            aria-checked={schedule.preheat}
+            onClick={() => onToggleFlag('preheat')}
+            className="sh-spring-tap mb-3 flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+            style={{
+              background: 'var(--elev)',
+              borderColor: schedule.preheat ? 'var(--heat)' : 'var(--border)',
+            }}
+          >
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <Flame
+                className="h-3.5 w-3.5 shrink-0"
                 style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
-              >
-                {schedule.preheat ? 'Pornit' : 'Oprit'}
-              </span>
-            </button>
-          )}
+                aria-hidden="true"
+              />
+              <AutoScrollText>
+                Pre-încălzire predictivă
+                {schedule.mode === 'constant' ? ' · la revenirea din Mod Plecat' : ''}
+              </AutoScrollText>
+            </span>
+            <span
+              className="shrink-0 text-[11px] font-bold"
+              style={{ color: schedule.preheat ? 'var(--heat)' : 'var(--muted)' }}
+            >
+              {schedule.preheat ? 'Pornit' : 'Oprit'}
+            </span>
+          </button>
 
           {/* 3-mode segmented control on one row */}
           <div>

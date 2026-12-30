@@ -43,6 +43,7 @@ public:
   bool verifyLocalSecret(const char* candidate) const;
   void deferOtaCheck();
   void deferOtaPull();
+  void markConfigDirty(uint8_t mask);
   bool consumeWifiRecoveryRequest();
   uint32_t getLastSyncOkMs() const { return _lastSyncOkMs; }
 
@@ -78,6 +79,8 @@ private:
   volatile bool _pendingSave = false;
   volatile bool _fastFollowupPending = false;
   volatile uint8_t _followupDirtyMask = 0;
+  volatile bool _deviceNameDirty = false;
+  bool _inFlightDeviceName = false;
   uint8_t _inFlightDirtyMask = 0;
   bool _pendingFollowup = false;
   volatile bool _wifiRecoveryRequested = false;

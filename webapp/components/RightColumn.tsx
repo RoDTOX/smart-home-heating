@@ -5,6 +5,7 @@ import {
   fetchAiFeedbackState,
   formatRelativeFeedbackAge,
   formatResetCountdown,
+  hasBrowserGeminiKey,
   loadCachedAiFeedback,
   requestAiFeedbackAnalysis,
   type AiFeedbackState,
@@ -27,6 +28,7 @@ interface SmartFeedbackIslandProps {
   stale?: boolean;
   initialLoading?: boolean;
   deviceKey?: string;
+  deviceSynced?: boolean;
   cloudDeviceId?: string | null;
   liveMode?: boolean;
   liveFw?: string | null;
@@ -40,6 +42,7 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
   stale = false,
   initialLoading = false,
   deviceKey = 'lan',
+  deviceSynced = true,
   cloudDeviceId = null,
   liveMode = false,
   liveFw = null,
@@ -79,6 +82,10 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
     return stabilizeSystemInsights(rawInsights, cached, Date.now()).items;
   });
   useEffect(() => {
+    if (!deviceSynced) {
+      setInsights([]);
+      return;
+    }
     if (initialLoading) return;
     const cached = loadInsightStabilityCache(deviceKey);
     const { items, nextEntries } = stabilizeSystemInsights(rawInsights, cached, Date.now());
@@ -86,7 +93,7 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
     if (!stale) {
       saveInsightStabilityCache(deviceKey, nextEntries);
     }
-  }, [rawInsights, initialLoading, deviceKey, stale]);
+  }, [rawInsights, initialLoading, deviceKey, stale, deviceSynced]);
   const actionCount = insights.filter((i) => i.severity === 'action').length;
   const watchCount = insights.filter((i) => i.severity === 'watch').length;
   const alertInsightCount = actionCount + watchCount;
@@ -115,8 +122,9 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
   const quotaExhausted = aiQuota.remaining <= 0;
   const resetHint = quotaExhausted ? formatResetCountdown(aiQuota.nextResetAt) : '';
 
+  const isAiLanBlocked = !cloudDeviceId && !hasBrowserGeminiKey();
   const handleGenerateAiFeedback = async () => {
-    if (aiLoading || stale || quotaExhausted) return;
+    if (aiLoading || stale || quotaExhausted || isAiLanBlocked) return;
     setAiLoading(true);
     setAiError(null);
     const res = await requestAiFeedbackAnalysis({
@@ -406,47 +414,87 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
                 </div>
               )}
 
-              {aiError && (
+              {isAiLanBlocked && (
+                <p className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                  Analiza AI săptămânală este disponibilă în Cloud (cheia AI este protejată pe server, spre deosebire
+                  de datele meteo publice).
+                </p>
+              )}
+
+              {aiError && !isAiLanBlocked && (
                 <p className="text-[11px] leading-snug" style={{ color: 'var(--warn)' }} role="alert">
                   {aiError}
                 </p>
               )}
 
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={handleGenerateAiFeedback}
-                  disabled={aiLoading || quotaExhausted}
-                  className="sh-spring-tap inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-opacity disabled:opacity-50"
-                  style={{
-                    background: 'color-mix(in srgb, var(--tint) 16%, var(--surface))',
-                    borderColor: 'color-mix(in srgb, var(--tint) 38%, var(--border))',
-                    color: 'var(--tint-text)',
-                  }}
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${aiLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                  <span>
-                    {aiLoading
-                      ? 'Se analizează…'
-                      : aiReport
-                        ? 'Actualizează analiza AI'
-                        : 'Generează analiză AI'}
-                  </span>
-                </button>
-                {(onContinueInChat || onOpenAssistant) && (
-                  <button
-                    type="button"
-                    onClick={handleChatAction}
-                    className="sh-spring-tap inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-colors hover:brightness-110"
-                    style={{
-                      background: 'var(--surface)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--fg)',
-                    }}
+                {isAiLanBlocked ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold opacity-50"
+                      style={{
+                        background: 'var(--surface)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--muted)',
+                      }}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Generează analiză AI</span>
+                    </button>
+                    <a
+                      href="https://g.mysmarthome.cc"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="sh-spring-tap inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold"
+                      style={{
+                        background: 'color-mix(in srgb, var(--tint) 16%, var(--surface))',
+                        borderColor: 'color-mix(in srgb, var(--tint) 38%, var(--border))',
+                        color: 'var(--tint-text)',
+                      }}
+                    >
+                      <span>Deschide în Cloud</span>
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleGenerateAiFeedback}
+                      disabled={aiLoading || quotaExhausted}
+                      className="sh-spring-tap inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-opacity disabled:opacity-50"
+                      style={{
+                        background: 'color-mix(in srgb, var(--tint) 16%, var(--surface))',
+                        borderColor: 'color-mix(in srgb, var(--tint) 38%, var(--border))',
+                        color: 'var(--tint-text)',
+                      }}
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${aiLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      <span>
+                        {aiLoading
+                          ? 'Se analizează…'
+                          : aiReport
+                            ? 'Actualizează analiza AI'
+                            : 'Generează analiză AI'}
+                      </span>
+                    </button>
+                    {(onContinueInChat || onOpenAssistant) && (
+                      <button
+                        type="button"
+                        onClick={handleChatAction}
+                        className="sh-spring-tap inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-colors hover:brightness-110"
+                        style={{
+                          background: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--fg)',
+                        }}
                   >
                     <MessageSquare className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--tint-text)' }} aria-hidden="true" />
                     <span>Continuă în chat</span>
                   </button>
+                )}
+                  </>
                 )}
               </div>
             </div>
