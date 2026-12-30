@@ -154,6 +154,8 @@ private:
     bool readPoint5d(uint8_t slot, TelemetryPoint& pt) const;
     bool writePoint5d(uint8_t slot, const TelemetryPoint& pt);
     void updateSlots(uint32_t epochNow);
+    uint32_t currentBoilerRuntimeSec() const;
+    void clearGasReadings();
 };
 
 extern TelemetryHistoryManager telemetryHistory;

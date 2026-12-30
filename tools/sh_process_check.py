@@ -1011,6 +1011,9 @@ FILE_MODULES = {
     "WebApiConfig": ("L6", "WebApi"),
     "ConsoleCommands": ("L6", "Console"), "NetworkConsole": ("L6", "Console"),
     "TelemetryHistoryManager": ("L6", "History"),
+    "TelemetryHistoryInternal": ("L6", "History"),
+    "TelemetryHistoryStorage": ("L6", "History"),
+    "TelemetryHistoryGas": ("L6", "History"),
     "Rf433Link": ("L2", "BoilerLink"), "ContactLink": ("L2", "BoilerLink"), "ReceiverLink": ("L2", "BoilerLink"),
 }
 # Today's instances of L2-L4 objects, for R-A6.
@@ -1044,6 +1047,7 @@ ARCH_RULES = [
 # Single source of truth for R-A9 (no millis(), no Arduino.h in headers or unguarded .cpp, host test present).
 PURE_MODULES = {
     "WebApiValidators": "test_webapi_validators",
+    "GasBillingMath": "test_gas_billing",
     "SafetySupervisor": "test_safety",
     "Schedule": "test_schedule",
     "ModeManager": "test_mode_manager",
