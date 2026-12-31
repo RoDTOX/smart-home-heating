@@ -450,7 +450,7 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
                       <span>Generează analiză AI</span>
                     </button>
                     <a
-                      href="https://g.mysmarthome.cc"
+                      href="https://heating.mysmarthome.cc"
                       target="_blank"
                       rel="noreferrer"
                       className="sh-spring-tap inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold"

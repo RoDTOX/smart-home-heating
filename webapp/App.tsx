@@ -115,8 +115,11 @@ const MONTHS_RO = [
 
 const SYNC_MAX_AGE_MS = 45 * 1000;
 
+const IS_ESP32_LITE = typeof __IS_ESP32_LITE__ !== 'undefined' && __IS_ESP32_LITE__;
+const SIM_ENABLED = typeof __SIM_ENABLED__ === 'undefined' || __SIM_ENABLED__;
+
 const isSimForced = (): boolean =>
-  typeof window !== 'undefined' && window.location.search.includes('sim=1');
+  SIM_ENABLED && typeof window !== 'undefined' && window.location.search.includes('sim=1');
 
 
 
@@ -147,6 +150,20 @@ export const App: React.FC = () => {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDraft, setAssistantDraft] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [lanBannerDismissed, setLanBannerDismissed] = useState<boolean>(() => {
+    try {
+      return typeof sessionStorage !== 'undefined' && sessionStorage.getItem('shh-lan-cloud-banner-dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const openGuide = () => {
+    if (IS_ESP32_LITE) {
+      window.open('https://heating.mysmarthome.cc/guide', '_blank', 'noopener,noreferrer');
+      return;
+    }
+    setGuideOpen(true);
+  };
   const [voiceActive, setVoiceActive] = useState(false);
   const [gasModalOpen, setGasModalOpen] = useState(false);
   const [awayModalOpen, setAwayModalOpen] = useState(false);
@@ -544,6 +561,11 @@ export const App: React.FC = () => {
   // Detect Cloud Hub vs local ESP32 once on startup
   useEffect(() => {
     if (isSimForced()) return;
+    if (IS_ESP32_LITE) {
+      setIsCloudMode(false);
+      setHubModeChecked(true);
+      return;
+    }
     let cancelled = false;
     const initMode = async () => {
       const info = await detectHubMode();
@@ -2202,7 +2224,7 @@ export const App: React.FC = () => {
             }}
             onLogout={handleCloudLogout}
             onToast={showToast}
-            onOpenGuide={() => setGuideOpen(true)}
+            onOpenGuide={openGuide}
           />
         )}
         {isCloudMode && cloudUser && <CloudVerifyBanner user={cloudUser} onToast={showToast} />}
@@ -2251,14 +2273,14 @@ export const App: React.FC = () => {
                     }}
                     onLogout={handleCloudLogout}
                     onToast={showToast}
-                    onOpenGuide={() => setGuideOpen(true)}
+                    onOpenGuide={openGuide}
                   />
                 ) : (
                   <LanMenuButton
                     deviceName={system.deviceName}
                     fwLabel={liveFw}
                     uiLabel={APP_UI_LABEL}
-                    onOpenGuide={() => setGuideOpen(true)}
+                    onOpenGuide={openGuide}
                     onOpenSettings={() => setActiveView('admin')}
                   />
                 )
@@ -2271,6 +2293,47 @@ export const App: React.FC = () => {
             />
           );
         })()}
+
+        {showDashboardChrome && IS_ESP32_LITE && !lanBannerDismissed && (
+          <div
+            role="status"
+            className="mx-auto mt-2 flex max-w-[1440px] items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-[11.5px] sm:px-4"
+            style={{
+              background: 'color-mix(in srgb, var(--surface) 88%, transparent)',
+              borderColor: 'var(--border)',
+              color: 'var(--muted)',
+            }}
+          >
+            <span className="min-w-0 leading-snug">
+              Interfață locală (LAN) ·{' '}
+              <a
+                href="https://heating.mysmarthome.cc"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold underline underline-offset-2"
+                style={{ color: 'var(--tint-text)' }}
+              >
+                Deschide versiunea completă în Cloud &rarr;
+              </a>
+            </span>
+            <button
+              type="button"
+              aria-label="Ascunde bannerul Cloud"
+              onClick={() => {
+                setLanBannerDismissed(true);
+                try {
+                  sessionStorage.setItem('shh-lan-cloud-banner-dismissed', '1');
+                } catch {
+                  // ignore
+                }
+              }}
+              className="shrink-0 rounded-lg px-2 py-0.5 text-xs font-bold"
+              style={{ color: 'var(--muted)' }}
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {showDashboardChrome && isCloudMode && cloudUser && (
           <CloudOfflineBanner
@@ -2881,7 +2944,7 @@ export const App: React.FC = () => {
                   onThemeChange={setThemeId}
                   onCloudPair={handleLocalCloudPair}
                   onCloudUnpair={handleLocalCloudUnpair}
-                  onOpenGuide={() => setGuideOpen(true)}
+                  onOpenGuide={openGuide}
                   deviceDisplayName={
                     isCloudMode
                       ? (cloudDevices.find((d) => d.id === cloudSelectedId)?.name ?? '')
@@ -2998,11 +3061,13 @@ export const App: React.FC = () => {
           />
         )}
 
-        <UserGuideModal
-          open={guideOpen}
-          onClose={() => setGuideOpen(false)}
-          isCloudMode={isCloudMode}
-        />
+        {!IS_ESP32_LITE && (
+          <UserGuideModal
+            open={guideOpen}
+            onClose={() => setGuideOpen(false)}
+            isCloudMode={isCloudMode}
+          />
+        )}
 
         <LanAuthModal
           open={authModalOpen}
@@ -3023,7 +3088,7 @@ export const App: React.FC = () => {
           }}
         />
 
-        {showDashboardChrome && (
+        {!IS_ESP32_LITE && showDashboardChrome && (
           <AssistantDrawer
             key={tenantDeviceKey}
             storageKey={tenantDeviceKey}

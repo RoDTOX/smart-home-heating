@@ -78,6 +78,24 @@ void test_valid_mac(void) {
     TEST_ASSERT_FALSE(shValidMac("A4:C1:38:4B:12:01:FF"));
 }
 
+void test_etag_matches(void) {
+    const char* etag = "\"0123456789abcdef\"";
+    TEST_ASSERT_TRUE(shEtagMatches("\"0123456789abcdef\"", etag));
+    TEST_ASSERT_TRUE(shEtagMatches("W/\"0123456789abcdef\"", etag));
+    TEST_ASSERT_TRUE(shEtagMatches("  \"aaaa\", \"bbbb\", W/\"0123456789abcdef\"  ", etag));
+    TEST_ASSERT_TRUE(shEtagMatches("*", etag));
+    TEST_ASSERT_TRUE(shEtagMatches(" * ", etag));
+
+    TEST_ASSERT_FALSE(shEtagMatches("\"0123456789abcde\"", etag));
+    TEST_ASSERT_FALSE(shEtagMatches("\"0123456789abcdef0\"", etag));
+    TEST_ASSERT_FALSE(shEtagMatches("\"deadbeef00000000\", \"cafebabe11111111\"", etag));
+    TEST_ASSERT_FALSE(shEtagMatches("", etag));
+    TEST_ASSERT_FALSE(shEtagMatches(nullptr, etag));
+    TEST_ASSERT_FALSE(shEtagMatches(etag, nullptr));
+    TEST_ASSERT_FALSE(shEtagMatches(etag, ""));
+    TEST_ASSERT_FALSE(shEtagMatches("   ,  ", etag));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_sanitize_ui_version_normal_and_unsafe);
@@ -85,5 +103,6 @@ int main(int argc, char** argv) {
     RUN_TEST(test_valid_hex_key32);
     RUN_TEST(test_valid_label);
     RUN_TEST(test_valid_mac);
+    RUN_TEST(test_etag_matches);
     return UNITY_END();
 }

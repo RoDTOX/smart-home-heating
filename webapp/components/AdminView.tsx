@@ -585,14 +585,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
     };
   }, [tab, liveMode, state.bleSensors]);
 
-  const allTabs: Array<{ id: AdminTab; label: string; icon: React.ReactNode; simOnly?: boolean; techOnly?: boolean }> = [
+  const isEsp32Lite = typeof __IS_ESP32_LITE__ !== 'undefined' && __IS_ESP32_LITE__;
+  const simEnabled = typeof __SIM_ENABLED__ === 'undefined' || __SIM_ENABLED__;
+  const allTabs: Array<{ id: AdminTab; label: string; icon: React.ReactNode; simOnly?: boolean; techOnly?: boolean; cloudOnly?: boolean }> = [
     { id: 'zones', label: techMode ? 'Zone & Parametri' : 'Camere & Casă', icon: <Layers className="h-3.5 w-3.5" /> },
-    { id: 'algo', label: 'Algoritmi & Calibrare', icon: <LineChart className="h-3.5 w-3.5" />, techOnly: true },
+    { id: 'algo', label: 'Algoritmi & Calibrare', icon: <LineChart className="h-3.5 w-3.5" />, techOnly: true, cloudOnly: true },
     { id: 'ble', label: techMode ? 'Senzori BLE & Relee' : 'Senzori Wireless', icon: <Bluetooth className="h-3.5 w-3.5" /> },
     { id: 'sim', label: 'Simulare & Defecte', icon: <Cpu className="h-3.5 w-3.5" />, simOnly: true, techOnly: true },
     { id: 'audit', label: 'Jurnal & Audit', icon: <FileText className="h-3.5 w-3.5" /> },
   ];
-  const tabs = allTabs.filter((t) => (!t.simOnly || !liveMode) && (!t.techOnly || techMode));
+  const tabs = allTabs.filter(
+    (t) =>
+      (!t.simOnly || (!liveMode && simEnabled)) &&
+      (!t.techOnly || techMode) &&
+      (!t.cloudOnly || !isEsp32Lite),
+  );
 
   const [settingsQuery, setSettingsQuery] = useState('');
   const normalizeSearch = (s: string) =>
@@ -606,6 +613,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     inputId?: string;
     techOnly?: boolean;
     simOnly?: boolean;
+    cloudOnly?: boolean;
   }> = [
     { id: 'theme', label: 'Aspect & Temă vizuală', keywords: 'tema culoare dark light mod intunecat deschis aspect', tab: 'zones', matchText: 'Aspect' },
     { id: 'device-name', label: 'Nume locuință / placă', keywords: 'nume placa locatie casa olari redenumeste denumire titlu header', tab: 'zones', matchText: 'Nume locuință', inputId: 'sh-device-name-input' },
@@ -617,7 +625,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     { id: 'backup', label: 'Backup, export/import, restart & parolă', keywords: 'backup export import json restart reboot reset fabrica wifi parola', tab: 'zones', matchText: 'Dispozitiv', techOnly: true },
     { id: 'ota', label: 'Actualizare software (OTA)', keywords: 'ota firmware actualizare update versiune', tab: 'zones', matchText: 'Actualizare' },
     { id: 'location', label: 'Locație meteo & ora sistem', keywords: 'locatie oras meteo open-meteo coordonate fus orar ceas', tab: 'zones', matchText: 'Locație' },
-    { id: 'algo', label: 'Algoritmi & calibrare TPI', keywords: 'algoritm tpi calibrare coeficient inertia curba grafic histerezis', tab: 'algo', matchText: 'Algoritm', techOnly: true },
+    { id: 'algo', label: 'Algoritmi & calibrare TPI', keywords: 'algoritm tpi calibrare coeficient inertia curba grafic histerezis', tab: 'algo', matchText: 'Algoritm', techOnly: true, cloudOnly: true },
     { id: 'ble', label: 'Senzori wireless BLE & baterie', keywords: 'ble xiaomi senzor wireless bindkey mac baterie semnal rssi adauga', tab: 'ble', matchText: 'Senzori' },
     { id: 'ble-rf', label: 'Parametri senzori BLE & RF 433 MHz', keywords: 'rf 433 mhz timeout pierdere senzor comunicatie heartbeat', tab: 'ble', matchText: 'Parametri Senzori', techOnly: true },
     { id: 'battery', label: 'Istoric baterie senzori', keywords: 'baterie voltaj istoric grafic descarcare', tab: 'ble', matchText: 'baterie' },
@@ -642,7 +650,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const qNorm = normalizeSearch(settingsQuery.trim());
   const searchMatches = qNorm
     ? settingsIndex
-        .filter((item) => !item.simOnly || !liveMode)
+        .filter((item) => (!item.simOnly || (!liveMode && simEnabled)) && (!item.cloudOnly || !isEsp32Lite))
         .filter((item) => normalizeSearch(`${item.label} ${item.keywords}`).includes(qNorm))
         .slice(0, 8)
     : [];
@@ -1175,7 +1183,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {/* TAB 0.5: Algorithm Research & Auto-Calibration Lab */}
-      {tab === 'algo' && (
+      {tab === 'algo' && !isEsp32Lite && (
         <div className="space-y-4">
           <AlgoAnalyticsView
             state={state}
@@ -1227,7 +1235,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {/* TAB 3: Simulator & Fault Injector */}
-      {tab === 'sim' && (
+      {tab === 'sim' && simEnabled && (
         <AdminSimTab
           state={state}
           onSetSimSpeed={onSetSimSpeed}

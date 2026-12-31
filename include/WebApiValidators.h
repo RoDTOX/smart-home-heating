@@ -70,4 +70,39 @@ inline bool shValidMac(const char* s) {
   return true;
 }
 
+// RFC 9110 §13.1.2 If-None-Match comparison (weak W/, exact quoted, CSV list, wildcard *).
+inline bool shEtagMatches(const char* ifNoneMatch, const char* etag) {
+  if (!ifNoneMatch || !etag || ifNoneMatch[0] == '\0' || etag[0] == '\0') return false;
+  // Normalize target etag by stripping optional weak prefix W/
+  const char* target = etag;
+  if ((target[0] == 'W' || target[0] == 'w') && target[1] == '/') target += 2;
+  size_t targetLen = strlen(target);
+  if (targetLen == 0) return false;
+
+  const char* p = ifNoneMatch;
+  while (*p != '\0') {
+    while (*p == ' ' || *p == '\t' || *p == ',') ++p;
+    if (*p == '\0') break;
+
+    const char* start = p;
+    bool inQuotes = false;
+    while (*p != '\0') {
+      if (*p == '"') inQuotes = !inQuotes;
+      else if (*p == ',' && !inQuotes) break;
+      ++p;
+    }
+    const char* end = p;
+    while (end > start && (end[-1] == ' ' || end[-1] == '\t')) --end;
+    size_t tokLen = (size_t)(end - start);
+    if (tokLen == 1 && start[0] == '*') return true;
+    if (tokLen >= 2 && (start[0] == 'W' || start[0] == 'w') && start[1] == '/') {
+      start += 2;
+      tokLen -= 2;
+    }
+    if (tokLen == targetLen && memcmp(start, target, targetLen) == 0) return true;
+    if (*p == ',') ++p;
+  }
+  return false;
+}
+
 #endif // WEB_API_VALIDATORS_H

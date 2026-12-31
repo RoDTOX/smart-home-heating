@@ -205,28 +205,30 @@ export const Header: React.FC<HeaderProps> = ({
 
           <PWAInstallButton />
 
-          <button
-            type="button"
-            aria-expanded={assistantOpen}
-            aria-label="Deschide asistentul AI MySmartHome"
-            title="Asistent AI"
-            onClick={onToggleAssistant}
-            className="sh-spring-tap relative inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[16px] sm:h-[44px] sm:w-[44px] sm:rounded-[18px]"
-            style={
-              assistantOpen
-                ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
-                : { background: 'var(--elev)', color: 'var(--fg)' }
-            }
-          >
-            <Bot className="h-[19px] w-[19px]" strokeWidth={1.85} aria-hidden="true" />
-            {voiceActive && (
-              <span
-                className="absolute top-2 right-2 h-1.5 w-1.5 rounded-full"
-                style={{ background: assistantOpen ? 'var(--tint-fg)' : 'var(--ok)' }}
-                aria-hidden="true"
-              />
-            )}
-          </button>
+          {!(typeof __IS_ESP32_LITE__ !== 'undefined' && __IS_ESP32_LITE__) && (
+            <button
+              type="button"
+              aria-expanded={assistantOpen}
+              aria-label="Deschide asistentul AI MySmartHome"
+              title="Asistent AI"
+              onClick={onToggleAssistant}
+              className="sh-spring-tap relative inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[16px] sm:h-[44px] sm:w-[44px] sm:rounded-[18px]"
+              style={
+                assistantOpen
+                  ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                  : { background: 'var(--elev)', color: 'var(--fg)' }
+              }
+            >
+              <Bot className="h-[19px] w-[19px]" strokeWidth={1.85} aria-hidden="true" />
+              {voiceActive && (
+                <span
+                  className="absolute top-2 right-2 h-1.5 w-1.5 rounded-full"
+                  style={{ background: assistantOpen ? 'var(--tint-fg)' : 'var(--ok)' }}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          )}
 
           {rightSlot}
         </div>

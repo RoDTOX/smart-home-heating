@@ -89,7 +89,7 @@ export const LanMenuButton: React.FC<LanMenuButtonProps> = ({
 
           <a
             role="menuitem"
-            href="https://g.mysmarthome.cc"
+            href="https://heating.mysmarthome.cc"
             target="_blank"
             rel="noreferrer"
             onClick={() => setOpen(false)}

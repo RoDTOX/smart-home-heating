@@ -31,6 +31,7 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include <math.h>
+#include <mbedtls/sha256.h>
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -45,6 +46,59 @@ static const char PAGE_TMP[] = "/index.html.tmp";
 static const char UI_VER_FILE[] = "/ui_version";
 static char g_uiVersion[32] = "";
 static bool g_uiVersionLoaded = false;
+static char g_pageEtag[24] = "";
+static bool g_pageEtagValid = false;
+
+void shInvalidatePageEtag() {
+  g_pageEtag[0] = '\0';
+  g_pageEtagValid = false;
+}
+
+static bool ensurePageEtag() {
+  if (g_pageEtagValid) return g_pageEtag[0] != '\0';
+  g_pageEtag[0] = '\0';
+  g_pageEtagValid = true;
+  File f = LittleFS.open(PAGE_FILE, "r");
+  if (!f || f.isDirectory()) {
+    if (f) f.close();
+    return false;
+  }
+  uint8_t buf[512];
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+#if defined(ESP_IDF_VERSION_MAJOR) && (ESP_IDF_VERSION_MAJOR >= 5)
+  mbedtls_sha256_starts(&ctx, 0);
+#else
+  mbedtls_sha256_starts_ret(&ctx, 0);
+#endif
+  while (f.available()) {
+    int n = f.read(buf, sizeof(buf));
+    if (n > 0) {
+#if defined(ESP_IDF_VERSION_MAJOR) && (ESP_IDF_VERSION_MAJOR >= 5)
+      mbedtls_sha256_update(&ctx, buf, (size_t)n);
+#else
+      mbedtls_sha256_update_ret(&ctx, buf, (size_t)n);
+#endif
+    }
+  }
+  f.close();
+  uint8_t digest[32];
+#if defined(ESP_IDF_VERSION_MAJOR) && (ESP_IDF_VERSION_MAJOR >= 5)
+  mbedtls_sha256_finish(&ctx, digest);
+#else
+  mbedtls_sha256_finish_ret(&ctx, digest);
+#endif
+  mbedtls_sha256_free(&ctx);
+  static const char kHex[] = "0123456789abcdef";
+  g_pageEtag[0] = '"';
+  for (int i = 0; i < 8; ++i) {
+    g_pageEtag[1 + i * 2] = kHex[(digest[i] >> 4) & 0x0F];
+    g_pageEtag[2 + i * 2] = kHex[digest[i] & 0x0F];
+  }
+  g_pageEtag[17] = '"';
+  g_pageEtag[18] = '\0';
+  return true;
+}
 
 static bool sanitizeUiVersion(const char* raw, char* out, size_t cap) {
   return shSanitizeUiVersion(raw, out, cap);
@@ -123,14 +177,23 @@ void handleRoot() {
     return;
   }
   sendCorsHeaders();
-  server.sendHeader("Cache-Control", "no-cache");
   if (pageFileOk()) {
-    File f = LittleFS.open(PAGE_FILE, "r");
+    server.sendHeader("Cache-Control", "no-cache");
     server.sendHeader("X-Page-Source", "littlefs");
+    if (ensurePageEtag()) {
+      server.sendHeader("ETag", g_pageEtag);
+      if (server.hasHeader("If-None-Match") &&
+          shEtagMatches(server.header("If-None-Match").c_str(), g_pageEtag)) {
+        server.send(304, "", "");
+        return;
+      }
+    }
+    File f = LittleFS.open(PAGE_FILE, "r");
     server.streamFile(f, "text/html; charset=utf-8");  // the .gz name makes the core add Content-Encoding: gzip
     f.close();
     return;
   }
+  server.sendHeader("Cache-Control", "no-store");
   server.sendHeader("X-Page-Source", "stub");
   server.send_P(200, "text/html; charset=utf-8", STUB_HTML);
 }
@@ -226,6 +289,7 @@ void handleWebUpdateUpload() {
     } else {
       if (g_upBytes == 0 && g_upOldBytes > 0 && g_upStartFree < PAGE_MAX_BYTES) {
         LittleFS.remove(PAGE_FILE);
+        shInvalidatePageEtag();
         g_upStartFree = fsFreeBytes();
         g_upOldBytes = 0;
       }
@@ -237,6 +301,7 @@ void handleWebUpdateUpload() {
     if (g_upFile) g_upFile.close();
     if (g_upBytes < PAGE_MIN_BYTES) upAbort(400);
     else if (!LittleFS.rename(PAGE_TMP, PAGE_FILE)) upAbort(500);  // replaces the old page in one step
+    else shInvalidatePageEtag();
   } else if (u.status == UPLOAD_FILE_ABORTED) {
     upAbort(500);
   }
@@ -260,6 +325,7 @@ void handleWebRemove() {
   if (!webAuthOk()) { server.requestAuthentication(); return; }
   LittleFS.remove(PAGE_FILE);
   LittleFS.remove(UI_VER_FILE);
+  shInvalidatePageEtag();
   strlcpy(g_uiVersion, "unknown", sizeof(g_uiVersion));
   g_uiVersionLoaded = true;
   sendCorsHeaders();
@@ -1476,7 +1542,7 @@ String buildGasReadingsJson() {
 }
 
 void registerWebRoutes() {
-  static const char* headerKeys[] = {"Content-Type", "Content-Length", "Authorization", "Origin", "X-SH-Pass", "X-Requested-With", "X-SH-Cloud-Local"};  // FR-58, FR-65.7, FR-75.1, Et. 3B-2
+  static const char* headerKeys[] = {"Content-Type", "Content-Length", "Authorization", "Origin", "X-SH-Pass", "X-Requested-With", "X-SH-Cloud-Local", "If-None-Match"};  // FR-58, FR-65.7, FR-75.1, Et. 3B-2, PB-142
   server.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
   // Web Server routes
 #ifdef SH_DEV_OPEN

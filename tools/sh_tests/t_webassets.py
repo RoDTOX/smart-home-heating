@@ -163,3 +163,30 @@ class WebAssetTests:
                     )
                 except Exception:
                     pass
+
+    def test_tc38_8_etag_and_304(self):
+        """SWE.5-TC38.8: GET / returns quoted ETag; matching If-None-Match (exact, W/, *) answers 304 empty (FR-8.5, PB-142)"""
+        test_id, name, req = "SWE.5-TC38.8", "ETag And 304 Not Modified", "FR-8.5"
+        start = time.time()
+        try:
+            r0 = requests.get(f"{self.base_url}/", timeout=self.timeout, headers={"Accept-Encoding": "gzip"})
+            assert r0.status_code == 200, f"GET /: HTTP {r0.status_code}"
+            etag = r0.headers.get("ETag", "")
+            assert etag.startswith('"') and etag.endswith('"') and len(etag) >= 10, f"bad ETag: {etag!r}"
+            for inm in (etag, f"W/{etag}", "*"):
+                r304 = requests.get(
+                    f"{self.base_url}/",
+                    timeout=self.timeout,
+                    headers={"Accept-Encoding": "gzip", "If-None-Match": inm},
+                )
+                assert r304.status_code == 304, f"If-None-Match={inm}: HTTP {r304.status_code}"
+                assert len(r304.content) == 0, f"304 body not empty: {len(r304.content)} B"
+            rmiss = requests.get(
+                f"{self.base_url}/",
+                timeout=self.timeout,
+                headers={"Accept-Encoding": "gzip", "If-None-Match": '"deadbeefdeadbeef"'},
+            )
+            assert rmiss.status_code == 200, f"mismatch ETag: HTTP {rmiss.status_code}"
+            return TestResult(test_id, name, req, "PASS", (time.time() - start) * 1000, f"ETag={etag} -> 304 ok")
+        except Exception as e:
+            return TestResult(test_id, name, req, "FAIL", (time.time() - start) * 1000, str(e))

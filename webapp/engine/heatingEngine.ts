@@ -47,6 +47,7 @@ export * from './paramsSpec';
 export * from './tpiMath';
 export * from './scheduleLogic';
 export * from './configTransfer';
+export { createLiveSeedState } from './liveSeed';
 
 export function generateZoneHistory24h(
   currentTemp: number,
@@ -160,48 +161,6 @@ export function resetScheduleFactory(
   };
   const clearedZones = state.zones.map((z) => ({ ...z, isBoost: false }));
   return applyScheduleToZones({ ...state, zones: clearedZones }, nextSchedule, now);
-}
-
-/**
- * Empty seed for a real board (LAN or Cloud). Simulator readings must never be visible as live data, not even
- * for the short time before the first heavy sync or when an optional request fails.
- */
-export function createLiveSeedState(): HeatingSystemState {
-  const sim = createInitialSystemState();
-  return {
-    ...sim,
-    firmwareVersion: '—',
-    zones: [],
-    bleSensors: [],
-    dtcs: [],
-    events: [],
-    history5d: [],
-    algoHistory: {},
-    weather: {
-      ...sim.weather,
-      city: '',
-      forecast2h: undefined,
-      effectiveTemp: undefined,
-      hum: 0,
-      wind: 0,
-      code: 3,
-      valid: false,
-      detailsValid: false,
-      updatedAt: '',
-      forecast: [],
-    },
-    gas: {
-      ...sim.gas,
-      todayM3: 0,
-      yesterdayM3: 0,
-      monthM3: 0,
-      lastReadingIndex: 0,
-      lastReadingTime: 0,
-      estimatedIndex: 0,
-      readings: [],
-      dailyHistory: [],
-    },
-  };
 }
 
 export function createInitialSystemState(): HeatingSystemState {

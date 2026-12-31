@@ -20,6 +20,7 @@ from crypto_v1 import sign_ota_critical, sign_ota_manifest  # noqa: E402
 DEFAULT_FW = ROOT / ".pio" / "build" / "esp32dev" / "firmware.bin"
 DEFAULT_SIGN_KEY = ROOT / ".secrets" / "ota_sign_priv.pem"
 DEFAULT_UI_PIO = ROOT / ".pio" / "build" / "index.html.gz"
+DEFAULT_CLOUD_UI_PIO = ROOT / ".pio" / "build" / "cloud-index.html.gz"
 DEFAULT_UI_DIST = ROOT / "webapp" / "dist" / "index.html.gz"
 DEFAULT_UI_DATA = ROOT / "data" / "index.html.gz"
 GIT_VERSION_H = ROOT / "include" / "git_version.h"
@@ -82,7 +83,9 @@ def main() -> int:
     parser.add_argument("--notes", default="", help="Optional short release notes")
     parser.add_argument("--critical", action="store_true", help="Mark release as critical (auto-installs via OTA quiesce on enabled boards)")
     parser.add_argument("--fw", default=str(DEFAULT_FW), help="Path to firmware.bin")
-    parser.add_argument("--ui", default="", help="Path to index.html.gz")
+    parser.add_argument("--ui", default="", help="Path to index.html.gz (esp32-lite OTA artifact)")
+    parser.add_argument("--cloud-ui", default="", help="Path to cloud-index.html.gz (full Hub UI; auto-detected if present)")
+    parser.add_argument("--no-cloud-ui", action="store_true", help="Skip uploading cloud-index.html.gz even if present")
     parser.add_argument("--sign-key", default=str(DEFAULT_SIGN_KEY), help="Path to ECDSA P-256 private PEM")
     args = parser.parse_args()
 
@@ -107,6 +110,15 @@ def main() -> int:
         ui_path = DEFAULT_UI_DATA
     if not ui_path.is_file():
         raise SystemExit(f"ERROR: UI gzip not found: {ui_path}")
+
+    cloud_ui_path: Path | None = None
+    if not args.no_cloud_ui:
+        if args.cloud_ui:
+            cloud_ui_path = Path(args.cloud_ui)
+            if not cloud_ui_path.is_file():
+                raise SystemExit(f"ERROR: cloud UI gzip not found: {cloud_ui_path}")
+        elif DEFAULT_CLOUD_UI_PIO.is_file():
+            cloud_ui_path = DEFAULT_CLOUD_UI_PIO
 
     version = args.version.strip() or read_app_version()
     ui_version = args.ui_version.strip()
@@ -144,6 +156,11 @@ def main() -> int:
     print(f"  firmware.bin  : {r_fw['size']} B, sha256={r_fw['sha256'][:12]}...")
     r_ui = upload_file(args.url, args.token, "index.html.gz", ui_bytes)
     print(f"  index.html.gz : {r_ui['size']} B, sha256={r_ui['sha256'][:12]}...")
+    if cloud_ui_path is not None:
+        cloud_bytes = cloud_ui_path.read_bytes()
+        validate_ui_gzip(cloud_bytes)
+        r_cui = upload_file(args.url, args.token, "cloud-index.html.gz", cloud_bytes)
+        print(f"  cloud-index.html.gz : {r_cui['size']} B, sha256={r_cui['sha256'][:12]}...")
     r_mf = upload_file(args.url, args.token, "latest.json", manifest_bytes)
     print(f"  latest.json   : {r_mf['size']} B, sha256={r_mf['sha256'][:12]}...")
     print("[sh-publish-ota] DONE")

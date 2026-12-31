@@ -1,8 +1,42 @@
 import { execSync } from 'node:child_process';
-import { defineConfig } from 'vite';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, type Alias } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const buildTargetRaw = (process.env.SH_BUILD_TARGET || 'dev').trim().toLowerCase();
+const buildTarget: 'esp32' | 'cloud' | 'dev' =
+  buildTargetRaw === 'esp32' || buildTargetRaw === 'cloud' ? buildTargetRaw : 'dev';
+const isEsp32Lite = buildTarget === 'esp32';
+const simEnabled = buildTarget === 'dev';
+
+const esp32Stub = path.resolve(__dirname, 'webapp/stubs/esp32Stubs.tsx');
+const pwaStub = path.resolve(__dirname, 'webapp/stubs/pwaRegisterStub.ts');
+const liveEngineStub = path.resolve(__dirname, 'webapp/engine/liveEngineStub.ts');
+
+const aliases: Alias[] = [];
+if (!simEnabled) {
+  aliases.push(
+    { find: path.resolve(__dirname, 'webapp/engine/heatingEngine.ts'), replacement: liveEngineStub },
+    { find: path.resolve(__dirname, 'webapp/engine/heatingEngine'), replacement: liveEngineStub },
+    { find: /^\.\/engine\/heatingEngine$/, replacement: liveEngineStub },
+    { find: /^\.\.\/engine\/heatingEngine$/, replacement: liveEngineStub },
+    { find: /^\.\.\/\.\.\/engine\/heatingEngine$/, replacement: liveEngineStub },
+    { find: /^\.\/admin\/AdminSimTab$/, replacement: esp32Stub },
+  );
+}
+if (isEsp32Lite) {
+  aliases.push(
+    { find: 'virtual:pwa-register', replacement: pwaStub },
+    { find: /^\.\/components\/CloudShell$/, replacement: esp32Stub },
+    { find: /^\.\/components\/AssistantDrawer$/, replacement: esp32Stub },
+    { find: /^\.\/components\/UserGuideModal$/, replacement: esp32Stub },
+    { find: /^\.\/AlgoAnalyticsView$/, replacement: esp32Stub },
+  );
+}
 
 function computeUiVersion(): { uiVersion: string; uiCommit: string } {
   const inputs = 'webapp vite.config.ts package.json';
@@ -40,7 +74,9 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    VitePWA({
+    ...(!isEsp32Lite
+      ? [
+          VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
         'icon.svg',
@@ -117,15 +153,27 @@ export default defineConfig({
           },
         ],
       },
-      devOptions: {
-        enabled: true,
-        type: 'module',
-      },
-    }),
+            devOptions: {
+              enabled: true,
+              type: 'module',
+            },
+          }),
+        ]
+      : []),
   ],
+  resolve: {
+    alias: aliases,
+  },
+  esbuild: {
+    drop: buildTarget === 'dev' ? [] : ['debugger'],
+    legalComments: 'none',
+  },
   define: {
     __UI_VERSION__: JSON.stringify(uiVersion),
     __UI_COMMIT__: JSON.stringify(uiCommit),
+    __BUILD_TARGET__: JSON.stringify(buildTarget),
+    __IS_ESP32_LITE__: JSON.stringify(isEsp32Lite),
+    __SIM_ENABLED__: JSON.stringify(simEnabled),
   },
   server: {
     host: '0.0.0.0',

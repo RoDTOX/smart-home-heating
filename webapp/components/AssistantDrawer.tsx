@@ -1230,13 +1230,13 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   de datele meteo publice). Conectează-te din Cloud pentru chat și analiză AI.
                 </p>
                 <a
-                  href="https://g.mysmarthome.cc"
+                  href="https://heating.mysmarthome.cc"
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex min-h-[32px] items-center rounded-lg border px-3 py-1 text-[11.5px] font-semibold"
                   style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--tint-text)' }}
                 >
-                  Deschide în Cloud (g.mysmarthome.cc)
+                  Deschide în Cloud (heating.mysmarthome.cc)
                 </a>
               </div>
             )}
@@ -1440,7 +1440,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                   }}
                   placeholder={
                     isLanAiUnavailable
-                      ? 'Disponibil doar în modul Cloud (g.mysmarthome.cc)'
+                      ? 'Disponibil doar în modul Cloud (heating.mysmarthome.cc)'
                       : 'Întreabă sau dă o comandă…'
                   }
                   aria-label="Mesaj pentru asistent"

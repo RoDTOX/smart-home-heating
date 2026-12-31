@@ -1,6 +1,7 @@
 #include "OtaPullClient.h"
 
 extern void shSaveUiVersion(const char* raw);
+extern void shInvalidatePageEtag();
 #include "App.h"
 #include "CloudClient.h"
 #include "Maintenance.h"
@@ -752,6 +753,7 @@ void OtaPullClient::runPullTask() {
         _busy = false;
         return;
       }
+      shInvalidatePageEtag();
       if (_uiVersion[0]) {
         shSaveUiVersion(_uiVersion);
       }

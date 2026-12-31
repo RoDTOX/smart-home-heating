@@ -58,7 +58,53 @@ ALLOWED_FILES = {
     "latest.json": "application/json; charset=utf-8",
     "firmware.bin": "application/octet-stream",
     "index.html.gz": "application/gzip",
+    "cloud-index.html.gz": "application/gzip",
 }
+
+_ETAG_CACHE_LOCK = threading.Lock()
+_ETAG_CACHE: dict[str, tuple[int, int, str]] = {}
+
+
+def compute_file_etag(path: Path) -> str:
+    key = str(path.resolve())
+    st = path.stat()
+    stamp = (st.st_mtime_ns, st.st_size)
+    with _ETAG_CACHE_LOCK:
+        cached = _ETAG_CACHE.get(key)
+        if cached and cached[0] == stamp[0] and cached[1] == stamp[1]:
+            return cached[2]
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    etag = f'"{h.hexdigest()[:16]}"'
+    with _ETAG_CACHE_LOCK:
+        _ETAG_CACHE[key] = (stamp[0], stamp[1], etag)
+    return etag
+
+
+def etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match or not etag:
+        return False
+    target = etag.strip()
+    if target.startswith(("W/", "w/")):
+        target = target[2:]
+    if not target:
+        return False
+    for raw_tok in if_none_match.split(","):
+        tok = raw_tok.strip()
+        if not tok:
+            continue
+        if tok == "*":
+            return True
+        if tok.startswith(("W/", "w/")):
+            tok = tok[2:]
+        if tok == target:
+            return True
+    return False
 
 SNAPSHOT_ROUTE_MAP = {
     "zones": "zones",
@@ -211,7 +257,7 @@ def load_latest_manifest(ota_dir: Path):
 
 def describe_ota_files(ota_dir: Path) -> dict:
     info = {}
-    for fname in ("index.html.gz", "firmware.bin", "latest.json"):
+    for fname in ("cloud-index.html.gz", "index.html.gz", "firmware.bin", "latest.json"):
         p = ota_dir / fname
         try:
             if not p.is_file():
@@ -1009,13 +1055,24 @@ class HubHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/":
-            ui_gz = self.ota_dir / "index.html.gz"
+            cloud_gz = self.ota_dir / "cloud-index.html.gz"
+            ui_gz = cloud_gz if cloud_gz.is_file() else (self.ota_dir / "index.html.gz")
             if ui_gz.is_file():
                 size = ui_gz.stat().st_size
+                etag = compute_file_etag(ui_gz)
+                if etag_matches(self.headers.get("If-None-Match"), etag):
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Vary", "Accept-Encoding")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Encoding", "gzip")
                 self.send_header("Content-Length", str(size))
+                self.send_header("ETag", etag)
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Vary", "Accept-Encoding")
                 self.end_headers()
@@ -2730,7 +2787,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     remaining -= len(chunk)
             if fname == "latest.json":
                 json.loads(tmp_path.read_text(encoding="utf-8"))
-            if fname == "index.html.gz":
+            if fname in ("index.html.gz", "cloud-index.html.gz"):
                 ui_raw = tmp_path.read_bytes()
                 if len(ui_raw) < 2 or ui_raw[:2] != b"\x1f\x8b":
                     raise ValueError("ui_not_gzip")
