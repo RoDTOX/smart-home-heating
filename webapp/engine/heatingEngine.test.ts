@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatEtaRo } from './tpiMath';
+import { effectiveChartDuty, formatEtaRo } from './tpiMath';
 import {
   addZone,
   applyConfigImport,
@@ -369,4 +369,22 @@ test('PB-154: ETA ignores trailing partial hour, resists midday recovery outlier
   assert.equal(formatEtaRo(43), '~45 min');
   assert.equal(formatEtaRo(94), '~1 h 35 min');
   assert.equal(formatEtaRo(160), '~2 h 40 min');
+});
+
+test('effectiveChartDuty normalizes partial-hour duty to elapsed time without artificial cliff (PB-155)', () => {
+  // Partial hour: rate is minutesOn / elapsedMinutes
+  assert.equal(effectiveChartDuty(0.25, true, 15, 15), 1.0);
+  assert.ok(Math.abs(effectiveChartDuty(5 / 60, true, 5, 15) - 1 / 3) < 1e-9);
+  assert.equal(effectiveChartDuty(0, true, 0, 15), 0);
+  // Clamps out-of-range values
+  assert.equal(effectiveChartDuty(0.25, true, 20, 15), 1.0);
+  assert.equal(effectiveChartDuty(0.25, true, -2, 15), 0);
+  // Completed hour preserves raw duty
+  assert.equal(effectiveChartDuty(0.42, false, 25, 60), 0.42);
+  assert.equal(effectiveChartDuty(1.5, false), 1.0);
+  assert.equal(effectiveChartDuty(-0.2, false), 0);
+  // Missing or zero elapsedMinutes falls back to clamped raw duty
+  assert.equal(effectiveChartDuty(0.25, true, 15, 0), 0.25);
+  assert.equal(effectiveChartDuty(0.25, true, 15, undefined), 0.25);
+  assert.equal(effectiveChartDuty(0.25, true, undefined, 15), 0.25);
 });

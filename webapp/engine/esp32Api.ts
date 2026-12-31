@@ -785,6 +785,37 @@ export function parseHist24Points(
   return histByZone;
 }
 
+export function syncLatestHistory24Point(
+  history: ZoneHistoryPoint[],
+  live: { temp?: number; target?: number; outdoor?: number; nowHourLabel?: string },
+): ZoneHistoryPoint[] {
+  if (history.length === 0) return history;
+  const last = history[history.length - 1];
+  const isCurrentHour =
+    last.isPartialHour === true ||
+    (live.nowHourLabel !== undefined && last.hourLabel === live.nowHourLabel);
+  if (!isCurrentHour) return history;
+
+  const round1 = (v: number) => Math.round(v * 10) / 10;
+  const nextTemp =
+    typeof live.temp === 'number' && Number.isFinite(live.temp) && live.temp > 1.0
+      ? round1(live.temp)
+      : last.temp;
+  const nextTarget =
+    typeof live.target === 'number' && Number.isFinite(live.target) && live.target > 1.0
+      ? round1(live.target)
+      : last.target;
+  const nextOutdoor =
+    typeof live.outdoor === 'number' && Number.isFinite(live.outdoor) && live.outdoor > -90
+      ? round1(live.outdoor)
+      : last.outdoor;
+
+  if (nextTemp === last.temp && nextTarget === last.target && nextOutdoor === last.outdoor) {
+    return history;
+  }
+  return [...history.slice(0, -1), { ...last, temp: nextTemp, target: nextTarget, outdoor: nextOutdoor }];
+}
+
 export function parseHist5dPoints(
   hist5dJson: { points?: unknown; stepSec?: unknown; currentSlot?: unknown },
   nowSec = Math.floor(Date.now() / 1000),
@@ -1045,6 +1076,9 @@ export async function fetchLiveSystemState(
     history5d = [];
   }
 
+  const nowDt = new Date();
+  const nowHourLabel = `${String(nowDt.getHours()).padStart(2, '0')}:00`;
+
   const zones: ZoneState[] = rawZones.map((rz, idx) => {
     const id = Number(rz.id ?? idx + 1);
     const prevZone = prev.zones.find((pz) => pz.id === id);
@@ -1061,6 +1095,15 @@ export async function fetchLiveSystemState(
 
     const zoneAlgo = algoJsonList.find((a) => Number(a.zone) === id);
     const sensorOnline = Boolean(rz.sensorValid ?? true) && !sensorFault;
+    const rawCurrentTemp =
+      typeof rz.currentTemp === 'number' && Number.isFinite(rz.currentTemp) && rz.currentTemp > 1.0
+        ? rz.currentTemp
+        : undefined;
+    const currentTemp = rawCurrentTemp ?? prevZone?.currentTemp ?? 21.0;
+    const targetTemp = Number(rz.effectiveTarget ?? rz.targetTemp ?? 22.0);
+    const rawHistory24h = Object.prototype.hasOwnProperty.call(histByZone, id)
+      ? histByZone[id]
+      : (activeCloudDeviceId && opts.fetchHeavy ? [] : prevZone?.history24h ?? []);
     return {
       id,
       key: `z${id}`,
@@ -1072,9 +1115,9 @@ export async function fetchLiveSystemState(
       sensorName: String(rz.sensor ?? `BLE-${id}`),
       sensorMac: mac,
       enabled,
-      currentTemp: Number(rz.currentTemp ?? prevZone?.currentTemp ?? 21.0),
+      currentTemp,
       humidity: sensorOnline ? (ble ? ble.hum : (mac && prevZone?.sensorMac === mac ? prevZone.humidity : 0)) : 0,
-      targetTemp: Number(rz.effectiveTarget ?? rz.targetTemp ?? 22.0),
+      targetTemp,
       scheduleTarget: Number(rz.scheduleTarget ?? rz.targetTemp ?? 22.0),
       isBoost: Boolean(rz.isBoost ?? false),
       tempOffset: Number(rz.tempOffset ?? 0),
@@ -1101,9 +1144,12 @@ export async function fetchLiveSystemState(
       runtimeTodaySec: Number(rz.runtimeTodaySec ?? 0),
       runtimeYesterdaySec: Number(rz.runtimeYesterdaySec ?? 0),
       state: mapZoneStateCode(String(rz.state ?? ''), enabled, frostActive, windowOpen, sensorFault),
-      history24h: Object.prototype.hasOwnProperty.call(histByZone, id)
-        ? histByZone[id]
-        : (activeCloudDeviceId && opts.fetchHeavy ? [] : prevZone?.history24h ?? []),
+      history24h: syncLatestHistory24Point(rawHistory24h, {
+        temp: sensorOnline ? rawCurrentTemp : undefined,
+        target: Number.isFinite(targetTemp) && targetTemp > 1.0 ? targetTemp : undefined,
+        outdoor: hasOutdoorTemp && outdoorTempNow > -90 ? outdoorTempNow : undefined,
+        nowHourLabel,
+      }),
     };
   });
 

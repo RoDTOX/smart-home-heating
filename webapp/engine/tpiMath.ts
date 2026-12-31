@@ -521,3 +521,26 @@ export function buildAlgoResearchCsv(state: HeatingSystemState, zoneId: number):
   );
   return [header, ...rows].join('\n');
 }
+
+/**
+ * Returns the duty ratio (0..1) to plot on 24h charts without an artificial cliff
+ * on the current incomplete hour (e.g., 15m ON out of 15m elapsed plots as 100%, not 25%).
+ */
+export function effectiveChartDuty(
+  duty: number,
+  isPartialHour?: boolean,
+  minutesOn?: number,
+  elapsedMinutes?: number,
+): number {
+  if (
+    isPartialHour === true &&
+    typeof minutesOn === 'number' &&
+    Number.isFinite(minutesOn) &&
+    typeof elapsedMinutes === 'number' &&
+    Number.isFinite(elapsedMinutes) &&
+    elapsedMinutes > 0
+  ) {
+    return Math.max(0, Math.min(1, minutesOn / elapsedMinutes));
+  }
+  return Math.max(0, Math.min(1, Number.isFinite(duty) ? duty : 0));
+}

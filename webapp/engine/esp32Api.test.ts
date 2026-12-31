@@ -16,6 +16,7 @@ import {
   refreshWeather,
   resolveOtaDisplay,
   resolveParamsFromSysCfg,
+  syncLatestHistory24Point,
   VALVE_BIT_BY_ZONE,
   type OtaPullStatus,
 } from './esp32Api';
@@ -489,4 +490,46 @@ test('resolveParamsFromSysCfg keeps paramsLoaded false until api/config/system s
   const light = resolveParamsFromSysCfg(hit.params, hit.paramsLoaded, null);
   assert.equal(light.paramsLoaded, true);
   assert.equal(light.params.windowThreshold, 1.4);
+});
+
+test('syncLatestHistory24Point patches only trailing current-hour point and preserves referential equality (PB-155)', () => {
+  const base = [
+    { hourLabel: '23:00', temp: 22.2, target: 22.5, outdoor: 0.5, valve: 1, isPartialHour: false, elapsedMinutes: 60 },
+    { hourLabel: '00:00', temp: 22.3, target: 22.5, outdoor: 0.7, valve: 0.25, isPartialHour: true, elapsedMinutes: 15 },
+  ];
+
+  // Partial hour live sync updates only the last point; penultimate point untouched
+  const synced = syncLatestHistory24Point(base, { temp: 22.24, target: 23.04, outdoor: 0.94, nowHourLabel: '00:00' });
+  assert.notEqual(synced, base);
+  assert.deepEqual(synced[0], base[0]);
+  assert.equal(synced[1].temp, 22.2);
+  assert.equal(synced[1].target, 23.0);
+  assert.equal(synced[1].outdoor, 0.9);
+  assert.equal(synced[1].valve, 0.25);
+
+  // Referential stability when rounded values already match
+  const sameRef = syncLatestHistory24Point(synced, { temp: 22.21, target: 23.02, outdoor: 0.88, nowHourLabel: '00:00' });
+  assert.equal(sameRef, synced);
+
+  // Missing / offline sensor (temp undefined) preserves last temp while still updating valid target/outdoor
+  const offlineSensor = syncLatestHistory24Point(base, { temp: undefined, target: 22.5, outdoor: 0.8, nowHourLabel: '00:00' });
+  assert.equal(offlineSensor[1].temp, 22.3);
+  assert.equal(offlineSensor[1].outdoor, 0.8);
+
+  // Completed current hour matching nowHourLabel still syncs
+  const completedCurrent = [
+    { hourLabel: '23:00', temp: 22.2, target: 22.5, outdoor: 0.5, valve: 1, isPartialHour: false },
+    { hourLabel: '00:00', temp: 22.3, target: 22.5, outdoor: 0.7, valve: 1, isPartialHour: false },
+  ];
+  const syncedCompleted = syncLatestHistory24Point(completedCurrent, { temp: 22.1, outdoor: 0.6, nowHourLabel: '00:00' });
+  assert.equal(syncedCompleted[1].temp, 22.1);
+  assert.equal(syncedCompleted[1].outdoor, 0.6);
+
+  // Stale historical hour (neither partial nor matching nowHourLabel) stays untouched
+  const stale = syncLatestHistory24Point(completedCurrent, { temp: 21.0, outdoor: -1.0, nowHourLabel: '01:00' });
+  assert.equal(stale, completedCurrent);
+
+  // Empty array returns itself
+  const empty: typeof base = [];
+  assert.equal(syncLatestHistory24Point(empty, { temp: 22.0, nowHourLabel: '00:00' }), empty);
 });

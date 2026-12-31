@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
+import { effectiveChartDuty } from '../engine/tpiMath';
 import { labelTicks, useBoxSize, useChartScrub } from './chartHooks';
 import type {
   GasDailyPoint,
@@ -107,7 +108,10 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
   const dutyWave = useMemo(
     () =>
       buildSmoothAreaWave(
-        data.map((d, i) => [x(i), T + ph - Math.max(0, Math.min(1, d.valve)) * ph * 0.92]),
+        data.map((d, i) => [
+          x(i),
+          T + ph - effectiveChartDuty(d.valve, d.isPartialHour, d.minutesOn, d.elapsedMinutes) * ph * 0.92,
+        ]),
         T,
         T + ph,
       ),
@@ -260,15 +264,22 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
             />
           </>
         )}
-        {safeHoverIdx !== null && data[safeHoverIdx] && data[safeHoverIdx].valve > 0 && (
-          <circle
-            cx={x(safeHoverIdx)}
-            cy={T + ph - Math.max(0, Math.min(1, data[safeHoverIdx].valve)) * ph * 0.92}
-            r={3}
-            fill="var(--heat)"
-            opacity={0.9}
-          />
-        )}
+        {(() => {
+          const hoverPt = safeHoverIdx !== null ? data[safeHoverIdx] : undefined;
+          const hoverValve = hoverPt
+            ? effectiveChartDuty(hoverPt.valve, hoverPt.isPartialHour, hoverPt.minutesOn, hoverPt.elapsedMinutes)
+            : 0;
+          if (safeHoverIdx === null || hoverValve <= 0) return null;
+          return (
+            <circle
+              cx={x(safeHoverIdx)}
+              cy={T + ph - hoverValve * ph * 0.92}
+              r={3}
+              fill="var(--heat)"
+              opacity={0.9}
+            />
+          );
+        })()}
 
         {/* Outdoor curve */}
         {outPath && (
@@ -469,6 +480,7 @@ interface DynamicTelemetryPoint {
   boilerDuty: number; // 0..1 proportion of interval with boiler firing
   isPartialHour?: boolean;
   boilerMinutesOn?: number;
+  elapsedMinutes?: number;
 }
 
 /** Zones get a new reference on every countdown tick; only the fields the chart draws matter. */
@@ -552,6 +564,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
       let explicitBoilerDuty: number | undefined;
       let isPartialHour = false;
       let boilerMinutesOn: number | undefined;
+      let elapsedMinutes: number | undefined;
       let outdoor = baseOutdoorByLabel.get(label) ?? Number.NaN;
       byZoneLabel.forEach(({ z, byLabel }) => {
         const zPt = byLabel.get(label);
@@ -569,6 +582,9 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
         if (typeof zPt.boilerMinutesOn === 'number' && Number.isFinite(zPt.boilerMinutesOn)) {
           boilerMinutesOn = zPt.boilerMinutesOn;
         }
+        if (typeof zPt.elapsedMinutes === 'number' && Number.isFinite(zPt.elapsedMinutes)) {
+          elapsedMinutes = Math.max(elapsedMinutes ?? 0, zPt.elapsedMinutes);
+        }
         if ((zPt.valve ?? 0) > maxValveDuty) maxValveDuty = zPt.valve ?? 0;
       });
       const duty =
@@ -582,6 +598,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
         boilerDuty: duty,
         isPartialHour,
         boilerMinutesOn,
+        elapsedMinutes,
       };
     });
   }, [range, zones, history5d]);
@@ -753,12 +770,19 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
         {/* Boiler firing duty smooth wave area */}
         {(() => {
           const gWave = buildSmoothAreaWave(
-            series.map((p, i) => [x(i), T + ph - Math.max(0, Math.min(1, p.boilerDuty)) * ph * 0.92]),
+            series.map((p, i) => [
+              x(i),
+              T + ph - effectiveChartDuty(p.boilerDuty, p.isPartialHour, p.boilerMinutesOn, p.elapsedMinutes) * ph * 0.92,
+            ]),
             T,
             T + ph,
           );
           if (!gWave.area) return null;
           const gId = `sh-global-wave-${range}`;
+          const hoverPt = safeHoverIdx !== null ? series[safeHoverIdx] : undefined;
+          const hoverDuty = hoverPt
+            ? effectiveChartDuty(hoverPt.boilerDuty, hoverPt.isPartialHour, hoverPt.boilerMinutesOn, hoverPt.elapsedMinutes)
+            : 0;
           return (
             <>
               <defs>
@@ -770,10 +794,10 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
               </defs>
               <path d={gWave.area} fill={`url(#${gId})`} />
               <path d={gWave.line} fill="none" stroke="var(--heat)" strokeWidth={1.2} strokeOpacity={0.45} />
-              {safeHoverIdx !== null && series[safeHoverIdx] && series[safeHoverIdx].boilerDuty > 0 && (
+              {safeHoverIdx !== null && hoverDuty > 0 && (
                 <circle
                   cx={x(safeHoverIdx)}
-                  cy={T + ph - Math.max(0, Math.min(1, series[safeHoverIdx].boilerDuty)) * ph * 0.92}
+                  cy={T + ph - hoverDuty * ph * 0.92}
                   r={3}
                   fill="var(--heat)"
                   opacity={0.9}
