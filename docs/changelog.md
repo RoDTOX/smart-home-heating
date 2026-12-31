@@ -5,6 +5,11 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [01.01.2027] - UI-only Rollout `ui-27.01.01.01` (`abd9cdc`, `PB-155`)
+
+- **Honest partial-hour 24h chart duty & live last sample (`PB-155`, `webapp/engine/tpiMath.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/Charts.tsx`, `webapp/engine/heatingEngine.test.ts`, `webapp/engine/esp32Api.test.ts`):** added `effectiveChartDuty()` so `ZoneMiniChart` and `GlobalTelemetryChart` plot partial-hour valve/boiler duty over elapsed time (e.g. `15m/15m = 100%` instead of an artificial drop to `25%`) while keeping the `~15m (în curs)` label and `parseHist24Points()` semantics unchanged; added `syncLatestHistory24Point()` in `fetchLiveSystemState()` to patch only the trailing current-hour point with live `temp` (only when `sensorOnline`), `target`, and `outdoor` (1-decimal rounded, preserving array reference when unchanged for `React.memo`).
+- **Verification & rollout:** `npm run lint` 0 errors, `npm run test` 68/68 PASS, `sh_process_check.py process` 0 errors, `npm run build` PASS (`3.26s`), `esp32-lite = 213 019 B` (margin `73 701 B` below `286 720 B`, `fsFree = 155 648 B` on `Carpaților-3`), `cloud-full = 265 675 B` (`CONTENT_LEN=265675` gzip wire verified on `sh-hub`), `sh_process_check.py board` **0 errors**, `Olari16` UI-only OTA (`cmd_0069ed420e613187891cf806`) completed with zero reboot (`online=True, fw=26.12.31.03, ui=27.01.01.01, otaState=idle, otaError=''`), `agent-browser` `390×844` on `192.168.1.20` 0 JS errors.
+
 ## [31.12.2026] - UI-only Rollout `ui-26.12.31.06` (`ae0a0c5`, `PB-154`)
 
 - **Stable heat-up ETA (`PB-154`, `webapp/engine/tpiMath.ts`, `webapp/engine/heatingEngine.test.ts`):** excluded trailing incomplete hour (`isPartialHour && elapsedMinutes < 45`) from `estimateObservedHeatRate()` so ETA never jumps at top-of-hour; replaced arithmetic 24h mean with recency-weighted median over the last 6 completed hours including stalled 100%-duty hours (eliminating midday outlier inflation & survivorship bias); rounded `formatEtaRo()` to 5-min steps for `>= 20 min`.
