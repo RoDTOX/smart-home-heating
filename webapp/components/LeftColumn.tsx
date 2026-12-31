@@ -22,6 +22,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { formatDurationRo, formatMmSs } from '../engine/heatingEngine';
+import { computeBillingCycleM3 } from '../engine/tpiMath';
 import { billingDayKeyFor } from '../engine/tenantStorage';
 import type { HeatingSystemState } from '../engine/types';
 import { GasConsumptionChart } from './Charts';
@@ -358,43 +359,6 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
         })
       : '';
 
-  const guardLabelFull =
-    boiler.interlockRemainingSec > 0
-      ? 'Deschidere vane'
-      : boiler.antiCycleRemainingSec > 0
-        ? boiler.on
-          ? 'Timp min. pornire'
-          : 'Pauză min. arzător'
-        : boiler.overrunRemainingSec > 0
-          ? 'Post-circulare'
-          : '';
-
-  const guardLabel =
-    boiler.interlockRemainingSec > 0
-      ? 'Deschidere'
-      : boiler.antiCycleRemainingSec > 0
-        ? boiler.on
-          ? 'Min. pornire'
-          : 'Pauză'
-        : boiler.overrunRemainingSec > 0
-          ? 'Post-circ.'
-          : '';
-
-  const guardValue =
-    boiler.interlockRemainingSec > 0
-      ? formatMmSs(boiler.interlockRemainingSec)
-      : boiler.antiCycleRemainingSec > 0
-        ? formatMmSs(boiler.antiCycleRemainingSec)
-        : boiler.overrunRemainingSec > 0
-          ? formatMmSs(boiler.overrunRemainingSec)
-          : '';
-
-  const anyValveOpen = state.zones.some((z) => z.valveOpen);
-  const hasActiveGuard =
-    boiler.interlockRemainingSec > 0 ||
-    boiler.antiCycleRemainingSec > 0 ||
-    boiler.overrunRemainingSec > 0;
-
   let tpiTimingLabel = '';
   let tpiTimingValue = '';
   if (boiler.autoMode) {
@@ -420,6 +384,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
         .filter(
           (z) =>
             z.enabled &&
+            z.sensorOnline &&
             !z.valveOpen &&
             !z.windowOpen &&
             z.duty > 0 &&
@@ -491,18 +456,16 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
     const burnNote =
       boiler.currentBurnSec >= 60
         ? ` · de ${formatDurationRo(boiler.currentBurnSec)}`
-        : tpiTimingLabel && tpiTimingValue
-          ? ` · ${tpiTimingValue}`
-          : '';
+        : ' · pornită acum';
     subText = `${manualPrefix}Arde activ · ${activeCount > 0 ? zonesLabel : 'manual'}${burnNote}`;
     iconKind = 'flame';
     badgeLabel = 'ON';
   } else if (boiler.overrunRemainingSec > 0 && !anyZoneCallingHeat) {
-    subText = `Post-circulare · se răcește (${Math.max(1, Math.ceil(boiler.overrunRemainingSec / 60))} min)`;
+    subText = `Post-circulare · se răcește (${formatMmSs(boiler.overrunRemainingSec)})`;
     iconKind = 'clock';
     badgeLabel = 'OFF';
   } else if (anyZoneCallingHeat && boiler.interlockRemainingSec > 0) {
-    subText = `Deschidere valve · ${zonesLabel} (${formatMmSs(boiler.interlockRemainingSec)})`;
+    subText = `Deschidere vane · ${zonesLabel} (${formatMmSs(boiler.interlockRemainingSec)})`;
     iconKind = 'flame-clock';
     badgeLabel = 'AȘTEPTARE';
   } else if (anyZoneCallingHeat && boiler.antiCycleRemainingSec > 0) {
@@ -522,10 +485,10 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
         ? Math.max(1, Math.ceil((3600 - lead.tpiCycleElapsedSec) / 60))
         : null;
     const isFailSafe = noEffectZoneIds.has(lead.id);
-    const waitPart = waitMin !== null ? ` · în ~${waitMin} min` : '';
+    const waitPart = waitMin !== null ? ` · repornește în ~${waitMin} min` : '';
     subText = isFailSafe
       ? `Fail-safe ${leadPct}% (pauză) · Z${lead.id}${more}${waitPart}`
-      : `Pauză ciclu TPI · Z${lead.id}${more} (${leadPct}%)${waitPart}`;
+      : `Pauză TPI · Z${lead.id}${more} (${leadPct}%)${waitPart}`;
     iconKind = 'flame-clock';
     badgeLabel = 'PAUZĂ';
     isTpiPause = true;
@@ -794,40 +757,10 @@ export const GasIsland: React.FC<GasIslandProps> = ({
   const { gas } = state;
 
   // Compute consumption since the last billing day (strict reset at billingDay)
-  const billingM3 = React.useMemo(() => {
-    if (billingDay === 1) {
-      return gas.monthM3;
-    }
-    const now = new Date();
-    const startDate =
-      now.getDate() >= billingDay
-        ? new Date(now.getFullYear(), now.getMonth(), billingDay, 0, 0, 0)
-        : new Date(now.getFullYear(), now.getMonth() - 1, billingDay, 0, 0, 0);
-    const startEpoch = Math.floor(startDate.getTime() / 1000);
-    const sorted = [...gas.readings].sort((a, b) => a.time - b.time);
-    if (gas.estimatedIndex && sorted.length > 0) {
-      const before = [...sorted].reverse().find((r) => r.time <= startEpoch);
-      const after = sorted.find((r) => r.time > startEpoch);
-      if (before && after && after.time > before.time) {
-        const frac = (startEpoch - before.time) / (after.time - before.time);
-        const startIdx = before.index + frac * (after.index - before.index);
-        return Math.max(0, Number((gas.estimatedIndex - startIdx).toFixed(2)));
-      }
-      if (after) {
-        return Math.max(0, Number((gas.estimatedIndex - after.index).toFixed(2)));
-      }
-    }
-    if (Array.isArray(gas.dailyHistory) && gas.dailyHistory.length > 0) {
-      const daysElapsed = Math.max(
-        1,
-        Math.floor((now.getTime() - startDate.getTime()) / 86400000) + 1,
-      );
-      const recent = gas.dailyHistory.slice(-daysElapsed);
-      const sum = recent.reduce((acc, d) => acc + (Number.isFinite(d.m3) ? d.m3 : 0), 0);
-      return Math.max(0, Number(sum.toFixed(2)));
-    }
-    return 0;
-  }, [billingDay, gas.dailyHistory, gas.estimatedIndex, gas.monthM3, gas.readings]);
+  const billingM3 = React.useMemo(
+    () => computeBillingCycleM3(gas, billingDay),
+    [billingDay, gas.dailyHistory, gas.estimatedIndex, gas.monthM3, gas.readings],
+  );
 
   return (
     <section
@@ -971,9 +904,15 @@ export const GasIsland: React.FC<GasIslandProps> = ({
                 </div>
               </div>
               <div className="font-mono-tabular text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
-                Ieri{' '}
+                Azi{' '}
+                <strong style={{ color: 'var(--fg)' }}>
+                  {gasMetric === 'cost'
+                    ? `${(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei`
+                    : `${gas.todayM3.toFixed(2)} m³`}
+                </strong>
+                {' · Ieri '}
                 {gasMetric === 'cost'
-                  ? `${(gas.yesterdayM3 * gas.pricePerM3).toFixed(2)} Lei`
+                  ? `${(gas.yesterdayM3 * gas.pricePerM3).toFixed(1)} Lei`
                   : `${gas.yesterdayM3.toFixed(2)} m³`}
               </div>
             </div>
@@ -989,6 +928,7 @@ export const GasIsland: React.FC<GasIslandProps> = ({
               pricePerM3={gas.pricePerM3}
               metric={gasMetric}
               estimatedIndex={gas.estimatedIndex}
+              range={gasRange}
             />
           </div>
 
@@ -997,13 +937,19 @@ export const GasIsland: React.FC<GasIslandProps> = ({
             style={{ borderColor: 'var(--border)' }}
           >
             <AutoScrollText as="div" className="min-w-0 flex-1 text-[11px]">
-              <span style={{ color: 'var(--muted)' }}>ACM: </span>
-              <strong className="font-mono-tabular" style={{ color: 'var(--idle)' }}>
-                {(gas.todayDhwM3 ?? 0).toFixed(2)} m³
-              </strong>
-              <span className="font-mono-tabular hidden xl:inline" style={{ color: 'var(--muted)' }}>
-                {' '}· {(gas.dhwTotalM3 ?? 0).toFixed(2)} total
-              </span>
+              <span style={{ color: 'var(--muted)' }}>Apă caldă (ACM): </span>
+              {gas.calibrated ? (
+                <>
+                  <strong className="font-mono-tabular" style={{ color: 'var(--idle)' }}>
+                    {(gas.todayDhwM3 ?? 0).toFixed(2)} m³
+                  </strong>
+                  <span className="font-mono-tabular hidden xl:inline" style={{ color: 'var(--muted)' }}>
+                    {' '}· {(gas.dhwTotalM3 ?? 0).toFixed(2)} total
+                  </span>
+                </>
+              ) : (
+                <span style={{ color: 'var(--muted)' }}>necesită 2 citiri</span>
+              )}
             </AutoScrollText>
             <button
               type="button"

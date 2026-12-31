@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { effectiveChartDuty, formatEtaRo } from './tpiMath';
+import { computeBillingCycleM3, effectiveChartDuty, formatEtaRo, formatZoneStatusText } from './tpiMath';
 import {
   addZone,
   applyConfigImport,
@@ -387,4 +387,117 @@ test('effectiveChartDuty normalizes partial-hour duty to elapsed time without ar
   assert.equal(effectiveChartDuty(0.25, true, 15, 0), 0.25);
   assert.equal(effectiveChartDuty(0.25, true, 15, undefined), 0.25);
   assert.equal(effectiveChartDuty(0.25, true, undefined, 15), 0.25);
+});
+
+test('formatZoneStatusText produces unambiguous Romanian labels for active heat-up, maintenance, and TPI pause (PB-156)', () => {
+  const base = {
+    stale: false,
+    enabled: true,
+    frostActive: false,
+    sensorOnline: true,
+    sensorAcquiring: false,
+    windowOpen: false,
+    windowDetected: false,
+    windowRemainingLabel: '12:34',
+    isActivelyHeating: true,
+    isWaitingBoiler: false,
+    isPassiveTpi: false,
+    noEffectActive: false,
+    dutyPct: 100,
+    delta: 0.3,
+    eta: { needed: true, minutes: 180, label: '~3 h până la țintă', stagnating: false },
+    remOnMin: 15,
+    waitMin: null,
+  };
+
+  assert.equal(formatZoneStatusText(base), 'Încălzește · țintă în ~3 h');
+  assert.equal(
+    formatZoneStatusText({ ...base, dutyPct: 60, eta: { ...base.eta, minutes: 50 } }),
+    'Încălzește 60% · țintă în ~50 min',
+  );
+  assert.equal(
+    formatZoneStatusText({ ...base, eta: { ...base.eta, stagnating: true } }),
+    'Încălzește lent · țintă în ~3 h',
+  );
+  assert.equal(
+    formatZoneStatusText({ ...base, dutyPct: 27, delta: 0.0, eta: { ...base.eta, needed: false } }),
+    'Menținere 27% · ciclu ~15 min',
+  );
+  assert.equal(
+    formatZoneStatusText({ ...base, isActivelyHeating: false, isPassiveTpi: true, dutyPct: 31, waitMin: 12 }),
+    'Pauză TPI (31%) · repornește în ~12 min',
+  );
+  assert.equal(
+    formatZoneStatusText({ ...base, isWaitingBoiler: true, noEffectActive: true, dutyPct: 20 }),
+    'Fail-safe 20% · așteaptă centrala',
+  );
+  assert.equal(
+    formatZoneStatusText({ ...base, windowOpen: true }),
+    'Fereastră deschisă · 12:34',
+  );
+  assert.equal(
+    formatZoneStatusText({ ...base, isActivelyHeating: false, delta: 0, windowDetected: true }),
+    'Alertă geam · pauză în 12:34',
+  );
+  assert.equal(
+    formatZoneStatusText({ ...base, sensorOnline: false, sensorAcquiring: true }),
+    'Se achiziționează datele senzorului…',
+  );
+});
+
+test('computeBillingCycleM3 interpolates across billingDay even with no reading after reset (PB-156)', () => {
+  const nowMs = new Date(2027, 0, 25, 12, 0, 0).getTime(); // 25 Jan 2027 12:00
+  const jan1 = Math.floor(new Date(2027, 0, 1, 0, 0, 0).getTime() / 1000);
+  const jan20 = Math.floor(new Date(2027, 0, 20, 0, 0, 0).getTime() / 1000);
+
+  // billingDay=1 returns monthM3 directly
+  assert.equal(
+    computeBillingCycleM3({ monthM3: 42.5, readings: [], estimatedIndex: 100, dailyHistory: [] }, 1, nowMs),
+    42.5,
+  );
+
+  // Straddling readings (Jan 1 = 100, Jan 20 = 119 -> 1 m³/day, startEpoch Jan 15 = 114, est 124 -> 10.0 m³)
+  const straddle = computeBillingCycleM3(
+    {
+      monthM3: 24,
+      readings: [
+        { time: jan1, index: 100, runtimeSec: 0 },
+        { time: jan20, index: 119, runtimeSec: 0 },
+      ],
+      estimatedIndex: 124,
+      dailyHistory: [],
+    },
+    15,
+    nowMs,
+  );
+  assert.equal(straddle, 10);
+
+  // ONLY reading BEFORE startEpoch (Jan 1 = 100, est Jan 25 12:00 = 124.5 -> 1 m³/day, start Jan 15 = 114 -> 10.5 m³)
+  const beforeOnly = computeBillingCycleM3(
+    {
+      monthM3: 24.5,
+      readings: [{ time: jan1, index: 100, runtimeSec: 0 }],
+      estimatedIndex: 124.5,
+      dailyHistory: [{ dayLabel: 'Azi', m3: 1.0, outdoorAvg: 2 }],
+    },
+    15,
+    nowMs,
+  );
+  assert.equal(beforeOnly, 10.5);
+
+  // Fallback to dailyHistory sum when no readings exist
+  const fallback = computeBillingCycleM3(
+    {
+      monthM3: 0,
+      readings: [],
+      estimatedIndex: null,
+      dailyHistory: [
+        { dayLabel: 'Ieri', m3: 1.5, outdoorAvg: 2 },
+        { dayLabel: 'Azi', m3: 2.25, outdoorAvg: 2 },
+      ],
+    },
+    15,
+    nowMs,
+  );
+  assert.equal(fallback, 3.75);
 });

@@ -172,9 +172,14 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
             )}
             <span className="whitespace-nowrap">
               <strong style={{ color: activePoint.valve > 0 ? 'var(--heat)' : 'var(--muted)' }}>
-                {activePoint.isPartialHour
-                  ? `Valvă ~${activePoint.minutesOn ?? Math.round(activePoint.valve * 60)}m (în curs)`
-                  : `Valvă ${Math.round(activePoint.valve * 100)}% (${activePoint.minutesOn ?? Math.round(activePoint.valve * 60)}m/h)`}
+                {`Activ ${Math.round(
+                  effectiveChartDuty(
+                    activePoint.valve,
+                    activePoint.isPartialHour,
+                    activePoint.minutesOn,
+                    activePoint.elapsedMinutes,
+                  ) * 100,
+                )}%${activePoint.isPartialHour ? ' (în curs)' : ''}`}
               </strong>
             </span>
           </>
@@ -698,9 +703,14 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
               <span style={{ color: 'var(--idle)' }}>Ext: {activePoint.outdoor.toFixed(1)}°</span>
             )}
             <span style={{ color: activePoint.boilerDuty > 0 ? 'var(--heat)' : 'var(--muted)' }}>
-              {range === '24h' && activePoint.isPartialHour
-                ? `Ardere: ~${activePoint.boilerMinutesOn ?? Math.round(activePoint.boilerDuty * 60)}m (în curs)`
-                : `Ardere: ${Math.round(activePoint.boilerDuty * 100)}%${range === '24h' ? ` (${Math.round(activePoint.boilerDuty * 60)}m/h)` : ''}`}
+              {`Ardere: ${Math.round(
+                effectiveChartDuty(
+                  activePoint.boilerDuty,
+                  range === '24h' && activePoint.isPartialHour,
+                  activePoint.boilerMinutesOn,
+                  activePoint.elapsedMinutes,
+                ) * 100,
+              )}%${range === '24h' && activePoint.isPartialHour ? ' (în curs)' : ''}`}
             </span>
           </>
         ) : (
@@ -870,6 +880,7 @@ interface GasConsumptionChartProps {
   pricePerM3: number;
   metric: 'cost' | 'm3';
   estimatedIndex?: number | null;
+  range?: 'days' | 'months';
 }
 
 export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = React.memo(({
@@ -877,6 +888,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = React.mem
   pricePerM3,
   metric,
   estimatedIndex = null,
+  range = 'days',
 }) => {
   const [boxRef, W, H] = useBoxSize(320, 108);
   const { hoverIdx: safeHoverIdx, overlayProps } = useChartScrub(dailyHistory.length, 'slots');
@@ -976,7 +988,7 @@ export const GasConsumptionChart: React.FC<GasConsumptionChartProps> = React.mem
         viewBox={`0 0 ${W} ${H}`}
         className="block h-full w-full"
         role="img"
-        aria-label={`Consum gaz ultimele ${dailyHistory.length} zile`}
+        aria-label={`Consum gaz ultimele ${dailyHistory.length} ${range === 'months' ? 'luni' : 'zile'}`}
       >
         {ticks.map((v, idx) => {
           const yy = y(v);

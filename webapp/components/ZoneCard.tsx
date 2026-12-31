@@ -5,6 +5,7 @@ import {
   Clock,
   ChevronDown,
   ChevronUp,
+  Droplets,
   Flame,
   Minus,
   Plus,
@@ -17,7 +18,6 @@ import {
 } from 'lucide-react';
 import {
   computeHeatUpEta,
-  formatEtaRo,
   TARGET_MAX_C,
   TARGET_MIN_C,
   formatDurationRo,
@@ -25,6 +25,7 @@ import {
   round1,
   ZONE_CHART_COLORS,
 } from '../engine/heatingEngine';
+import { formatZoneStatusText } from '../engine/tpiMath';
 import type { ZoneState } from '../engine/types';
 import { ZoneMiniChart } from './Charts';
 import { AutoScrollText, FlameClockIcon, HoldRepeatButton } from './controls';
@@ -135,7 +136,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   const dutyPct = Math.round(zone.duty * 100);
 
   let remOnMin: number | null = null;
-  let startHm: string | null = null;
+  let waitMin: number | null = null;
   if (
     zone.valveOpen &&
     (zone.tpiOnTimeSec ?? 0) > 0 &&
@@ -146,8 +147,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
     remOnMin = Math.max(1, Math.ceil(remSec / 60));
   } else if (!zone.valveOpen && zone.duty > 0 && zone.tpiCycleElapsedSec !== undefined && zone.tpiCycleElapsedSec < 3600) {
     const remSec = 3600 - zone.tpiCycleElapsedSec;
-    const d = new Date(Date.now() + remSec * 1000);
-    startHm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    waitMin = Math.max(1, Math.ceil(remSec / 60));
   }
 
   const delta = Math.round((zone.targetTemp - zone.currentTemp) * 10) / 10;
@@ -201,45 +201,25 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 ? 'color-mix(in srgb, var(--heat) 76%, var(--fg))'
                 : vis.accentVar;
   const strongStatusText = zone.frostActive || (noEffectActive && !isAtTarget) || (!zone.sensorOnline && !sensorAcquiring);
-  let statusText = 'Temperatură atinsă';
-  if (stale) statusText = 'Ultima stare cunoscută';
-  else if (zone.frostActive) statusText = 'Protecție anti-îngheț';
-  else if (!zone.enabled) statusText = 'Zonă dezactivată';
-  else if (!zone.sensorOnline) {
-    statusText = sensorAcquiring
-      ? 'Se achiziționează datele senzorului…'
-      : 'Senzor fără semnal · regim de rezervă';
-  }
-  else if (zone.windowOpen) statusText = `Fereastră deschisă · ${formatMmSs(zone.windowPauseRemainingSec)}`;
-  else if (isActivelyHeating) {
-    const activePrefix = dutyPct < 100 ? `Încălzește ${dutyPct}%` : 'Încălzește';
-    if (isWaitingBoiler) {
-      statusText = noEffectActive
-        ? `Fail-safe ${dutyPct}% · așteaptă centrala`
-        : 'Cerere activă · centrala pornește';
-    } else if (noEffectActive) {
-      statusText = remOnMin !== null
-        ? `Fail-safe ${dutyPct}% · încă ~${remOnMin} min`
-        : `Fail-safe ${dutyPct}% · activ`;
-    } else if (eta.needed && (dutyPct >= 95 || (remOnMin !== null && eta.minutes > remOnMin + 5))) {
-      statusText = eta.stagnating
-        ? `${activePrefix} · lent (${formatEtaRo(eta.minutes)})`
-        : `${activePrefix} · ${formatEtaRo(eta.minutes)}`;
-    } else if (remOnMin !== null) {
-      statusText = `${activePrefix} · încă ~${remOnMin} min`;
-    } else {
-      statusText = activePrefix;
-    }
-  } else if (isPassiveTpi) {
-    const restartPart = startHm ? ` · repornește la ${startHm}` : '';
-    statusText = noEffectActive
-      ? `Fail-safe ${dutyPct}% (pauză)${restartPart}`
-      : `Pauză TPI (${dutyPct}%)${restartPart}`;
-  } else if (delta > 0.05) {
-    statusText = startHm ? `Sub țintă · repornește la ${startHm}` : `Sub țintă · ${eta.label}`;
-  } else if (!zone.windowOpen && zone.windowDetected) {
-    statusText = `Alertă geam · pauză în ${formatMmSs(zone.windowPauseRemainingSec)}`;
-  }
+  const statusText = formatZoneStatusText({
+    stale,
+    enabled: zone.enabled,
+    frostActive: zone.frostActive,
+    sensorOnline: zone.sensorOnline,
+    sensorAcquiring,
+    windowOpen: zone.windowOpen,
+    windowDetected: Boolean(zone.windowDetected),
+    windowRemainingLabel: formatMmSs(zone.windowPauseRemainingSec),
+    isActivelyHeating,
+    isWaitingBoiler,
+    isPassiveTpi,
+    noEffectActive,
+    dutyPct,
+    delta,
+    eta,
+    remOnMin,
+    waitMin,
+  });
   const zoneColor = ZONE_CHART_COLORS[(Math.max(1, zone.id) - 1) % ZONE_CHART_COLORS.length];
 
   return (
@@ -392,10 +372,12 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
             </div>
             {!stale && zone.humidity > 0 && (
               <span
-                className="font-mono-tabular mt-1 text-[10.5px] leading-none font-medium"
+                className="font-mono-tabular mt-1 inline-flex items-center gap-0.5 text-[10.5px] leading-none font-medium"
                 style={{ color: 'var(--muted)' }}
+                title="Umiditate relativă"
               >
-                RH {Math.round(zone.humidity)}%
+                <Droplets className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+                {Math.round(zone.humidity)}%
               </span>
             )}
           </div>
@@ -423,7 +405,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
           <div className="sh-wall-zone-ctl flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-col items-start gap-1 text-[11.5px]">
               <AutoScrollText style={{ color: 'var(--muted)' }}>
-                Azi:{' '}
+                Activ azi:{' '}
                 <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
                   {formatDurationRo(zone.runtimeTodaySec)}
                 </strong>
@@ -635,7 +617,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                       className="inline-block h-2 w-3 rounded-t-full border-t"
                       style={{ background: 'color-mix(in srgb, var(--heat) 32%, transparent)', borderColor: 'var(--heat)' }}
                     />
-                    Valvă
+                    Activ
                   </span>
                 </div>
               </div>

@@ -261,3 +261,52 @@ test('PB-153: stabilizeSystemInsights drops cleared window-active alerts immedia
   assert.equal(next.items.some((i) => i.id === 'window-active-2'), false);
   assert.equal(next.items.some((i) => i.id === 'window-long-2'), true);
 });
+
+test('PB-156: slow-zone does not false-fire after midnight with only 15 min runtime today unless >= 2h run or stagnating', () => {
+  const s = makeHealthyState();
+  s.boiler.on = true;
+  s.boiler.currentBurnSec = 1560; // 26 min burn
+  s.zones[0] = {
+    ...s.zones[0],
+    currentTemp: 22.2,
+    targetTemp: 22.5, // delta 0.3
+    valveOpen: true,
+    duty: 1.0,
+    runtimeTodaySec: 900, // 15 min today
+    heatRateDegPerHour: 0.1,
+    heatRateLearned: true,
+    history24h: [
+      { hourLabel: '22:00', temp: 22.0, target: 22.5, outdoor: 0.5, valve: 1 },
+      { hourLabel: '23:00', temp: 22.1, target: 22.5, outdoor: 0.6, valve: 1 },
+      { hourLabel: '00:00', temp: 22.2, target: 22.5, outdoor: 0.8, valve: 0.25, isPartialHour: true, elapsedMinutes: 15 },
+    ],
+  };
+  const early = computeSystemInsights(s, false);
+  assert.equal(early.some((i) => i.id === 'slow-zone-1'), false);
+
+  // Once continuous burn hits >= 2h, the real slow heat-up insight fires
+  s.boiler.currentBurnSec = 7200;
+  const confirmed = computeSystemInsights(s, false);
+  assert.equal(confirmed.some((i) => i.id === 'slow-zone-1'), true);
+});
+
+test('PB-156: system-optimal never prints "0/N zone active sunt aproape de țintă" while actively heating', () => {
+  const s = makeHealthyState();
+  s.boiler.on = true;
+  s.boiler.currentBurnSec = 1200;
+  s.zones = s.zones.map((z) => ({
+    ...z,
+    currentTemp: 22.0,
+    targetTemp: 22.5,
+    valveOpen: true,
+    duty: 1.0,
+    runtimeTodaySec: 1200,
+    heatRateDegPerHour: 0.4,
+    heatRateLearned: true,
+  }));
+  const items = computeSystemInsights(s, false);
+  const opt = items.find((i) => i.id === 'system-optimal');
+  assert.ok(opt, 'expected system-optimal baseline');
+  assert.equal(/0\/\d+/.test(opt.detail), false);
+  assert.match(opt.detail, /Încălzire în curs/);
+});

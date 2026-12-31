@@ -100,6 +100,7 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
   }, [rawInsights, initialLoading, deviceKey, stale, deviceSynced]);
   const actionCount = insights.filter((i) => i.severity === 'action').length;
   const watchCount = insights.filter((i) => i.severity === 'watch').length;
+  const tipCount = insights.filter((i) => i.severity === 'tip').length;
   const alertInsightCount = actionCount + watchCount;
   const [insightsOpen, setInsightsOpen] = useState<boolean>(() => {
     try {
@@ -183,7 +184,7 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
                 ? 'var(--muted)'
                 : actionCount > 0
                   ? 'var(--warn)'
-                  : watchCount > 0
+                  : watchCount > 0 || tipCount > 0
                     ? 'var(--tint)'
                     : 'var(--ok)',
             }}
@@ -200,7 +201,7 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
                   ? 'var(--muted)'
                   : actionCount > 0
                     ? 'var(--warn)'
-                    : watchCount > 0
+                    : watchCount > 0 || tipCount > 0
                       ? 'var(--tint-text)'
                       : 'var(--ok)',
               }}
@@ -209,7 +210,9 @@ export const SmartFeedbackIsland: React.FC<SmartFeedbackIslandProps> = ({
                 ? 'Offline'
                 : alertInsightCount > 0
                   ? `${alertInsightCount} ${alertInsightCount === 1 ? 'sugestie' : 'sugestii'}`
-                  : 'Optim'}
+                  : tipCount > 0
+                    ? `${tipCount} ${tipCount === 1 ? 'sfat' : 'sfaturi'}`
+                    : 'Optim'}
             </span>
           )}
           <ChevronDown
@@ -625,7 +628,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({
         >
           <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
             <Activity className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: 'var(--heat)' }} aria-hidden="true" />
-            <AutoScrollText className="min-w-0 flex-1">Comparație &amp; istoric 5 zile</AutoScrollText>
+            <AutoScrollText className="min-w-0 flex-1">Comparație &amp; istoric</AutoScrollText>
           </h2>
           <div className="flex shrink-0 items-center gap-2">
             {!chartOpen && (

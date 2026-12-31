@@ -211,8 +211,10 @@ export function computeSystemInsights(
       // Deep individual recovery (slab inertia takes 3-8h): require stagnation or >=2h continuous burn
       if (!eta.stagnating && !(zone.duty >= 0.85 && currentBurnSec >= 7200)) continue;
     } else {
+      const hasEnoughRunForSlow = zone.runtimeTodaySec >= 7200 || currentBurnSec >= 7200;
       const isLongHighDuty =
-        zone.duty >= 0.85 && (eta.minutes >= 180 || zone.runtimeTodaySec >= 10800);
+        zone.duty >= 0.85 &&
+        ((eta.minutes >= 180 && hasEnoughRunForSlow) || zone.runtimeTodaySec >= 10800);
       const isLongUnderTarget = zone.runtimeTodaySec >= 14400;
       if (!eta.stagnating && !isLongHighDuty && !isLongUnderTarget) {
         continue;
@@ -505,16 +507,21 @@ export function computeSystemInsights(
   if (!hasActionOrWatch && !hasActiveDtc) {
     const onTargetCount = enabledOnlineZones.filter((z) => round2(z.targetTemp - z.currentTemp) <= 0.2).length;
     const calSuffix = state.gas.calibrated ? ' Consumul de gaz este calibrat real.' : '';
+    const detail =
+      enabledOnlineZones.length === 0
+        ? `Nu sunt semnalate anomalii termice sau de eficiență.${calSuffix}`
+        : onTargetCount === enabledOnlineZones.length
+          ? `Toate cele ${enabledOnlineZones.length} zone active sunt la țintă, fără anomalii.${calSuffix}`
+          : onTargetCount === 0
+            ? `Încălzire în curs, fără anomalii termice sau de eficiență.${calSuffix}`
+            : `${onTargetCount}/${enabledOnlineZones.length} zone active sunt deja la țintă, fără anomalii.${calSuffix}`;
     insights.push({
       id: 'system-optimal',
       severity: 'positive',
       category: 'system',
       badge: 'Echilibrat',
       title: 'Sistem echilibrat și eficient',
-      detail:
-        enabledOnlineZones.length > 0
-          ? `${onTargetCount}/${enabledOnlineZones.length} zone active sunt aproape de țintă fără anomalii termice.${calSuffix}`
-          : `Nu sunt semnalate anomalii termice sau de eficiență.${calSuffix}`,
+      detail,
       priority: 100,
     });
   }

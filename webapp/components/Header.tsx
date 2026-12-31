@@ -56,7 +56,7 @@ export const Header: React.FC<HeaderProps> = ({
     : boiler.on
     ? 'centrală pornită'
     : boiler.interlockRemainingSec > 0
-      ? `deschidere circuite ${formatMmSs(boiler.interlockRemainingSec)}`
+      ? `deschidere vane ${formatMmSs(boiler.interlockRemainingSec)}`
       : boiler.antiCycleRemainingSec > 0
         ? `pauză ${formatMmSs(boiler.antiCycleRemainingSec)}`
         : 'centrală oprită';

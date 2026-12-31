@@ -544,3 +544,138 @@ export function effectiveChartDuty(
   }
   return Math.max(0, Math.min(1, Number.isFinite(duty) ? duty : 0));
 }
+
+export interface ZoneStatusTextInput {
+  stale: boolean;
+  enabled: boolean;
+  frostActive: boolean;
+  sensorOnline: boolean;
+  sensorAcquiring: boolean;
+  windowOpen: boolean;
+  windowDetected: boolean;
+  windowRemainingLabel: string;
+  isActivelyHeating: boolean;
+  isWaitingBoiler: boolean;
+  isPassiveTpi: boolean;
+  noEffectActive: boolean;
+  dutyPct: number;
+  delta: number;
+  eta: { needed: boolean; minutes: number; label: string; stagnating: boolean };
+  remOnMin: number | null;
+  waitMin: number | null;
+}
+
+/**
+ * Formats an unambiguous, concise Romanian status line for ZoneCard.
+ * Distinguishes elapsed vs ETA ("țintă în ~3 h"), at-target TPI maintenance ("Menținere"),
+ * and uses relative countdowns aligned with BoilerIsland.
+ */
+export function formatZoneStatusText(input: ZoneStatusTextInput): string {
+  if (input.stale) return 'Ultima stare cunoscută';
+  if (input.frostActive) return 'Protecție anti-îngheț';
+  if (!input.enabled) return 'Zonă dezactivată';
+  if (!input.sensorOnline) {
+    return input.sensorAcquiring
+      ? 'Se achiziționează datele senzorului…'
+      : 'Senzor fără semnal · regim de rezervă';
+  }
+  if (input.windowOpen) {
+    return `Fereastră deschisă · ${input.windowRemainingLabel}`;
+  }
+  if (input.isActivelyHeating) {
+    if (input.isWaitingBoiler) {
+      return input.noEffectActive
+        ? `Fail-safe ${input.dutyPct}% · așteaptă centrala`
+        : 'Cerere activă · centrala pornește';
+    }
+    if (input.noEffectActive) {
+      return input.remOnMin !== null
+        ? `Fail-safe ${input.dutyPct}% · ciclu ~${input.remOnMin} min`
+        : `Fail-safe ${input.dutyPct}% · activ`;
+    }
+    if (input.delta <= 0.05) {
+      return input.remOnMin !== null
+        ? `Menținere ${input.dutyPct}% · ciclu ~${input.remOnMin} min`
+        : `Menținere ${input.dutyPct}%`;
+    }
+    if (input.eta.needed) {
+      const prefix = input.eta.stagnating
+        ? input.dutyPct < 100
+          ? `Încălzește lent ${input.dutyPct}%`
+          : 'Încălzește lent'
+        : input.dutyPct < 100
+          ? `Încălzește ${input.dutyPct}%`
+          : 'Încălzește';
+      return `${prefix} · țintă în ${formatEtaRo(input.eta.minutes)}`;
+    }
+    const activePrefix = input.dutyPct < 100 ? `Încălzește ${input.dutyPct}%` : 'Încălzește';
+    return input.remOnMin !== null ? `${activePrefix} · ciclu ~${input.remOnMin} min` : activePrefix;
+  }
+  if (input.isPassiveTpi) {
+    const restartPart = input.waitMin !== null ? ` · repornește în ~${input.waitMin} min` : '';
+    return input.noEffectActive
+      ? `Fail-safe ${input.dutyPct}% (pauză)${restartPart}`
+      : `Pauză TPI (${input.dutyPct}%)${restartPart}`;
+  }
+  if (input.delta > 0.05) {
+    return input.waitMin !== null
+      ? `Sub țintă · repornește în ~${input.waitMin} min`
+      : `Sub țintă · țintă în ${formatEtaRo(input.eta.minutes)}`;
+  }
+  if (!input.windowOpen && input.windowDetected) {
+    return `Alertă geam · pauză în ${input.windowRemainingLabel}`;
+  }
+  return 'Temperatură atinsă';
+}
+
+/**
+ * Computes gas consumption (m³) since the most recent billing day reset.
+ * Interpolates between the latest reading before `startEpoch` and either the first reading
+ * after it or `(nowEpoch, estimatedIndex)` so cycles longer than 14 days never undercount.
+ */
+export function computeBillingCycleM3(
+  gas: Pick<HeatingSystemState['gas'], 'monthM3' | 'readings' | 'estimatedIndex' | 'dailyHistory'>,
+  billingDay: number,
+  nowMs = Date.now(),
+): number {
+  if (billingDay === 1) {
+    return gas.monthM3;
+  }
+  const now = new Date(nowMs);
+  const startDate =
+    now.getDate() >= billingDay
+      ? new Date(now.getFullYear(), now.getMonth(), billingDay, 0, 0, 0)
+      : new Date(now.getFullYear(), now.getMonth() - 1, billingDay, 0, 0, 0);
+  const startEpoch = Math.floor(startDate.getTime() / 1000);
+  const nowEpoch = Math.floor(nowMs / 1000);
+  const sorted = [...gas.readings].sort((a, b) => a.time - b.time);
+
+  if (gas.estimatedIndex && gas.estimatedIndex > 0 && sorted.length > 0) {
+    const before = [...sorted].reverse().find((r) => r.time <= startEpoch);
+    const after = sorted.find((r) => r.time > startEpoch);
+    if (before && after && after.time > before.time) {
+      const frac = (startEpoch - before.time) / (after.time - before.time);
+      const startIdx = before.index + frac * (after.index - before.index);
+      return Math.max(0, Number((gas.estimatedIndex - startIdx).toFixed(2)));
+    }
+    if (before && !after && nowEpoch > before.time && gas.estimatedIndex >= before.index) {
+      const frac = (startEpoch - before.time) / (nowEpoch - before.time);
+      const startIdx = before.index + frac * (gas.estimatedIndex - before.index);
+      return Math.max(0, Number((gas.estimatedIndex - startIdx).toFixed(2)));
+    }
+    if (after) {
+      return Math.max(0, Number((gas.estimatedIndex - after.index).toFixed(2)));
+    }
+  }
+
+  if (Array.isArray(gas.dailyHistory) && gas.dailyHistory.length > 0) {
+    const daysElapsed = Math.max(
+      1,
+      Math.floor((now.getTime() - startDate.getTime()) / 86400000) + 1,
+    );
+    const recent = gas.dailyHistory.slice(-daysElapsed);
+    const sum = recent.reduce((acc, d) => acc + (Number.isFinite(d.m3) ? d.m3 : 0), 0);
+    return Math.max(0, Number(sum.toFixed(2)));
+  }
+  return 0;
+}
