@@ -5,6 +5,14 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [31.12.2026] - UI-only Rollout `ui-26.12.31.05` (`cee1f9b`, `PB-141`, `PB-144`, `PB-145`, `PB-146`)
+
+- **Offline read-only guards (`PB-141`, `webapp/App.tsx`, `ScheduleView.tsx`, `AwayTempsCard.tsx`, `AdminView.tsx`, admin cards, `assistantTools.ts`, `AssistantDrawer.tsx`):** propagated `dataStale` across `Program`, `Setări`, and `Asistent`, disabling mutative controls and write AI tools (`get_system_status`, `get_tpi_diagnostics`, `navigate_view`, exports, themes, and help popovers remain active) with inline read-only banners.
+- **Mobile `Program` touch UX (`PB-144`, `TempStepper.tsx`, `MomentsTable.tsx`):** replaced `32 px` stepper buttons with shared `HoldRepeatButton` (`44×44 px`) and `min-h-[44px]` mobile inputs; stacked full-width mobile zone rows with `Z{id} · {name}` labels (and full room names in desktop headers).
+- **`Setări` `paramsLoaded` guard (`PB-145`, `types.ts`, `liveSeed.ts`, `heatingEngine.ts`, `useLiveThemeAndCache.ts`, `esp32Api.ts`, `AdminView.tsx`, `AdminGasBillingCard.tsx`, `AdminWeatherSafetyCard.tsx`):** added pure `resolveParamsFromSysCfg()` with next-poll self-healing retry (preserving 1-request initial light fetch) and locked parameter inputs/switches with `—` placeholders and amber retry banner until `api/config/system` succeeds.
+- **`PB-146` closed (`docs/problems.md`):** marked `fixed` (`Fix: 636fa36`) after live fleet verification on `Carpaților-3` and `Olari16` (`fw-26.12.31.03`).
+- **Verification & rollout:** `npm run lint` 0 errors, `npm run test` 65/65 PASS, `esp32-lite = 212 322 B` (margin `74 398 B` below `286 720 B`, `fsFree = 159 744 B` on `Carpaților-3`), `cloud-full = 265 013 B` (`ETag=W/"ed689a9b6f2383f0"` confirmed exact wire bytes on `sh-hub`), `sh_process_check.py board` **0 errors**, `Olari16` UI-only OTA (`cmd_4a4e3831f475264bda286d93`) completed with zero reboot (`online=True, fw=26.12.31.03, ui=26.12.31.05, otaState=idle`), `agent-browser` `390×844` on `192.168.1.20` 0 JS errors.
+
 ## [31.12.2026] - Live Rollout `26.12.31.03` + UI `26.12.31.04` (`PB-148..PB-153`)
 
 - **Continuous burn duration & mobile ZoneCard (`PB-148`, `include/BoilerRuntimeTracker.h`, `include/BoilerRadioTrigger.h`, `src/BoilerRadioTrigger.cpp`, `test/test_boiler_runtime/test_boiler_runtime.cpp`, `webapp/components/LeftColumn.tsx`, `webapp/components/ZoneCard.tsx`):** separated `_burnSessionStartMs` from the 15-min NVS/midnight runtime checkpoint cursor so `currentBurnSec` no longer resets every 15 min; registered `BoilerRuntimeTracker` in `PURE_MODULES` (13 pure modules); formatted `currentBurnSec` with `formatDurationRo()` and shortened active heating subtitles for 390px screens.
