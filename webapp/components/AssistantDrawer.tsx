@@ -1167,6 +1167,21 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
           </div>
         </div>
 
+        {toolContext.linkOffline && (
+          <div
+            role="status"
+            data-testid="assistant-offline-banner"
+            className="border-b px-4 py-2 text-[11.5px] font-semibold"
+            style={{
+              background: 'color-mix(in srgb, var(--danger) 12%, var(--surface))',
+              borderColor: 'color-mix(in srgb, var(--danger) 35%, var(--border))',
+              color: 'var(--danger)',
+            }}
+          >
+            Legătură întreruptă — asistentul poate doar să citească starea (comenzile sunt blocate).
+          </div>
+        )}
+
         {/* Mode selector: Chat Text / Voce Live (only when voice is supported) */}
         {Boolean(assistantHealth?.voiceSupported) && (
         <div className="border-b px-4 py-2.5" style={{ borderColor: 'var(--border)' }}>

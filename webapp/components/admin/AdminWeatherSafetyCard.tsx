@@ -5,6 +5,8 @@ import type { HeatingSystemState, SystemParams } from '../../engine/types';
 export interface AdminWeatherSafetyCardProps {
   state: HeatingSystemState;
   techMode: boolean;
+  readOnly?: boolean;
+  paramsLocked?: boolean;
   paramError: string | null;
   setParamError: React.Dispatch<React.SetStateAction<string | null>>;
   setParamDraft: React.Dispatch<React.SetStateAction<Record<string, string>>>;
@@ -24,6 +26,8 @@ export interface AdminWeatherSafetyCardProps {
 export const AdminWeatherSafetyCard: React.FC<AdminWeatherSafetyCardProps> = ({
   state,
   techMode,
+  readOnly = false,
+  paramsLocked = false,
   paramError,
   setParamError,
   setParamDraft,
@@ -86,12 +90,13 @@ export const AdminWeatherSafetyCard: React.FC<AdminWeatherSafetyCardProps> = ({
         {techMode && (
           <button
             type="button"
+            disabled={paramsLocked}
             onClick={() => {
               setParamDraft({});
               setParamError(null);
               onResetSafetyParams();
             }}
-            className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold sm:w-auto"
+            className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -217,13 +222,14 @@ export const AdminWeatherSafetyCard: React.FC<AdminWeatherSafetyCardProps> = ({
             <div className="flex shrink-0 items-center justify-end gap-1.5">
               <button
                 type="button"
+                disabled={readOnly}
                 onClick={() => {
                   const val = (coordsDraft ?? state.weather.coords).trim();
                   onSetLocation?.(val);
                   setCoordsDraft(null);
                   setCityLookupMsg(null);
                 }}
-                className="sh-spring-tap min-h-[32px] rounded-lg px-3 text-xs font-bold"
+                className="sh-spring-tap min-h-[32px] rounded-lg px-3 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
                 style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
               >
                 Salvează locația
@@ -260,7 +266,7 @@ export const AdminWeatherSafetyCard: React.FC<AdminWeatherSafetyCardProps> = ({
             />
             <button
               type="button"
-              disabled={!coordsDirty}
+              disabled={readOnly || !coordsDirty}
               onClick={() => {
                 const val = (coordsDraft ?? state.weather.coords).trim();
                 onSetLocation?.(val);
@@ -292,8 +298,9 @@ export const AdminWeatherSafetyCard: React.FC<AdminWeatherSafetyCardProps> = ({
             type="button"
             role="switch"
             aria-checked={state.schedule.windowGuard}
+            disabled={readOnly || paramsLocked}
             onClick={onToggleWindowGuard}
-            className="flex w-full items-center justify-between gap-2 rounded-xl border p-3 text-left text-xs font-semibold"
+            className="flex w-full items-center justify-between gap-2 rounded-xl border p-3 text-left text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
             <span className="flex flex-col">

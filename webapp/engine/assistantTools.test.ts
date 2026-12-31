@@ -168,3 +168,34 @@ test('buildSystemSnapshot and run_console_command return structured telemetry', 
   assert.equal(cliRes.ok, true);
   assert.ok(Array.isArray(cliRes.data?.output));
 });
+
+test('linkOffline blocks all mutating assistant tools while allowing read-only tools (PB-141)', async () => {
+  const { ctx, calls } = makeContext(undefined, true);
+  const offlineCtx: AssistantToolContext = { ...ctx, linkOffline: true };
+
+  // Write tools must be blocked with zero callback invocations
+  const writeCalls: Array<[string, Record<string, unknown>]> = [
+    ['set_zone_target', { zone: '1', targetC: 23.0 }],
+    ['clear_zone_boost', { zone: '1' }],
+    ['set_away_mode', { enabled: true, tempC: 17 }],
+    ['resume_window_pause', { zone: '1' }],
+    ['set_schedule_flag', { flag: 'preheat', enabled: false }],
+    ['update_system_param', { key: 'interlockDelay', value: '240' }],
+    ['run_console_command', { command: 'STATUS' }],
+    ['simulate_fault', { fault: 'frost', zone: '1', active: true }],
+  ];
+  for (const [name, args] of writeCalls) {
+    const res = await executeAssistantTool(name, args, offlineCtx);
+    assert.equal(res.ok, false, `Expected ${name} to be blocked while linkOffline`);
+  }
+  assert.equal(calls.length, 0);
+
+  // Read-only tools and navigation must still succeed
+  const statusRes = await executeAssistantTool('get_system_status', {}, offlineCtx);
+  assert.equal(statusRes.ok, true);
+  const diagRes = await executeAssistantTool('get_tpi_diagnostics', {}, offlineCtx);
+  assert.equal(diagRes.ok, true);
+  const navRes = await executeAssistantTool('navigate_view', { view: 'schedule' }, offlineCtx);
+  assert.equal(navRes.ok, true);
+  assert.deepEqual(calls, [{ fn: 'navigateView', args: ['schedule', undefined] }]);
+});

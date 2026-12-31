@@ -13,6 +13,7 @@ interface AdminSecurityBackupCardProps {
   techMode: boolean;
   liveMode: boolean;
   isCloudMode: boolean;
+  readOnly?: boolean;
   onLogout?: () => void;
   onRebootBoard?: () => Promise<void> | void;
   onChangeAdminPassword?: (oldPass: string, newPass: string) => Promise<{ ok: boolean; error?: string }>;
@@ -65,6 +66,7 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
   techMode,
   liveMode,
   isCloudMode,
+  readOnly = false,
   onLogout,
   onRebootBoard,
   onChangeAdminPassword,
@@ -160,8 +162,9 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
       </button>
       <button
         type="button"
+        disabled={readOnly}
         onClick={() => setShowJsonImport((v) => !v)}
-        className="sh-spring-tap inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-center text-[11px] font-semibold leading-tight sm:text-xs"
+        className="sh-spring-tap inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-center text-[11px] font-semibold leading-tight disabled:cursor-not-allowed disabled:opacity-50 sm:text-xs"
         style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
       >
         <FileJson className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -190,7 +193,7 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
         {!rebootConfirm ? (
           <button
             type="button"
-            disabled={rebootBusy}
+            disabled={readOnly || rebootBusy}
             onClick={() => setRebootConfirm(true)}
             className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-semibold whitespace-nowrap disabled:opacity-50"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
@@ -239,7 +242,7 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
         </span>
         <button
           type="button"
-          disabled={dataResetBusy}
+          disabled={readOnly || dataResetBusy}
           onClick={() => {
             setDataResetMsg(null);
             setDataResetStep((s) => (s === 0 ? 1 : 0));
@@ -331,7 +334,7 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
         </span>
         <button
           type="button"
-          disabled={factoryBusy}
+          disabled={readOnly || factoryBusy}
           onClick={() => {
             setFactoryMsg(null);
             setFactoryStep((s) => (s === 0 ? 1 : 0));
@@ -438,7 +441,7 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
           {!lanLockEnabled ? (
             <button
               type="button"
-              disabled={lanLockBusy}
+              disabled={readOnly || lanLockBusy}
               onClick={() => {
                 setShowLanPassForm((v) => !v);
                 setPassMsg(null);
@@ -452,7 +455,7 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
             <>
               <button
                 type="button"
-                disabled={lanLockBusy}
+                disabled={readOnly || lanLockBusy}
                 onClick={() => {
                   setShowLanPassForm((v) => !v);
                   setPassMsg(null);
@@ -464,7 +467,7 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
               </button>
               <button
                 type="button"
-                disabled={lanLockBusy}
+                disabled={readOnly || lanLockBusy}
                 onClick={async () => {
                   setLanLockBusy(true);
                   setPassMsg(null);
@@ -629,7 +632,7 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
         />
         <button
           type="submit"
-          disabled={passBusy}
+          disabled={readOnly || passBusy}
           className="min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50"
           style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
         >
@@ -669,8 +672,9 @@ export const AdminSecurityBackupCard: React.FC<AdminSecurityBackupCardProps> = (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button
             type="button"
+            disabled={readOnly}
             onClick={() => setImportReport(onImportConfig(importText))}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50"
             style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
           >
             <Upload className="h-3.5 w-3.5" aria-hidden="true" />

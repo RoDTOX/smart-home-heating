@@ -9,6 +9,7 @@ interface AwayTempsCardProps {
   schedule: ScheduleState;
   zones: ZoneState[];
   awayBusy: boolean;
+  readOnly?: boolean;
   onToggleAway: () => void;
   onUpdateSchedule: (nextSchedule: ScheduleState, toastMsg?: string) => void;
 }
@@ -17,6 +18,7 @@ export const AwayTempsCard: React.FC<AwayTempsCardProps> = ({
   schedule,
   zones,
   awayBusy,
+  readOnly = false,
   onToggleAway,
   onUpdateSchedule,
 }) => {
@@ -117,6 +119,7 @@ export const AwayTempsCard: React.FC<AwayTempsCardProps> = ({
               <TempStepper
                 value={globalAwayVal}
                 step={0.5}
+                disabled={readOnly}
                 ariaLabelPrefix="temperatura generală Plecat"
                 inputAriaLabel="Temperatură generală Mod Plecat"
                 onChange={handleGlobalAwayTempChange}
@@ -142,6 +145,7 @@ export const AwayTempsCard: React.FC<AwayTempsCardProps> = ({
                     <TempStepper
                       value={awayVal}
                       step={0.5}
+                      disabled={readOnly}
                       ariaLabelPrefix={`temperatura Plecat pentru ${z.name}`}
                       inputAriaLabel={`Temperatură Mod Plecat pentru ${z.name}`}
                       onChange={(v) => handleAwayTempChange(z.id, v)}
@@ -153,11 +157,12 @@ export const AwayTempsCard: React.FC<AwayTempsCardProps> = ({
           )}
 
           <label
-            className="mt-3 flex w-fit cursor-pointer items-center gap-2 text-xs font-medium"
+            className={`mt-3 flex w-fit items-center gap-2 text-xs font-medium ${readOnly ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'}`}
             style={{ color: 'var(--muted)' }}
           >
             <input
               type="checkbox"
+              disabled={readOnly}
               checked={perRoomAway}
               onChange={(e) => {
                 const checked = e.target.checked;
@@ -166,7 +171,7 @@ export const AwayTempsCard: React.FC<AwayTempsCardProps> = ({
                   handleGlobalAwayTempChange(globalAwayVal);
                 }
               }}
-              className="h-4 w-4 rounded"
+              className="h-4 w-4 rounded disabled:cursor-not-allowed"
             />
             <span>Personalizează pe fiecare cameră</span>
           </label>
@@ -174,7 +179,7 @@ export const AwayTempsCard: React.FC<AwayTempsCardProps> = ({
           <div className="mt-3.5 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <button
               type="button"
-              disabled={awayBusy}
+              disabled={awayBusy || readOnly}
               aria-busy={awayBusy}
               onClick={onToggleAway}
               className="inline-flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors disabled:cursor-wait disabled:opacity-70 sm:w-auto"

@@ -31,6 +31,7 @@ import { TempStepper } from './schedule/TempStepper';
 interface ScheduleViewProps {
   state: HeatingSystemState;
   awayBusy?: boolean;
+  readOnly?: boolean;
   onToggleFlag: (flag: 'enabled' | 'preheat' | 'windowGuard' | 'away') => void;
   onEditAway?: () => void;
   onUpdateSchedule: (nextSchedule: ScheduleState, toastMsg?: string) => void;
@@ -58,6 +59,7 @@ const MODE_OPTIONS: Array<{ id: ScheduleMode; label: string; desc: string }> = [
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
   state,
   awayBusy = false,
+  readOnly = false,
   onToggleFlag,
   onEditAway,
   onUpdateSchedule,
@@ -211,6 +213,21 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {readOnly && (
+        <div
+          role="status"
+          data-testid="schedule-readonly-banner"
+          className="rounded-2xl border px-3.5 py-2.5 text-xs font-semibold"
+          style={{
+            background: 'color-mix(in srgb, var(--danger) 12%, var(--surface))',
+            borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--border))',
+            color: 'var(--danger)',
+          }}
+        >
+          Mod doar citire — modificările programului sunt dezactivate până la restabilirea legăturii.
+        </div>
+      )}
+
       {/* Program & Confort */}
       <section className="sh-card p-4 sm:p-5" aria-label="Program și Confort">
         <div className="border-b pb-3" style={{ borderColor: 'var(--border)' }}>
@@ -256,7 +273,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               {onEditAway && (
                 <button
                   type="button"
-                  disabled={awayBusy}
+                  disabled={awayBusy || readOnly}
                   onClick={onEditAway}
                   className="sh-spring-tap inline-flex min-h-[30px] shrink-0 items-center rounded-lg border px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
                   style={{
@@ -270,7 +287,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               )}
               <button
                 type="button"
-                disabled={awayBusy}
+                disabled={awayBusy || readOnly}
                 onClick={() => onToggleFlag('away')}
                 className="sh-spring-tap inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
                 style={{ background: 'var(--frost)', color: 'var(--frost-fg)' }}
@@ -287,8 +304,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             type="button"
             role="switch"
             aria-checked={schedule.preheat}
+            disabled={readOnly}
             onClick={() => onToggleFlag('preheat')}
-            className="sh-spring-tap mb-3 flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+            className="sh-spring-tap mb-3 flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
             style={{
               background: 'var(--elev)',
               borderColor: schedule.preheat ? 'var(--heat)' : 'var(--border)',
@@ -329,8 +347,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    disabled={readOnly}
                     onClick={() => handleModeChange(opt.id)}
-                    className="sh-spring-tap min-h-[36px] rounded-lg px-1.5 py-1.5 text-center text-[11px] font-bold leading-tight transition-colors sm:text-xs"
+                    className="sh-spring-tap min-h-[36px] rounded-lg px-1.5 py-1.5 text-center text-[11px] font-bold leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-55 sm:text-xs"
                     style={
                       active
                         ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
@@ -368,16 +387,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   <button
                     type="button"
+                    disabled={readOnly}
                     onClick={handleMigrateDailyTo52}
-                    className="sh-spring-tap min-h-[34px] rounded-lg px-3 py-1.5 text-[11px] font-bold"
+                    className="sh-spring-tap min-h-[34px] rounded-lg px-3 py-1.5 text-[11px] font-bold disabled:cursor-not-allowed disabled:opacity-55"
                     style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                   >
                     Folosește în L–V + Weekend
                   </button>
                   <button
                     type="button"
+                    disabled={readOnly}
                     onClick={handleMigrateDailyTo7Days}
-                    className="sh-spring-tap min-h-[34px] rounded-lg border px-3 py-1.5 text-[11px] font-semibold"
+                    className="sh-spring-tap min-h-[34px] rounded-lg border px-3 py-1.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                     style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                   >
                     Folosește în 7 Zile
@@ -389,6 +410,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 moments={schedule.dailyMoments}
                 zones={zones}
                 activeMomentId={activeDailyId}
+                disabled={readOnly}
                 onChangeMoment={handleUpdateDailyMoment}
               />
             </div>
@@ -402,13 +424,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 moments={schedule.weekdayMoments}
                 zones={zones}
                 activeMomentId={activeWeekdayId}
+                disabled={readOnly}
                 onChangeMoment={handleUpdateWeekdayMoment}
               />
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  disabled={readOnly}
                   onClick={handleCopyWeekdayToWeekend}
-                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
@@ -416,8 +440,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={readOnly}
                   onClick={handleCopyWeekendToWeekday}
-                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
@@ -429,6 +454,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 moments={schedule.weekendMoments}
                 zones={zones}
                 activeMomentId={activeWeekendId}
+                disabled={readOnly}
                 onChangeMoment={handleUpdateWeekendMoment}
               />
             </div>
@@ -470,13 +496,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 moments={schedule.daysMoments[selectedDay] ?? schedule.dailyMoments}
                 zones={zones}
                 activeMomentId={active7DayId}
+                disabled={readOnly}
                 onChangeMoment={(idx, updater) => handleUpdateDayMoment(selectedDay, idx, updater)}
               />
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  disabled={readOnly}
                   onClick={() => handleCopySelectedDay('all')}
-                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
@@ -484,16 +512,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={readOnly}
                   onClick={() => handleCopySelectedDay('weekdays')}
-                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <span>În L–V</span>
                 </button>
                 <button
                   type="button"
+                  disabled={readOnly}
                   onClick={() => handleCopySelectedDay('weekend')}
-                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                  className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                   style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
                 >
                   <span>În Weekend</span>
@@ -528,6 +558,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     <TempStepper
                       value={cTemp}
                       step={0.1}
+                      disabled={readOnly}
                       ariaLabelPrefix={`temperatura constantă 24/7 pentru ${z.name}`}
                       inputAriaLabel={`Temperatură constantă 24/7 ${z.name}`}
                       onChange={(v) => handleConstantTempChange(z.id, v)}
@@ -544,10 +575,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           style={{ borderColor: 'var(--border)' }}
         >
           <HoldToConfirmButton
+            disabled={readOnly}
             onConfirm={onFactoryReset}
             label="Resetează programul implicit"
             icon={<RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-            className="inline-flex min-h-[38px] items-center justify-center rounded-xl border px-3 py-1.5 text-xs font-medium"
+            className="inline-flex min-h-[38px] items-center justify-center rounded-xl border px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-55"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)', color: 'var(--muted)' }}
           />
         </div>
@@ -557,6 +589,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         schedule={schedule}
         zones={zones}
         awayBusy={awayBusy}
+        readOnly={readOnly}
         onToggleAway={() => onToggleFlag('away')}
         onUpdateSchedule={onUpdateSchedule}
       />

@@ -259,6 +259,7 @@ export interface AssistantToolContext {
   getState: () => HeatingSystemState;
   liveMode: boolean;
   liveFw: string | null;
+  linkOffline?: boolean;
   onSetZoneTarget: (zoneId: number, targetC: number) => void;
   onClearZoneBoost: (zoneId: number) => void;
   onSetAwayMode: (enabled: boolean, tempC?: number, hoursUntilReturn?: number) => void;
@@ -497,11 +498,24 @@ export function buildSystemSnapshot(
   };
 }
 
+const READ_ONLY_ASSISTANT_TOOLS = new Set([
+  'get_system_status',
+  'get_tpi_diagnostics',
+  'navigate_view',
+]);
+
 export async function executeAssistantTool(
   name: string,
   args: Record<string, unknown> | undefined,
   ctx: AssistantToolContext,
 ): Promise<AssistantToolResult> {
+  if (ctx.linkOffline && !READ_ONLY_ASSISTANT_TOOLS.has(name)) {
+    return {
+      ok: false,
+      summary: 'Controlerul nu răspunde — comanda a fost blocată (doar citire).',
+      error: 'Link offline: only read-only diagnostics and navigation are permitted.',
+    };
+  }
   const safeArgs = args ?? {};
   const state = ctx.getState();
 

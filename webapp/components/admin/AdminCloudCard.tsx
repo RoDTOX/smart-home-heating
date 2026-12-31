@@ -4,6 +4,7 @@ import type { LocalCloudStatus } from '../../engine/cloudApi';
 interface AdminCloudCardProps {
   localCloudStatus?: LocalCloudStatus | null;
   liveMode: boolean;
+  disabled?: boolean;
   techMode: boolean;
   onCloudPair?: () => void;
   onCloudUnpair?: () => void;
@@ -12,6 +13,7 @@ interface AdminCloudCardProps {
 export const AdminCloudCard: React.FC<AdminCloudCardProps> = ({
   localCloudStatus,
   liveMode,
+  disabled = false,
   techMode,
   onCloudPair,
   onCloudUnpair,
@@ -42,7 +44,7 @@ export const AdminCloudCard: React.FC<AdminCloudCardProps> = ({
         {!localCloudStatus?.paired && onCloudPair && (
           <button
             type="button"
-            disabled={!liveMode || Boolean(localCloudStatus?.busy)}
+            disabled={disabled || !liveMode || Boolean(localCloudStatus?.busy)}
             onClick={onCloudPair}
             className="min-h-[34px] rounded-lg px-3 py-1 text-[11px] font-bold disabled:opacity-50"
             style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
@@ -64,7 +66,7 @@ export const AdminCloudCard: React.FC<AdminCloudCardProps> = ({
         {localCloudStatus?.paired && onCloudUnpair && (
           <button
             type="button"
-            disabled={!liveMode || Boolean(localCloudStatus?.busy)}
+            disabled={disabled || !liveMode || Boolean(localCloudStatus?.busy)}
             onClick={onCloudUnpair}
             className="min-h-[34px] rounded-lg border px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
             style={{ background: 'var(--elev)', borderColor: 'var(--danger)', color: 'var(--danger)' }}

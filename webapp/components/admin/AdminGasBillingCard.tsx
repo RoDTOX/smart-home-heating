@@ -8,6 +8,8 @@ export interface AdminGasBillingCardProps {
   params: SystemParams;
   deviceKey?: string;
   includeHysteresis: boolean;
+  disabled?: boolean;
+  paramsUnavailable?: boolean;
   paramDraft: Record<string, string>;
   setParamDraft: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   paramError: string | null;
@@ -22,6 +24,8 @@ export const AdminGasBillingCard: React.FC<AdminGasBillingCardProps> = ({
   params,
   deviceKey = 'lan',
   includeHysteresis,
+  disabled = false,
+  paramsUnavailable = false,
   paramDraft,
   setParamDraft,
   paramError,
@@ -88,6 +92,7 @@ export const AdminGasBillingCard: React.FC<AdminGasBillingCardProps> = ({
           </div>
           <select
             aria-label="Ziua de facturare a gazului"
+            disabled={disabled}
             value={billingDay}
             onChange={(e) => {
               const d = Number(e.target.value);
@@ -102,7 +107,7 @@ export const AdminGasBillingCard: React.FC<AdminGasBillingCardProps> = ({
               if (!res.ok) setParamError(res.error ?? 'Valoare invalidă');
               else setParamError(null);
             }}
-            className="font-mono-tabular w-full rounded-lg border px-2 py-1.5 text-xs font-bold"
+            className="font-mono-tabular w-full rounded-lg border px-2 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-60"
             style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
           >
             {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
@@ -162,15 +167,17 @@ export const AdminGasBillingCard: React.FC<AdminGasBillingCardProps> = ({
                   step={spec.step}
                   min={spec.min}
                   max={spec.max}
-                  value={draftVal}
+                  disabled={disabled}
+                  placeholder={paramsUnavailable ? '—' : undefined}
+                  value={paramsUnavailable ? '' : draftVal}
                   onChange={(e) => setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }))}
                   aria-label={spec.label}
-                  className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-1.5 py-1.5 text-right text-xs font-bold sm:px-2"
+                  className="font-mono-tabular min-w-0 flex-1 rounded-lg border px-1.5 py-1.5 text-right text-xs font-bold disabled:cursor-not-allowed disabled:opacity-60 sm:px-2"
                   style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--fg)' }}
                 />
                 <button
                   type="button"
-                  disabled={!dirty}
+                  disabled={disabled || !dirty}
                   onClick={() => handleParamSave(spec.key)}
                   className="shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-bold disabled:opacity-40 sm:px-2.5"
                   style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}

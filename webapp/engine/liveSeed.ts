@@ -63,6 +63,7 @@ export function createLiveSeedState(): HeatingSystemState {
     simSpeed: 1,
     boardRelayCount: 4,
     params: { ...DEFAULT_PARAMS },
+    paramsLoaded: false,
     zones: [],
     bleSensors: [],
     boiler: {

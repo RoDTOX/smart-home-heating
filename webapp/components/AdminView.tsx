@@ -98,6 +98,8 @@ interface AdminViewProps {
   cloudDeviceId?: string | null;
   deviceKey?: string;
   cloudOffline?: boolean;
+  linkOffline?: boolean;
+  onRetryParams?: () => void;
   localCloudStatus?: LocalCloudStatus | null;
   themeId?: ThemeId;
   onThemeChange?: (id: ThemeId) => void;
@@ -148,6 +150,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   cloudDeviceId = null,
   deviceKey = 'lan',
   cloudOffline = false,
+  linkOffline = false,
+  onRetryParams,
   localCloudStatus,
   themeId,
   onThemeChange,
@@ -391,7 +395,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const isBleScanning = !cloudOffline && (Boolean(state.bleSearching) || scanningBle);
+  const isOffline = Boolean(linkOffline || cloudOffline);
+  const paramsUnavailable = liveMode && state.paramsLoaded === false;
+  const paramsLocked = isOffline || paramsUnavailable;
+
+  const isBleScanning = !isOffline && (Boolean(state.bleSearching) || scanningBle);
 
   const triggerBleScan = () => {
     setScanningBle(true);
@@ -771,12 +779,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   min={spec.min}
                   max={spec.max}
                   step={spec.step}
-                  value={draftVal}
+                  disabled={paramsLocked}
+                  placeholder={paramsUnavailable ? '—' : undefined}
+                  value={paramsUnavailable ? '' : draftVal}
                   onChange={(e) => {
                     setParamDraft((prev) => ({ ...prev, [spec.key]: e.target.value }));
                     setParamError(null);
                   }}
-                  className="font-mono-tabular w-20 rounded-lg border px-2 py-1.5 text-right text-xs font-bold sm:w-24"
+                  className="font-mono-tabular w-20 rounded-lg border px-2 py-1.5 text-right text-xs font-bold disabled:cursor-not-allowed disabled:opacity-60 sm:w-24"
                   style={{
                     background: 'var(--surface)',
                     borderColor: 'var(--border)',
@@ -785,7 +795,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 />
                 <button
                   type="button"
-                  disabled={!dirty}
+                  disabled={paramsLocked || !dirty}
                   onClick={() => handleParamSave(spec.key)}
                   className="sh-spring-tap min-h-[36px] shrink-0 rounded-[10px] px-3 py-1 text-xs font-semibold transition-opacity disabled:opacity-40"
                   style={
@@ -816,7 +826,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       type="button"
       role="switch"
       aria-checked={sw.val}
-      disabled={sw.disabled}
+      disabled={paramsLocked || sw.disabled}
       onClick={() => onUpdateParam(sw.key, !sw.val)}
       className="flex items-center justify-between gap-2 rounded-xl border p-3 text-left text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
       style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
@@ -856,6 +866,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
       params={state.params}
       deviceKey={deviceKey}
       includeHysteresis={includeHysteresis}
+      disabled={paramsLocked}
+      paramsUnavailable={paramsUnavailable}
       paramDraft={paramDraft}
       setParamDraft={setParamDraft}
       paramError={paramError}
@@ -890,6 +902,46 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {isOffline && (
+        <div
+          role="status"
+          data-testid="admin-readonly-banner"
+          className="rounded-2xl border px-3.5 py-2.5 text-xs font-semibold"
+          style={{
+            background: 'color-mix(in srgb, var(--danger) 12%, var(--surface))',
+            borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--border))',
+            color: 'var(--danger)',
+          }}
+        >
+          Mod doar citire — modificările de configurare sunt dezactivate până la restabilirea legăturii.
+        </div>
+      )}
+      {paramsUnavailable && !isOffline && (
+        <div
+          role="status"
+          data-testid="admin-params-unavailable-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold"
+          style={{
+            background: 'color-mix(in srgb, var(--warn) 12%, var(--surface))',
+            borderColor: 'color-mix(in srgb, var(--warn) 45%, var(--border))',
+            color: 'var(--warn)',
+          }}
+        >
+          <span className="min-w-0 flex-1">
+            Nu am putut citi parametrii sistemului de pe controler. Câmpurile sunt blocate până la reîncărcare.
+          </span>
+          {onRetryParams && (
+            <button
+              type="button"
+              onClick={onRetryParams}
+              className="sh-spring-tap inline-flex min-h-[34px] shrink-0 items-center rounded-xl border px-3 py-1 text-xs font-bold"
+              style={{ background: 'var(--surface)', borderColor: 'var(--warn)', color: 'var(--fg)' }}
+            >
+              Reîncearcă
+            </button>
+          )}
+        </div>
+      )}
       {/* Sub-navigation bar */}
       <div className="sh-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-nowrap items-center justify-between gap-2">
@@ -1051,7 +1103,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           techMode={techMode}
           liveMode={liveMode}
           canManageDevice={canManageDevice}
-          cloudOffline={cloudOffline}
+          cloudOffline={isOffline}
           deviceDisplayName={deviceDisplayName}
           onRenameDevice={onRenameDevice}
           isBleScanning={isBleScanning}
@@ -1070,6 +1122,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         <AdminWeatherSafetyCard
           state={state}
           techMode={techMode}
+          readOnly={isOffline}
+          paramsLocked={paramsLocked}
           paramError={paramError}
           setParamError={setParamError}
           setParamDraft={setParamDraft}
@@ -1087,6 +1141,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             techMode={techMode}
             liveMode={liveMode}
             isCloudMode={isCloudMode}
+            readOnly={isOffline}
             onLogout={onLogout}
             onRebootBoard={onRebootBoard}
             onChangeAdminPassword={onChangeAdminPassword}
@@ -1143,6 +1198,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           fallbackFwVersion={state.firmwareVersion}
           fallbackUiVersion={state.uiVersion}
           liveMode={liveMode}
+          disabled={isOffline}
           isCloudMode={isCloudMode}
           techMode={techMode}
           onOtaCheck={onOtaCheck}
@@ -1155,6 +1211,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           <AdminCloudCard
             localCloudStatus={localCloudStatus}
             liveMode={liveMode}
+            disabled={isOffline}
             techMode={techMode}
             onCloudPair={onCloudPair}
             onCloudUnpair={onCloudUnpair}
@@ -1207,6 +1264,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         <AdminBleTab
           state={state}
           techMode={techMode}
+          readOnly={isOffline}
           bleTypeFilter={bleTypeFilter}
           setBleTypeFilter={setBleTypeFilter}
           filteredBleSensors={filteredBleSensors}

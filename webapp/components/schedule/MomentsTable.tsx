@@ -2,14 +2,23 @@ import React from 'react';
 import { ZONE_CHART_COLORS } from '../../engine/heatingEngine';
 import type { ScheduleMoment, ZoneState } from '../../engine/types';
 import { AutoScrollText } from '../controls';
-import { TempInput, Time24Input } from './TempStepper';
+import { TempInput, TempStepper, Time24Input } from './TempStepper';
 
 interface MomentsTableProps {
   title?: string;
   moments: ScheduleMoment[];
   zones: ZoneState[];
   activeMomentId: ScheduleMoment['id'] | null;
+  disabled?: boolean;
   onChangeMoment: (momentIndex: number, updater: (m: ScheduleMoment) => ScheduleMoment) => void;
+}
+
+function formatZoneHeadLabel(z: ZoneState): string {
+  const cleanName = (z.name || '').trim();
+  const prefix = `Z${z.id}`;
+  if (!cleanName) return prefix;
+  if (new RegExp(`^Z${z.id}\\b`, 'i').test(cleanName)) return cleanName;
+  return `${prefix} · ${cleanName}`;
 }
 
 export const MomentsTable: React.FC<MomentsTableProps> = ({
@@ -17,15 +26,14 @@ export const MomentsTable: React.FC<MomentsTableProps> = ({
   moments,
   zones,
   activeMomentId,
+  disabled = false,
   onChangeMoment,
 }) => {
-  const mobileZoneCols = zones.length === 2 ? 'grid-cols-2' : zones.length === 3 ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3';
-
   return (
     <div className="space-y-2.5">
       {title && <h3 className="text-xs font-bold tracking-tight">{title}</h3>}
 
-      {/* Mobile card layout (< md): zero horizontal scroll, every zone temperature fully visible */}
+      {/* Mobile card layout (< md): stacked full-width zone rows with 44x44px HoldRepeat steppers */}
       <div className="space-y-2.5 md:hidden">
         {moments.map((m, idx) => {
           const isActive = activeMomentId === m.id;
@@ -53,12 +61,13 @@ export const MomentsTable: React.FC<MomentsTableProps> = ({
                 </span>
                 <input
                   type="text"
+                  disabled={disabled}
                   value={m.name}
                   aria-label={`Denumire moment ${m.id}`}
                   onChange={(e) =>
                     onChangeMoment(idx, (prev) => ({ ...prev, name: e.target.value }))
                   }
-                  className="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold"
+                  className="min-h-[44px] min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                   style={{
                     background: 'var(--surface)',
                     borderColor: 'var(--border)',
@@ -67,40 +76,45 @@ export const MomentsTable: React.FC<MomentsTableProps> = ({
                 />
                 <Time24Input
                   value={m.time}
+                  disabled={disabled}
                   ariaLabel={`Oră pentru ${m.id} ${m.name}`}
                   onChange={(nextTime) =>
                     onChangeMoment(idx, (prev) => ({ ...prev, time: nextTime }))
                   }
-                  className="w-[70px] shrink-0"
+                  className="w-[78px] shrink-0"
                 />
               </div>
 
-              <div className={`mt-2.5 grid gap-2 ${mobileZoneCols}`}>
+              <div className="mt-2.5 flex flex-col gap-2">
                 {zones.map((z, zIdx) => {
                   const temp = m.temps[z.id] ?? 23.0;
+                  const zoneLabel = formatZoneHeadLabel(z);
                   return (
                     <div
                       key={z.id}
-                      className="flex flex-col gap-1 rounded-xl border p-2"
+                      className="flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2"
                       style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
                     >
-                      <div className="flex items-center gap-1.5 text-[10.5px] font-semibold" style={{ color: 'var(--muted)' }} title={z.name}>
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--fg)' }} title={z.name}>
                         <i
-                          className="inline-block h-2 w-2 shrink-0 rounded-full"
+                          className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
                           style={{ background: ZONE_CHART_COLORS[zIdx % ZONE_CHART_COLORS.length] }}
                         />
-                        <AutoScrollText className="min-w-0 flex-1">{z.shortName}</AutoScrollText>
+                        <AutoScrollText className="min-w-0 flex-1">{zoneLabel}</AutoScrollText>
                       </div>
-                      <TempInput
+                      <TempStepper
                         value={temp}
-                        ariaLabel={`Temperatură ${m.name} pentru ${z.name}`}
+                        step={0.1}
+                        disabled={disabled}
+                        ariaLabelPrefix={`temperatura ${m.name} pentru ${z.name}`}
+                        inputAriaLabel={`Temperatură ${m.name} pentru ${z.name}`}
                         onChange={(nextVal) =>
                           onChangeMoment(idx, (prev) => ({
                             ...prev,
                             temps: { ...prev.temps, [z.id]: nextVal },
                           }))
                         }
-                        className="w-full"
+                        inputClassName="w-[62px]"
                       />
                     </div>
                   );
@@ -132,7 +146,7 @@ export const MomentsTable: React.FC<MomentsTableProps> = ({
                       className="inline-block h-2 w-2 shrink-0 rounded-full"
                       style={{ background: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
                     />
-                    <AutoScrollText className="max-w-[120px]">{z.shortName}</AutoScrollText>
+                    <AutoScrollText className="max-w-[140px]">{formatZoneHeadLabel(z)}</AutoScrollText>
                   </span>
                 </th>
               ))}
@@ -165,12 +179,13 @@ export const MomentsTable: React.FC<MomentsTableProps> = ({
                       </span>
                       <input
                         type="text"
+                        disabled={disabled}
                         value={m.name}
                         aria-label={`Denumire moment ${m.id}`}
                         onChange={(e) =>
                           onChangeMoment(idx, (prev) => ({ ...prev, name: e.target.value }))
                         }
-                        className="w-28 rounded-xl border px-2.5 py-1.5 text-xs font-semibold sm:w-32"
+                        className="w-28 rounded-xl border px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55 sm:w-32"
                         style={{
                           background: 'var(--elev)',
                           borderColor: 'var(--border)',
@@ -182,6 +197,7 @@ export const MomentsTable: React.FC<MomentsTableProps> = ({
                   <td className="px-3 py-2.5 text-center">
                     <Time24Input
                       value={m.time}
+                      disabled={disabled}
                       ariaLabel={`Oră pentru ${m.id} ${m.name}`}
                       onChange={(nextTime) =>
                         onChangeMoment(idx, (prev) => ({ ...prev, time: nextTime }))
@@ -194,6 +210,7 @@ export const MomentsTable: React.FC<MomentsTableProps> = ({
                       <td key={z.id} className="px-2.5 py-2.5 text-center">
                         <TempInput
                           value={temp}
+                          disabled={disabled}
                           ariaLabel={`Temperatură ${m.name} pentru ${z.name}`}
                           onChange={(nextVal) =>
                             onChangeMoment(idx, (prev) => ({

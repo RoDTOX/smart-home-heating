@@ -1321,7 +1321,17 @@ export const App: React.FC = () => {
     showToast('Evenimente și alarme curățate (se păstrează ultima repornire).');
   };
 
+  useEffect(() => {
+    if (activeView === 'admin' && liveMode && systemRef.current.paramsLoaded === false) {
+      triggerLiveRefresh(true);
+    }
+  }, [activeView, liveMode]);
+
   const handleScheduleFlag = (flag: 'enabled' | 'preheat' | 'windowGuard' | 'away') => {
+    if (linkStaleRef.current) {
+      showToast('Controlerul nu răspunde — mod doar citire.');
+      return;
+    }
     if (flag === 'away') {
       handleToggleAway();
       return;
@@ -1356,6 +1366,10 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateSchedule = (nextSchedule: ScheduleState, toastMsg?: string) => {
+    if (linkStaleRef.current) {
+      showToast('Controlerul nu răspunde — mod doar citire.');
+      return;
+    }
     const prevSchedule = system.schedule;
     setSystem((prev) => applyScheduleToZones(prev, nextSchedule));
     if (liveMode) {
@@ -1465,6 +1479,10 @@ export const App: React.FC = () => {
   };
 
   const handleScheduleFactoryReset = () => {
+    if (linkStaleRef.current) {
+      showToast('Controlerul nu răspunde — mod doar citire.');
+      return;
+    }
     setSystem((prev) => resetScheduleFactory(prev));
     if (liveMode) {
       void apiPost('api/schedule/reset')
@@ -1665,6 +1683,13 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateParam = (key: keyof SystemParams, value: number | boolean) => {
+    if (linkStaleRef.current) {
+      showToast('Controlerul nu răspunde — mod doar citire.');
+      return { ok: false, error: 'Controlerul nu răspunde — mod doar citire.' };
+    }
+    if (liveMode && systemRef.current.paramsLoaded === false) {
+      return { ok: false, error: 'Parametrii nu au fost încărcați de pe controler.' };
+    }
     if (typeof value === 'number') {
       const check = validateNumericParam(key, value);
       if (!check.ok) return check;
@@ -2148,10 +2173,21 @@ export const App: React.FC = () => {
     return res.lines;
   };
 
+  const cloudDevice = isCloudMode ? cloudDevices.find((d) => d.id === cloudSelectedId) : undefined;
+  const cloudBoardOffline = cloudDevice?.online === false;
+  // One lost packet is normal on Wi-Fi; two failed polls in a row are not
+  // A request can also hang without an error, so an old last sync counts too (time spent in a hidden tab does not)
+  const syncTooOld =
+    lastSyncAt > 0 && now.getTime() - Math.max(lastSyncAt, visibleSinceRef.current) > SYNC_MAX_AGE_MS;
+  const linkLost = liveMode && (pollFailures >= 2 || syncTooOld) && otaStatus?.state !== 'rebooting';
+  const dataStale = linkLost || (liveMode && cloudBoardOffline);
+  linkStaleRef.current = dataStale;
+
   const assistantToolContext: AssistantToolContext = {
     getState: () => systemRef.current,
     liveMode,
     liveFw,
+    linkOffline: dataStale,
     onSetZoneTarget: handleSetZoneTarget,
     onClearZoneBoost: handleClearZoneBoost,
     onSetAwayMode: handleSetAwayDirect,
@@ -2167,16 +2203,6 @@ export const App: React.FC = () => {
     onInjectSensorFault: handleInjectSensorFault,
     onInjectFrostTest: handleInjectFrostTest,
   };
-
-  const cloudDevice = isCloudMode ? cloudDevices.find((d) => d.id === cloudSelectedId) : undefined;
-  const cloudBoardOffline = cloudDevice?.online === false;
-  // One lost packet is normal on Wi-Fi; two failed polls in a row are not
-  // A request can also hang without an error, so an old last sync counts too (time spent in a hidden tab does not)
-  const syncTooOld =
-    lastSyncAt > 0 && now.getTime() - Math.max(lastSyncAt, visibleSinceRef.current) > SYNC_MAX_AGE_MS;
-  const linkLost = liveMode && (pollFailures >= 2 || syncTooOld) && otaStatus?.state !== 'rebooting';
-  const dataStale = linkLost || (liveMode && cloudBoardOffline);
-  linkStaleRef.current = dataStale;
   const lastSyncHm = lastSyncAt
     ? new Date(lastSyncAt).toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     : '';
@@ -2803,6 +2829,7 @@ export const App: React.FC = () => {
                 <ScheduleView
                   state={system}
                   awayBusy={awayBusy}
+                  readOnly={dataStale}
                   onToggleFlag={handleScheduleFlag}
                   onEditAway={openAwayModal}
                   onUpdateSchedule={handleUpdateSchedule}
@@ -2941,6 +2968,8 @@ export const App: React.FC = () => {
                   }
                   cloudDeviceId={isCloudMode ? cloudSelectedId : null}
                   cloudOffline={Boolean(isCloudMode && cloudDevices.find((d) => d.id === cloudSelectedId)?.online === false)}
+                  linkOffline={dataStale}
+                  onRetryParams={() => triggerLiveRefresh(true)}
                   localCloudStatus={localCloudStatus}
                   themeId={themeId}
                   onThemeChange={setThemeId}

@@ -1,14 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { clamp, round1, TARGET_MAX_C, TARGET_MIN_C } from '../../engine/heatingEngine';
+import { HoldRepeatButton } from '../controls';
 
 interface TempInputProps {
   value: number;
   ariaLabel: string;
   onChange: (nextVal: number) => void;
+  disabled?: boolean;
   className?: string;
 }
 
-export const TempInput: React.FC<TempInputProps> = ({ value, ariaLabel, onChange, className }) => {
+export const TempInput: React.FC<TempInputProps> = ({
+  value,
+  ariaLabel,
+  onChange,
+  disabled = false,
+  className,
+}) => {
   const [draft, setDraft] = useState(value.toFixed(1));
   const [focused, setFocused] = useState(false);
 
@@ -36,6 +44,7 @@ export const TempInput: React.FC<TempInputProps> = ({ value, ariaLabel, onChange
       min={TARGET_MIN_C}
       max={TARGET_MAX_C}
       aria-label={ariaLabel}
+      disabled={disabled}
       value={draft}
       onFocus={() => setFocused(true)}
       onChange={(e) => {
@@ -50,7 +59,7 @@ export const TempInput: React.FC<TempInputProps> = ({ value, ariaLabel, onChange
         setFocused(false);
         commit(draft);
       }}
-      className={`font-mono-tabular rounded-xl border px-2 py-1.5 text-center text-xs font-bold focus:outline-none ${className ?? 'w-[68px]'}`}
+      className={`font-mono-tabular min-h-[44px] rounded-xl border px-2 py-1.5 text-center text-sm font-bold focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 md:min-h-[38px] md:text-xs ${className ?? 'w-[68px]'}`}
       style={{
         background: 'var(--elev)',
         borderColor: focused ? 'var(--heat)' : 'var(--border)',
@@ -64,10 +73,17 @@ interface Time24InputProps {
   value: string;
   ariaLabel: string;
   onChange: (nextTime: string) => void;
+  disabled?: boolean;
   className?: string;
 }
 
-export const Time24Input: React.FC<Time24InputProps> = ({ value, ariaLabel, onChange, className }) => {
+export const Time24Input: React.FC<Time24InputProps> = ({
+  value,
+  ariaLabel,
+  onChange,
+  disabled = false,
+  className,
+}) => {
   const [draft, setDraft] = useState(value);
   const [focused, setFocused] = useState(false);
 
@@ -96,6 +112,7 @@ export const Time24Input: React.FC<Time24InputProps> = ({ value, ariaLabel, onCh
       maxLength={5}
       placeholder="HH:MM"
       aria-label={ariaLabel}
+      disabled={disabled}
       value={draft}
       onFocus={() => setFocused(true)}
       onChange={(e) => {
@@ -109,7 +126,7 @@ export const Time24Input: React.FC<Time24InputProps> = ({ value, ariaLabel, onCh
         setFocused(false);
         commit(draft);
       }}
-      className={`font-mono-tabular rounded-xl border px-2.5 py-1.5 text-center text-xs font-bold focus:outline-none ${className ?? 'w-[74px]'}`}
+      className={`font-mono-tabular min-h-[44px] rounded-xl border px-2.5 py-1.5 text-center text-sm font-bold focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 md:min-h-[38px] md:text-xs ${className ?? 'w-[74px]'}`}
       style={{
         background: 'var(--elev)',
         borderColor: focused ? 'var(--heat)' : 'var(--border)',
@@ -127,6 +144,7 @@ interface TempStepperProps {
   ariaLabelPrefix: string;
   inputAriaLabel: string;
   onChange: (nextVal: number) => void;
+  disabled?: boolean;
   inputClassName?: string;
 }
 
@@ -138,32 +156,34 @@ export const TempStepper: React.FC<TempStepperProps> = ({
   ariaLabelPrefix,
   inputAriaLabel,
   onChange,
-  inputClassName = 'w-[62px]',
+  disabled = false,
+  inputClassName = 'w-[66px]',
 }) => (
-  <div className="flex shrink-0 items-center gap-1">
-    <button
-      type="button"
-      aria-label={`Scade ${ariaLabelPrefix}`}
-      onClick={() => onChange(round1(clamp(value - step, min, max)))}
-      className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+  <div className="flex shrink-0 items-center gap-1.5">
+    <HoldRepeatButton
+      label={`Scade ${ariaLabelPrefix}`}
+      disabled={disabled}
+      onStep={() => onChange(round1(clamp(value - step, min, max)))}
+      className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border text-base font-bold disabled:cursor-not-allowed disabled:opacity-50"
       style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
     >
       −
-    </button>
+    </HoldRepeatButton>
     <TempInput
       value={value}
       ariaLabel={inputAriaLabel}
+      disabled={disabled}
       onChange={onChange}
       className={inputClassName}
     />
-    <button
-      type="button"
-      aria-label={`Crește ${ariaLabelPrefix}`}
-      onClick={() => onChange(round1(clamp(value + step, min, max)))}
-      className="flex h-8 w-8 items-center justify-center rounded-lg border font-bold"
+    <HoldRepeatButton
+      label={`Crește ${ariaLabelPrefix}`}
+      disabled={disabled}
+      onStep={() => onChange(round1(clamp(value + step, min, max)))}
+      className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border text-base font-bold disabled:cursor-not-allowed disabled:opacity-50"
       style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
     >
       +
-    </button>
+    </HoldRepeatButton>
   </div>
 );

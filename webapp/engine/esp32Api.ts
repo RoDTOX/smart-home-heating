@@ -10,6 +10,7 @@ import type {
   ScheduleLevelName,
   ScheduleMode,
   ScheduleMoment,
+  SystemParams,
   ZoneAlgoHistory,
   ZoneHistoryPoint,
   ZoneState,
@@ -872,6 +873,46 @@ export function parseHist5dPoints(
   return aggregated;
 }
 
+export function resolveParamsFromSysCfg(
+  prevParams: SystemParams,
+  prevLoaded: boolean | undefined,
+  sysCfgJson: Record<string, unknown> | null,
+): { params: SystemParams; paramsLoaded: boolean } {
+  if (!sysCfgJson) {
+    return { params: prevParams, paramsLoaded: Boolean(prevLoaded) };
+  }
+  return {
+    paramsLoaded: true,
+    params: {
+      ...prevParams,
+      interlockDelay: Number(sysCfgJson.actuatorDelaySec ?? prevParams.interlockDelay),
+      overrun: Number(sysCfgJson.pumpOverrunSec ?? prevParams.overrun),
+      burnerMinRun: Number(sysCfgJson.burnerMinRunSec ?? prevParams.burnerMinRun),
+      burnerMinPause: Number(sysCfgJson.burnerMinPauseSec ?? prevParams.burnerMinPause),
+      frostTemp: Number(sysCfgJson.freezeProtectionTemp ?? prevParams.frostTemp),
+      sensorTimeout: Number(sysCfgJson.sensorTimeoutSec ?? prevParams.sensorTimeout),
+      hysteresis: Number(sysCfgJson.hysteresis ?? prevParams.hysteresis),
+      windowThreshold: Number(sysCfgJson.windowThreshold ?? prevParams.windowThreshold),
+      windowFloorPauseMin:
+        sysCfgJson.windowFloorPauseMin !== undefined
+          ? Math.max(5, Math.min(180, Math.round(Number(sysCfgJson.windowFloorPauseMin))))
+          : prevParams.windowFloorPauseMin,
+      hbInterval: Number(sysCfgJson.rfSafetyHeartbeatSec ?? prevParams.hbInterval),
+      boilerLinkHeartbeat: Boolean(sysCfgJson.rfSafetyHeartbeatEnabled ?? prevParams.boilerLinkHeartbeat),
+      openLoopBypass: Boolean(sysCfgJson.openLoopBypass ?? prevParams.openLoopBypass),
+      actuatorNormallyClosed: Boolean(sysCfgJson.actuatorNormallyClosed ?? prevParams.actuatorNormallyClosed),
+      pumpControlEnabled: Boolean(sysCfgJson.pumpControlEnabled ?? prevParams.pumpControlEnabled),
+      boilerRelayWired: Number(sysCfgJson.boilerLinkType ?? (prevParams.boilerRelayWired ? 1 : 0)) === 1,
+      gasPrice: Number(sysCfgJson.gasPrice ?? prevParams.gasPrice),
+      gasBillingDay:
+        sysCfgJson.gasBillingDay !== undefined
+          ? Math.max(1, Math.min(28, Math.round(Number(sysCfgJson.gasBillingDay))))
+          : prevParams.gasBillingDay,
+      gasFlameRate: Number(sysCfgJson.gasFlameRate ?? prevParams.gasFlameRate),
+    },
+  };
+}
+
 export async function fetchLiveSystemState(
   prev: HeatingSystemState,
   opts: {
@@ -937,6 +978,14 @@ export async function fetchLiveSystemState(
       sysCfgJson = await apiGet<Record<string, unknown>>('api/config/system');
     } catch {
       // optional
+    }
+  } else if (!opts.snapshot && prev.paramsLoaded === false && prev.zones.length > 0) {
+    // Self-heal on the next light poll after a transient api/config/system failure
+    // (skip the very first light paint and explicit snapshot-reuse calls)
+    try {
+      sysCfgJson = await apiGet<Record<string, unknown>>('api/config/system');
+    } catch {
+      // still unavailable; keep paramsLoaded=false
     }
   }
 
@@ -1111,35 +1160,7 @@ export async function fetchLiveSystemState(
         ? prev.events
         : [];
 
-  const params = sysCfgJson
-    ? {
-        ...prev.params,
-        interlockDelay: Number(sysCfgJson.actuatorDelaySec ?? prev.params.interlockDelay),
-        overrun: Number(sysCfgJson.pumpOverrunSec ?? prev.params.overrun),
-        burnerMinRun: Number(sysCfgJson.burnerMinRunSec ?? prev.params.burnerMinRun),
-        burnerMinPause: Number(sysCfgJson.burnerMinPauseSec ?? prev.params.burnerMinPause),
-        frostTemp: Number(sysCfgJson.freezeProtectionTemp ?? prev.params.frostTemp),
-        sensorTimeout: Number(sysCfgJson.sensorTimeoutSec ?? prev.params.sensorTimeout),
-        hysteresis: Number(sysCfgJson.hysteresis ?? prev.params.hysteresis),
-        windowThreshold: Number(sysCfgJson.windowThreshold ?? prev.params.windowThreshold),
-        windowFloorPauseMin:
-          sysCfgJson.windowFloorPauseMin !== undefined
-            ? Math.max(5, Math.min(180, Math.round(Number(sysCfgJson.windowFloorPauseMin))))
-            : prev.params.windowFloorPauseMin,
-        hbInterval: Number(sysCfgJson.rfSafetyHeartbeatSec ?? prev.params.hbInterval),
-        boilerLinkHeartbeat: Boolean(sysCfgJson.rfSafetyHeartbeatEnabled ?? prev.params.boilerLinkHeartbeat),
-        openLoopBypass: Boolean(sysCfgJson.openLoopBypass ?? prev.params.openLoopBypass),
-        actuatorNormallyClosed: Boolean(sysCfgJson.actuatorNormallyClosed ?? prev.params.actuatorNormallyClosed),
-        pumpControlEnabled: Boolean(sysCfgJson.pumpControlEnabled ?? prev.params.pumpControlEnabled),
-        boilerRelayWired: Number(sysCfgJson.boilerLinkType ?? (prev.params.boilerRelayWired ? 1 : 0)) === 1,
-        gasPrice: Number(sysCfgJson.gasPrice ?? prev.params.gasPrice),
-        gasBillingDay:
-          sysCfgJson.gasBillingDay !== undefined
-            ? Math.max(1, Math.min(28, Math.round(Number(sysCfgJson.gasBillingDay))))
-            : prev.params.gasBillingDay,
-        gasFlameRate: Number(sysCfgJson.gasFlameRate ?? prev.params.gasFlameRate),
-      }
-    : prev.params;
+  const { params, paramsLoaded } = resolveParamsFromSysCfg(prev.params, prev.paramsLoaded, sysCfgJson);
 
   const rawModeApi = String(sJson.scheduleMode ?? '').toLowerCase();
   const rawMode: ScheduleMode =
@@ -1431,6 +1452,7 @@ export async function fetchLiveSystemState(
       })(),
     },
     params,
+    paramsLoaded,
     dtcs,
     events,
     schedule: {

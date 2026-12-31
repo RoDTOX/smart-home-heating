@@ -23,7 +23,7 @@ export function loadCachedLiveState(): HeatingSystemState | null {
     const parsed = JSON.parse(raw) as { savedAt?: number; state?: HeatingSystemState };
     if (!parsed?.savedAt || Date.now() - parsed.savedAt > LIVE_CACHE_TTL_MS) return null;
     if (!parsed.state || !Array.isArray(parsed.state.zones) || parsed.state.zones.length === 0) return null;
-    return parsed.state;
+    return { ...parsed.state, paramsLoaded: false };
   } catch {
     return null;
   }

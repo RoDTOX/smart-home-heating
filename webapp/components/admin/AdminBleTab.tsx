@@ -73,6 +73,7 @@ export function formatSensorKeyStatus(
 interface AdminBleTabProps {
   state: HeatingSystemState;
   techMode: boolean;
+  readOnly?: boolean;
   bleTypeFilter: 'all' | 'open' | 'mi3mini' | 'mi_other';
   setBleTypeFilter: (v: 'all' | 'open' | 'mi3mini' | 'mi_other') => void;
   filteredBleSensors: BleSensorInfo[];
@@ -114,6 +115,7 @@ interface AdminBleTabProps {
 export const AdminBleTab: React.FC<AdminBleTabProps> = ({
   state,
   techMode,
+  readOnly = false,
   bleTypeFilter,
   setBleTypeFilter,
   filteredBleSensors,
@@ -187,8 +189,9 @@ export const AdminBleTab: React.FC<AdminBleTabProps> = ({
           </button>
           <button
             type="button"
+            disabled={readOnly}
             onClick={triggerBleScan}
-            className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1 text-xs font-semibold"
+            className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
           >
             <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isBleScanning ? 'animate-spin' : ''}`} />
@@ -244,9 +247,10 @@ export const AdminBleTab: React.FC<AdminBleTabProps> = ({
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <select
                     aria-label={`Asociază senzor ${s.name} la zonă`}
+                    disabled={readOnly}
                     value={s.zoneId > 0 ? String(s.zoneId) : ''}
                     onChange={(e) => handleAssignSensorToZone(s.mac, e.target.value)}
-                    className="min-h-[28px] max-w-[130px] rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold"
+                    className="min-h-[28px] max-w-[130px] rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                     style={{
                       background: 'var(--surface)',
                       borderColor: s.zoneId > 0 ? 'var(--ok)' : 'var(--border)',
@@ -353,9 +357,10 @@ export const AdminBleTab: React.FC<AdminBleTabProps> = ({
                   <td className="whitespace-nowrap px-2 py-2.5">
                     <select
                       aria-label={`Asociază senzor ${s.name} la zonă`}
+                      disabled={readOnly}
                       value={s.zoneId > 0 ? String(s.zoneId) : ''}
                       onChange={(e) => handleAssignSensorToZone(s.mac, e.target.value)}
-                      className="min-h-[28px] max-w-[140px] rounded-md border px-1.5 py-0.5 text-[11px] font-semibold"
+                      className="min-h-[28px] max-w-[140px] rounded-md border px-1.5 py-0.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                       style={{
                         background: 'var(--elev)',
                         borderColor: s.zoneId > 0 ? 'var(--ok)' : 'var(--border)',
@@ -430,10 +435,10 @@ export const AdminBleTab: React.FC<AdminBleTabProps> = ({
             />
             <button
               type="button"
-              disabled={bkBusy}
+              disabled={readOnly || bkBusy}
               onClick={() => void handleSaveSingleBindkey()}
-              className="rounded-lg px-3 py-1.5 text-xs font-bold sm:col-span-2"
-              style={{ background: 'var(--ok)', color: 'var(--ok-fg)', opacity: bkBusy ? 0.6 : 1 }}
+              className="rounded-lg px-3 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-2"
+              style={{ background: 'var(--ok)', color: 'var(--ok-fg)' }}
             >
               Salvează
             </button>
@@ -453,10 +458,10 @@ export const AdminBleTab: React.FC<AdminBleTabProps> = ({
             />
             <button
               type="button"
-              disabled={bkBusy || !bkBatch.trim()}
+              disabled={readOnly || bkBusy || !bkBatch.trim()}
               onClick={() => void handleImportBindkeys()}
-              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold"
-              style={{ background: 'var(--surface)', borderColor: 'var(--border)', opacity: bkBusy ? 0.6 : 1 }}
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
             >
               <Upload className="h-3.5 w-3.5" />
               <span>Importă toate</span>
@@ -488,9 +493,9 @@ export const AdminBleTab: React.FC<AdminBleTabProps> = ({
                     <button
                       type="button"
                       aria-label={`Șterge cheia pentru ${mac}`}
-                      disabled={bkBusy}
+                      disabled={readOnly || bkBusy}
                       onClick={() => void handleDeleteBindkey(mac)}
-                      className="opacity-70 hover:opacity-100"
+                      className="opacity-70 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-35"
                       style={{ color: 'var(--danger)' }}
                     >
                       <Trash2 className="h-3 w-3" />
@@ -527,8 +532,9 @@ export const AdminBleTab: React.FC<AdminBleTabProps> = ({
             <button
               type="button"
               aria-pressed={state.boiler.autoMode}
+              disabled={readOnly}
               onClick={() => onToggleAutoMode(true)}
-              className="sh-spring-tap min-h-[36px] rounded-[10px] px-3 py-1 text-xs font-semibold"
+              className="sh-spring-tap min-h-[36px] rounded-[10px] px-3 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
               style={
                 state.boiler.autoMode
                   ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
@@ -540,8 +546,9 @@ export const AdminBleTab: React.FC<AdminBleTabProps> = ({
             <button
               type="button"
               aria-pressed={!state.boiler.autoMode}
+              disabled={readOnly}
               onClick={() => onToggleAutoMode(false)}
-              className="sh-spring-tap min-h-[36px] rounded-[10px] px-3 py-1 text-xs font-semibold"
+              className="sh-spring-tap min-h-[36px] rounded-[10px] px-3 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
               style={
                 !state.boiler.autoMode
                   ? { background: 'var(--warn)', color: 'var(--warn-fg)' }
@@ -578,7 +585,7 @@ export const AdminBleTab: React.FC<AdminBleTabProps> = ({
               </div>
               <button
                 type="button"
-                disabled={state.boiler.autoMode}
+                disabled={readOnly || state.boiler.autoMode}
                 onClick={() => onManualRelayToggle(z.id)}
                 className="font-mono-tabular min-h-[34px] shrink-0 rounded-lg px-3 py-1 text-xs font-bold disabled:opacity-45"
                 style={

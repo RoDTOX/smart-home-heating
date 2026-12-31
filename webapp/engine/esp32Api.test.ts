@@ -15,6 +15,7 @@ import {
   readPointZoneTemp,
   refreshWeather,
   resolveOtaDisplay,
+  resolveParamsFromSysCfg,
   VALVE_BIT_BY_ZONE,
   type OtaPullStatus,
 } from './esp32Api';
@@ -454,4 +455,38 @@ test('formatHardwareLogEntry preserves command source and defaults older entries
   assert.equal(formatHardwareLogEntry({ ...base, source: 'auto' }, []).source, 'auto');
   assert.equal(formatHardwareLogEntry({ ...base }, []).source, 'auto');
   assert.equal(formatHardwareLogEntry({ ...base, source: 'unexpected' }, []).source, 'auto');
+});
+
+test('resolveParamsFromSysCfg keeps paramsLoaded false until api/config/system succeeds (PB-145)', () => {
+  const seed = createLiveSeedState();
+  assert.equal(seed.paramsLoaded, false);
+
+  // Failed initial config fetch keeps paramsLoaded false and preserves seed params
+  const miss = resolveParamsFromSysCfg(seed.params, seed.paramsLoaded, null);
+  assert.equal(miss.paramsLoaded, false);
+  assert.deepEqual(miss.params, seed.params);
+
+  // Successful config fetch maps fields and flips paramsLoaded true
+  const hit = resolveParamsFromSysCfg(seed.params, miss.paramsLoaded, {
+    actuatorDelaySec: 210,
+    windowThreshold: 1.4,
+    windowFloorPauseMin: 45,
+    gasPrice: 3.75,
+    gasBillingDay: 15,
+    boilerLinkType: 1,
+    pumpControlEnabled: true,
+  });
+  assert.equal(hit.paramsLoaded, true);
+  assert.equal(hit.params.interlockDelay, 210);
+  assert.equal(hit.params.windowThreshold, 1.4);
+  assert.equal(hit.params.windowFloorPauseMin, 45);
+  assert.equal(hit.params.gasPrice, 3.75);
+  assert.equal(hit.params.gasBillingDay, 15);
+  assert.equal(hit.params.boilerRelayWired, true);
+  assert.equal(hit.params.pumpControlEnabled, true);
+
+  // Subsequent light polls without sysCfgJson preserve paramsLoaded true and mapped values
+  const light = resolveParamsFromSysCfg(hit.params, hit.paramsLoaded, null);
+  assert.equal(light.paramsLoaded, true);
+  assert.equal(light.params.windowThreshold, 1.4);
 });

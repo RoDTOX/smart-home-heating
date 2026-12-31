@@ -327,6 +327,7 @@ export interface HeatingSystemState {
   simSpeed: 1 | 10 | 60;
   boardRelayCount: 2 | 4 | 6 | 8;
   params: SystemParams;
+  paramsLoaded?: boolean;
   zones: ZoneState[];
   bleSensors: BleSensorInfo[];
   bleSearching?: boolean;

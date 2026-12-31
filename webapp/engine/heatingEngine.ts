@@ -285,6 +285,7 @@ export function createInitialSystemState(): HeatingSystemState {
     simSpeed: 1,
     boardRelayCount: 4,
     params: { ...DEFAULT_PARAMS },
+    paramsLoaded: true,
     zones,
     bleSensors: [
       {

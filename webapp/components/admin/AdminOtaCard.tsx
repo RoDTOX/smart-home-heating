@@ -14,6 +14,7 @@ interface AdminOtaCardProps {
   fallbackFwVersion?: string;
   fallbackUiVersion?: string;
   liveMode: boolean;
+  disabled?: boolean;
   isCloudMode: boolean;
   techMode: boolean;
   onOtaCheck?: () => void;
@@ -29,6 +30,7 @@ export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
   fallbackFwVersion,
   fallbackUiVersion,
   liveMode,
+  disabled = false,
   isCloudMode,
   techMode,
   onOtaCheck,
@@ -101,7 +103,7 @@ export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
           {onOtaCheck && (
             <button
               type="button"
-              disabled={!liveMode || isChecking || otaStatus?.state === 'downloading' || otaStatus?.state === 'waiting_boiler_off'}
+              disabled={disabled || !liveMode || isChecking || otaStatus?.state === 'downloading' || otaStatus?.state === 'waiting_boiler_off'}
               onClick={onOtaCheck}
               className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold whitespace-nowrap disabled:opacity-50"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
@@ -114,6 +116,7 @@ export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
             <button
               type="button"
               disabled={
+                disabled ||
                 !liveMode ||
                 otaInstallingPending ||
                 otaStatus?.state === 'checking' ||
@@ -201,7 +204,7 @@ export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
             role="switch"
             aria-checked={otaStatus.checkEnabled}
             aria-label="Verificare automată la 10 min"
-            disabled={!liveMode}
+            disabled={disabled || !liveMode}
             onClick={() => onOtaToggleEnabled(!otaStatus.checkEnabled)}
             className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50"
             style={{
@@ -234,7 +237,7 @@ export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
             role="switch"
             aria-checked={otaStatus.autoInstall !== false}
             aria-label="Instalare automată FW și UI"
-            disabled={!liveMode || !otaStatus.checkEnabled}
+            disabled={disabled || !liveMode || !otaStatus.checkEnabled}
             onClick={() => onOtaToggleAutoInstall(otaStatus.autoInstall === false)}
             className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50"
             style={{
