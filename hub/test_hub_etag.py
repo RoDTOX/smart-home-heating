@@ -87,7 +87,7 @@ class HubEtagAndSplitUiTests(unittest.TestCase):
         self.assertEqual(body, esp_gz)
         self.assertEqual(hdrs.get("Cache-Control"), "no-cache")
         self.assertEqual(hdrs.get("Vary"), "Accept-Encoding")
-        self.assertTrue(hdrs.get("ETag", "").startswith('"'))
+        self.assertTrue(hdrs.get("ETag", "").startswith('W/"'))
 
         (self.ota_dir / "cloud-index.html.gz").write_bytes(cloud_gz)
         code, hdrs_cloud, body_cloud = self._get("/")
@@ -103,7 +103,8 @@ class HubEtagAndSplitUiTests(unittest.TestCase):
         v1 = _make_gz("cloud-v1")
         v2 = _make_gz("cloud-v2-changed")
         (self.ota_dir / "cloud-index.html.gz").write_bytes(v1)
-        expected_etag = f'"{hashlib.sha256(v1).hexdigest()[:16]}"'
+        raw_hex = hashlib.sha256(v1).hexdigest()[:16]
+        expected_etag = f'W/"{raw_hex}"'
 
         code, hdrs, body = self._get("/")
         self.assertEqual(code, 200)
@@ -112,7 +113,7 @@ class HubEtagAndSplitUiTests(unittest.TestCase):
 
         for inm in (
             expected_etag,
-            f"W/{expected_etag}",
+            f'"{raw_hex}"',
             f'"0000000000000000", {expected_etag}',
             "*",
         ):

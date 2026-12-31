@@ -80,7 +80,7 @@ def compute_file_etag(path: Path) -> str:
             if not chunk:
                 break
             h.update(chunk)
-    etag = f'"{h.hexdigest()[:16]}"'
+    etag = f'W/"{h.hexdigest()[:16]}"'
     with _ETAG_CACHE_LOCK:
         _ETAG_CACHE[key] = (stamp[0], stamp[1], etag)
     return etag
