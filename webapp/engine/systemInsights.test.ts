@@ -193,3 +193,71 @@ test('stale state returns only the temporary unavailable notice', () => {
   assert.equal(items[0].id, 'stale');
   assert.equal(items[0].severity, 'watch');
 });
+
+test('PB-153: house-wide recovery after Away suppresses slow-zone spam', () => {
+  const s = makeHealthyState();
+  s.boiler.on = true;
+  s.boiler.currentBurnSec = 480; // 8 min burn after returning from Away
+  s.zones = s.zones.map((z, idx) => ({
+    ...z,
+    targetTemp: 22.5,
+    currentTemp: 19.3 + idx * 0.5, // all >= 2.2 C below target
+    duty: 1.0,
+    runtimeTodaySec: 6 * 3600, // cumulative overnight runtime
+  }));
+  const items = computeSystemInsights(s, false);
+  assert.equal(items.some((i) => i.id.startsWith('slow-zone')), false);
+});
+
+test('PB-153: multi-zone slow heat-up, active windows, and long airings group into one card per category', () => {
+  const s = makeHealthyState();
+  const nowSec = Math.floor(Date.now() / 1000);
+  s.zones = s.zones.map((z) => ({
+    ...z,
+    targetTemp: 22.5,
+    currentTemp: 22.0, // delta 0.5 C (not deep recovery)
+    duty: 1.0,
+    runtimeTodaySec: 5 * 3600,
+    windowDetected: z.id === 2 || z.id === 3,
+    lastWindowEpoch: nowSec - 3600,
+    lastWindowDurationSec: z.id === 1 || z.id === 2 ? 2100 : 300,
+  }));
+  const items = computeSystemInsights(s, false);
+  assert.equal(items.filter((i) => i.id.startsWith('slow-zone')).length, 1);
+  assert.equal(items.find((i) => i.id === 'slow-zones')?.badge, 'Z1, Z2, Z3');
+  assert.equal(items.filter((i) => i.id.startsWith('window-active')).length, 1);
+  assert.equal(items.find((i) => i.id === 'window-active-multi')?.badge, 'Z2, Z3 · Geam');
+  // Z2 has an active window, so long airing only reports Z1 (no overlap on Z2)
+  assert.equal(items.filter((i) => i.id.startsWith('window-long')).length, 1);
+  assert.equal(items.find((i) => i.id === 'window-long-1')?.badge, 'Z1 · Aerisire');
+
+  // With no active windows, Z1 and Z2 long airings group into one window-long-multi card
+  s.zones = s.zones.map((z) => ({ ...z, windowDetected: false }));
+  const groupedLong = computeSystemInsights(s, false);
+  assert.equal(groupedLong.filter((i) => i.id.startsWith('window-long')).length, 1);
+  assert.equal(groupedLong.find((i) => i.id === 'window-long-multi')?.badge, 'Z1, Z2 · Aerisire');
+});
+
+test('PB-153: stabilizeSystemInsights drops cleared window-active alerts immediately', () => {
+  const winActive = {
+    id: 'window-active-2',
+    severity: 'watch' as const,
+    category: 'window' as const,
+    title: 'Geam deschis Z2',
+    detail: 'alert',
+    priority: 88,
+  };
+  const winLong = {
+    id: 'window-long-2',
+    severity: 'tip' as const,
+    category: 'window' as const,
+    title: 'Aerisire lungă Z2',
+    detail: '32 min',
+    priority: 55,
+  };
+  const t0 = 1_000_000;
+  const first = stabilizeSystemInsights([winActive], [], t0, 600_000);
+  const next = stabilizeSystemInsights([winLong], first.nextEntries, t0 + 60_000, 600_000);
+  assert.equal(next.items.some((i) => i.id === 'window-active-2'), false);
+  assert.equal(next.items.some((i) => i.id === 'window-long-2'), true);
+});

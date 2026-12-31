@@ -54,13 +54,26 @@ export function stabilizeSystemInsights(
 
   const currentIds = new Set(current.map((i) => i.id));
   const currentHasAlert = current.some((i) => i.severity === 'action' || i.severity === 'watch');
+  const currentHasSlow = current.some((i) => i.id.startsWith('slow-zone'));
+  const currentHasLongWin = current.some((i) => i.id.startsWith('window-long'));
+  const currentHasAnyActiveWin = current.some((i) => i.id.startsWith('window-active'));
   const retained: InsightStabilityEntry[] = [];
 
   for (const entry of prevEntries) {
-    if (currentIds.has(entry.insight.id)) continue;
-    if (entry.insight.severity === 'positive' || entry.insight.id === 'stale') continue;
+    const eid = entry.insight.id;
+    if (currentIds.has(eid)) continue;
+    if (entry.insight.severity === 'positive' || eid === 'stale') continue;
+    // PB-153: never hold cleared window-active alerts in the 10-min cache (avoids ghost overlap with window-long)
+    if (eid.startsWith('window-active')) continue;
+    // Drop old single/grouped cards from the same family when replaced by current card(s)
+    if (currentHasSlow && eid.startsWith('slow-zone')) continue;
+    if (currentHasLongWin && eid.startsWith('window-long')) continue;
+    if (eid.startsWith('window-long') && currentHasAnyActiveWin) {
+      if (currentIds.has('window-active-multi')) continue;
+      const zid = eid.replace('window-long-', '');
+      if (currentIds.has(`window-active-${zid}`)) continue;
+    }
     if (nowMs - entry.lastSeenMs >= 0 && nowMs - entry.lastSeenMs <= holdMs) {
-      // Never retain an obsolete positive/resolved item, and drop slow-zone if DTC-202 took over via explicit caller list
       retained.push(entry);
     }
   }
@@ -165,9 +178,22 @@ export function computeSystemInsights(
   const nowSec = Date.now() / 1000;
   const round2 = (v: number) => Math.round(v * 100) / 100;
 
-  // Rule 1 — Slow heat-up / stagnation per enabled online zone
+  // Rule 1 — Slow heat-up / stagnation per enabled online zone (grouped when 2+ zones match, PB-153)
   // Skip zones that already have an active DTC-202 so Stare sistem owns that fault without duplication.
-  // Avoid instantaneous `valveOpen` gating so TPI pause cycles do not make the insight flicker.
+  // Suppress false positives during house-wide setback/Away recovery (runtimeTodaySec includes overnight cycles).
+  const recoveryZones = enabledOnlineZones.filter((z) => round2(z.targetTemp - z.currentTemp) >= 1.5);
+  const currentBurnSec = state.boiler.currentBurnSec ?? 0;
+  const isHouseRecovery =
+    enabledOnlineZones.length >= 2 &&
+    recoveryZones.length === enabledOnlineZones.length &&
+    currentBurnSec < 7200;
+
+  interface SlowZoneMatch {
+    zone: ZoneState;
+    stagnating: boolean;
+  }
+  const slowMatches: SlowZoneMatch[] = [];
+
   for (const zone of enabledOnlineZones) {
     if (zone.windowOpen) continue;
     const hasDtc202 = matchesDtcZone(zone, 'DTC-202', state);
@@ -179,16 +205,26 @@ export function computeSystemInsights(
     if (delta < 0.3) continue;
 
     const eta = computeHeatUpEta(zone, state.weather.temp);
-    const isLongHighDuty =
-      zone.duty >= 0.85 && (eta.minutes >= 180 || zone.runtimeTodaySec >= 10800);
-    const isLongUnderTarget = zone.runtimeTodaySec >= 14400;
-
-    if (!eta.stagnating && !isLongHighDuty && !isLongUnderTarget) {
-      continue;
+    if (isHouseRecovery) {
+      if (!(eta.stagnating && currentBurnSec >= 3600)) continue;
+    } else if (delta >= 1.5) {
+      // Deep individual recovery (slab inertia takes 3-8h): require stagnation or >=2h continuous burn
+      if (!eta.stagnating && !(zone.duty >= 0.85 && currentBurnSec >= 7200)) continue;
+    } else {
+      const isLongHighDuty =
+        zone.duty >= 0.85 && (eta.minutes >= 180 || zone.runtimeTodaySec >= 10800);
+      const isLongUnderTarget = zone.runtimeTodaySec >= 14400;
+      if (!eta.stagnating && !isLongHighDuty && !isLongUnderTarget) {
+        continue;
+      }
     }
 
     slowZoneIds.add(zone.id);
-    const stagnating = eta.stagnating;
+    slowMatches.push({ zone, stagnating: eta.stagnating });
+  }
+
+  if (slowMatches.length === 1) {
+    const { zone, stagnating } = slowMatches[0];
     const detailParts = [`${zone.currentTemp.toFixed(1)}° → ${zone.targetTemp.toFixed(1)}°`];
     if (zone.runtimeTodaySec > 0) {
       detailParts.push(`${formatDurationRo(zone.runtimeTodaySec)} azi`);
@@ -214,6 +250,33 @@ export function computeSystemInsights(
         ? `Z${zone.id} (${zone.name}) stagnează sub țintă`
         : `Z${zone.id} (${zone.name}) încălzește lent`,
       detail: `${detailParts.join(' · ')}. Camera câștigă greu temperatură în raport cu timpul de funcționare.`,
+      checks,
+      priority: 95,
+    });
+  } else if (slowMatches.length >= 2) {
+    const names = slowMatches.map((m) => `Z${m.zone.id}`).join(', ');
+    const allStagnating = slowMatches.every((m) => m.stagnating);
+    const perZone = slowMatches
+      .map((m) => `Z${m.zone.id}: ${m.zone.currentTemp.toFixed(1)}°→${m.zone.targetTemp.toFixed(1)}°`)
+      .join(' · ');
+    const outdoorPart = state.weather.valid ? ` · afară ${state.weather.temp.toFixed(1)}°C` : '';
+    const checks = [
+      'Verifică geamuri întredeschise sau uși spre hol rece',
+      'Verifică debitmetrele și cursa actuatoarelor pe distribuitor',
+      state.weather.valid && state.weather.temp <= 2
+        ? 'La temperaturi scăzute afară, crește ușor temperatura turului la centrală (+2–3°C)'
+        : 'Verifică echilibrarea hidraulică sau temperatura setată pe turul centralei',
+    ];
+
+    insights.push({
+      id: 'slow-zones',
+      severity: 'action',
+      category: 'thermal',
+      badge: names,
+      title: allStagnating
+        ? `${names} stagnează sub țintă`
+        : `${names} încălzesc lent`,
+      detail: `${perZone}${outdoorPart}. Camerele câștigă greu temperatură în raport cu timpul de funcționare.`,
       checks,
       priority: 95,
     });
@@ -244,38 +307,76 @@ export function computeSystemInsights(
     }
   }
 
-  // Rule 3 — Active open window or recent prolonged airing
-  for (const zone of state.zones) {
-    if (!zone.enabled) continue;
-    if (zone.windowOpen || zone.windowDetected) {
-      insights.push({
-        id: `window-active-${zone.id}`,
-        severity: 'watch',
-        category: 'window',
-        badge: `Z${zone.id} · ${zone.name}`,
-        title: `Geam deschis detectat în Z${zone.id} (${zone.name})`,
-        detail: zone.windowOpen
-          ? 'Vana camerei este pusă temporar pe pauză pentru a evita pierderile de căldură.'
-          : `Scădere bruscă de temperatură detectată. La încălzirea în pardoseală, vana se oprește doar dacă geamul rămâne deschis peste ${state.params.windowFloorPauseMin} min.`,
-        priority: 88,
-      });
-    } else if (
-      zone.lastWindowEpoch &&
-      nowSec - zone.lastWindowEpoch >= 0 &&
-      nowSec - zone.lastWindowEpoch < 43200 &&
-      (zone.lastWindowDurationSec ?? 0) >= 900
-    ) {
-      const mins = Math.round((zone.lastWindowDurationSec ?? 0) / 60);
-      insights.push({
-        id: `window-long-${zone.id}`,
-        severity: 'tip',
-        category: 'window',
-        badge: `Z${zone.id} · Aerisire`,
-        title: `Aerisire lungă în Z${zone.id} (${zone.name})`,
-        detail: `Ultima aerisire a durat ~${mins} min. Peste 15 min se răcește șapa pardoselii și crește consumul de recuperare — recomandat 5–10 min de aerisire intensă.`,
-        priority: 55,
-      });
-    }
+  // Rule 3 — Active open window or recent prolonged airing (grouped when 2+ zones match, PB-153)
+  const activeWinZones = state.zones.filter(
+    (z) => z.enabled && (z.windowOpen || z.windowDetected),
+  );
+  const activeWinIds = new Set(activeWinZones.map((z) => z.id));
+  const longWinZones = state.zones.filter(
+    (z) =>
+      z.enabled &&
+      !activeWinIds.has(z.id) &&
+      z.lastWindowEpoch &&
+      nowSec - z.lastWindowEpoch >= 0 &&
+      nowSec - z.lastWindowEpoch < 21600 &&
+      (z.lastWindowDurationSec ?? 0) >= 1200,
+  );
+
+  if (activeWinZones.length === 1) {
+    const zone = activeWinZones[0];
+    insights.push({
+      id: `window-active-${zone.id}`,
+      severity: 'watch',
+      category: 'window',
+      badge: `Z${zone.id} · ${zone.name}`,
+      title: `Geam deschis detectat în Z${zone.id} (${zone.name})`,
+      detail: zone.windowOpen
+        ? 'Vana camerei este pusă temporar pe pauză pentru a evita pierderile de căldură.'
+        : `Scădere bruscă de temperatură detectată. La încălzirea în pardoseală, vana se oprește doar dacă geamul rămâne deschis peste ${state.params.windowFloorPauseMin} min.`,
+      priority: 88,
+    });
+  } else if (activeWinZones.length >= 2) {
+    const names = activeWinZones.map((z) => `Z${z.id}`).join(', ');
+    const anyPaused = activeWinZones.some((z) => z.windowOpen);
+    insights.push({
+      id: 'window-active-multi',
+      severity: 'watch',
+      category: 'window',
+      badge: `${names} · Geam`,
+      title: `Geam deschis detectat (${names})`,
+      detail: anyPaused
+        ? 'Vanele afectate sunt puse temporar pe pauză sau în alertă pentru a limita pierderile de căldură.'
+        : `Scădere bruscă de temperatură detectată. La încălzirea în pardoseală, vanele se opresc doar dacă geamul rămâne deschis peste ${state.params.windowFloorPauseMin} min.`,
+      priority: 88,
+    });
+  }
+
+  if (longWinZones.length === 1) {
+    const zone = longWinZones[0];
+    const mins = Math.round((zone.lastWindowDurationSec ?? 0) / 60);
+    insights.push({
+      id: `window-long-${zone.id}`,
+      severity: 'tip',
+      category: 'window',
+      badge: `Z${zone.id} · Aerisire`,
+      title: `Aerisire lungă în Z${zone.id} (${zone.name})`,
+      detail: `Ultima aerisire a durat ~${mins} min. Peste 15–20 min se răcește șapa pardoselii și crește consumul de recuperare — recomandat 5–10 min de aerisire intensă.`,
+      priority: 55,
+    });
+  } else if (longWinZones.length >= 2) {
+    const names = longWinZones.map((z) => `Z${z.id}`).join(', ');
+    const durations = longWinZones
+      .map((z) => `Z${z.id}: ~${Math.round((z.lastWindowDurationSec ?? 0) / 60)} min`)
+      .join(' · ');
+    insights.push({
+      id: 'window-long-multi',
+      severity: 'tip',
+      category: 'window',
+      badge: `${names} · Aerisire`,
+      title: `Aerisire prelungită (${names})`,
+      detail: `Ultimele aerisiri: ${durations}. Peste 15–20 min se răcește șapa pardoselii și crește consumul — recomandat 5–10 min de aerisire intensă.`,
+      priority: 55,
+    });
   }
 
   // Rule 4 — Cold snap advisory (stable across TPI pauses)
