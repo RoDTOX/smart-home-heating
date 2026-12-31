@@ -348,8 +348,9 @@ export function computePreHeatLeadMinutes(outdoorTemp: number, weatherValid: boo
 }
 
 export function formatEtaRo(minutes: number): string {
-  const m = Math.max(1, Math.round(minutes));
-  if (m > 720) return '> 12 h';
+  const raw = Math.max(1, Math.round(minutes));
+  if (raw > 720) return '> 12 h';
+  const m = raw >= 20 ? Math.round(raw / 5) * 5 : raw;
   if (m < 60) return `~${m} min`;
   const h = Math.floor(m / 60);
   const rem = m % 60;
@@ -357,39 +358,87 @@ export function formatEtaRo(minutes: number): string {
 }
 
 /**
- * Estimates real observed heating rate (°C/h) from hourly 24h telemetry (works in both Cloud and LAN).
- * Also detects recent stagnation (2+ consecutive hours at >=70% duty with <=0.03 °C net rise).
+ * Estimates real observed heating rate (°C/h) from completed hourly 24h telemetry (works in both Cloud and LAN).
+ * Uses a recency-weighted median (resistant to midday recovery outliers and survivorship bias) and excludes
+ * the trailing incomplete hour so ETA never jumps at top-of-hour boundaries.
+ * Also detects recent stagnation (2+ consecutive completed hours at >=70% duty with <=0.03 °C net rise).
  */
 export function estimateObservedHeatRate(
-  history24h?: ReadonlyArray<Pick<ZoneHistoryPoint, 'temp' | 'valve'>>,
+  history24h?: ReadonlyArray<Pick<ZoneHistoryPoint, 'temp' | 'valve' | 'isPartialHour' | 'elapsedMinutes'>>,
 ): { rateDegPerHour: number | null; stagnating: boolean } {
   if (!history24h || history24h.length < 2) {
     return { rateDegPerHour: null, stagnating: false };
   }
-  const n = history24h.length;
-  let weightedSum = 0;
-  let weightTotal = 0;
+  const completed =
+    history24h[history24h.length - 1].isPartialHour === true &&
+    (history24h[history24h.length - 1].elapsedMinutes ?? 0) < 45
+      ? history24h.slice(0, -1)
+      : history24h;
+  const n = completed.length;
+  if (n < 2) {
+    return { rateDegPerHour: null, stagnating: false };
+  }
+
+  const samples: Array<{ rate: number; weight: number; positive: boolean; isRecent6: boolean }> = [];
   for (let i = 1; i < n; i++) {
-    const prev = history24h[i - 1];
-    const curr = history24h[i];
+    const prev = completed[i - 1];
+    const curr = completed[i];
     if (!Number.isFinite(prev.temp) || !Number.isFinite(curr.temp) || prev.temp <= 1 || curr.temp <= 1) continue;
     const duty = Math.max(prev.valve ?? 0, curr.valve ?? 0);
-    if (duty < 0.4) continue;
     const delta = curr.temp - prev.temp;
-    if (delta > 0.02 && delta < 3.0) {
-      const normalizedRate = delta / Math.max(0.5, Math.min(1, duty));
-      const recencyWeight = i >= n - 6 ? 2.0 : 1.0;
-      weightedSum += normalizedRate * recencyWeight;
-      weightTotal += recencyWeight;
+    const isRecent6 = i >= n - 6;
+    const recencyWeight = i >= n - 3 ? 2.0 : 1.0;
+    if (duty >= 0.4 && delta > 0.02 && delta < 3.0) {
+      samples.push({
+        rate: delta / Math.max(0.5, Math.min(1, duty)),
+        weight: recencyWeight,
+        positive: true,
+        isRecent6,
+      });
+    } else if (duty >= 0.85 && delta >= -0.02 && delta <= 0.02) {
+      samples.push({
+        rate: 0,
+        weight: 1.0,
+        positive: false,
+        isRecent6,
+      });
     }
   }
-  const rateDegPerHour = weightTotal > 0 ? weightedSum / weightTotal : null;
+
+  let rateDegPerHour: number | null = null;
+  const allPos = samples.filter((s) => s.positive);
+  if (allPos.length > 0) {
+    const recentPos = samples.filter((s) => s.isRecent6 && s.positive);
+    const pool =
+      recentPos.length >= 2
+        ? samples.filter((s) => s.isRecent6)
+        : allPos.length >= 2
+          ? samples
+          : allPos;
+    const sorted = [...pool].sort((a, b) => a.rate - b.rate);
+    const totalWeight = sorted.reduce((acc, s) => acc + s.weight, 0);
+    let running = 0;
+    let medianRate = sorted[sorted.length - 1].rate;
+    for (const s of sorted) {
+      running += s.weight;
+      if (running >= totalWeight / 2) {
+        medianRate = s.rate;
+        break;
+      }
+    }
+    if (medianRate > 0) {
+      rateDegPerHour = medianRate;
+    } else {
+      const poolPos = pool.filter((s) => s.positive);
+      rateDegPerHour = poolPos.length > 0 ? Math.min(...poolPos.map((s) => s.rate)) : null;
+    }
+  }
 
   let stagnating = false;
   if (n >= 3) {
-    const a = history24h[n - 3];
-    const b = history24h[n - 2];
-    const c = history24h[n - 1];
+    const a = completed[n - 3];
+    const b = completed[n - 2];
+    const c = completed[n - 1];
     const hot = (a.valve ?? 0) >= 0.7 && (b.valve ?? 0) >= 0.7 && (c.valve ?? 0) >= 0.7;
     if (hot && a.temp > 1 && c.temp > 1 && c.temp - a.temp <= 0.03) {
       stagnating = true;
@@ -400,7 +449,7 @@ export function estimateObservedHeatRate(
 
 export function computeHeatUpEta(
   zone: Pick<ZoneState, 'currentTemp' | 'targetTemp' | 'heatRateDegPerHour' | 'heatRateLearned'> & {
-    history24h?: ReadonlyArray<Pick<ZoneHistoryPoint, 'temp' | 'valve'>>;
+    history24h?: ReadonlyArray<Pick<ZoneHistoryPoint, 'temp' | 'valve' | 'isPartialHour' | 'elapsedMinutes'>>;
     heatingType?: string;
   },
   outdoorTemp: number,

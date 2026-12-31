@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { formatEtaRo } from './tpiMath';
 import {
   addZone,
   applyConfigImport,
@@ -312,4 +313,60 @@ test('computeHeatUpEta uses observed 24h heating slope and detects stagnation wh
   // 0.4 C / 0.15 C/h = 160 min (~2 h 40 min), NOT stuck at 96 min (0.25 C/h floor)
   assert.equal(eta.minutes, 160);
   assert.equal(eta.label, '~2 h 40 min până la țintă');
+});
+
+test('PB-154: ETA ignores trailing partial hour, resists midday recovery outliers, adapts to recalibration, and rounds cleanly', () => {
+  // Real Olari16 Z1 24h curve: midday recovery outlier (18.28 -> 20.05 = +1.77 C/h), flat stall 18->19, slow evening climb
+  const completedHistory = [
+    { temp: 18.28, valve: 1 },
+    { temp: 20.05, valve: 1 },
+    { temp: 20.51, valve: 1 },
+    { temp: 20.94, valve: 1 },
+    { temp: 21.21, valve: 1 },
+    { temp: 21.52, valve: 1 },
+    { temp: 21.52, valve: 1 }, // stalled hour at 100% duty
+    { temp: 21.78, valve: 1 }, // +0.26
+    { temp: 21.97, valve: 1 }, // +0.19
+    { temp: 22.12, valve: 1 }, // +0.15
+  ];
+
+  const base = computeHeatUpEta(
+    { currentTemp: 22.2, targetTemp: 22.5, heatRateDegPerHour: 0, heatRateLearned: false, history24h: completedHistory },
+    0.4,
+  );
+  // Weighted median over last 6 completed transitions [0, 0.15, 0.19, 0.26, 0.27, 0.31] is 0.19 C/h -> ~95 min (NOT ~43 min!)
+  assert.equal(base.needed, true);
+  assert.equal(base.hasRate, true);
+  assert.ok(base.minutes >= 80 && base.minutes <= 120, `Expected realistic 80..120 min, got ${base.minutes}`);
+
+  // Appending incomplete current hour (15 min or 25 min elapsed) must produce IDENTICAL ETA (zero jump at top of hour)
+  const partial15 = [...completedHistory, { temp: 22.2, valve: 0.25, isPartialHour: true, elapsedMinutes: 15 }];
+  const partial25 = [...completedHistory, { temp: 22.2, valve: 0.42, isPartialHour: true, elapsedMinutes: 25 }];
+  assert.equal(
+    computeHeatUpEta({ currentTemp: 22.2, targetTemp: 22.5, heatRateDegPerHour: 0, heatRateLearned: false, history24h: partial15 }, 0.4).minutes,
+    base.minutes,
+  );
+  assert.equal(
+    computeHeatUpEta({ currentTemp: 22.2, targetTemp: 22.5, heatRateDegPerHour: 0, heatRateLearned: false, history24h: partial25 }, 0.4).minutes,
+    base.minutes,
+  );
+
+  // Fast adaptation after manifold/boiler recalibration (3 faster completed hours: +0.32, +0.35, +0.34 C/h)
+  const recalibrated = [
+    ...completedHistory,
+    { temp: 22.44, valve: 1 },
+    { temp: 22.79, valve: 1 },
+    { temp: 23.13, valve: 1 },
+  ];
+  const adapted = computeHeatUpEta(
+    { currentTemp: 23.13, targetTemp: 23.43, heatRateDegPerHour: 0, heatRateLearned: false, history24h: recalibrated },
+    0.4,
+  );
+  assert.ok(adapted.minutes >= 45 && adapted.minutes <= 60, `Expected ~50-55 min after recalibration, got ${adapted.minutes}`);
+
+  // formatEtaRo rounds to 5-min steps >= 20 min, exact below 20 min
+  assert.equal(formatEtaRo(12), '~12 min');
+  assert.equal(formatEtaRo(43), '~45 min');
+  assert.equal(formatEtaRo(94), '~1 h 35 min');
+  assert.equal(formatEtaRo(160), '~2 h 40 min');
 });
