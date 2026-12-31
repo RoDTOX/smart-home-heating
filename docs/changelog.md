@@ -5,6 +5,12 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [31.12.2026] - UI-only Rollout `ui-26.12.31.06` (`ae0a0c5`, `PB-154`)
+
+- **Stable heat-up ETA (`PB-154`, `webapp/engine/tpiMath.ts`, `webapp/engine/heatingEngine.test.ts`):** excluded trailing incomplete hour (`isPartialHour && elapsedMinutes < 45`) from `estimateObservedHeatRate()` so ETA never jumps at top-of-hour; replaced arithmetic 24h mean with recency-weighted median over the last 6 completed hours including stalled 100%-duty hours (eliminating midday outlier inflation & survivorship bias); rounded `formatEtaRo()` to 5-min steps for `>= 20 min`.
+- **Owner field note (`Olari16`, 31.12.2026):** manifold flow on `Z1` (`Dormitor mic`) raised to `3 L/min` and boiler flow temp raised `40 -> 42 °C`; auto-calibration confirmed (`gasFlowMeasured=0.268 m³/h`, `PI+D` + `HeatUpModel` EMA auto-adapt; take 1 gas reading in 2–3 days for 42 °C consumption baseline).
+- **Verification & rollout:** `npm run lint` 0 errors, `npm run test` 66/66 PASS, `esp32-lite = 212 633 B` (margin `74 087 B` below `286 720 B`, `fsFree = 155 648 B` on `Carpaților-3`), `cloud-full = 265 262 B` (`HUB_GZIP_WIRE_BYTES=265262`), `sh_process_check.py board` **0 errors**, `Olari16` UI-only OTA (`cmd_5766b0bd9ca47fb48be8de90`) completed with zero reboot (`online=True, fw=26.12.31.03, ui=26.12.31.06, otaState=idle`), `agent-browser` `390×844` on `192.168.1.20` 0 JS errors.
+
 ## [31.12.2026] - UI-only Rollout `ui-26.12.31.05` (`cee1f9b`, `PB-141`, `PB-144`, `PB-145`, `PB-146`)
 
 - **Offline read-only guards (`PB-141`, `webapp/App.tsx`, `ScheduleView.tsx`, `AwayTempsCard.tsx`, `AdminView.tsx`, admin cards, `assistantTools.ts`, `AssistantDrawer.tsx`):** propagated `dataStale` across `Program`, `Setări`, and `Asistent`, disabling mutative controls and write AI tools (`get_system_status`, `get_tpi_diagnostics`, `navigate_view`, exports, themes, and help popovers remain active) with inline read-only banners.
