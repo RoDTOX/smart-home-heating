@@ -136,7 +136,9 @@ WindowEvalResult SmartWindow::evaluate(WindowDetectionState& w, const WindowEval
         bool outdoorCold = (outdoor > -50.0f) ? (in.currentTemp - outdoor >= 5.0f) : true;
 
         bool fastDrop = (drop5m >= in.dropThreshold);
-        bool adaptiveDrop = (in.isFloor && drop15m >= 0.30f && outdoorCold);
+        float adaptiveThreshold = in.dropThreshold * 0.75f;
+        if (adaptiveThreshold < 0.80f) adaptiveThreshold = 0.80f;
+        bool adaptiveDrop = (in.isFloor && !in.suppressAdaptive && drop15m >= adaptiveThreshold && outdoorCold);
 
         if (fastDrop || adaptiveDrop) {
             w.pauseActive = true;

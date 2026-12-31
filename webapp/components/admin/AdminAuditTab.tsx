@@ -249,6 +249,14 @@ export const AdminAuditTab: React.FC<AdminAuditTabProps> = ({
             <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
               {serverAuditRows.map((ev) => {
                 const ts = (ev.createdAtIso || '').replace('T', ' ').replace('Z', '');
+                const origin =
+                  ev.actorRole === 'device' || ev.category === 'firmware'
+                    ? { label: 'ESP32', color: 'var(--muted)', border: 'var(--border)' }
+                    : ev.actorRole === 'admin'
+                      ? { label: 'Admin Hub', color: 'var(--warn)', border: 'var(--warn)' }
+                      : ev.actorEmail || ['owner', 'installer', 'member'].includes(ev.actorRole)
+                        ? { label: 'Cloud UI', color: 'var(--tint)', border: 'var(--tint)' }
+                        : { label: 'Server', color: 'var(--muted)', border: 'var(--border)' };
                 const outcomeColor =
                   ev.outcome === 'ok' || ev.outcome === 'superseded'
                     ? 'var(--ok)'
@@ -264,9 +272,17 @@ export const AdminAuditTab: React.FC<AdminAuditTabProps> = ({
                       {ev.category}
                     </span>
                     <div className="min-w-0">
-                      <div className="font-semibold break-words">
-                        {ev.action}
-                        {ev.target ? <span className="font-normal" style={{ color: 'var(--muted)' }}> · {ev.target}</span> : null}
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold break-words">
+                        <span>
+                          {ev.action}
+                          {ev.target ? <span className="font-normal" style={{ color: 'var(--muted)' }}> · {ev.target}</span> : null}
+                        </span>
+                        <span
+                          className="shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] leading-none font-bold"
+                          style={{ color: origin.color, borderColor: origin.border, background: 'var(--elev)' }}
+                        >
+                          {origin.label}
+                        </span>
                       </div>
                       <div className="mt-0.5 text-[10.5px] break-words" style={{ color: 'var(--muted)' }}>
                         {[ev.actorEmail || ev.actorRole, ev.actorIp, ev.detail].filter(Boolean).join(' · ')}
@@ -299,7 +315,33 @@ export const AdminAuditTab: React.FC<AdminAuditTabProps> = ({
                       {it.category === 'safety' ? 'siguranță' : it.category === 'boiler' ? 'centrală' : 'sistem'}
                     </span>
                     <div className="min-w-0">
-                      <div className="font-semibold break-words">{it.summary}</div>
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold break-words">
+                        <span>{it.summary}</span>
+                        {it.source === 'cloud' && (
+                          <span
+                            className="shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] leading-none font-bold"
+                            style={{ color: 'var(--tint)', borderColor: 'var(--tint)', background: 'var(--elev)' }}
+                          >
+                            Cloud
+                          </span>
+                        )}
+                        {it.source === 'local' && (
+                          <span
+                            className="shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] leading-none font-bold"
+                            style={{ color: 'var(--ok)', borderColor: 'var(--ok)', background: 'var(--elev)' }}
+                          >
+                            Local (LAN)
+                          </span>
+                        )}
+                        {it.source === 'console' && (
+                          <span
+                            className="shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] leading-none font-bold"
+                            style={{ color: 'var(--muted)', borderColor: 'var(--border)', background: 'var(--elev)' }}
+                          >
+                            Consolă
+                          </span>
+                        )}
+                      </div>
                       {it.detail && (
                         <div className="mt-0.5 text-[10.5px] break-words" style={{ color: 'var(--muted)' }}>
                           {it.detail}

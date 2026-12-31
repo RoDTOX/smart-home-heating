@@ -490,7 +490,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
   } else if (boiler.on) {
     const burnNote =
       boiler.currentBurnSec >= 60
-        ? ` · de ${Math.floor(boiler.currentBurnSec / 60)} min`
+        ? ` · de ${formatDurationRo(boiler.currentBurnSec)}`
         : tpiTimingLabel && tpiTimingValue
           ? ` · ${tpiTimingValue}`
           : '';
@@ -687,9 +687,9 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
           <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-semibold" style={{ color: 'var(--fg)' }}>
             <Briefcase className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--frost)' }} aria-hidden="true" />
             <AutoScrollText className="min-w-0">
-              Mod Plecat
+              Plecat
               {typeof awayFirstTemp === 'number' ? ` · ${awayFirstTemp.toFixed(1)}°C` : ''}
-              {awayReturnText ? ` · până pe ${awayReturnText}` : ' · fără dată fixă'}
+              {awayReturnText ? ` · până ${awayReturnText}` : ' · fără dată fixă'}
             </AutoScrollText>
           </span>
           {onEditAway && (

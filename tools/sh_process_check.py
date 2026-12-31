@@ -1046,6 +1046,7 @@ ARCH_RULES = [
 # Pure control/supervisor/advisor modules (migration steps I-2, I-4, I-5): module stem -> host test folder under test/.
 # Single source of truth for R-A9 (no millis(), no Arduino.h in headers or unguarded .cpp, host test present).
 PURE_MODULES = {
+    "BoilerRuntimeTracker": "test_boiler_runtime",
     "WebApiValidators": "test_webapi_validators",
     "GasBillingMath": "test_gas_billing",
     "SafetySupervisor": "test_safety",

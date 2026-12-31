@@ -650,6 +650,7 @@ void loop() {
     ESP.restart();
   }
   server.handleClient();
+  eventLog.clearActiveSource();
   netConsole.update();
   bleScanner.update();
   timeAndWeather.update();

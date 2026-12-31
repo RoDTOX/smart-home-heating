@@ -9,7 +9,10 @@ import { AutoScrollText } from '../controls';
 
 interface AdminOtaCardProps {
   otaStatus?: OtaPullStatus | null;
+  otaCheckBusy?: boolean;
   otaInstallingPending?: boolean;
+  fallbackFwVersion?: string;
+  fallbackUiVersion?: string;
   liveMode: boolean;
   isCloudMode: boolean;
   techMode: boolean;
@@ -21,7 +24,10 @@ interface AdminOtaCardProps {
 
 export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
   otaStatus,
+  otaCheckBusy = false,
   otaInstallingPending = false,
+  fallbackFwVersion,
+  fallbackUiVersion,
   liveMode,
   isCloudMode,
   techMode,
@@ -31,12 +37,13 @@ export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
   onOtaToggleAutoInstall,
 }) => {
   const otaDisp = resolveOtaDisplay(otaStatus ?? null);
+  const isChecking = Boolean(otaCheckBusy || otaStatus?.state === 'checking');
   const otaTargetVer = otaDisp.targetVersion || otaStatus?.latestVersion || '';
   const isCloudIndeterminate =
     isCloudMode && otaStatus?.state === 'downloading' && otaStatus.progressPct === 0;
   const pullLabel = otaInstallingPending
     ? 'Pregătesc instalarea…'
-    : otaStatus?.state === 'checking'
+    : isChecking
       ? 'Se verifică…'
       : otaStatus?.state === 'waiting_boiler_off'
         ? 'Se oprește centrala…'
@@ -94,13 +101,13 @@ export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
           {onOtaCheck && (
             <button
               type="button"
-              disabled={!liveMode || otaStatus?.state === 'checking' || otaStatus?.state === 'downloading' || otaStatus?.state === 'waiting_boiler_off'}
+              disabled={!liveMode || isChecking || otaStatus?.state === 'downloading' || otaStatus?.state === 'waiting_boiler_off'}
               onClick={onOtaCheck}
               className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold whitespace-nowrap disabled:opacity-50"
               style={{ background: 'var(--elev)', borderColor: 'var(--border)' }}
             >
-              <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${otaStatus?.state === 'checking' ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>{otaStatus?.state === 'checking' ? 'Verific…' : 'Verifică acum'}</span>
+              <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isChecking ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>{isChecking ? 'Verific…' : 'Verifică acum'}</span>
             </button>
           )}
           {(otaDisp.hasUpdate || otaStatus?.uiOnlyUpdate || otaStatus?.state === 'error' || otaInstallingPending || otaStatus?.state === 'downloading' || otaStatus?.state === 'waiting_boiler_off' || otaStatus?.state === 'rebooting') && onOtaPull && (
@@ -128,7 +135,7 @@ export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
         </div>
       </div>
 
-      {otaStatus && (
+      {otaStatus ? (
         <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
           <span className="font-mono-tabular whitespace-nowrap" style={{ color: 'var(--fg)' }}>
             fw-{otaStatus.currentVersion}
@@ -156,6 +163,23 @@ export const AdminOtaCard: React.FC<AdminOtaCardProps> = ({
                   : `verificat acum ${Math.round(otaStatus.lastCheckSecAgo / 60)}m`}
             </span>
           )}
+        </p>
+      ) : (
+        <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+          {fallbackFwVersion && (
+            <span className="font-mono-tabular whitespace-nowrap" style={{ color: 'var(--fg)' }}>
+              fw-{fallbackFwVersion}
+            </span>
+          )}
+          {fallbackUiVersion && fallbackUiVersion !== 'unknown' && (
+            <span className="font-mono-tabular whitespace-nowrap">
+              {fallbackFwVersion ? '· ' : ''}ui-{fallbackUiVersion}
+            </span>
+          )}
+          <span>
+            {fallbackFwVersion || (fallbackUiVersion && fallbackUiVersion !== 'unknown') ? '· ' : ''}
+            {isChecking ? 'Se verifică ultima versiune…' : 'Se încarcă starea actualizărilor…'}
+          </span>
         </p>
       )}
 

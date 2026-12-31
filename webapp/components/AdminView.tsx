@@ -89,6 +89,7 @@ interface AdminViewProps {
   otaStatus?: OtaPullStatus | null;
   onOtaCheck?: () => void;
   onOtaPull?: () => void;
+  otaCheckBusy?: boolean;
   otaInstallingPending?: boolean;
   onOtaToggleEnabled?: (enabled: boolean) => void;
   onOtaToggleAutoInstall?: (autoInstall: boolean) => void;
@@ -138,6 +139,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   otaStatus,
   onOtaCheck,
   onOtaPull,
+  otaCheckBusy = false,
   otaInstallingPending = false,
   onOtaToggleEnabled,
   onOtaToggleAutoInstall,
@@ -271,7 +273,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           setHwStoredCount(0);
           return;
         }
-        const res = await fetchHardwareEventLog(isCloudMode ? 40 : 300);
+        const res = await fetchHardwareEventLog(isCloudMode ? 25 : 300);
         setHwLogRows(Array.isArray(res.events) ? res.events : []);
         setHwStoredCount(Number(res.stored ?? 0) + Number(res.queued ?? 0));
       }
@@ -368,6 +370,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return {
         timestamp: f.timeLabel,
         category: f.category,
+        source: f.source,
         type: e.type,
         zone: e.zone > 0 ? `Z${e.zone}` : '',
         summary: f.summary,
@@ -383,7 +386,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         'application/json;charset=utf-8',
       );
     } else {
-      const csv = buildAuditCsv(formatted, ['timestamp', 'category', 'type', 'zone', 'summary', 'detail', 'reason', 'boiler']);
+      const csv = buildAuditCsv(formatted, ['timestamp', 'category', 'source', 'type', 'zone', 'summary', 'detail', 'reason', 'boiler']);
       downloadBlobFile(csv, `jurnal-hardware-${stamp}.csv`, 'text/csv;charset=utf-8');
     }
   };
@@ -1135,7 +1138,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
         <AdminOtaCard
           otaStatus={otaStatus}
+          otaCheckBusy={otaCheckBusy}
           otaInstallingPending={otaInstallingPending}
+          fallbackFwVersion={state.firmwareVersion}
+          fallbackUiVersion={state.uiVersion}
           liveMode={liveMode}
           isCloudMode={isCloudMode}
           techMode={techMode}

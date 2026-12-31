@@ -212,19 +212,19 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   }
   else if (zone.windowOpen) statusText = `Fereastră deschisă · ${formatMmSs(zone.windowPauseRemainingSec)}`;
   else if (isActivelyHeating) {
-    const activePrefix = dutyPct < 100 ? `Încălzire activă (${dutyPct}%)` : 'Încălzire activă';
+    const activePrefix = dutyPct < 100 ? `Încălzește ${dutyPct}%` : 'Încălzește';
     if (isWaitingBoiler) {
       statusText = noEffectActive
         ? `Fail-safe ${dutyPct}% · așteaptă centrala`
-        : 'Cerere activă · centrala pornește în curând';
+        : 'Cerere activă · centrala pornește';
     } else if (noEffectActive) {
       statusText = remOnMin !== null
-        ? `Fail-safe ${dutyPct}% · încălzește activ (~${remOnMin} min)`
-        : `Fail-safe ${dutyPct}% · încălzește activ`;
+        ? `Fail-safe ${dutyPct}% · încă ~${remOnMin} min`
+        : `Fail-safe ${dutyPct}% · activ`;
     } else if (eta.needed && (dutyPct >= 95 || (remOnMin !== null && eta.minutes > remOnMin + 5))) {
       statusText = eta.stagnating
-        ? `${activePrefix} · creștere lentă (${formatEtaRo(eta.minutes)})`
-        : `${activePrefix} · ${formatEtaRo(eta.minutes)} până la țintă`;
+        ? `${activePrefix} · lent (${formatEtaRo(eta.minutes)})`
+        : `${activePrefix} · ${formatEtaRo(eta.minutes)}`;
     } else if (remOnMin !== null) {
       statusText = `${activePrefix} · încă ~${remOnMin} min`;
     } else {
@@ -237,6 +237,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
       : `Pauză TPI (${dutyPct}%)${restartPart}`;
   } else if (delta > 0.05) {
     statusText = startHm ? `Sub țintă · repornește la ${startHm}` : `Sub țintă · ${eta.label}`;
+  } else if (!zone.windowOpen && zone.windowDetected) {
+    statusText = `Alertă geam · pauză în ${formatMmSs(zone.windowPauseRemainingSec)}`;
   }
   const zoneColor = ZONE_CHART_COLORS[(Math.max(1, zone.id) - 1) % ZONE_CHART_COLORS.length];
 
@@ -350,6 +352,20 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 Z{zone.id}
               </span>
               <AutoScrollText className="min-w-0 flex-1">{zone.name}</AutoScrollText>
+              {!stale && !zone.windowOpen && zone.windowDetected && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-bold"
+                  style={{
+                    background: 'color-mix(in srgb, var(--warn) 14%, transparent)',
+                    borderColor: 'color-mix(in srgb, var(--warn) 55%, var(--border))',
+                    color: 'var(--warn)',
+                  }}
+                  title="Fereastră deschisă detectată (alertă)"
+                >
+                  <Wind className="h-2.5 w-2.5" strokeWidth={2.2} aria-hidden="true" />
+                  Geam
+                </span>
+              )}
             </h3>
             <AutoScrollText
               className={`font-mono-tabular mt-0.5 text-[11.5px] leading-snug sm:text-xs ${

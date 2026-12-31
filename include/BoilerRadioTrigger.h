@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include "EventLog.h"
 #include "BoilerLink.h"
+#include "BoilerRuntimeTracker.h"
 
 // FR-17 Timing Thresholds & Safety Limits (Defaults)
 #define RF_MIN_COOLDOWN_MS       3000UL   // FR-17.2: fixed minimum silence between two radio frames
@@ -52,9 +53,9 @@ public:
     // FR-18 Boiler Runtime Tracking
     uint32_t getRuntimeTotalSec() const;
     uint32_t getRuntimeTodaySec() const;
-    uint32_t getRuntimeYesterdaySec() const { return _runtimeYesterdaySec; }
+    uint32_t getRuntimeYesterdaySec() const { return _runtime.yesterdaySec(); }
     uint32_t getRuntimeThisMonthSec() const;
-    uint32_t getRuntimeLastMonthSec() const { return _runtimeLastMonthSec; }
+    uint32_t getRuntimeLastMonthSec() const { return _runtime.lastMonthSec(); }
     uint32_t getCurrentFlameDurationSec() const;
     void updateRuntimeDayMonth(uint8_t day, uint8_t month);
     void resetRuntime();
@@ -102,14 +103,7 @@ private:
     uint32_t _lastSpamAttemptMs;
 
     // Runtime tracking (FR-18)
-    uint32_t _runtimeTotalSec;
-    uint32_t _runtimeTodaySec;
-    uint32_t _runtimeYesterdaySec;
-    uint32_t _runtimeThisMonthSec;
-    uint32_t _runtimeLastMonthSec;
-    uint32_t _flameStartTimeMs;
-    uint8_t  _lastDay;
-    uint8_t  _lastMonth;
+    BoilerRuntimeTracker _runtime;
     uint32_t _lastNvsSaveMs;
 
     void transmitBurst(const uint16_t* durationsTable);

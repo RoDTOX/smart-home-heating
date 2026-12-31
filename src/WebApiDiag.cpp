@@ -156,10 +156,11 @@ static void logEntryOut(const EventEntry &e, void *arg) {
   } else {
     snprintf(when, sizeof(when), "%lu", (unsigned long)e.time);
   }
-  j.put("%s{\"time\":\"%s\",\"timeValid\":%s,\"type\":\"%s\",\"subject\":%u,\"zone\":%u,\"reason\":\"%s\",\"old\":%u,\"new\":%u,"
+  j.put("%s{\"time\":\"%s\",\"timeValid\":%s,\"type\":\"%s\",\"subject\":%u,\"zone\":%u,\"reason\":\"%s\",\"source\":\"%s\",\"old\":%u,\"new\":%u,"
         "\"boiler\":%s,\"overrun\":%s,\"pending\":\"%s\"",
         o->first ? "" : ",", when, tf(e.flags & 1), EventLog::typeName(e.type), e.subject, e.zone,
-        EventLog::reasonName(e.reason), e.oldV, e.newV, tf(e.ctx & EVCTX_BOILER_ON), tf(e.ctx & EVCTX_OVERRUN),
+        EventLog::reasonName(e.reason), EventLog::sourceName(EventLog::entrySource(e)), e.oldV, e.newV,
+        tf(e.ctx & EVCTX_BOILER_ON), tf(e.ctx & EVCTX_OVERRUN),
         (e.ctx & EVCTX_PENDING_OFF) ? "off" : ((e.ctx & EVCTX_PENDING_ON) ? "on" : "none"));
   if (e.type == EV_DTC) {
     const DtcRecord *d = diagEngine.getDtc(e.subject);

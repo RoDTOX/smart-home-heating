@@ -31,6 +31,14 @@ enum EvReason : uint8_t {
     RS_COUNT
 };
 
+// Command/event origin encoded in EventEntry.flags bits 1..2 (binary compatible with existing 16 B logs)
+enum EvSource : uint8_t {
+    EVSRC_AUTO = 0,
+    EVSRC_LOCAL = 1,
+    EVSRC_CLOUD = 2,
+    EVSRC_CONSOLE = 3
+};
+
 // context byte of every entry: the boiler side at that moment
 #define EVCTX_BOILER_ON   0x01
 #define EVCTX_OVERRUN     0x02
@@ -45,7 +53,7 @@ struct EventEntry {      // 16 B
     uint8_t reason;      // EvReason
     uint8_t zone;        // zone id, 0 = none
     uint8_t ctx;         // EVCTX_*
-    uint8_t flags;       // bit 0: time is epoch
+    uint8_t flags;       // bit 0: time is epoch; bits 1..2: EvSource (0=auto, 1=local, 2=cloud, 3=console)
     uint16_t oldV;
     uint16_t newV;
     uint8_t pad[2];
@@ -71,6 +79,19 @@ public:
 
     static const char *typeName(uint8_t type);
     static const char *reasonName(uint8_t reason);
+    static const char *sourceName(uint8_t src);
+    static uint8_t entrySource(const EventEntry &e) { return (e.flags >> 1) & 0x03; }
+
+    void setActiveSource(uint8_t src);
+    void clearActiveSource();
+    uint8_t activeSourceForCurrentTask() const;
+
+    // RAII guard: sets source only if current task is still EVSRC_AUTO
+    struct ScopedSource {
+        bool applied;
+        explicit ScopedSource(uint8_t src);
+        ~ScopedSource();
+    };
 
 private:
     static const uint8_t QUEUE_SIZE = 24;
@@ -89,6 +110,8 @@ private:
     uint32_t _lastSig = 0;
     uint32_t _lastSigMs = 0;
     bool _hasSig = false;
+    volatile uint8_t _activeSrc = EVSRC_AUTO;
+    void* volatile _activeSrcTask = nullptr;
 
     bool readHeader(uint8_t seg, uint32_t &seq, uint16_t &count);
     bool rotate();

@@ -1639,6 +1639,7 @@ export interface HardwareLogEntry {
   overrun: boolean;
   pending: string;
   code?: string;
+  source?: 'auto' | 'local' | 'cloud' | 'console' | string;
 }
 
 export interface HardwareLogResponse {
@@ -1646,12 +1647,30 @@ export interface HardwareLogResponse {
   stored: number;
   queued: number;
   events: HardwareLogEntry[];
+  error?: string;
 }
 
 export async function fetchHardwareEventLog(n?: number): Promise<HardwareLogResponse> {
   if (activeCloudDeviceId) {
-    const cap = Math.min(40, Math.max(1, n ?? 40));
-    return apiPost<HardwareLogResponse>(`api/diag/log?n=${cap}`, {});
+    const cap = Math.min(25, Math.max(1, n ?? 25));
+    let res: HardwareLogResponse;
+    try {
+      res = await apiPost<HardwareLogResponse>(`api/diag/log?n=${cap}`, {});
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('502') || msg.includes('response_too_large')) {
+        res = await apiPost<HardwareLogResponse>('api/diag/log?n=8', {});
+      } else {
+        throw err;
+      }
+    }
+    if ((!Array.isArray(res?.events)) && res?.error === 'response_too_large') {
+      res = await apiPost<HardwareLogResponse>('api/diag/log?n=8', {});
+    }
+    if (!Array.isArray(res?.events) && res?.error) {
+      throw new Error(res.error);
+    }
+    return res;
   }
   const cap = Math.min(4096, Math.max(1, n ?? 300));
   return apiGet<HardwareLogResponse>(`api/diag/log?n=${cap}`);
@@ -1699,7 +1718,16 @@ function formatCompactEvTime(raw: string, timeValid: boolean): string {
 export function formatHardwareLogEntry(
   e: HardwareLogEntry,
   zones: Array<{ id: number; name: string }>,
-): { timeLabel: string; category: 'boiler' | 'safety' | 'system'; summary: string; detail: string } {
+): {
+  timeLabel: string;
+  category: 'boiler' | 'safety' | 'system';
+  source: 'auto' | 'local' | 'cloud' | 'console';
+  summary: string;
+  detail: string;
+} {
+  const rawSrc = e.source;
+  const source: 'auto' | 'local' | 'cloud' | 'console' =
+    rawSrc === 'cloud' || rawSrc === 'local' || rawSrc === 'console' ? rawSrc : 'auto';
   const timeLabel = formatCompactEvTime(String(e.time ?? ''), Boolean(e.timeValid));
   const zObj = e.zone > 0 ? zones.find((z) => z.id === e.zone) : undefined;
   const zLabel = e.zone > 0 ? `Z${e.zone}${zObj && zObj.name !== `Zona ${e.zone}` ? ` (${zObj.name})` : ''}` : '';
@@ -1792,7 +1820,7 @@ export function formatHardwareLogEntry(
       summary = `Eveniment ${e.type}${zLabel ? ` · ${zLabel}` : ''}`;
   }
 
-  return { timeLabel, category, summary, detail: tail };
+  return { timeLabel, category, source, summary, detail: tail };
 }
 
 function csvEscapeCell(val: unknown): string {

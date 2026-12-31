@@ -4,6 +4,7 @@
 #include "Config.h"
 #include "Commands.h"
 #include "DiagnosticEngine.h"
+#include "EventLog.h"
 #include "NetworkConsole.h"
 #include "ThermalZoneManager.h"
 #include "TelemetryHistoryManager.h"
@@ -86,6 +87,7 @@ static void printTwoCols(const char* label1, const char* val1,
 }
 
 void handleSerialCommand(String cmd) {
+  EventLog::ScopedSource _evSrc(EVSRC_CONSOLE);
   cmd.trim();
   if (cmd.length() == 0)
     return;

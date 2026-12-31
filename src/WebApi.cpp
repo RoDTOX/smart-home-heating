@@ -233,7 +233,10 @@ bool webAuthOk() {
 }
 
 bool requireAuth() {
-  if (webAuthOk()) return true;
+  if (webAuthOk()) {
+    eventLog.setActiveSource(isCloudLocalRequest() ? EVSRC_CLOUD : EVSRC_LOCAL);
+    return true;
+  }
   sendCorsHeaders();
   // Browser fetch calls send X-Requested-With: return 403 (never 401) so Chrome does not wipe reverse-proxy Basic Auth (nginx)
   if (server.hasHeader("X-Requested-With") || server.hasHeader("X-SH-Pass")) {

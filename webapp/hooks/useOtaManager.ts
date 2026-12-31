@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   fetchOtaStatus,
+  friendlyOtaError,
   resolveOtaDisplay,
   setOtaConfig,
   triggerOtaCheck,
@@ -37,6 +38,8 @@ export function useOtaManager({
   const otaFromVerRef = useRef<string>('');
   const otaInstallStartedAtRef = useRef<number>(0);
   const [otaElapsedSec, setOtaElapsedSec] = useState(0);
+  const [otaCheckBusy, setOtaCheckBusy] = useState(false);
+  const otaManualCheckRef = useRef<{ startedAt: number } | null>(null);
   const [otaModalPhase, setOtaModalPhase] = useState<OtaModalPhase>('none');
   const [otaModalMinimized, setOtaModalMinimized] = useState(false);
   const [otaModalTotalSec, setOtaModalTotalSec] = useState(0);
@@ -52,6 +55,8 @@ export function useOtaManager({
     setOtaNotesOpen(false);
     otaAutoPullRef.current = null;
     otaWasInstallingRef.current = null;
+    otaManualCheckRef.current = null;
+    setOtaCheckBusy(false);
     setOtaModalPhase('none');
     setOtaModalMinimized(false);
     setOtaModalTotalSec(0);
@@ -61,6 +66,7 @@ export function useOtaManager({
   }, [isCloudMode, cloudSelectedId]);
 
   const otaBusy =
+    otaCheckBusy ||
     otaStatus?.state === 'checking' ||
     otaStatus?.state === 'downloading' ||
     otaStatus?.state === 'waiting_boiler_off' ||
@@ -126,6 +132,32 @@ export function useOtaManager({
               setOtaStatus(st);
               setOtaModalPhase('none');
               showToastRef.current('Placa este deja la ultima versiune.');
+            }
+          }
+          return;
+        }
+        if (otaManualCheckRef.current) {
+          const elapsedMs = Date.now() - otaManualCheckRef.current.startedAt;
+          if (
+            elapsedMs <= 25000 &&
+            (st.state === 'checking' || (st.state === 'idle' && elapsedMs < 3000 && st.lastCheckSecAgo > 10))
+          ) {
+            setOtaStatus({ ...st, state: 'checking', lastError: '' });
+            return;
+          }
+          otaManualCheckRef.current = null;
+          setOtaCheckBusy(false);
+          setOtaStatus(st);
+          if (st.state === 'error') {
+            showToastRef.current(`Eroare verificare: ${friendlyOtaError(st.lastError)}`);
+          } else {
+            const disp = resolveOtaDisplay(st);
+            if (disp.hasUpdate || st.uiOnlyUpdate) {
+              const ver = disp.targetVersion || st.latestUiVersion || st.latestVersion || 'nouă';
+              showToastRef.current(`Actualizare disponibilă: v${ver}`);
+            } else {
+              const uiPart = st.uiVersion && st.uiVersion !== 'unknown' ? ` · ui-${st.uiVersion}` : '';
+              showToastRef.current(`Placa este la zi (fw-${st.currentVersion}${uiPart}).`);
             }
           }
           return;
@@ -322,11 +354,32 @@ export function useOtaManager({
 
   const handleOtaCheck = () => {
     if (!liveMode) return;
+    otaManualCheckRef.current = { startedAt: Date.now() };
+    setOtaCheckBusy(true);
     setOtaStatus((prev) => (prev ? { ...prev, state: 'checking', lastError: '' } : prev));
-    void triggerOtaCheck().catch((err) => {
-      setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
-      showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.');
-    });
+    void triggerOtaCheck()
+      .then(() => {
+        void fetchOtaStatus()
+          .then((st) => {
+            if (!st) return;
+            const startedAt = otaManualCheckRef.current?.startedAt ?? 0;
+            const stillWaiting =
+              Boolean(otaManualCheckRef.current) &&
+              st.state === 'idle' &&
+              st.lastCheckSecAgo > 10 &&
+              Date.now() - startedAt < 2500;
+            setOtaStatus(stillWaiting ? { ...st, state: 'checking', lastError: '' } : st);
+          })
+          .catch(() => {
+            // polling loop retries
+          });
+      })
+      .catch((err) => {
+        otaManualCheckRef.current = null;
+        setOtaCheckBusy(false);
+        setOtaStatus((prev) => (prev ? { ...prev, state: 'idle' } : prev));
+        showToast(err instanceof Error ? err.message : 'Eroare verificare actualizare.');
+      });
   };
 
   const handleOtaPull = () => {
@@ -432,6 +485,7 @@ export function useOtaManager({
     otaModalTargetVerRef,
     otaModalNotesRef,
     otaSawBoilerWait,
+    otaCheckBusy,
     otaBusy,
     handleOtaCheck,
     handleOtaPull,

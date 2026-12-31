@@ -1271,9 +1271,12 @@ class HubHandler(BaseHTTPRequestHandler):
                 with self.server.cmd_lock:  # type: ignore[attr-defined]
                     pend = self.server.ota_pending.get(dev_id)  # type: ignore[attr-defined]
                     cur_gen = self.server.ota_hb_gen.get(dev_id, 0)  # type: ignore[attr-defined]
-                    if pend and (cur_gen > pend["hb_gen"] or time.time() >= pend["expires_at"]):
-                        self.server.ota_pending.pop(dev_id, None)  # type: ignore[attr-defined]
-                        pend = None
+                    if pend:
+                        pend_hb_gen = int(pend.get("hb_gen", pend.get("hbGen", 0)))
+                        pend_exp_at = float(pend.get("expires_at", pend.get("expiresAt", 0)))
+                        if cur_gen > pend_hb_gen or time.time() >= pend_exp_at:
+                            self.server.ota_pending.pop(dev_id, None)  # type: ignore[attr-defined]
+                            pend = None
                 if pend:
                     data["state"] = pend["state"]
                     data["lastError"] = ""
@@ -1451,7 +1454,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 if cid and not qerr:
                     queued += 1
                     hb_gen = int(self.server.ota_hb_gen.get(did, 0))  # type: ignore[attr-defined]
-                    self.server.ota_pending[did] = {"state": "checking", "expiresAt": now_ts + 35, "hbGen": hb_gen}  # type: ignore[attr-defined]
+                    self.server.ota_pending[did] = {"state": "checking", "expires_at": now_ts + 35, "hb_gen": hb_gen}  # type: ignore[attr-defined]
             self._audit("ota", "ota_check_all", actor_role="admin", detail=f"queued={queued}")
             self.send_json(200, {"status": "ok", "queued": queued})
             return
@@ -1842,8 +1845,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 hb_gen = int(self.server.ota_hb_gen.get(dev_id, 0))  # type: ignore[attr-defined]
                 self.server.ota_pending[dev_id] = {  # type: ignore[attr-defined]
                     "state": "checking" if act == "ota_check" else "downloading",
-                    "expiresAt": now_ts + (35 if act == "ota_check" else 150),
-                    "hbGen": hb_gen,
+                    "expires_at": now_ts + (35 if act == "ota_check" else 150),
+                    "hb_gen": hb_gen,
                 }
             self._audit(
                 "ota" if act.startswith("ota_") else "device",

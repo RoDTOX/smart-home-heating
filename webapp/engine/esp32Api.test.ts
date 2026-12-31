@@ -433,3 +433,25 @@ test('parseHist24Points marks current incomplete hour honestly instead of fake 1
   assert.ok(Math.abs((last.boilerDuty ?? 0) - 2 / 12) < 1e-6);
   assert.ok(Math.abs(last.valve - 2 / 12) < 1e-6);
 });
+
+test('formatHardwareLogEntry preserves command source and defaults older entries to auto', () => {
+  const base = {
+    time: '261231120000',
+    timeValid: true,
+    type: 'away',
+    subject: 0,
+    zone: 0,
+    reason: 'user',
+    old: 0,
+    new: 1,
+    boiler: false,
+    overrun: false,
+    pending: 'none',
+  };
+  assert.equal(formatHardwareLogEntry({ ...base, source: 'cloud' }, []).source, 'cloud');
+  assert.equal(formatHardwareLogEntry({ ...base, source: 'local' }, []).source, 'local');
+  assert.equal(formatHardwareLogEntry({ ...base, source: 'console' }, []).source, 'console');
+  assert.equal(formatHardwareLogEntry({ ...base, source: 'auto' }, []).source, 'auto');
+  assert.equal(formatHardwareLogEntry({ ...base }, []).source, 'auto');
+  assert.equal(formatHardwareLogEntry({ ...base, source: 'unexpected' }, []).source, 'auto');
+});

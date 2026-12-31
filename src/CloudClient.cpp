@@ -205,9 +205,11 @@ static void execLoopbackPost(const char* localSecret,
     rct.trim();
     respCtOut = rct.length() > 0 ? rct : String("application/json");
     String rbody;
-    if (readTextResponseCapped(localHttp, 2048, rbody, 5000UL)) {
+    if (readTextResponseCapped(localHttp, 6144, rbody, 5000UL)) {
       respBodyOut = std::move(rbody);
     } else {
+      httpStatusOut = 502;
+      respCtOut = "application/json";
       respBodyOut = "{\"status\":\"error\",\"error\":\"response_too_large\"}";
     }
   }

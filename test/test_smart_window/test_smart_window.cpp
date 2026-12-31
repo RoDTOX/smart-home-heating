@@ -38,7 +38,7 @@ void test_fr40_2_suspension_delta_t_rule(void) {
 void test_fr40_fast_drop_5m(void) {
     WindowDetectionState w;
     SmartWindow::resetState(w);
-    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 300000UL, true, false};
+    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 300000UL, true, false, false};
     TEST_ASSERT_EQUAL_UINT8((uint8_t)WindowEvalEvent::None, (uint8_t)SmartWindow::evaluate(w, in).event);
 
     // Small drop below threshold (0.8 C) does not trigger fast drop on radiator
@@ -59,13 +59,23 @@ void test_fr40_fast_drop_5m(void) {
     TEST_ASSERT_EQUAL_UINT32(1750000000UL, w.lastDetectionEpoch);
 }
 
-// FR-40: adaptive 15m drop triggers on floor when cold (or outdoor missing), not when warm or on radiator
+// FR-40: adaptive 15m drop triggers on floor when cold (or outdoor missing) at >= max(0.80, 0.75*threshold), not on small passive drops, warm weather, or radiator
 void test_fr40_adaptive_drop_floor_only_when_cold(void) {
+    WindowDetectionState wFloorSmall;
+    SmartWindow::resetState(wFloorSmall);
+    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 100UL, 300000UL, true, true, false};
+    SmartWindow::evaluate(wFloorSmall, in);
+    in.currentTemp = 21.65f; // drop 0.35 C < max(0.80, 0.90) -> DropInsight only, no false window pause
+    in.nowMs += 600000UL;
+    WindowEvalResult rSmall = SmartWindow::evaluate(wFloorSmall, in);
+    TEST_ASSERT_FALSE(wFloorSmall.pauseActive);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WindowEvalEvent::DropInsight, (uint8_t)rSmall.event);
+
     WindowDetectionState wFloorWarm;
     SmartWindow::resetState(wFloorWarm);
-    WindowEvalInput in = {22.0f, 18.0f, 1.2f, 100000UL, 100UL, 300000UL, true, true};
+    in = {22.0f, 18.0f, 1.2f, 100000UL, 100UL, 300000UL, true, true, false};
     SmartWindow::evaluate(wFloorWarm, in);
-    in.currentTemp = 21.6f; // drop 0.4 >= 0.3, but dT = 3.6 < 5.0
+    in.currentTemp = 21.05f; // drop 0.95 >= 0.90, but dT = 3.05 < 5.0
     in.nowMs += 600000UL;
     WindowEvalResult rWarm = SmartWindow::evaluate(wFloorWarm, in);
     TEST_ASSERT_FALSE(wFloorWarm.pauseActive);
@@ -74,31 +84,68 @@ void test_fr40_adaptive_drop_floor_only_when_cold(void) {
     // Outdoor missing (<= -50.0 C) treats outdoorCold = true -> triggers adaptive on floor
     WindowDetectionState wFloorMissing;
     SmartWindow::resetState(wFloorMissing);
-    in = {22.0f, -99.0f, 1.2f, 100000UL, 100UL, 300000UL, true, true};
+    in = {22.0f, -99.0f, 1.2f, 100000UL, 100UL, 300000UL, true, true, false};
     SmartWindow::evaluate(wFloorMissing, in);
-    in.currentTemp = 21.65f;
+    in.currentTemp = 21.05f; // drop 0.95 >= max(0.80, 0.90)
     in.nowMs += 600000UL;
     WindowEvalResult rMissing = SmartWindow::evaluate(wFloorMissing, in);
     TEST_ASSERT_TRUE(wFloorMissing.pauseActive);
     TEST_ASSERT_EQUAL_UINT8((uint8_t)WindowEvalEvent::DetectedAdaptive, (uint8_t)rMissing.event);
     TEST_ASSERT_EQUAL_UINT32(in.nowMs / 1000UL, wFloorMissing.lastDetectionEpoch); // fallback to uptime sec
 
+    // Outdoor cold (dT >= 5.0 C) on floor triggers adaptive drop
+    WindowDetectionState wFloorCold;
+    SmartWindow::resetState(wFloorCold);
+    in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 300000UL, true, true, false};
+    SmartWindow::evaluate(wFloorCold, in);
+    in.currentTemp = 21.05f; // drop 0.95 >= 0.90
+    in.nowMs += 600000UL;
+    WindowEvalResult rCold = SmartWindow::evaluate(wFloorCold, in);
+    TEST_ASSERT_TRUE(wFloorCold.pauseActive);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WindowEvalEvent::DetectedAdaptive, (uint8_t)rCold.event);
+
     // Outdoor cold (dT >= 5.0 C) on radiator does NOT trigger adaptive drop
     WindowDetectionState wRad;
     SmartWindow::resetState(wRad);
-    in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 300000UL, true, false};
+    in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 300000UL, true, false, false};
     SmartWindow::evaluate(wRad, in);
-    in.currentTemp = 21.6f;
+    in.currentTemp = 21.05f;
     in.nowMs += 600000UL;
     SmartWindow::evaluate(wRad, in);
     TEST_ASSERT_FALSE(wRad.pauseActive);
+}
+
+// PB-152: suppressAdaptive blocks gradual 15m trigger during Away/above-target cooldown, while fast 5m drop still pauses immediately
+void test_pb152_adaptive_suppressed_during_away_fast_still_pauses(void) {
+    WindowDetectionState w;
+    SmartWindow::resetState(w);
+    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 0UL, true, true, true};
+    SmartWindow::evaluate(w, in);
+
+    // Gradual 15m drop of 0.95 C is suppressed when suppressAdaptive = true
+    in.currentTemp = 21.05f;
+    in.nowMs += 600000UL;
+    WindowEvalResult rGrad = SmartWindow::evaluate(w, in);
+    TEST_ASSERT_FALSE(w.pauseActive);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WindowEvalEvent::DropInsight, (uint8_t)rGrad.event);
+
+    // Genuine fast 5m drop (1.3 C >= 1.2 C) still triggers DetectedFast and pauses immediately when floorPauseDelayMs = 0
+    in.currentTemp = 22.0f;
+    in.nowMs += 60000UL;
+    SmartWindow::evaluate(w, in);
+    in.currentTemp = 20.7f;
+    in.nowMs += 120000UL;
+    WindowEvalResult rFast = SmartWindow::evaluate(w, in);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WindowEvalEvent::DetectedFast, (uint8_t)rFast.event);
+    TEST_ASSERT_TRUE(w.pauseActive);
+    TEST_ASSERT_TRUE(SmartWindow::isPauseEnforced(w, true, 0UL, in.nowMs));
 }
 
 // FR-40: DropInsight fires once per peak until a higher peak resets dropInsightLogged
 void test_fr40_drop_insight_dedup_and_reset(void) {
     WindowDetectionState w;
     SmartWindow::resetState(w);
-    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 0UL, true, false};
+    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 0UL, true, false, false};
     SmartWindow::evaluate(w, in);
 
     in.currentTemp = 21.6f;
@@ -125,7 +172,7 @@ void test_fr40_floor_delay_and_remaining_sec(void) {
     WindowDetectionState w;
     SmartWindow::resetState(w);
     uint32_t delayMs = 300000UL; // 5 min alert-only delay
-    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, delayMs, true, true};
+    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, delayMs, true, true, false};
     SmartWindow::evaluate(w, in);
     in.currentTemp = 20.5f;
     in.nowMs = 160000UL;
@@ -146,7 +193,7 @@ void test_fr40_floor_delay_and_remaining_sec(void) {
 void test_fr40_rebound_thresholds(void) {
     WindowDetectionState wFloor;
     SmartWindow::resetState(wFloor);
-    WindowEvalInput inF = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 300000UL, true, true};
+    WindowEvalInput inF = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 300000UL, true, true, false};
     SmartWindow::evaluate(wFloor, inF);
     inF.currentTemp = 20.5f;
     inF.nowMs = 160000UL;
@@ -164,7 +211,7 @@ void test_fr40_rebound_thresholds(void) {
 
     WindowDetectionState wRad;
     SmartWindow::resetState(wRad);
-    WindowEvalInput inR = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 0UL, true, false};
+    WindowEvalInput inR = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 0UL, true, false, false};
     SmartWindow::evaluate(wRad, inR);
     inR.currentTemp = 20.5f;
     inR.nowMs = 160000UL;
@@ -186,7 +233,7 @@ void test_fr40_timeout_expiry(void) {
     WindowDetectionState wFloor;
     SmartWindow::resetState(wFloor);
     uint32_t delayMs = 300000UL;
-    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, delayMs, true, true};
+    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, delayMs, true, true, false};
     SmartWindow::evaluate(wFloor, in);
     in.currentTemp = 20.5f;
     in.nowMs = 160000UL;
@@ -204,7 +251,7 @@ void test_fr40_timeout_expiry(void) {
 
     WindowDetectionState wRad;
     SmartWindow::resetState(wRad);
-    in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 0UL, true, false};
+    in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 0UL, true, false, false};
     SmartWindow::evaluate(wRad, in);
     in.currentTemp = 20.5f;
     in.nowMs = 160000UL;
@@ -222,7 +269,7 @@ void test_fr40_clear_pause_and_disable(void) {
     SmartWindow::resetState(w);
     TEST_ASSERT_FALSE(SmartWindow::clearPause(w, 21.0f, 100000UL));
 
-    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 0UL, true, false};
+    WindowEvalInput in = {22.0f, 5.0f, 1.2f, 100000UL, 1750000000UL, 0UL, true, false, false};
     SmartWindow::evaluate(w, in);
     in.currentTemp = 20.0f;
     in.nowMs = 160000UL;
@@ -261,6 +308,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_fr40_2_suspension_delta_t_rule);
     RUN_TEST(test_fr40_fast_drop_5m);
     RUN_TEST(test_fr40_adaptive_drop_floor_only_when_cold);
+    RUN_TEST(test_pb152_adaptive_suppressed_during_away_fast_still_pauses);
     RUN_TEST(test_fr40_drop_insight_dedup_and_reset);
     RUN_TEST(test_fr40_floor_delay_and_remaining_sec);
     RUN_TEST(test_fr40_rebound_thresholds);

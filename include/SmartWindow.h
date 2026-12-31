@@ -39,6 +39,7 @@ struct WindowEvalInput {
     uint32_t floorPauseDelayMs;
     bool enabled;
     bool isFloor;
+    bool suppressAdaptive; // PB-152: suppress gradual 15m adaptive trigger during Away/above-target passive cooldown
 };
 
 struct WindowEvalResult {

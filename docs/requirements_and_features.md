@@ -284,12 +284,13 @@ one example:
   is used for control and for DTC-101 `ERR_SENSOR_TIMEOUT`.
 - **FR-40.1 (Simple and adaptive window rules):** *[now]* {SW; test} Window detection monitors room cooling to declare aeration on each zone.
   Configurable `heatingType` (`0 = floor` / `1 = radiators`, default `floor`):
-  - `floor` (underfloor heating / încălzire în pardoseală): window detection is visual/telemetry only (shows `🪟` on chart,
-    status `windowDetected: true`, UI room badge), without closing that zone's valve or pausing heating (avoids thermal
-    inertia recovery penalty of the slab).
+  - `floor` (underfloor heating / încălzire în pardoseală): window detection starts in alert-only mode for `windowFloorPauseMin`
+    (default 30 min, shows `🪟` on chart, status `windowDetected: true`, UI room badge), then closes that zone's valve for 30 min.
+    During Away mode, `windowFloorPauseMin` is bypassed (immediate valve pause on a genuine fast drop).
     Adaptive detection: evaluates both short-interval drops (≥ `windowThreshold` within 5 min) and gradual aeration trends
-    (temperature drop ≥ 0.40 °C within 15 min while room − outdoor ≥ 5 °C).
-    Clears when temperature rebounds by ≥ 0.3 °C from the minimum, after 30 min timeout, or via `POST /api/zones/window/clear`.
+    (temperature drop ≥ `max(0.80 °C, 0.75 × windowThreshold)` within 15 min while room − outdoor ≥ 5 °C; suppressed during Away mode
+    or while the room is passively cooling above `target + hysteresis`).
+    Clears when temperature rebounds by ≥ 0.3 °C from the minimum, after timeout, or via `POST /api/zones/window/clear`.
   - `radiators` (calorifere): window detection closes that zone's valve for 30 min, or until the temperature rebounds
     by 0.6 °C from the minimum, or until `POST /api/zones/window/clear` (traditional energy-saving pause for high-reactivity emitters,
     using strict 5 min drop ≥ `windowThreshold` to prevent false valve pauses).

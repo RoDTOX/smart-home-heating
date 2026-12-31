@@ -381,6 +381,7 @@ export const App: React.FC = () => {
     otaModalTargetVerRef,
     otaModalNotesRef,
     otaSawBoilerWait,
+    otaCheckBusy,
     otaBusy,
     handleOtaCheck,
     handleOtaPull,
@@ -2927,6 +2928,7 @@ export const App: React.FC = () => {
                   }
                   onOtaCheck={handleOtaCheck}
                   onOtaPull={handleOtaPull}
+                  otaCheckBusy={otaCheckBusy}
                   otaInstallingPending={Boolean(otaAutoPullRef.current?.active)}
                   onOtaToggleEnabled={handleOtaToggleEnabled}
                   onOtaToggleAutoInstall={handleOtaToggleAutoInstall}

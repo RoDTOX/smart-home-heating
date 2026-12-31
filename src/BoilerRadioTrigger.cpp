@@ -16,9 +16,7 @@ BoilerRadioTrigger::BoilerRadioTrigger()
       _safetyHeartbeatMs(60000UL), _safetyHeartbeatEnabled(true),
       _activeLink(&_rfLink),
       _spamAttemptCount(0), _lastSpamAttemptMs(0),
-      _runtimeTotalSec(0), _runtimeTodaySec(0), _runtimeYesterdaySec(0),
-      _runtimeThisMonthSec(0), _runtimeLastMonthSec(0),
-      _flameStartTimeMs(0), _lastDay(0), _lastMonth(0), _lastNvsSaveMs(0) {
+      _lastNvsSaveMs(0) {
 }
 
 void BoilerRadioTrigger::loadState() {
@@ -29,25 +27,26 @@ void BoilerRadioTrigger::loadState() {
     _rfLink.setHeartbeatIntervalMs(_safetyHeartbeatMs);
     _rfLink.setHeartbeatEnabled(_safetyHeartbeatEnabled);
     _lastCommandOn = paramStore.state(StateKey::BoilerLastOn) != 0;
-    _runtimeTotalSec = paramStore.state(StateKey::RuntimeTotal);
-    _runtimeTodaySec = paramStore.state(StateKey::RuntimeToday);
-    _runtimeYesterdaySec = paramStore.state(StateKey::RuntimeYesterday);
-    _runtimeThisMonthSec = paramStore.state(StateKey::RuntimeThisMonth);
-    _runtimeLastMonthSec = paramStore.state(StateKey::RuntimeLastMonth);
-    _lastDay = (uint8_t)paramStore.state(StateKey::RuntimeDay);
-    _lastMonth = (uint8_t)paramStore.state(StateKey::RuntimeMonth);
+    _runtime.load(
+        paramStore.state(StateKey::RuntimeTotal),
+        paramStore.state(StateKey::RuntimeToday),
+        paramStore.state(StateKey::RuntimeYesterday),
+        paramStore.state(StateKey::RuntimeThisMonth),
+        paramStore.state(StateKey::RuntimeLastMonth),
+        (uint8_t)paramStore.state(StateKey::RuntimeDay),
+        (uint8_t)paramStore.state(StateKey::RuntimeMonth));
 }
 
 // ParamStore writes a state value only when it changed (NFR-2.9).
 void BoilerRadioTrigger::saveState() {
     paramStore.saveState(StateKey::BoilerLastOn, _lastCommandOn ? 1 : 0);
-    paramStore.saveState(StateKey::RuntimeTotal, _runtimeTotalSec);
-    paramStore.saveState(StateKey::RuntimeToday, _runtimeTodaySec);
-    paramStore.saveState(StateKey::RuntimeYesterday, _runtimeYesterdaySec);
-    paramStore.saveState(StateKey::RuntimeThisMonth, _runtimeThisMonthSec);
-    paramStore.saveState(StateKey::RuntimeLastMonth, _runtimeLastMonthSec);
-    paramStore.saveState(StateKey::RuntimeDay, _lastDay);
-    paramStore.saveState(StateKey::RuntimeMonth, _lastMonth);
+    paramStore.saveState(StateKey::RuntimeTotal, _runtime.storedTotalSec());
+    paramStore.saveState(StateKey::RuntimeToday, _runtime.storedTodaySec());
+    paramStore.saveState(StateKey::RuntimeYesterday, _runtime.yesterdaySec());
+    paramStore.saveState(StateKey::RuntimeThisMonth, _runtime.storedThisMonthSec());
+    paramStore.saveState(StateKey::RuntimeLastMonth, _runtime.lastMonthSec());
+    paramStore.saveState(StateKey::RuntimeDay, _runtime.lastDay());
+    paramStore.saveState(StateKey::RuntimeMonth, _runtime.lastMonth());
     _lastNvsSaveMs = millis();
 }
 
@@ -129,16 +128,8 @@ void BoilerRadioTrigger::update() {
     }
 
     // 3. Periodic runtime accumulation & NVS checkpointing while flame is ON
-    if (_lastCommandOn && _flameStartTimeMs > 0 && (now - _lastNvsSaveMs >= 900000UL)) {
-        if (now >= _flameStartTimeMs) {
-            uint32_t burnSec = (now - _flameStartTimeMs) / 1000;
-            if (burnSec < 86400UL) {
-                _runtimeTotalSec += burnSec;
-                _runtimeTodaySec += burnSec;
-                _runtimeThisMonthSec += burnSec;
-            }
-        }
-        _flameStartTimeMs = now;
+    if (_lastCommandOn && _runtime.isBurning() && (now - _lastNvsSaveMs >= 900000UL)) {
+        _runtime.checkpoint(now);
         saveState();
     }
 }
@@ -235,10 +226,11 @@ bool BoilerRadioTrigger::sendBoilerOn(bool force, uint8_t why) {
                       _dataPin, force ? " [FORCED]" : "");
     if (_activeLink) _activeLink->send(true, force);
     bool wasOn = _lastCommandOn;
+    uint32_t now = millis();
     _lastCommandOn = true;
-    _flameStartTimeMs = millis();
+    _runtime.onBoilerOn(now);
     _hasTransmittedOnce = true;
-    _lastTxTime = millis();
+    _lastTxTime = now;
     _lastStateChangeTime = _lastTxTime;
     _spamAttemptCount = 0;
     setPending(PENDING_NONE, why);
@@ -272,26 +264,21 @@ bool BoilerRadioTrigger::sendBoilerOff(bool force, uint8_t why) {
                       _dataPin, force ? " [FORCED]" : "");
     if (_activeLink) _activeLink->send(false, force);
 
-    if (_lastCommandOn && _flameStartTimeMs > 0) {
-        uint32_t now = millis();
-        if (now >= _flameStartTimeMs) {
-            uint32_t burnSec = (now - _flameStartTimeMs) / 1000;
-            if (burnSec < 86400UL) {
-                _runtimeTotalSec += burnSec;
-                _runtimeTodaySec += burnSec;
-                _runtimeThisMonthSec += burnSec;
-                netConsole.printf("[Boiler][Runtime] Burn session finished (%u s). Today total: %u s (%u min).\n",
-                                  burnSec, _runtimeTodaySec, _runtimeTodaySec / 60);
-            } else {
-                netConsole.printf("[Boiler][Runtime] Ignored corrupt burnSec: %u s\n", burnSec);
-            }
+    uint32_t sessionSec = 0;
+    bool corrupt = false;
+    uint32_t now = millis();
+    if (_runtime.onBoilerOff(now, &sessionSec, &corrupt)) {
+        if (!corrupt) {
+            netConsole.printf("[Boiler][Runtime] Burn session finished (%u s). Today total: %u s (%u min).\n",
+                              sessionSec, _runtime.storedTodaySec(), _runtime.storedTodaySec() / 60);
+        } else {
+            netConsole.printf("[Boiler][Runtime] Ignored corrupt burnSec: %u s\n", sessionSec);
         }
-        _flameStartTimeMs = 0;
     }
     bool wasOn = _lastCommandOn;
     _lastCommandOn = false;
     _hasTransmittedOnce = true;
-    _lastTxTime = millis();
+    _lastTxTime = now;
     _lastStateChangeTime = _lastTxTime;
     _spamAttemptCount = 0;
     setPending(PENDING_NONE, why);
@@ -306,58 +293,35 @@ void BoilerRadioTrigger::transmitBurst(const uint16_t* durationsTable) {
 }
 
 uint32_t BoilerRadioTrigger::getCurrentFlameDurationSec() const {
-    if (!_lastCommandOn || _flameStartTimeMs == 0) return 0;
-    uint32_t now = millis();
-    if (now < _flameStartTimeMs) return 0;
-    return (now - _flameStartTimeMs) / 1000;
+    if (!_lastCommandOn) return 0;
+    return _runtime.getCurrentBurnSec(millis());
 }
 
 uint32_t BoilerRadioTrigger::getRuntimeTotalSec() const {
-    return _runtimeTotalSec + getCurrentFlameDurationSec();
+    return _runtime.getTotalSec(millis());
 }
 
 uint32_t BoilerRadioTrigger::getRuntimeTodaySec() const {
-    return _runtimeTodaySec + getCurrentFlameDurationSec();
+    return _runtime.getTodaySec(millis());
 }
 
 uint32_t BoilerRadioTrigger::getRuntimeThisMonthSec() const {
-    return _runtimeThisMonthSec + getCurrentFlameDurationSec();
+    return _runtime.getThisMonthSec(millis());
 }
 
 void BoilerRadioTrigger::updateRuntimeDayMonth(uint8_t day, uint8_t month) {
     if (day == 0 || month == 0) return;
     App::ControlLock lock;
-    if (_lastDay == 0) {
-        _lastDay = day;
-        _lastMonth = month;
-        return;
+    bool dayRolled = false;
+    bool monthRolled = false;
+    bool changed = _runtime.updateDayMonth(day, month, millis(), &dayRolled, &monthRolled);
+    if (dayRolled) {
+        netConsole.printf("[Boiler][Runtime] Rollover to new day %u. Yesterday runtime: %u s.\n",
+                          day, _runtime.yesterdaySec());
     }
-    bool changed = false;
-    if (day != _lastDay || month != _lastMonth) {
-        if (_lastCommandOn && _flameStartTimeMs > 0) {
-            uint32_t now = millis();
-            if (now >= _flameStartTimeMs) {
-                uint32_t burnSec = (now - _flameStartTimeMs) / 1000;
-                _runtimeTotalSec += burnSec;
-                _runtimeTodaySec += burnSec;
-                _runtimeThisMonthSec += burnSec;
-            }
-            _flameStartTimeMs = now;
-        }
-    }
-    if (day != _lastDay) {
-        _runtimeYesterdaySec = _runtimeTodaySec;
-        _runtimeTodaySec = 0;
-        _lastDay = day;
-        changed = true;
-        netConsole.printf("[Boiler][Runtime] Rollover to new day %u. Yesterday runtime: %u s.\n", day, _runtimeYesterdaySec);
-    }
-    if (month != _lastMonth) {
-        _runtimeLastMonthSec = _runtimeThisMonthSec;
-        _runtimeThisMonthSec = 0;
-        _lastMonth = month;
-        changed = true;
-        netConsole.printf("[Boiler][Runtime] Rollover to new month %u. Last month runtime: %u s.\n", month, _runtimeLastMonthSec);
+    if (monthRolled) {
+        netConsole.printf("[Boiler][Runtime] Rollover to new month %u. Last month runtime: %u s.\n",
+                          month, _runtime.lastMonthSec());
     }
     if (changed) {
         saveState();
@@ -366,12 +330,7 @@ void BoilerRadioTrigger::updateRuntimeDayMonth(uint8_t day, uint8_t month) {
 
 void BoilerRadioTrigger::resetRuntime() {
     App::ControlLock lock;
-    _runtimeTotalSec = 0;
-    _runtimeTodaySec = 0;
-    _runtimeYesterdaySec = 0;
-    _runtimeThisMonthSec = 0;
-    _runtimeLastMonthSec = 0;
-    _flameStartTimeMs = _lastCommandOn ? millis() : 0;
+    _runtime.reset(millis());
     saveState();
     netConsole.println(F("[Boiler][Runtime] All burner runtime counters reset to 0."));
 }

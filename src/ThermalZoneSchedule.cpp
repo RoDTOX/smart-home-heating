@@ -373,11 +373,18 @@ float ThermalZoneManager::scheduleTargetRaw(size_t index) const {
 }
 
 
+static uint32_t effectiveFloorWindowDelayMs(uint8_t heatingType, bool away) {
+    if (heatingType != HEATING_TYPE_FLOOR || away) return 0UL;
+    return (uint32_t)paramStore.get(Param::WindowFloorPauseMin) * 60000UL;
+}
+
 void ThermalZoneManager::evaluateWindowDetection(size_t index, float currentTemp, uint32_t now) {
     if (index >= MAX_THERMAL_ZONES) return;
     time_t nowEpoch = time(nullptr);
     bool isFloor = (_heatingType == HEATING_TYPE_FLOOR);
-    uint32_t floorDelayMs = isFloor ? (uint32_t)paramStore.get(Param::WindowFloorPauseMin) * 60000UL : 0UL;
+    bool away = _schedule.isAway();
+    uint32_t floorDelayMs = effectiveFloorWindowDelayMs(_heatingType, away);
+    bool suppressAdaptive = (away || currentTemp > getEffectiveTargetTemp(index) + _hysteresis);
     WindowEvalInput in = {
         currentTemp,
         timeAndWeather.getOutdoorTemperature(),
@@ -386,7 +393,8 @@ void ThermalZoneManager::evaluateWindowDetection(size_t index, float currentTemp
         (nowEpoch >= 1700000000) ? (uint32_t)nowEpoch : 0U,
         floorDelayMs,
         _schedule.isWindowDetectionEnabled(),
-        isFloor
+        isFloor,
+        suppressAdaptive
     };
     WindowEvalResult res = SmartWindow::evaluate(_windowStates[index], in);
     switch (res.event) {
@@ -425,7 +433,7 @@ void ThermalZoneManager::evaluateWindowDetection(size_t index, float currentTemp
 bool ThermalZoneManager::isWindowPauseActive(size_t index) const {
     if (index >= MAX_THERMAL_ZONES) return false;
     bool isFloor = (_heatingType == HEATING_TYPE_FLOOR);
-    uint32_t delayMs = isFloor ? (uint32_t)paramStore.get(Param::WindowFloorPauseMin) * 60000UL : 0UL;
+    uint32_t delayMs = effectiveFloorWindowDelayMs(_heatingType, _schedule.isAway());
     return SmartWindow::isPauseEnforced(_windowStates[index], isFloor, delayMs, millis());
 }
 
@@ -437,7 +445,7 @@ bool ThermalZoneManager::isWindowDetected(size_t index) const {
 uint32_t ThermalZoneManager::getWindowPauseRemainingSec(size_t index) const {
     if (index >= MAX_THERMAL_ZONES) return 0;
     bool isFloor = (_heatingType == HEATING_TYPE_FLOOR);
-    uint32_t delayMs = isFloor ? (uint32_t)paramStore.get(Param::WindowFloorPauseMin) * 60000UL : 0UL;
+    uint32_t delayMs = effectiveFloorWindowDelayMs(_heatingType, _schedule.isAway());
     return SmartWindow::pauseRemainingSec(_windowStates[index], isFloor, delayMs, millis());
 }
 

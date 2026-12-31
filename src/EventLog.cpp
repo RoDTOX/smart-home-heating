@@ -23,8 +23,51 @@ static const char *const REASON_NAMES[RS_COUNT] = {
     "config", "safety", "user", "queue", "heartbeat", "guard-run", "guard-pause", "guard-cooldown",
     "interlock", "demand-lost", "pump-guard", "wifi", "arrival"};
 
+static const char *const SOURCE_NAMES[4] = {"auto", "local", "cloud", "console"};
+
 const char *EventLog::typeName(uint8_t type) { return type < EV_TYPE_COUNT ? TYPE_NAMES[type] : ""; }
 const char *EventLog::reasonName(uint8_t reason) { return reason < RS_COUNT ? REASON_NAMES[reason] : "none"; }
+const char *EventLog::sourceName(uint8_t src) { return src < 4 ? SOURCE_NAMES[src] : "auto"; }
+
+static inline void *currentTaskId() {
+#ifdef ARDUINO
+  return (void *)xTaskGetCurrentTaskHandle();
+#else
+  return nullptr;
+#endif
+}
+
+void EventLog::setActiveSource(uint8_t src) {
+  _activeSrc = src & 0x03;
+  _activeSrcTask = currentTaskId();
+}
+
+void EventLog::clearActiveSource() {
+  if (_activeSrcTask == nullptr || _activeSrcTask == currentTaskId()) {
+    _activeSrc = EVSRC_AUTO;
+    _activeSrcTask = nullptr;
+  }
+}
+
+uint8_t EventLog::activeSourceForCurrentTask() const {
+  if (_activeSrc != EVSRC_AUTO && _activeSrcTask == currentTaskId()) {
+    return _activeSrc;
+  }
+  return EVSRC_AUTO;
+}
+
+EventLog::ScopedSource::ScopedSource(uint8_t src) : applied(false) {
+  if (eventLog.activeSourceForCurrentTask() == EVSRC_AUTO) {
+    eventLog.setActiveSource(src);
+    applied = true;
+  }
+}
+
+EventLog::ScopedSource::~ScopedSource() {
+  if (applied) {
+    eventLog.clearActiveSource();
+  }
+}
 
 bool EventLog::readHeader(uint8_t seg, uint32_t &seq, uint16_t &count) {
   File f = LittleFS.open(EV_FILES[seg], "r");
@@ -122,8 +165,9 @@ void EventLog::add(uint8_t type, uint8_t subject, uint8_t reason, uint8_t zone, 
   memset(&e, 0, sizeof(e));
   time_t epoch = time(nullptr);
   bool valid = epoch > 1700000000;
+  uint8_t src = activeSourceForCurrentTask();
   e.time = valid ? (uint32_t)epoch : nowMs / 1000;
-  e.flags = valid ? 1 : 0;
+  e.flags = (uint8_t)((valid ? 1 : 0) | ((src & 0x03) << 1));
   e.type = type;
   e.subject = subject;
   e.reason = reason;
