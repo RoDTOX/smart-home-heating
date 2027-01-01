@@ -1,4 +1,5 @@
 import type {
+  AirQualityData,
   AlgoCyclePoint,
   BleSensorInfo,
   DiagnosticEvent,
@@ -7,6 +8,7 @@ import type {
   GlobalHistoryPoint,
   HeatingSystemState,
   HeatUpSamplePoint,
+  HourlyOutdoorPoint,
   ScheduleLevelName,
   ScheduleMode,
   ScheduleMoment,
@@ -16,6 +18,7 @@ import type {
   ZoneState,
   ZoneStateCode,
 } from './types';
+import { findBestAiringWindow } from './tpiMath';
 
 const DAYS_SHORT_RO = ['Dum', 'Lun', 'Mar', 'Mie', 'Joi', 'Vin', 'Sâm'] as const;
 
@@ -27,11 +30,14 @@ let cachedOpenMeteo: {
   wind: number;
   code: number;
   isDay: boolean;
+  airQuality?: AirQualityData;
+  hourly24?: HourlyOutdoorPoint[];
+  bestAiringWindow?: { label: string; aqi: number };
   forecast: ForecastDay[];
 } | null = null;
 let cachedLocationCoords: string | null = null;
 
-const WEATHER_TTL_MS = 30 * 60 * 1000;
+const WEATHER_TTL_MS = 15 * 60 * 1000;
 /** After a failed forecast (no internet on the LAN, DNS block) wait before asking again. */
 const WEATHER_RETRY_MS = 5 * 60 * 1000;
 let weatherFailure: { coords: string; atMs: number } | null = null;
@@ -94,6 +100,9 @@ export function applyWeatherCache(state: HeatingSystemState): HeatingSystemState
       wind: wx.wind,
       code: wx.code,
       isDay: wx.isDay,
+      airQuality: wx.airQuality,
+      hourly24: wx.hourly24,
+      bestAiringWindow: wx.bestAiringWindow,
       forecast: wx.forecast,
       detailsValid: true,
     },
@@ -108,10 +117,11 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
   const lat = Number.isFinite(parts[0]) ? parts[0] : 44.43;
   const lon = Number.isFinite(parts[1]) ? parts[1] : 26.1;
   try {
-    const [wxRes, geoRes] = await Promise.allSettled([
+    const [wxRes, geoRes, aqRes] = await Promise.allSettled([
       fetch(
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
           '&current=relative_humidity_2m,wind_speed_10m,weather_code,is_day' +
+          '&hourly=temperature_2m' +
           '&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4&timezone=auto',
         { signal: AbortSignal.timeout(4000) },
       ),
@@ -119,7 +129,48 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
         `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=12&accept-language=ro`,
         { signal: AbortSignal.timeout(4000) },
       ),
+      fetch(
+        `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}` +
+          '&current=european_aqi,pm2_5,pm10,nitrogen_dioxide' +
+          '&hourly=european_aqi,pm2_5&forecast_days=2&timezone=auto',
+        { signal: AbortSignal.timeout(4000) },
+      ),
     ]);
+
+    const roundOpt = (v: unknown): number | undefined => {
+      if (v === undefined || v === null) return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.round(n * 10) / 10 : undefined;
+    };
+
+    let airQuality: AirQualityData | undefined;
+    const aqHourlyByTime = new Map<string, { aqi?: number; pm25?: number }>();
+    let aqCurTime: string | undefined;
+    if (aqRes.status === 'fulfilled' && aqRes.value.ok) {
+      const aqJson = (await aqRes.value.json()) as Record<string, unknown>;
+      const aqCur = (aqJson.current as Record<string, unknown>) ?? {};
+      const rawAqi = aqCur.european_aqi;
+      aqCurTime = typeof aqCur.time === 'string' ? aqCur.time : undefined;
+      if (rawAqi !== undefined && rawAqi !== null && Number.isFinite(Number(rawAqi))) {
+        airQuality = {
+          europeanAqi: Math.round(Number(rawAqi)),
+          pm25: roundOpt(aqCur.pm2_5),
+          pm10: roundOpt(aqCur.pm10),
+          no2: roundOpt(aqCur.nitrogen_dioxide),
+          updatedAt: aqCurTime,
+        };
+      }
+      const aqHourly = (aqJson.hourly as Record<string, unknown>) ?? {};
+      const aqTimes = Array.isArray(aqHourly.time) ? (aqHourly.time as string[]) : [];
+      const aqVals = Array.isArray(aqHourly.european_aqi) ? (aqHourly.european_aqi as unknown[]) : [];
+      const pmVals = Array.isArray(aqHourly.pm2_5) ? (aqHourly.pm2_5 as unknown[]) : [];
+      for (let i = 0; i < aqTimes.length; i++) {
+        const key = String(aqTimes[i]).slice(0, 13);
+        const rawH = aqVals[i];
+        const aqi = rawH !== undefined && rawH !== null && Number.isFinite(Number(rawH)) ? Math.round(Number(rawH)) : undefined;
+        aqHourlyByTime.set(key, { aqi, pm25: roundOpt(pmVals[i]) });
+      }
+    }
 
     let resolvedCity = `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
     if (geoRes.status === 'fulfilled' && geoRes.value.ok) {
@@ -134,7 +185,11 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
 
     if (wxRes.status !== 'fulfilled' || !wxRes.value.ok) {
       if (cachedOpenMeteo && cachedOpenMeteo.coords === coords) {
-        cachedOpenMeteo = { ...cachedOpenMeteo, city: resolvedCity };
+        cachedOpenMeteo = {
+          ...cachedOpenMeteo,
+          city: resolvedCity,
+          airQuality: airQuality ?? cachedOpenMeteo.airQuality,
+        };
       }
       return;
     }
@@ -154,6 +209,41 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
         lo: Math.round(Number(lows[i] ?? 0)),
       };
     });
+
+    const wxHourly = (j.hourly as Record<string, unknown>) ?? {};
+    const wxTimes = Array.isArray(wxHourly.time) ? (wxHourly.time as string[]) : [];
+    const wxTemps = Array.isArray(wxHourly.temperature_2m) ? (wxHourly.temperature_2m as unknown[]) : [];
+    const nowKey = (() => {
+      if (typeof cur.time === 'string' && cur.time.length >= 13) return cur.time.slice(0, 13);
+      if (aqCurTime && aqCurTime.length >= 13) return aqCurTime.slice(0, 13);
+      const d = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}`;
+    })();
+    const startIdx = wxTimes.length > 0
+      ? Math.max(0, wxTimes.findIndex((t) => String(t).slice(0, 13) >= nowKey))
+      : 0;
+    const hourly24: HourlyOutdoorPoint[] = [];
+    if (wxTimes.length > 0) {
+      for (let i = startIdx; i < wxTimes.length && hourly24.length < 24; i++) {
+        const iso = String(wxTimes[i]);
+        const aqH = aqHourlyByTime.get(iso.slice(0, 13));
+        hourly24.push({
+          label: `${iso.slice(11, 13)}:00`,
+          temp: roundOpt(wxTemps[i]),
+          aqi: aqH?.aqi,
+          pm25: aqH?.pm25,
+        });
+      }
+    } else if (aqHourlyByTime.size > 0) {
+      for (const [k, v] of aqHourlyByTime.entries()) {
+        if (k < nowKey) continue;
+        hourly24.push({ label: `${k.slice(11, 13)}:00`, aqi: v.aqi, pm25: v.pm25 });
+        if (hourly24.length >= 24) break;
+      }
+    }
+    const bestAiringWindow = findBestAiringWindow(hourly24, airQuality?.europeanAqi, airQuality?.pm25);
+
     cachedOpenMeteo = {
       fetchedAtMs: Date.now(),
       coords,
@@ -162,6 +252,9 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       wind: Math.round(Number(cur.wind_speed_10m ?? 10)),
       code: Number(cur.weather_code ?? 0),
       isDay: Number(cur.is_day ?? 1) === 1,
+      airQuality,
+      hourly24: hourly24.length > 0 ? hourly24 : undefined,
+      bestAiringWindow,
       forecast,
     };
   } catch {
@@ -677,7 +770,7 @@ function rotateHistoryRing(pts: unknown[][], currentSlot: number): unknown[][] {
 }
 
 export function parseHist24Points(
-  hist24Json: { points?: unknown; stepSec?: unknown; currentSlot?: unknown },
+  hist24Json: { points?: unknown; humidities?: unknown; stepSec?: unknown; currentSlot?: unknown },
   rawZones: Array<Record<string, unknown>>,
   nowSec = Math.floor(Date.now() / 1000),
 ): Record<number, ZoneHistoryPoint[]> {
@@ -693,11 +786,15 @@ export function parseHist24Points(
   const stepSec = Number(hist24Json.stepSec ?? 300);
   const currentSlot = Number(hist24Json.currentSlot ?? Math.max(0, rawPts.length - 1));
   const ordered = rotateHistoryRing(rawPts, currentSlot);
+  const orderedHums =
+    Array.isArray(hist24Json.humidities) && hist24Json.humidities.length === rawPts.length
+      ? rotateHistoryRing(hist24Json.humidities as unknown[][], currentSlot)
+      : null;
 
   // Keep only genuinely recorded readings (> 1.0°C for zones, > -90°C for outdoor);
   // never pre-seed or invent flat lines before a zone reports or across missing outdoor data.
   const hasValidZoneData: Record<number, boolean> = {};
-  const cleanSlots: Array<{ epoch: number; z: Record<number, number>; out: number; flags: number }> = [];
+  const cleanSlots: Array<{ epoch: number; z: Record<number, number>; h: Record<number, number>; out: number; flags: number }> = [];
   const total = ordered.length;
   for (let idx = 0; idx < total; idx++) {
     const p = ordered[idx];
@@ -705,17 +802,25 @@ export function parseHist24Points(
     const flags = Number(p[5] ?? 0);
     if ((flags & 0x80) === 0) continue;
     const zVals: Record<number, number> = {};
+    const hVals: Record<number, number> = {};
+    const hRow = orderedHums?.[idx];
     for (const zi of ALL_ZONE_IDS) {
       const rawT = readPointZoneTemp(p, zi);
       if (Number.isFinite(rawT) && rawT > 1.0) {
         hasValidZoneData[zi] = true;
         zVals[zi] = rawT;
       }
+      if (Array.isArray(hRow)) {
+        const rawH = Number(hRow[zi - 1] ?? 0);
+        if (Number.isFinite(rawH) && rawH >= 1 && rawH <= 100) {
+          hVals[zi] = Math.round(rawH);
+        }
+      }
     }
     const rawOut = p[4] === null || p[4] === undefined || p[4] === '' ? Number.NaN : Number(p[4]);
     const out = Number.isFinite(rawOut) && rawOut > -90 ? rawOut : Number.NaN;
     const tEpoch = nowSec - (total - 1 - idx) * stepSec;
-    cleanSlots.push({ epoch: tEpoch, z: zVals, out, flags });
+    cleanSlots.push({ epoch: tEpoch, z: zVals, h: hVals, out, flags });
   }
 
   if (cleanSlots.length === 0) return histByZone;
@@ -767,12 +872,20 @@ export function parseHist24Points(
       const minutesOn = isPartialHour ? Math.round(onCount * slotMin) : Math.round(valve * 60);
       const zMeta = rawZones.find((rz) => Number(rz.id) === zi);
       const zTarget = zMeta ? Number(zMeta.effectiveTarget ?? zMeta.targetTemp ?? 22) : 22;
+      const hVals = slice
+        .map((s) => s.h[zi])
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 100);
+      const avgHum =
+        hVals.length > 0
+          ? Math.round(hVals.reduce((a, v) => a + v, 0) / hVals.length)
+          : undefined;
       histByZone[zi].push({
         hourLabel: label,
         temp: Math.round(avgZ * 10) / 10,
         target: zTarget,
         outdoor: avgOut,
         valve,
+        ...(avgHum !== undefined ? { humidity: avgHum } : {}),
         boilerDuty,
         slotsCount: slice.length,
         minutesOn,
@@ -788,7 +901,7 @@ export function parseHist24Points(
 
 export function syncLatestHistory24Point(
   history: ZoneHistoryPoint[],
-  live: { temp?: number; target?: number; outdoor?: number; nowHourLabel?: string },
+  live: { temp?: number; target?: number; outdoor?: number; humidity?: number; nowHourLabel?: string },
 ): ZoneHistoryPoint[] {
   if (history.length === 0) return history;
   const last = history[history.length - 1];
@@ -810,15 +923,33 @@ export function syncLatestHistory24Point(
     typeof live.outdoor === 'number' && Number.isFinite(live.outdoor) && live.outdoor > -90
       ? round1(live.outdoor)
       : last.outdoor;
+  const nextHum =
+    typeof live.humidity === 'number' && Number.isFinite(live.humidity) && live.humidity >= 1 && live.humidity <= 100
+      ? Math.round(live.humidity)
+      : last.humidity;
 
-  if (nextTemp === last.temp && nextTarget === last.target && nextOutdoor === last.outdoor) {
+  if (
+    nextTemp === last.temp &&
+    nextTarget === last.target &&
+    nextOutdoor === last.outdoor &&
+    nextHum === last.humidity
+  ) {
     return history;
   }
-  return [...history.slice(0, -1), { ...last, temp: nextTemp, target: nextTarget, outdoor: nextOutdoor }];
+  return [
+    ...history.slice(0, -1),
+    {
+      ...last,
+      temp: nextTemp,
+      target: nextTarget,
+      outdoor: nextOutdoor,
+      ...(nextHum !== undefined ? { humidity: nextHum } : {}),
+    },
+  ];
 }
 
 export function parseHist5dPoints(
-  hist5dJson: { points?: unknown; stepSec?: unknown; currentSlot?: unknown },
+  hist5dJson: { points?: unknown; humidities?: unknown; stepSec?: unknown; currentSlot?: unknown },
   nowSec = Math.floor(Date.now() / 1000),
 ): GlobalHistoryPoint[] {
   if (!Array.isArray(hist5dJson.points)) return [];
@@ -826,8 +957,13 @@ export function parseHist5dPoints(
   const stepSec = Number(hist5dJson.stepSec ?? 1800);
   const currentSlot = Number(hist5dJson.currentSlot ?? Math.max(0, rawPts.length - 1));
   const ordered = rotateHistoryRing(rawPts, currentSlot);
+  const orderedHums =
+    Array.isArray(hist5dJson.humidities) && hist5dJson.humidities.length === rawPts.length
+      ? rotateHistoryRing(hist5dJson.humidities as unknown[][], currentSlot)
+      : null;
 
   const hasValidZoneData5d: Record<number, boolean> = {};
+  const hasValidHumData5d: Record<number, boolean> = {};
   const valid5d: Array<GlobalHistoryPoint & { boilerDuty: number }> = [];
   const total = ordered.length;
 
@@ -837,11 +973,20 @@ export function parseHist5dPoints(
     const flags = Number(p[5] ?? 0);
     if ((flags & 0x80) === 0) continue;
     const zoneTemps: Record<number, number> = {};
+    const zoneHumidities: Record<number, number> = {};
+    const hRow = orderedHums?.[idx];
     for (const zi of ALL_ZONE_IDS) {
       const rawT = readPointZoneTemp(p, zi);
       if (Number.isFinite(rawT) && rawT > 1.0) {
         hasValidZoneData5d[zi] = true;
         zoneTemps[zi] = Math.round(rawT * 10) / 10;
+      }
+      if (Array.isArray(hRow)) {
+        const rawH = Number(hRow[zi - 1] ?? 0);
+        if (Number.isFinite(rawH) && rawH >= 1 && rawH <= 100) {
+          hasValidHumData5d[zi] = true;
+          zoneHumidities[zi] = Math.round(rawH);
+        }
       }
     }
     const rawOut = p[4] === null || p[4] === undefined || p[4] === '' ? Number.NaN : Number(p[4]);
@@ -861,6 +1006,7 @@ export function parseHist5dPoints(
       z2: zoneTemps[2] ?? 0,
       z3: zoneTemps[3] ?? 0,
       zoneTemps,
+      ...(Object.keys(zoneHumidities).length > 0 ? { zoneHumidities } : {}),
       outdoor: out,
       boilerOn,
       boilerDuty,
@@ -877,13 +1023,24 @@ export function parseHist5dPoints(
     const slice = valid5d.slice(i, i + bucketSize);
     const len = slice.length;
     const zoneTemps: Record<number, number> = {};
+    const zoneHumidities: Record<number, number> = {};
     for (const zi of ALL_ZONE_IDS) {
-      if (!hasValidZoneData5d[zi]) continue;
-      const vals = slice
-        .map((p) => p.zoneTemps?.[zi])
-        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 1.0);
-      if (vals.length === 0) continue;
-      zoneTemps[zi] = Math.round((vals.reduce((a, v) => a + v, 0) / vals.length) * 10) / 10;
+      if (hasValidZoneData5d[zi]) {
+        const vals = slice
+          .map((p) => p.zoneTemps?.[zi])
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 1.0);
+        if (vals.length > 0) {
+          zoneTemps[zi] = Math.round((vals.reduce((a, v) => a + v, 0) / vals.length) * 10) / 10;
+        }
+      }
+      if (hasValidHumData5d[zi]) {
+        const hVals = slice
+          .map((p) => p.zoneHumidities?.[zi])
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 100);
+        if (hVals.length > 0) {
+          zoneHumidities[zi] = Math.round(hVals.reduce((a, v) => a + v, 0) / hVals.length);
+        }
+      }
     }
     const outVals = slice.map((p) => p.outdoor).filter((v) => Number.isFinite(v) && v > -90);
     const avgOut =
@@ -897,6 +1054,7 @@ export function parseHist5dPoints(
       z2: zoneTemps[2] ?? 0,
       z3: zoneTemps[3] ?? 0,
       zoneTemps,
+      ...(Object.keys(zoneHumidities).length > 0 ? { zoneHumidities } : {}),
       outdoor: avgOut,
       boilerOn: slice.some((p) => p.boilerOn),
       boilerDuty: avgDuty,
@@ -1122,6 +1280,7 @@ export async function fetchLiveSystemState(
       relayPin === 0
         ? (controlMode === 'bypass' ? 'Bypass' : 'Monitorizare')
         : `GPIO${relayPin}`;
+    const humidity = sensorOnline ? (ble ? ble.hum : (mac && prevZone?.sensorMac === mac ? prevZone.humidity : 0)) : 0;
     return {
       id,
       key: `z${id}`,
@@ -1136,7 +1295,7 @@ export async function fetchLiveSystemState(
       sensorMac: mac,
       enabled,
       currentTemp,
-      humidity: sensorOnline ? (ble ? ble.hum : (mac && prevZone?.sensorMac === mac ? prevZone.humidity : 0)) : 0,
+      humidity,
       targetTemp,
       scheduleTarget: Number(rz.scheduleTarget ?? rz.targetTemp ?? 22.0),
       isBoost: Boolean(rz.isBoost ?? false),
@@ -1168,6 +1327,7 @@ export async function fetchLiveSystemState(
         temp: sensorOnline ? rawCurrentTemp : undefined,
         target: Number.isFinite(targetTemp) && targetTemp > 1.0 ? targetTemp : undefined,
         outdoor: hasOutdoorTemp && outdoorTempNow > -90 ? outdoorTempNow : undefined,
+        humidity: sensorOnline && humidity >= 1 && humidity <= 100 ? Math.round(humidity) : undefined,
         nowHourLabel,
       }),
     };

@@ -22,10 +22,10 @@ import {
   Wind,
 } from 'lucide-react';
 import { formatDurationRo, formatMmSs } from '../engine/heatingEngine';
-import { computeBillingCycleM3 } from '../engine/tpiMath';
+import { classifyAirQuality, computeBillingCycleM3 } from '../engine/tpiMath';
 import { billingDayKeyFor } from '../engine/tenantStorage';
 import type { HeatingSystemState } from '../engine/types';
-import { GasConsumptionChart } from './Charts';
+import { GasConsumptionChart, Outdoor24hMiniChart } from './Charts';
 import { AutoScrollText, FlameClockIcon } from './controls';
 
 interface WeatherIslandProps {
@@ -182,6 +182,8 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
   const hasDetails = weather.detailsValid !== false;
   const outdoorLabel = weather.valid ? `${weather.temp.toFixed(1)}°C` : '—';
   const skyLabel = hasDetails ? (WMO_RO[weather.code] ?? 'Variabil') : '';
+  const aq = weather.airQuality;
+  const aqInfo = aq ? classifyAirQuality(aq) : null;
   const skyIcon = (cls: string) =>
     hasDetails ? (
       <WeatherIcon code={weather.code} isDay={weather.isDay} className={cls} />
@@ -201,7 +203,7 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
         className="sh-spring-tap flex w-full items-center justify-between gap-2 text-left"
       >
         {!weatherOpen ? (
-          <div className="flex min-w-0 items-center gap-2 text-xs">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
             {skyIcon('h-4 w-4 shrink-0')}
             <span className="font-mono-tabular shrink-0 font-bold">{clockHm}</span>
             <span style={{ color: 'var(--muted)' }}>·</span>
@@ -212,6 +214,19 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
               </strong>
               {skyLabel && ` · ${skyLabel}`}
             </AutoScrollText>
+            {aq && aqInfo && (
+              <span
+                className="font-mono-tabular shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-bold leading-none"
+                style={{
+                  color: aqInfo.colorVar,
+                  borderColor: `color-mix(in srgb, ${aqInfo.colorVar} 45%, var(--border))`,
+                  background: `color-mix(in srgb, ${aqInfo.colorVar} 12%, transparent)`,
+                }}
+                title={`Calitate aer: ${aqInfo.label} (EAQI ${aq.europeanAqi}${aq.pm25 !== undefined ? `, PM2.5 ${aq.pm25} µg/m³` : ''})`}
+              >
+                AQI {aq.europeanAqi}
+              </span>
+            )}
           </div>
         ) : (
           <div className="flex min-w-0 flex-1 items-center justify-between gap-2 text-xs font-semibold" style={{ color: 'var(--muted)' }}>
@@ -286,6 +301,50 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
                 <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
+
+            {aq && aqInfo && (
+              <div
+                className="sh-wall-mt mt-2.5 rounded-[12px] border px-2.5 py-2 text-[11px]"
+                style={{
+                  background: aqInfo.avoidAiring
+                    ? `color-mix(in srgb, ${aqInfo.colorVar} 10%, var(--elev))`
+                    : 'var(--elev)',
+                  borderColor: aqInfo.avoidAiring
+                    ? `color-mix(in srgb, ${aqInfo.colorVar} 42%, var(--border))`
+                    : 'var(--border)',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                  <span style={{ color: 'var(--muted)' }}>
+                    Calitate aer ·{' '}
+                    <strong style={{ color: aqInfo.colorVar }}>{aqInfo.label}</strong>{' '}
+                    <span className="font-mono-tabular">(EAQI {aq.europeanAqi})</span>
+                  </span>
+                  {(aq.pm25 !== undefined || aq.pm10 !== undefined) && (
+                    <span className="font-mono-tabular" style={{ color: 'var(--muted)' }}>
+                      {aq.pm25 !== undefined && `PM2.5 ${aq.pm25}`}
+                      {aq.pm25 !== undefined && aq.pm10 !== undefined && ' · '}
+                      {aq.pm10 !== undefined && `PM10 ${aq.pm10}`} µg/m³
+                    </span>
+                  )}
+                </div>
+                {aqInfo.airingHint && (
+                  <div
+                    className="mt-0.5 font-medium"
+                    style={{ color: aqInfo.avoidAiring ? aqInfo.colorVar : 'var(--muted)' }}
+                  >
+                    {aqInfo.airingHint}
+                    {weather.bestAiringWindow
+                      ? ` · Aer mai curat ~${weather.bestAiringWindow.label} (AQI ${weather.bestAiringWindow.aqi})`
+                      : ''}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {weather.hourly24 && weather.hourly24.length >= 6 && (
+              <Outdoor24hMiniChart data={weather.hourly24} />
+            )}
 
             {hasDetails && weather.forecast.length > 0 && (
               <div className="sh-wall-mt mt-3 grid grid-cols-4 gap-2">
@@ -434,12 +493,6 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
       if (wa !== wb) return wa - wb;
       return b.duty - a.duty;
     });
-  const noEffectZoneIds = new Set<number>();
-  for (const d of state.dtcs) {
-    if (!d.active || d.code !== 'DTC-202') continue;
-    if (Array.isArray(d.zoneIds)) d.zoneIds.forEach((id) => noEffectZoneIds.add(id));
-    if (d.zoneId) noEffectZoneIds.add(d.zoneId);
-  }
   const activeCount = activeHeatZones.length;
   const anyZoneCallingHeat = activeCount > 0;
   const zonesLabel = activeHeatZones.map((z) => `Z${z.id}`).join(', ');
@@ -457,21 +510,21 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
   } else if (boiler.on) {
     const burnNote =
       boiler.currentBurnSec >= 60
-        ? ` · de ${formatDurationRo(boiler.currentBurnSec)}`
-        : ' · pornită acum';
-    subText = `${manualPrefix}Arde activ · ${activeCount > 0 ? zonesLabel : 'manual'}${burnNote}`;
+        ? `de ${formatDurationRo(boiler.currentBurnSec)}`
+        : 'pornită acum';
+    subText = `${manualPrefix}Arde · ${burnNote} · ${activeCount > 0 ? zonesLabel : 'manual'}`;
     iconKind = 'flame';
     badgeLabel = 'ON';
   } else if (boiler.overrunRemainingSec > 0 && !anyZoneCallingHeat) {
-    subText = `Post-circulare · se răcește (${formatMmSs(boiler.overrunRemainingSec)})`;
+    subText = `Post-circulare · ${formatMmSs(boiler.overrunRemainingSec)}`;
     iconKind = 'clock';
     badgeLabel = 'OFF';
   } else if (anyZoneCallingHeat && boiler.interlockRemainingSec > 0) {
-    subText = `Deschidere vane · ${zonesLabel} (${formatMmSs(boiler.interlockRemainingSec)})`;
+    subText = `Deschidere vane · ${formatMmSs(boiler.interlockRemainingSec)} · ${zonesLabel}`;
     iconKind = 'flame-clock';
     badgeLabel = 'AȘTEPTARE';
   } else if (anyZoneCallingHeat && boiler.antiCycleRemainingSec > 0) {
-    subText = `Pauză protecție · ${zonesLabel} (${formatMmSs(boiler.antiCycleRemainingSec)})`;
+    subText = `Protecție arzător · ${formatMmSs(boiler.antiCycleRemainingSec)} · ${zonesLabel}`;
     iconKind = 'flame-clock';
     badgeLabel = 'AȘTEPTARE';
   } else if (anyZoneCallingHeat) {
@@ -480,17 +533,13 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
     badgeLabel = 'AȘTEPTARE';
   } else if (passiveTpiZones.length > 0 && boiler.autoMode) {
     const lead = passiveTpiZones[0];
-    const leadPct = Math.round(lead.duty * 100);
     const more = passiveTpiZones.length > 1 ? ` +${passiveTpiZones.length - 1}` : '';
     const waitMin =
       lead.tpiCycleElapsedSec !== undefined && lead.tpiCycleElapsedSec < 3600
         ? Math.max(1, Math.ceil((3600 - lead.tpiCycleElapsedSec) / 60))
         : null;
-    const isFailSafe = noEffectZoneIds.has(lead.id);
-    const waitPart = waitMin !== null ? ` · repornește în ~${waitMin} min` : '';
-    subText = isFailSafe
-      ? `Fail-safe ${leadPct}% (pauză) · Z${lead.id}${more}${waitPart}`
-      : `Pauză TPI · Z${lead.id}${more} (${leadPct}%)${waitPart}`;
+    const waitPart = waitMin !== null ? ` · repornește ~${waitMin} min` : '';
+    subText = `Pauză ciclu${waitPart} · Z${lead.id}${more}`;
     iconKind = 'flame-clock';
     badgeLabel = 'PAUZĂ';
     isTpiPause = true;

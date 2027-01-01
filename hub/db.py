@@ -203,6 +203,14 @@ class HubDB:
                 z6 REAL NOT NULL DEFAULT 0,
                 z7 REAL NOT NULL DEFAULT 0,
                 z8 REAL NOT NULL DEFAULT 0,
+                h1 INTEGER NOT NULL DEFAULT 0,
+                h2 INTEGER NOT NULL DEFAULT 0,
+                h3 INTEGER NOT NULL DEFAULT 0,
+                h4 INTEGER NOT NULL DEFAULT 0,
+                h5 INTEGER NOT NULL DEFAULT 0,
+                h6 INTEGER NOT NULL DEFAULT 0,
+                h7 INTEGER NOT NULL DEFAULT 0,
+                h8 INTEGER NOT NULL DEFAULT 0,
                 outdoor REAL NOT NULL DEFAULT -100,
                 flags INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (device_id, bucket_ts)
@@ -315,6 +323,10 @@ class HubDB:
                 "lan_ip": "TEXT NOT NULL DEFAULT ''",
                 "wan_ip": "TEXT NOT NULL DEFAULT ''",
             },
+        )
+        self._ensure_columns(
+            "device_history",
+            {f"h{i}": "INTEGER NOT NULL DEFAULT 0" for i in range(1, 9)},
         )
         rows = self._conn.execute("SELECT id, mac FROM devices WHERE serial = ''").fetchall()
         for r in rows:
@@ -835,6 +847,7 @@ class HubDB:
         if not isinstance(raw_zones, list):
             return
         z_temps = {i: 0.0 for i in range(1, 9)}
+        z_hums = {i: 0 for i in range(1, 9)}
         flags = 0x80
         valve_bits = {
             1: 0x04,
@@ -869,6 +882,14 @@ class HubDB:
                             t_val = 0.0
                     if math.isfinite(t_val) and -20.0 <= t_val <= 60.0:
                         z_temps[zid] = round(t_val, 1)
+                    raw_hum = rz.get("humidity") if rz.get("humidity") is not None else rz.get("hum")
+                    if not isinstance(raw_hum, bool) and raw_hum is not None:
+                        try:
+                            h_val = float(raw_hum)
+                        except (TypeError, ValueError):
+                            h_val = 0.0
+                        if math.isfinite(h_val) and 1.0 <= h_val <= 100.0:
+                            z_hums[zid] = int(round(h_val))
                 if _is_truthy(rz.get("relayEngaged")) or _is_truthy(rz.get("valveOpen")) or _is_truthy(rz.get("relayOn")):
                     flags |= valve_bits[zid]
         b_snap = snapshots.get("boilerStatus")
@@ -900,8 +921,13 @@ class HubDB:
         bucket_ts = (now // 300) * 300
         self._conn.execute(
             """
-            INSERT INTO device_history(device_id, bucket_ts, z1, z2, z3, z4, z5, z6, z7, z8, outdoor, flags)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO device_history(
+                device_id, bucket_ts,
+                z1, z2, z3, z4, z5, z6, z7, z8,
+                h1, h2, h3, h4, h5, h6, h7, h8,
+                outdoor, flags
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(device_id, bucket_ts) DO UPDATE SET
                 z1 = CASE WHEN excluded.z1 > 1.0 THEN excluded.z1 ELSE device_history.z1 END,
                 z2 = CASE WHEN excluded.z2 > 1.0 THEN excluded.z2 ELSE device_history.z2 END,
@@ -911,6 +937,14 @@ class HubDB:
                 z6 = CASE WHEN excluded.z6 > 1.0 THEN excluded.z6 ELSE device_history.z6 END,
                 z7 = CASE WHEN excluded.z7 > 1.0 THEN excluded.z7 ELSE device_history.z7 END,
                 z8 = CASE WHEN excluded.z8 > 1.0 THEN excluded.z8 ELSE device_history.z8 END,
+                h1 = CASE WHEN excluded.h1 > 0 THEN excluded.h1 ELSE device_history.h1 END,
+                h2 = CASE WHEN excluded.h2 > 0 THEN excluded.h2 ELSE device_history.h2 END,
+                h3 = CASE WHEN excluded.h3 > 0 THEN excluded.h3 ELSE device_history.h3 END,
+                h4 = CASE WHEN excluded.h4 > 0 THEN excluded.h4 ELSE device_history.h4 END,
+                h5 = CASE WHEN excluded.h5 > 0 THEN excluded.h5 ELSE device_history.h5 END,
+                h6 = CASE WHEN excluded.h6 > 0 THEN excluded.h6 ELSE device_history.h6 END,
+                h7 = CASE WHEN excluded.h7 > 0 THEN excluded.h7 ELSE device_history.h7 END,
+                h8 = CASE WHEN excluded.h8 > 0 THEN excluded.h8 ELSE device_history.h8 END,
                 outdoor = CASE WHEN excluded.outdoor > -90.0 THEN excluded.outdoor ELSE device_history.outdoor END,
                 flags = device_history.flags | excluded.flags
             """,
@@ -925,6 +959,14 @@ class HubDB:
                 z_temps[6],
                 z_temps[7],
                 z_temps[8],
+                z_hums[1],
+                z_hums[2],
+                z_hums[3],
+                z_hums[4],
+                z_hums[5],
+                z_hums[6],
+                z_hums[7],
+                z_hums[8],
                 outdoor,
                 flags,
             ),
@@ -955,7 +997,9 @@ class HubDB:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT bucket_ts, z1, z2, z3, z4, z5, z6, z7, z8, outdoor, flags
+                SELECT bucket_ts, z1, z2, z3, z4, z5, z6, z7, z8,
+                       h1, h2, h3, h4, h5, h6, h7, h8,
+                       outdoor, flags
                 FROM device_history
                 WHERE device_id = ? AND bucket_ts >= ?
                 ORDER BY bucket_ts ASC
@@ -968,6 +1012,13 @@ class HubDB:
             except (TypeError, ValueError):
                 return 0.0
             return round(v, 1) if math.isfinite(v) else 0.0
+
+        def _safe_hum_val(raw: object) -> int:
+            try:
+                v = float(raw)
+            except (TypeError, ValueError):
+                return 0
+            return int(round(v)) if math.isfinite(v) and 1.0 <= v <= 100.0 else 0
 
         def _safe_out_val(raw: object) -> float:
             try:
@@ -993,15 +1044,18 @@ class HubDB:
                 ]
                 for i, r in enumerate(rows)
             ]
+            humidities = [[_safe_hum_val(r[f"h{k}"]) for k in range(1, 9)] for r in rows]
         else:
             buckets: dict[int, list] = {}
             for r in rows:
                 b = (int(r["bucket_ts"]) // step_sec) * step_sec
                 buckets.setdefault(b, []).append(r)
             points = []
+            humidities = []
             for i, b in enumerate(sorted(buckets.keys())):
                 grp = buckets[b]
                 z_avgs = []
+                h_avgs = []
                 for k in range(1, 9):
                     vals = [
                         v
@@ -1010,6 +1064,13 @@ class HubDB:
                         if math.isfinite(v) and v > 1.0
                     ]
                     z_avgs.append(round(sum(vals) / len(vals), 1) if vals else 0.0)
+                    h_vals = [
+                        hv
+                        for x in grp
+                        for hv in (_safe_hum_val(x[f"h{k}"]),)
+                        if hv > 0
+                    ]
+                    h_avgs.append(int(round(sum(h_vals) / len(h_vals))) if h_vals else 0)
                 out_vals = [
                     v
                     for x in grp
@@ -1034,11 +1095,13 @@ class HubDB:
                     z_avgs[7],
                     boiler_duty,
                 ])
+                humidities.append(h_avgs)
         return {
             "range": range_name,
             "stepSec": step_sec,
             "currentSlot": max(0, len(points) - 1),
             "points": points,
+            "humidities": humidities,
         }
 
     def _device_row_to_dict(self, row: sqlite3.Row, role: str, now: int) -> dict:

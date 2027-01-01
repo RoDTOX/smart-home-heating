@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeBillingCycleM3, effectiveChartDuty, formatEtaRo, formatZoneStatusText } from './tpiMath';
+import {
+  classifyAirQuality,
+  computeBillingCycleM3,
+  effectiveChartDuty,
+  findBestAiringWindow,
+  formatEtaRo,
+  formatZoneStatusText,
+} from './tpiMath';
 import {
   addZone,
   applyConfigImport,
@@ -425,7 +432,7 @@ test('effectiveChartDuty normalizes partial-hour duty to elapsed time without ar
   assert.equal(effectiveChartDuty(0.25, true, undefined, 15), 0.25);
 });
 
-test('formatZoneStatusText produces unambiguous Romanian labels for active heat-up, maintenance, and TPI pause (PB-156)', () => {
+test('formatZoneStatusText produces non-redundant target-aware Romanian labels (PB-156)', () => {
   const base = {
     stale: false,
     enabled: true,
@@ -441,43 +448,85 @@ test('formatZoneStatusText produces unambiguous Romanian labels for active heat-
     noEffectActive: false,
     dutyPct: 100,
     delta: 0.3,
+    targetTemp: 22.5,
     eta: { needed: true, minutes: 180, label: '~3 h până la țintă', stagnating: false },
     remOnMin: 15,
     waitMin: null,
   };
 
-  assert.equal(formatZoneStatusText(base), 'Încălzește · țintă în ~3 h');
+  assert.equal(formatZoneStatusText(base), '→ 22.5° · ~3 h');
   assert.equal(
     formatZoneStatusText({ ...base, dutyPct: 60, eta: { ...base.eta, minutes: 50 } }),
-    'Încălzește 60% · țintă în ~50 min',
+    '→ 22.5° · ~50 min',
   );
   assert.equal(
     formatZoneStatusText({ ...base, eta: { ...base.eta, stagnating: true } }),
-    'Încălzește lent · țintă în ~3 h',
+    '→ 22.5° · lent (~3 h)',
   );
   assert.equal(
     formatZoneStatusText({ ...base, dutyPct: 27, delta: 0.0, eta: { ...base.eta, needed: false } }),
-    'Menținere 27% · ciclu ~15 min',
+    'Menținere 22.5° · 27%',
   );
   assert.equal(
     formatZoneStatusText({ ...base, isActivelyHeating: false, isPassiveTpi: true, dutyPct: 31, waitMin: 12 }),
-    'Pauză TPI (31%) · repornește în ~12 min',
+    'Țintă 22.5° · TPI 31%',
+  );
+  assert.equal(
+    formatZoneStatusText({ ...base, isWaitingBoiler: true, dutyPct: 31 }),
+    'Țintă 22.5° · cerere 31%',
   );
   assert.equal(
     formatZoneStatusText({ ...base, isWaitingBoiler: true, noEffectActive: true, dutyPct: 20 }),
-    'Fail-safe 20% · așteaptă centrala',
+    'Fail-safe 20% · → 22.5°',
   );
   assert.equal(
     formatZoneStatusText({ ...base, windowOpen: true }),
-    'Fereastră deschisă · 12:34',
+    'Geam deschis · 12:34',
   );
   assert.equal(
     formatZoneStatusText({ ...base, isActivelyHeating: false, delta: 0, windowDetected: true }),
     'Alertă geam · pauză în 12:34',
   );
   assert.equal(
+    formatZoneStatusText({ ...base, isActivelyHeating: false, delta: 0 }),
+    'La țintă · 22.5°',
+  );
+  assert.equal(
     formatZoneStatusText({ ...base, sensorOnline: false, sensorAcquiring: true }),
-    'Se achiziționează datele senzorului…',
+    'Caută senzor…',
+  );
+});
+
+test('classifyAirQuality escalates severity on high PM2.5 smoke spikes', () => {
+  assert.deepEqual(
+    {
+      level: classifyAirQuality({ europeanAqi: 15, pm25: 6.2 }).level,
+      avoidAiring: classifyAirQuality({ europeanAqi: 15, pm25: 6.2 }).avoidAiring,
+    },
+    { level: 'good', avoidAiring: false },
+  );
+  assert.equal(classifyAirQuality({ europeanAqi: 45, pm25: 18 }).level, 'moderate');
+  assert.equal(classifyAirQuality({ europeanAqi: 45, pm25: 18 }).avoidAiring, false);
+  const smokeSpike = classifyAirQuality({ europeanAqi: 70, pm25: 70.2, pm10: 86.3 });
+  assert.equal(smokeSpike.level, 'very-poor');
+  assert.equal(smokeSpike.avoidAiring, true);
+  assert.equal(classifyAirQuality({ europeanAqi: 65, pm25: 80 }).level, 'extreme');
+  assert.equal(classifyAirQuality({ europeanAqi: 65, pm25: 80 }).avoidAiring, true);
+});
+
+test('findBestAiringWindow picks cleanest upcoming hour only when current air is polluted', () => {
+  const hourly = [
+    { label: '23:00', aqi: 70, pm25: 55 },
+    { label: '00:00', aqi: 62, pm25: 48 },
+    { label: '06:00', aqi: 42, pm25: 25 },
+    { label: '13:00', aqi: 24, pm25: 12 },
+    { label: '18:00', aqi: 48, pm25: 30 },
+  ];
+  assert.deepEqual(findBestAiringWindow(hourly, 70, 55), { label: '13:00', aqi: 24 });
+  assert.equal(findBestAiringWindow(hourly, 22, 8), undefined);
+  assert.equal(
+    findBestAiringWindow([{ label: '23:00', aqi: 70 }, { label: '00:00', aqi: 68 }], 70, 55),
+    undefined,
   );
 });
 

@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ZONE_CHART_COLORS } from '../engine/heatingEngine';
-import { effectiveChartDuty } from '../engine/tpiMath';
+import { classifyAirQuality, effectiveChartDuty } from '../engine/tpiMath';
 import { labelTicks, useBoxSize, useChartScrub } from './chartHooks';
 import type {
   GasDailyPoint,
   GlobalHistoryPoint,
+  HourlyOutdoorPoint,
   ZoneHistoryPoint,
   ZoneState,
 } from '../engine/types';
@@ -73,6 +74,7 @@ interface ZoneMiniChartProps {
 
 // Memoised: the panel re-renders every second for the countdowns, the curves change only on a new sync
 export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneName, data }) => {
+  const [metric, setMetric] = useState<'temp' | 'humidity'>('temp');
   const [boxRef, W, H] = useBoxSize(480, 120);
   const { hoverIdx: safeHoverIdx, overlayProps } = useChartScrub(data.length, 'slots');
   const L = 38;
@@ -82,6 +84,20 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
   const pw = W - L - R;
   const ph = H - T - B;
   const n = Math.max(1, data.length);
+  const hasHumidity = useMemo(
+    () => data.some((d) => typeof d.humidity === 'number' && Number.isFinite(d.humidity) && d.humidity > 0),
+    [data],
+  );
+  const activeMetric = metric === 'humidity' && hasHumidity ? 'humidity' : 'temp';
+
+  const { minHum, maxHum } = useMemo(() => {
+    const hs = data
+      .map((d) => d.humidity)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    const hMin = hs.length > 0 ? Math.min(30, Math.floor((Math.min(...hs) - 5) / 10) * 10) : 30;
+    const hMax = hs.length > 0 ? Math.max(80, Math.ceil((Math.max(...hs) + 5) / 10) * 10) : 80;
+    return { minHum: hMin, maxHum: Math.max(hMin + 20, hMax) };
+  }, [data]);
 
   const { minRoom, maxRoom, minOut, maxOut, hasOutdoor } = useMemo(() => {
     const temps = data.flatMap((d) => [d.temp, d.target]).filter((v) => Number.isFinite(v) && v > 0);
@@ -104,6 +120,17 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
   const x = (i: number) => L + ((i + 0.5) / n) * pw;
   const yRoom = (v: number) => T + ph - ((v - minRoom) / (maxRoom - minRoom)) * ph;
   const yOut = (v: number) => T + ph - ((v - minOut) / (maxOut - minOut)) * ph;
+  const yHum = (v: number) => T + ph - ((v - minHum) / (maxHum - minHum)) * ph;
+  const humPath = useMemo(() => {
+    const pts: Array<[number, number]> = [];
+    data.forEach((d, i) => {
+      if (typeof d.humidity === 'number' && Number.isFinite(d.humidity) && d.humidity > 0) {
+        pts.push([x(i), yHum(d.humidity)]);
+      }
+    });
+    return buildSmoothPath(pts);
+  }, [data, minHum, maxHum, W, H]);
+  const humTicks = [minHum, Math.round((minHum + maxHum) / 2), maxHum];
   const waveGradId = `sh-zone-wave-${zoneName.replace(/[^a-zA-Z0-9]/g, '')}`;
   const dutyWave = useMemo(
     () =>
@@ -143,46 +170,90 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
 
   return (
     <div className="relative w-full">
+      {hasHumidity && (
+        <div className="mb-1.5 flex items-center justify-end">
+          <div
+            role="group"
+            aria-label={`Metrică grafic ${zoneName}`}
+            className="flex items-center gap-0.5 rounded-[8px] p-0.5"
+            style={{ background: 'var(--elev)' }}
+          >
+            {(['temp', 'humidity'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={activeMetric === m}
+                onClick={() => setMetric(m)}
+                className="sh-spring-tap rounded-[6px] px-2 py-0.5 text-[10px] font-semibold"
+                style={
+                  activeMetric === m
+                    ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                    : { color: 'var(--muted)' }
+                }
+              >
+                {m === 'temp' ? 'Temp' : 'RH %'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* Persistent, always-visible readout bar (zero layout shift on hover) */}
       <div
         className="font-mono-tabular mb-2 flex min-h-[28px] items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-[10.5px] transition-colors duration-200 sm:px-2.5 sm:text-[11px]"
         style={{
           background: 'var(--elev)',
-          border: `1px solid ${isHovering ? 'var(--heat)' : 'var(--border)'}`,
+          border: `1px solid ${isHovering ? (activeMetric === 'humidity' ? 'var(--ok)' : 'var(--heat)') : 'var(--border)'}`,
         }}
       >
         {activePoint ? (
-          <>
-            <span className="shrink-0 font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
-              {activePoint.hourLabel}
-            </span>
-            <span className="whitespace-nowrap">
-              <span className="hidden sm:inline">Cameră </span>
-              <strong style={{ color: 'var(--fg)' }}>{activePoint.temp.toFixed(1)}°</strong>
-            </span>
-            <span className="whitespace-nowrap">
-              <span style={{ color: 'var(--muted)' }}>Ț </span>
-              <strong style={{ color: 'var(--heat)' }}>{activePoint.target.toFixed(1)}°</strong>
-            </span>
-            {Number.isFinite(activePoint.outdoor) && activePoint.outdoor > -90 && (
-              <span className="whitespace-nowrap">
-                <span style={{ color: 'var(--muted)' }}>Ext </span>
-                <strong style={{ color: 'var(--idle)' }}>{activePoint.outdoor.toFixed(1)}°</strong>
+          activeMetric === 'humidity' ? (
+            <>
+              <span className="shrink-0 font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
+                {activePoint.hourLabel}
               </span>
-            )}
-            <span className="whitespace-nowrap">
-              <strong style={{ color: activePoint.valve > 0 ? 'var(--heat)' : 'var(--muted)' }}>
-                {`Activ ${Math.round(
-                  effectiveChartDuty(
-                    activePoint.valve,
-                    activePoint.isPartialHour,
-                    activePoint.minutesOn,
-                    activePoint.elapsedMinutes,
-                  ) * 100,
-                )}%${activePoint.isPartialHour ? ' (în curs)' : ''}`}
-              </strong>
-            </span>
-          </>
+              <span className="whitespace-nowrap">
+                <span style={{ color: 'var(--muted)' }}>Umiditate </span>
+                <strong style={{ color: 'var(--fg)' }}>
+                  {activePoint.humidity !== undefined && activePoint.humidity > 0 ? `${activePoint.humidity}%` : '—'}
+                </strong>
+              </span>
+              <span className="whitespace-nowrap" style={{ color: 'var(--muted)' }}>
+                Optim 40–60%
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="shrink-0 font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
+                {activePoint.hourLabel}
+              </span>
+              <span className="whitespace-nowrap">
+                <span className="hidden sm:inline">Cameră </span>
+                <strong style={{ color: 'var(--fg)' }}>{activePoint.temp.toFixed(1)}°</strong>
+              </span>
+              <span className="whitespace-nowrap">
+                <span style={{ color: 'var(--muted)' }}>Ț </span>
+                <strong style={{ color: 'var(--heat)' }}>{activePoint.target.toFixed(1)}°</strong>
+              </span>
+              {Number.isFinite(activePoint.outdoor) && activePoint.outdoor > -90 && (
+                <span className="whitespace-nowrap">
+                  <span style={{ color: 'var(--muted)' }}>Ext </span>
+                  <strong style={{ color: 'var(--idle)' }}>{activePoint.outdoor.toFixed(1)}°</strong>
+                </span>
+              )}
+              <span className="whitespace-nowrap">
+                <strong style={{ color: activePoint.valve > 0 ? 'var(--heat)' : 'var(--muted)' }}>
+                  {`Activ ${Math.round(
+                    effectiveChartDuty(
+                      activePoint.valve,
+                      activePoint.isPartialHour,
+                      activePoint.minutesOn,
+                      activePoint.elapsedMinutes,
+                    ) * 100,
+                  )}%${activePoint.isPartialHour ? ' (în curs)' : ''}`}
+                </strong>
+              </span>
+            </>
+          )
         ) : (
           <span style={{ color: 'var(--muted)' }}>Fără date istorice</span>
         )}
@@ -193,8 +264,75 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
         viewBox={`0 0 ${W} ${H}`}
         className="block h-full w-full"
         role="img"
-        aria-label={`Istoric 24 de ore ${zoneName}`}
+        aria-label={`Istoric 24 de ore ${zoneName}${activeMetric === 'humidity' ? ' umiditate' : ''}`}
       >
+        {activeMetric === 'humidity' ? (
+          <>
+            <rect
+              x={L}
+              y={yHum(60)}
+              width={pw}
+              height={Math.max(0, yHum(40) - yHum(60))}
+              fill="var(--ok)"
+              opacity={0.11}
+            />
+            {humTicks.map((v, idx) => (
+              <g key={`ht-${idx}`}>
+                <line x1={L} x2={W - R} y1={yHum(v)} y2={yHum(v)} stroke="var(--border)" strokeDasharray="3 3" />
+                <text
+                  x={L - 6}
+                  y={yHum(v) + 3.5}
+                  textAnchor="end"
+                  fontSize="11"
+                  fill="var(--muted)"
+                  className="font-mono-tabular"
+                >
+                  {v}%
+                </text>
+              </g>
+            ))}
+            {labelTicks(data.length, pw, 5).map((idx) => {
+              const anchor = idx === 0 ? 'start' : idx === n - 1 ? 'end' : 'middle';
+              return (
+                <text
+                  key={`hx-${idx}`}
+                  x={x(idx)}
+                  y={H - 4}
+                  textAnchor={anchor}
+                  fontSize="11"
+                  fill="var(--muted)"
+                  className="font-mono-tabular"
+                >
+                  {data[idx]?.hourLabel}
+                </text>
+              );
+            })}
+            {humPath && <path d={humPath} fill="none" stroke="var(--idle)" strokeWidth={2.2} />}
+            {safeHoverIdx !== null && data[safeHoverIdx]?.humidity !== undefined && (data[safeHoverIdx]?.humidity ?? 0) > 0 && (
+              <circle
+                cx={x(safeHoverIdx)}
+                cy={yHum(data[safeHoverIdx].humidity ?? 50)}
+                r={4}
+                fill="var(--idle)"
+                stroke="var(--surface)"
+                strokeWidth={1.5}
+              />
+            )}
+            {safeHoverIdx !== null && (
+              <line
+                x1={x(safeHoverIdx)}
+                x2={x(safeHoverIdx)}
+                y1={T}
+                y2={T + ph}
+                stroke="var(--fg)"
+                strokeOpacity={0.35}
+                strokeDasharray="2 2"
+              />
+            )}
+            <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
+          </>
+        ) : (
+        <>
         {roomTicks.map((v, idx) => {
           const yy = yRoom(v);
           return (
@@ -333,12 +471,156 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
           />
         )}
         <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
+        </>
+        )}
       </svg>
       </div>
     </div>
   );
 });
 ZoneMiniChart.displayName = 'ZoneMiniChart';
+
+interface Outdoor24hMiniChartProps {
+  data: HourlyOutdoorPoint[];
+}
+
+export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.memo(({ data }) => {
+  const [boxRef, W, H] = useBoxSize(340, 82);
+  const { hoverIdx: safeHoverIdx, overlayProps } = useChartScrub(data.length, 'slots');
+  const L = 30;
+  const R = 8;
+  const T = 6;
+  const B = 16;
+  const pw = W - L - R;
+  const ph = H - T - B;
+  const n = Math.max(1, data.length);
+
+  const { minT, maxT, hasTemp } = useMemo(() => {
+    const temps = data
+      .map((d) => d.temp)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    if (temps.length === 0) return { minT: -5, maxT: 10, hasTemp: false };
+    const tMin = Math.floor(Math.min(...temps) - 1);
+    const tMax = Math.max(tMin + 2, Math.ceil(Math.max(...temps) + 1));
+    return { minT: tMin, maxT: tMax, hasTemp: true };
+  }, [data]);
+
+  const x = (i: number) => L + ((i + 0.5) / n) * pw;
+  const barW = Math.max(2, pw / n - 2);
+  const yTemp = (v: number) => T + ph - ((v - minT) / (maxT - minT)) * ph;
+  const tempPath = useMemo(() => {
+    const pts: Array<[number, number]> = [];
+    data.forEach((d, i) => {
+      if (typeof d.temp === 'number' && Number.isFinite(d.temp)) pts.push([x(i), yTemp(d.temp)]);
+    });
+    return buildSmoothPath(pts);
+  }, [data, minT, maxT, W, H]);
+
+  const activePt = safeHoverIdx !== null ? data[safeHoverIdx] : data[0];
+  const activeAq =
+    activePt?.aqi !== undefined ? classifyAirQuality({ europeanAqi: activePt.aqi, pm25: activePt.pm25 }) : null;
+  const tTicks = hasTemp ? [minT, maxT] : [];
+  const xTicks = labelTicks(data.length, pw, 4);
+
+  return (
+    <div className="sh-wall-mt mt-2.5 w-full">
+      <div
+        className="font-mono-tabular mb-1 flex min-h-[22px] items-center justify-between gap-1.5 rounded-lg px-2 py-0.5 text-[10.5px]"
+        style={{
+          background: 'var(--elev)',
+          border: `1px solid ${safeHoverIdx !== null ? 'var(--idle)' : 'var(--border)'}`,
+        }}
+      >
+        {activePt ? (
+          <>
+            <span className="font-semibold" style={{ color: 'var(--muted)' }}>
+              {safeHoverIdx === null ? `24h · ${activePt.label}` : activePt.label}
+            </span>
+            <span className="flex items-center gap-2">
+              {activePt.temp !== undefined && (
+                <strong style={{ color: 'var(--idle)' }}>{activePt.temp.toFixed(1)}°</strong>
+              )}
+              {activePt.aqi !== undefined && activeAq && (
+                <strong style={{ color: activeAq.colorVar }}>AQI {activePt.aqi}</strong>
+              )}
+              {activePt.pm25 !== undefined && (
+                <span style={{ color: 'var(--muted)' }}>PM2.5 {activePt.pm25}</span>
+              )}
+            </span>
+          </>
+        ) : (
+          <span style={{ color: 'var(--muted)' }}>Fără prognoză orară</span>
+        )}
+      </div>
+      <div ref={boxRef} className="h-[82px] w-full">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="block h-full w-full"
+          role="img"
+          aria-label="Evoluție 24h temperatură exterioară și calitate aer"
+        >
+          {tTicks.map((v, idx) => (
+            <text
+              key={`ot-${idx}`}
+              x={L - 4}
+              y={yTemp(v) + 3.5}
+              textAnchor="end"
+              fontSize="10"
+              fill="var(--muted)"
+              className="font-mono-tabular"
+            >
+              {v}°
+            </text>
+          ))}
+          {data.map((d, i) => {
+            if (d.aqi === undefined || !Number.isFinite(d.aqi)) return null;
+            const info = classifyAirQuality({ europeanAqi: d.aqi, pm25: d.pm25 });
+            const hRatio = Math.max(0.08, Math.min(1, d.aqi / 100));
+            const bh = hRatio * ph * 0.88;
+            return (
+              <rect
+                key={`aq-${i}`}
+                x={x(i) - barW / 2}
+                y={T + ph - bh}
+                width={barW}
+                height={bh}
+                rx={1.5}
+                fill={info.colorVar}
+                opacity={safeHoverIdx === i ? 0.65 : 0.28}
+              />
+            );
+          })}
+          {tempPath && <path d={tempPath} fill="none" stroke="var(--idle)" strokeWidth={1.9} />}
+          {safeHoverIdx !== null && data[safeHoverIdx]?.temp !== undefined && (
+            <circle
+              cx={x(safeHoverIdx)}
+              cy={yTemp(data[safeHoverIdx].temp ?? 0)}
+              r={3.2}
+              fill="var(--idle)"
+              stroke="var(--surface)"
+              strokeWidth={1.2}
+            />
+          )}
+          {xTicks.map((idx) => (
+            <text
+              key={`ox-${idx}`}
+              x={x(idx)}
+              y={H - 3}
+              textAnchor={idx === 0 ? 'start' : idx === n - 1 ? 'end' : 'middle'}
+              fontSize="10"
+              fill="var(--muted)"
+              className="font-mono-tabular"
+            >
+              {data[idx]?.label.slice(0, 2)}h
+            </text>
+          ))}
+          <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
+        </svg>
+      </div>
+    </div>
+  );
+});
+Outdoor24hMiniChart.displayName = 'Outdoor24hMiniChart';
 
 function parseHourMinute(label: string): number | null {
   const m = /^(\d{1,2}):(\d{2})$/.exec(label);
@@ -474,6 +756,7 @@ export function mergeTelemetry24hLabels(baseLabels: string[], zoneLabelLists: st
 
 interface GlobalTelemetryChartProps {
   range: '24h' | '5d';
+  metric?: 'temp' | 'humidity';
   zones: ZoneState[];
   history5d: GlobalHistoryPoint[];
 }
@@ -481,6 +764,7 @@ interface GlobalTelemetryChartProps {
 interface DynamicTelemetryPoint {
   label: string;
   zoneTemps: Record<number, number>;
+  zoneHumidities: Record<number, number>;
   outdoor: number;
   boilerDuty: number; // 0..1 proportion of interval with boiler firing
   isPartialHour?: boolean;
@@ -492,6 +776,7 @@ interface DynamicTelemetryPoint {
 function sameTelemetryProps(a: GlobalTelemetryChartProps, b: GlobalTelemetryChartProps): boolean {
   return (
     a.range === b.range &&
+    a.metric === b.metric &&
     a.history5d === b.history5d &&
     a.zones.length === b.zones.length &&
     a.zones.every((z, i) => {
@@ -503,6 +788,7 @@ function sameTelemetryProps(a: GlobalTelemetryChartProps, b: GlobalTelemetryChar
 
 export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.memo(({
   range,
+  metric = 'temp',
   zones,
   history5d,
 }) => {
@@ -538,6 +824,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
         return {
           label: p.label,
           zoneTemps,
+          zoneHumidities: p.zoneHumidities ?? {},
           outdoor: p.outdoor,
           boilerDuty: duty,
         };
@@ -565,6 +852,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
     );
     return labels.map((label) => {
       const zoneTemps: Record<number, number> = {};
+      const zoneHumidities: Record<number, number> = {};
       let maxValveDuty = 0;
       let explicitBoilerDuty: number | undefined;
       let isPartialHour = false;
@@ -576,6 +864,9 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
         if (!zPt) return;
         if (Number.isFinite(zPt.temp) && zPt.temp > 1) {
           zoneTemps[z.id] = zPt.temp;
+        }
+        if (typeof zPt.humidity === 'number' && Number.isFinite(zPt.humidity) && zPt.humidity > 0) {
+          zoneHumidities[z.id] = zPt.humidity;
         }
         if (!Number.isFinite(outdoor) && Number.isFinite(zPt.outdoor) && zPt.outdoor > -90) {
           outdoor = zPt.outdoor;
@@ -599,6 +890,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
       return {
         label,
         zoneTemps,
+        zoneHumidities,
         outdoor,
         boilerDuty: duty,
         isPartialHour,
@@ -666,11 +958,56 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
     return buildSmoothPath(pts);
   }, [series, minOut, maxOut, W, H]);
 
+  const { minHum, maxHum, hasHumidity } = useMemo(() => {
+    const hs = series.flatMap((p) => Object.values(p.zoneHumidities)).filter((v) => Number.isFinite(v) && v > 0);
+    if (hs.length === 0) return { minHum: 30, maxHum: 80, hasHumidity: false };
+    const hMin = Math.min(30, Math.floor((Math.min(...hs) - 5) / 10) * 10);
+    const hMax = Math.max(80, Math.ceil((Math.max(...hs) + 5) / 10) * 10);
+    return { minHum: hMin, maxHum: Math.max(hMin + 20, hMax), hasHumidity: true };
+  }, [series]);
+
+  const yHum = (v: number) => T + ph - ((v - minHum) / (maxHum - minHum)) * ph;
+  const humTicks = [minHum, Math.round((minHum + maxHum) / 2), maxHum];
+  const zoneHumPaths = useMemo(
+    () =>
+      zones
+        .map((z, idx) => {
+          const pts: Array<[number, number]> = [];
+          series.forEach((p, i) => {
+            const val = p.zoneHumidities[z.id];
+            if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+              pts.push([x(i), yHum(val)]);
+            }
+          });
+          if (pts.length < 1) return null;
+          return {
+            zoneId: z.id,
+            color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length],
+            strokeWidth: idx === 0 ? 2.1 : 1.75,
+            d: buildSmoothPath(pts),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null),
+    [zones, series, minHum, maxHum, W, H],
+  );
+
   const roomTicks = [minRoom, Math.round(((minRoom + maxRoom) / 2) * 10) / 10, maxRoom];
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
   const labelIndices = labelTicks(series.length, pw, range === '24h' ? 5 : 4);
   const activePoint = safeHoverIdx !== null ? series[safeHoverIdx] : series[series.length - 1];
   const isHovering = safeHoverIdx !== null;
+
+  if (metric === 'humidity' && !hasHumidity) {
+    return (
+      <div
+        className="sh-chart-global flex items-center justify-center rounded-xl px-4 text-center text-xs"
+        style={{ background: 'var(--elev)', color: 'var(--muted)' }}
+        role="status"
+      >
+        Umiditatea pe camere se înregistrează pe Cloud (sh-hub) începând de acum.
+      </div>
+    );
+  }
 
   return (
     <div className="relative w-full">
@@ -679,40 +1016,60 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
         className="font-mono-tabular mb-2 flex min-h-[30px] flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg px-2.5 py-1 text-[11px] transition-colors duration-200"
         style={{
           background: 'var(--elev)',
-          border: `1px solid ${isHovering ? 'var(--heat)' : 'var(--border)'}`,
+          border: `1px solid ${isHovering ? (metric === 'humidity' ? 'var(--ok)' : 'var(--heat)') : 'var(--border)'}`,
         }}
       >
         {activePoint ? (
-          <>
-            <span className="font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
-              {activePoint.label}
-            </span>
-            {zones.map((z, idx) => {
-              const val = activePoint.zoneTemps[z.id];
-              if (typeof val !== 'number' || !Number.isFinite(val)) return null;
-              return (
-                <span
-                  key={z.id}
-                  style={{ color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
-                >
-                  {z.shortName}: {val.toFixed(1)}°
-                </span>
-              );
-            })}
-            {Number.isFinite(activePoint.outdoor) && activePoint.outdoor > -90 && (
-              <span style={{ color: 'var(--idle)' }}>Ext: {activePoint.outdoor.toFixed(1)}°</span>
-            )}
-            <span style={{ color: activePoint.boilerDuty > 0 ? 'var(--heat)' : 'var(--muted)' }}>
-              {`Ardere: ${Math.round(
-                effectiveChartDuty(
-                  activePoint.boilerDuty,
-                  range === '24h' && activePoint.isPartialHour,
-                  activePoint.boilerMinutesOn,
-                  activePoint.elapsedMinutes,
-                ) * 100,
-              )}%${range === '24h' && activePoint.isPartialHour ? ' (în curs)' : ''}`}
-            </span>
-          </>
+          metric === 'humidity' ? (
+            <>
+              <span className="font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
+                {activePoint.label}
+              </span>
+              {zones.map((z, idx) => {
+                const val = activePoint.zoneHumidities[z.id];
+                if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return null;
+                return (
+                  <span
+                    key={z.id}
+                    style={{ color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
+                  >
+                    {z.shortName}: {val}%
+                  </span>
+                );
+              })}
+            </>
+          ) : (
+            <>
+              <span className="font-semibold" style={{ color: isHovering ? 'var(--fg)' : 'var(--muted)' }}>
+                {activePoint.label}
+              </span>
+              {zones.map((z, idx) => {
+                const val = activePoint.zoneTemps[z.id];
+                if (typeof val !== 'number' || !Number.isFinite(val)) return null;
+                return (
+                  <span
+                    key={z.id}
+                    style={{ color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length] }}
+                  >
+                    {z.shortName}: {val.toFixed(1)}°
+                  </span>
+                );
+              })}
+              {Number.isFinite(activePoint.outdoor) && activePoint.outdoor > -90 && (
+                <span style={{ color: 'var(--idle)' }}>Ext: {activePoint.outdoor.toFixed(1)}°</span>
+              )}
+              <span style={{ color: activePoint.boilerDuty > 0 ? 'var(--heat)' : 'var(--muted)' }}>
+                {`Ardere: ${Math.round(
+                  effectiveChartDuty(
+                    activePoint.boilerDuty,
+                    range === '24h' && activePoint.isPartialHour,
+                    activePoint.boilerMinutesOn,
+                    activePoint.elapsedMinutes,
+                  ) * 100,
+                )}%${range === '24h' && activePoint.isPartialHour ? ' (în curs)' : ''}`}
+              </span>
+            </>
+          )
         ) : (
           <span style={{ color: 'var(--muted)' }}>Fără date telemetrie</span>
         )}
@@ -723,8 +1080,85 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
         viewBox={`0 0 ${W} ${H}`}
         className="block h-full w-full"
         role="img"
-        aria-label={`Telemetrie ${range === '24h' ? '24 de ore' : '5 zile'}, toate camerele`}
+        aria-label={`Telemetrie ${range === '24h' ? '24 de ore' : '5 zile'}${metric === 'humidity' ? ' umiditate' : ''}, toate camerele`}
       >
+        {metric === 'humidity' ? (
+          <>
+            <rect
+              x={L}
+              y={yHum(60)}
+              width={pw}
+              height={Math.max(0, yHum(40) - yHum(60))}
+              fill="var(--ok)"
+              opacity={0.11}
+            />
+            {humTicks.map((v, idx) => (
+              <g key={`gh-${idx}`}>
+                <line x1={L} x2={W - R} y1={yHum(v)} y2={yHum(v)} stroke="var(--border)" strokeDasharray="3 3" />
+                <text
+                  x={L - 6}
+                  y={yHum(v) + 3.5}
+                  textAnchor="end"
+                  fontSize="11"
+                  fill="var(--muted)"
+                  className="font-mono-tabular"
+                >
+                  {v}%
+                </text>
+              </g>
+            ))}
+            {labelIndices.map((idx) => {
+              const pt = series[idx];
+              if (!pt) return null;
+              const anchor = idx === 0 ? 'start' : idx === n - 1 ? 'end' : 'middle';
+              return (
+                <text
+                  key={`ghx-${idx}`}
+                  x={x(idx)}
+                  y={H - 4}
+                  textAnchor={anchor}
+                  fontSize="11"
+                  fill="var(--muted)"
+                  className="font-mono-tabular"
+                >
+                  {pt.label}
+                </text>
+              );
+            })}
+            {[...zoneHumPaths].reverse().map((zp) => (
+              <path key={`hp-${zp.zoneId}`} d={zp.d} fill="none" stroke={zp.color} strokeWidth={zp.strokeWidth} />
+            ))}
+            {safeHoverIdx !== null &&
+              zones.map((z, idx) => {
+                const val = series[safeHoverIdx]?.zoneHumidities[z.id];
+                if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return null;
+                return (
+                  <circle
+                    key={`ghd-${z.id}`}
+                    cx={x(safeHoverIdx)}
+                    cy={yHum(val)}
+                    r={3.8}
+                    fill={ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length]}
+                    stroke="var(--surface)"
+                    strokeWidth={1.4}
+                  />
+                );
+              })}
+            {safeHoverIdx !== null && (
+              <line
+                x1={x(safeHoverIdx)}
+                x2={x(safeHoverIdx)}
+                y1={T}
+                y2={T + ph}
+                stroke="var(--fg)"
+                strokeOpacity={0.3}
+                strokeDasharray="2 2"
+              />
+            )}
+            <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
+          </>
+        ) : (
+        <>
         {roomTicks.map((v, idx) => {
           const yy = yRoom(v);
           return (
@@ -868,6 +1302,8 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
           />
         )}
         <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
+        </>
+        )}
       </svg>
       </div>
     </div>

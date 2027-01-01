@@ -239,6 +239,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
     noEffectActive,
     dutyPct,
     delta,
+    targetTemp: zone.targetTemp,
     eta,
     remOnMin,
     waitMin,

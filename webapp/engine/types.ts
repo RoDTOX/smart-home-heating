@@ -29,6 +29,7 @@ export interface ZoneHistoryPoint {
   target: number;
   outdoor: number;
   valve: number; // 0..1 duty proportion
+  humidity?: number; // 1..100 %RH (recorded by sh-hub)
   boilerDuty?: number; // 0..1 boiler firing proportion in this hour
   slotsCount?: number;
   minutesOn?: number;
@@ -107,6 +108,21 @@ export interface ForecastDay {
   hi: number;
 }
 
+export interface AirQualityData {
+  europeanAqi: number;
+  pm25?: number;
+  pm10?: number;
+  no2?: number;
+  updatedAt?: string;
+}
+
+export interface HourlyOutdoorPoint {
+  label: string;
+  temp?: number;
+  aqi?: number;
+  pm25?: number;
+}
+
 export interface WeatherState {
   city: string;
   coords: string;
@@ -121,6 +137,9 @@ export interface WeatherState {
   valid: boolean;
   /** False until city / humidity / wind / sky code come from a real forecast (never show placeholders as live). */
   detailsValid?: boolean;
+  airQuality?: AirQualityData;
+  hourly24?: HourlyOutdoorPoint[];
+  bestAiringWindow?: { label: string; aqi: number };
   forecast: ForecastDay[];
 }
 
@@ -275,6 +294,7 @@ export interface GlobalHistoryPoint {
   z2: number;
   z3: number;
   zoneTemps?: Record<number, number>;
+  zoneHumidities?: Record<number, number>;
   outdoor: number;
   boilerOn: boolean;
   boilerDuty?: number; // 0..1 boiler firing proportion in this bucket

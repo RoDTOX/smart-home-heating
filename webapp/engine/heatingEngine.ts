@@ -69,12 +69,14 @@ export function generateZoneHistory24h(
     } else if (temp < slotTarget - 0.05 || (h >= 5 && h <= 8) || (h >= 18 && h <= 20)) {
       valve = round2(Math.min(1, 0.4 + Math.abs(slotTarget - temp) * 0.9));
     }
+    const humidity = Math.round(54 + Math.sin(((h + phaseShift) / 24) * Math.PI * 2) * 6);
     points.push({
       hourLabel: `${String(h).padStart(2, '0')}:00`,
       temp,
       target: slotTarget,
       outdoor,
       valve,
+      humidity,
     });
   }
   return points;
@@ -93,6 +95,11 @@ export function generateHistory5d(zones: ZoneState[]): GlobalHistoryPoint[] {
       z1: round1((zones[0]?.currentTemp ?? 23.6) + (burn ? 0.3 : -0.2) + Math.sin(i * 0.4) * 0.15),
       z2: round1((zones[1]?.currentTemp ?? 23.5) + (burn ? 0.25 : -0.15) + Math.cos(i * 0.4) * 0.12),
       z3: round1((zones[2]?.currentTemp ?? 22.8) + (burn ? 0.35 : -0.2) + Math.sin(i * 0.4 + 1) * 0.14),
+      zoneHumidities: {
+        1: Math.round(58 + Math.sin(i * 0.35) * 6),
+        2: Math.round(54 + Math.cos(i * 0.3) * 5),
+        3: Math.round(51 + Math.sin(i * 0.25 + 1) * 4),
+      },
       outdoor,
       boilerOn: burn,
     });
@@ -389,6 +396,18 @@ export function createInitialSystemState(): HeatingSystemState {
       isDay: true,
       updatedAt: 'acum 6 min',
       valid: true,
+      airQuality: { europeanAqi: 70, pm25: 52.4, pm10: 78.1, no2: 18.2 },
+      hourly24: Array.from({ length: 24 }, (_, idx) => {
+        const hh = (23 + idx) % 24;
+        const aqi = Math.round(idx < 5 ? 70 - idx * 4 : idx < 15 ? 50 - (idx - 5) * 2.2 : 30 + (idx - 15) * 3.8);
+        return {
+          label: `${String(hh).padStart(2, '0')}:00`,
+          temp: round1(1.0 + 4.5 * Math.sin(((hh - 7) / 24) * Math.PI * 2)),
+          aqi,
+          pm25: round1(aqi * 0.72),
+        };
+      }),
+      bestAiringWindow: { label: '13:00', aqi: 28 },
       forecast: [
         { day: 'Mar', code: 2, lo: 2, hi: 9 },
         { day: 'Mie', code: 61, lo: 3, hi: 7 },

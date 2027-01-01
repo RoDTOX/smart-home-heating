@@ -5,9 +5,11 @@ import {
   round2,
 } from './paramsSpec';
 import type {
+  AirQualityData,
   AlgoCyclePoint,
   HeatingSystemState,
   HeatUpSamplePoint,
+  HourlyOutdoorPoint,
   ZoneAlgoHistory,
   ZoneHistoryPoint,
   ZoneState,
@@ -545,6 +547,95 @@ export function effectiveChartDuty(
   return Math.max(0, Math.min(1, Number.isFinite(duty) ? duty : 0));
 }
 
+export interface AirQualityClassification {
+  level: 'good' | 'fair' | 'moderate' | 'poor' | 'very-poor' | 'extreme';
+  label: string;
+  colorVar: string;
+  avoidAiring: boolean;
+  airingHint: string;
+}
+
+/**
+ * Classifies outdoor air quality using the European AQI (0–100+) and instant PM2.5 (µg/m³)
+ * escalation so short winter smoke spikes trigger an airing warning promptly.
+ */
+export function classifyAirQuality(aq: AirQualityData): AirQualityClassification {
+  const aqi = Number.isFinite(aq.europeanAqi) ? aq.europeanAqi : 0;
+  let sev = aqi <= 20 ? 0 : aqi <= 40 ? 1 : aqi <= 60 ? 2 : aqi <= 80 ? 3 : aqi <= 100 ? 4 : 5;
+  if (aq.pm25 !== undefined && Number.isFinite(aq.pm25)) {
+    const pmSev = aq.pm25 >= 75 ? 5 : aq.pm25 >= 50 ? 4 : aq.pm25 >= 35 ? 3 : aq.pm25 >= 25 ? 2 : aq.pm25 >= 15 ? 1 : 0;
+    sev = Math.max(sev, pmSev);
+  }
+  switch (sev) {
+    case 0:
+      return { level: 'good', label: 'Bun', colorVar: 'var(--ok)', avoidAiring: false, airingHint: '' };
+    case 1:
+      return {
+        level: 'fair',
+        label: 'Acceptabil',
+        colorVar: 'color-mix(in srgb, var(--ok) 74%, var(--fg))',
+        avoidAiring: false,
+        airingHint: '',
+      };
+    case 2:
+      return {
+        level: 'moderate',
+        label: 'Moderat',
+        colorVar: 'var(--warn)',
+        avoidAiring: false,
+        airingHint: 'Aerisire scurtă (5 min)',
+      };
+    case 3:
+      return {
+        level: 'poor',
+        label: 'Slab',
+        colorVar: 'var(--heat)',
+        avoidAiring: true,
+        airingHint: 'Aer poluat — evită aerisirea',
+      };
+    case 4:
+      return {
+        level: 'very-poor',
+        label: 'Foarte slab',
+        colorVar: 'var(--danger)',
+        avoidAiring: true,
+        airingHint: 'Aer foarte poluat — nu aerisi',
+      };
+    default:
+      return {
+        level: 'extreme',
+        label: 'Extrem',
+        colorVar: 'var(--danger)',
+        avoidAiring: true,
+        airingHint: 'Poluare extremă — ține geamurile închise',
+      };
+  }
+}
+
+/**
+ * Suggests the cleanest upcoming outdoor airing hour (next 1–18h) when current air
+ * is moderate or polluted. Returns undefined when air is already clean or stays polluted.
+ */
+export function findBestAiringWindow(
+  hourly: HourlyOutdoorPoint[],
+  currentAqi?: number,
+  currentPm25?: number,
+): { label: string; aqi: number } | undefined {
+  if ((currentAqi ?? 0) < 41 && (currentPm25 ?? 0) < 25) return undefined;
+  let best: { label: string; aqi: number } | undefined;
+  const maxIdx = Math.min(hourly.length, 19);
+  for (let i = 1; i < maxIdx; i++) {
+    const pt = hourly[i];
+    if (pt.aqi === undefined || !Number.isFinite(pt.aqi)) continue;
+    if (!best || pt.aqi < best.aqi) {
+      best = { label: pt.label, aqi: Math.round(pt.aqi) };
+    }
+  }
+  if (!best) return undefined;
+  const threshold = Math.max(35, (currentAqi ?? 100) - 10);
+  return best.aqi <= threshold ? best : undefined;
+}
+
 export interface ZoneStatusTextInput {
   stale: boolean;
   enabled: boolean;
@@ -560,72 +651,77 @@ export interface ZoneStatusTextInput {
   noEffectActive: boolean;
   dutyPct: number;
   delta: number;
+  targetTemp?: number;
   eta: { needed: boolean; minutes: number; label: string; stagnating: boolean };
   remOnMin: number | null;
   waitMin: number | null;
 }
 
 /**
- * Formats an unambiguous, concise Romanian status line for ZoneCard.
- * Distinguishes elapsed vs ETA ("țintă în ~3 h"), at-target TPI maintenance ("Menținere"),
- * and uses relative countdowns aligned with BoilerIsland.
+ * Formats an unambiguous, non-redundant Romanian status line for ZoneCard.
+ * Keeps room target and local demand/progress on the zone card while BoilerIsland
+ * owns boiler/valve/cycle timers.
  */
 export function formatZoneStatusText(input: ZoneStatusTextInput): string {
+  const tgt = input.targetTemp !== undefined ? `${input.targetTemp.toFixed(1)}°` : '';
   if (input.stale) return 'Ultima stare cunoscută';
   if (input.frostActive) return 'Protecție anti-îngheț';
-  if (!input.enabled) return 'Zonă dezactivată';
+  if (!input.enabled) return 'Dezactivată';
   if (!input.sensorOnline) {
     return input.sensorAcquiring
-      ? 'Se achiziționează datele senzorului…'
-      : 'Senzor fără semnal · regim de rezervă';
+      ? 'Caută senzor…'
+      : 'Senzor fără semnal · rezervă';
   }
   if (input.windowOpen) {
-    return `Fereastră deschisă · ${input.windowRemainingLabel}`;
+    return `Geam deschis · ${input.windowRemainingLabel}`;
   }
   if (input.isActivelyHeating) {
     if (input.isWaitingBoiler) {
-      return input.noEffectActive
-        ? `Fail-safe ${input.dutyPct}% · așteaptă centrala`
-        : 'Cerere activă · centrala pornește';
+      if (input.noEffectActive) {
+        return tgt ? `Fail-safe ${input.dutyPct}% · → ${tgt}` : `Fail-safe ${input.dutyPct}%`;
+      }
+      if (tgt) {
+        return input.dutyPct < 100
+          ? `Țintă ${tgt} · cerere ${input.dutyPct}%`
+          : `Țintă ${tgt} · cere căldură`;
+      }
+      return input.dutyPct < 100 ? `Cerere ${input.dutyPct}%` : 'Cere căldură';
     }
     if (input.noEffectActive) {
+      if (tgt) return `Fail-safe ${input.dutyPct}% · → ${tgt}`;
       return input.remOnMin !== null
-        ? `Fail-safe ${input.dutyPct}% · ciclu ~${input.remOnMin} min`
-        : `Fail-safe ${input.dutyPct}% · activ`;
+        ? `Fail-safe ${input.dutyPct}% · ~${input.remOnMin} min`
+        : `Fail-safe ${input.dutyPct}%`;
     }
     if (input.delta <= 0.05) {
-      return input.remOnMin !== null
-        ? `Menținere ${input.dutyPct}% · ciclu ~${input.remOnMin} min`
-        : `Menținere ${input.dutyPct}%`;
+      return tgt ? `Menținere ${tgt} · ${input.dutyPct}%` : `Menținere ${input.dutyPct}%`;
     }
     if (input.eta.needed) {
-      const prefix = input.eta.stagnating
-        ? input.dutyPct < 100
-          ? `Încălzește lent ${input.dutyPct}%`
-          : 'Încălzește lent'
-        : input.dutyPct < 100
-          ? `Încălzește ${input.dutyPct}%`
-          : 'Încălzește';
-      return `${prefix} · țintă în ${formatEtaRo(input.eta.minutes)}`;
+      if (input.eta.stagnating) {
+        return tgt
+          ? `→ ${tgt} · lent (${formatEtaRo(input.eta.minutes)})`
+          : `Încălzește lent · ${formatEtaRo(input.eta.minutes)}`;
+      }
+      return tgt
+        ? `→ ${tgt} · ${formatEtaRo(input.eta.minutes)}`
+        : `Încălzește · ${formatEtaRo(input.eta.minutes)}`;
     }
-    const activePrefix = input.dutyPct < 100 ? `Încălzește ${input.dutyPct}%` : 'Încălzește';
-    return input.remOnMin !== null ? `${activePrefix} · ciclu ~${input.remOnMin} min` : activePrefix;
+    return tgt ? `→ ${tgt} · ${input.dutyPct}%` : `Încălzește ${input.dutyPct}%`;
   }
   if (input.isPassiveTpi) {
-    const restartPart = input.waitMin !== null ? ` · repornește în ~${input.waitMin} min` : '';
-    return input.noEffectActive
-      ? `Fail-safe ${input.dutyPct}% (pauză)${restartPart}`
-      : `Pauză TPI (${input.dutyPct}%)${restartPart}`;
+    if (input.noEffectActive) {
+      return tgt ? `Fail-safe ${input.dutyPct}% · Țintă ${tgt}` : `Fail-safe ${input.dutyPct}% (pauză)`;
+    }
+    return tgt ? `Țintă ${tgt} · TPI ${input.dutyPct}%` : `TPI ${input.dutyPct}%`;
   }
   if (input.delta > 0.05) {
-    return input.waitMin !== null
-      ? `Sub țintă · repornește în ~${input.waitMin} min`
-      : `Sub țintă · țintă în ${formatEtaRo(input.eta.minutes)}`;
+    if (tgt) return `Țintă ${tgt} · în așteptare`;
+    return input.waitMin !== null ? `Sub țintă · ~${input.waitMin} min` : 'Sub țintă';
   }
   if (!input.windowOpen && input.windowDetected) {
     return `Alertă geam · pauză în ${input.windowRemainingLabel}`;
   }
-  return 'Temperatură atinsă';
+  return tgt ? `La țintă · ${tgt}` : 'Temperatură atinsă';
 }
 
 /**

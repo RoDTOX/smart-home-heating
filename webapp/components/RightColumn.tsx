@@ -333,6 +333,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({
   onContinueInChat,
 }) => {
   const [range, setRange] = useState<'24h' | '5d'>('5d');
+  const [metric, setMetric] = useState<'temp' | 'humidity'>('temp');
   const [chartOpen, setChartOpen] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(getCollapsibleKey('shh-ui-chart-open'));
@@ -453,9 +454,29 @@ export const RightColumn: React.FC<RightColumnProps> = ({
         {chartOpen && (
           <>
             <div className="sh-wall-mt mt-3 flex items-center justify-between gap-2">
-              <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Interval afișat
-              </span>
+              <div
+                role="group"
+                aria-label="Metrică grafic telemetrie"
+                className="flex items-center gap-0.5 rounded-[10px] p-0.5"
+                style={{ background: 'var(--elev)' }}
+              >
+                {(['temp', 'humidity'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    aria-pressed={metric === m}
+                    onClick={() => setMetric(m)}
+                    className="sh-spring-tap min-h-[28px] rounded-[8px] px-2.5 py-0.5 text-[11px] font-semibold"
+                    style={
+                      metric === m
+                        ? { background: 'var(--tint)', color: 'var(--tint-fg)' }
+                        : { color: 'var(--muted)' }
+                    }
+                  >
+                    {m === 'temp' ? 'Temp' : 'RH %'}
+                  </button>
+                ))}
+              </div>
               <div
                 role="group"
                 aria-label="Interval grafic telemetrie"
@@ -491,7 +512,7 @@ export const RightColumn: React.FC<RightColumnProps> = ({
                   {historyLoading ? 'Se încarcă istoricul…' : 'Încă nu există istoric.'}
                 </div>
               ) : (
-                <GlobalTelemetryChart range={range} zones={state.zones} history5d={state.history5d} />
+                <GlobalTelemetryChart range={range} metric={metric} zones={state.zones} history5d={state.history5d} />
               )}
             </div>
 
@@ -505,14 +526,23 @@ export const RightColumn: React.FC<RightColumnProps> = ({
                   <span>{z.shortName}</span>
                 </span>
               ))}
-              <span className="flex items-center gap-1.5">
-                <i className="inline-block h-1.5 w-3 rounded-xs" style={{ background: 'var(--idle)' }} />
-                Afară
-              </span>
-              <span className="flex items-center gap-1.5">
-                <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--heat)' }} />
-                Ardere
-              </span>
+              {metric === 'humidity' ? (
+                <span className="flex items-center gap-1.5">
+                  <i className="inline-block h-2 w-3 rounded-xs" style={{ background: 'var(--ok)', opacity: 0.4 }} />
+                  Optim 40–60%
+                </span>
+              ) : (
+                <>
+                  <span className="flex items-center gap-1.5">
+                    <i className="inline-block h-1.5 w-3 rounded-xs" style={{ background: 'var(--idle)' }} />
+                    Afară
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <i className="inline-block h-2 w-2 rounded-xs" style={{ background: 'var(--heat)' }} />
+                    Ardere
+                  </span>
+                </>
+              )}
             </div>
           </>
         )}

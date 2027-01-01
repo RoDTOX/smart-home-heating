@@ -396,6 +396,98 @@ test('forecast loaded in the background reaches the live state and survives the 
   }
 });
 
+test('Open-Meteo air quality populates weather.airQuality and omits cleanly on failure', async () => {
+  const realFetch = globalThis.fetch;
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  let aqFail = false;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('air-quality-api.open-meteo.com')) {
+      if (aqFail) return new Response('', { status: 503 });
+      return json({
+        current: {
+          time: '2027-01-01T21:00',
+          european_aqi: 70.4,
+          pm2_5: 70.24,
+          pm10: 86.34,
+          nitrogen_dioxide: 16.82,
+        },
+      });
+    }
+    if (url.includes('open-meteo')) {
+      return json({
+        current: { relative_humidity_2m: 85, wind_speed_10m: 5, weather_code: 45, is_day: 0 },
+        daily: { time: ['2027-01-01'], weather_code: [45], temperature_2m_max: [2], temperature_2m_min: [-1] },
+      });
+    }
+    if (url.includes('nominatim')) return json({ address: { city: 'Târgu Jiu' } });
+    return new Response('', { status: 404 });
+  }) as typeof fetch;
+  try {
+    invalidateWeatherCache();
+    const seed = createLiveSeedState();
+    seed.weather.coords = '45.03,23.27';
+    assert.equal(await refreshWeather('45.03,23.27'), true);
+    const withAq = applyWeatherCache(seed);
+    assert.deepEqual(withAq.weather.airQuality, {
+      europeanAqi: 70,
+      pm25: 70.2,
+      pm10: 86.3,
+      no2: 16.8,
+      updatedAt: '2027-01-01T21:00',
+    });
+
+    invalidateWeatherCache();
+    aqFail = true;
+    assert.equal(await refreshWeather('45.03,23.27'), true);
+    const withoutAq = applyWeatherCache(seed);
+    assert.equal(withoutAq.weather.airQuality, undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+    invalidateWeatherCache();
+  }
+});
+
+test('parseHist24Points, syncLatestHistory24Point, and parseHist5dPoints preserve zone humidity', () => {
+  const nowSec = 1798840000;
+  const h24 = parseHist24Points(
+    {
+      stepSec: 300,
+      currentSlot: 1,
+      points: [
+        [0, 22.0, 23.0, 22.5, 0.5, 0x81, 21.8, 0, 0, 0, 0],
+        [1, 22.2, 23.2, 22.6, 0.3, 0x81, 21.9, 0, 0, 0, 0],
+      ],
+      humidities: [
+        [62, 60, 58, 66, 0, 0, 0, 0],
+        [64, 62, 60, 68, 0, 0, 0, 0],
+      ],
+    },
+    [{ id: 1, targetTemp: 22.5 }, { id: 2, targetTemp: 22.5 }],
+    nowSec,
+  );
+  assert.equal(h24[1][0].humidity, 63);
+  assert.equal(h24[2][0].humidity, 61);
+  assert.equal(h24[4][0].humidity, 67);
+
+  const unchanged = syncLatestHistory24Point(h24[1], { temp: h24[1][0].temp, target: 22.5, outdoor: h24[1][0].outdoor, humidity: 63 });
+  assert.equal(unchanged, h24[1]);
+  const updated = syncLatestHistory24Point(h24[1], { humidity: 69 });
+  assert.equal(updated[0].humidity, 69);
+
+  const h5d = parseHist5dPoints(
+    {
+      stepSec: 1800,
+      currentSlot: 0,
+      points: [[0, 22.1, 23.0, 22.5, 0.4, 0x81, 21.8, 0, 0, 0, 0, 0.5]],
+      humidities: [[65, 61, 59, 70, 0, 0, 0, 0]],
+    },
+    nowSec,
+  );
+  assert.deepEqual(h5d[0].zoneHumidities, { 1: 65, 2: 61, 3: 59, 4: 70 });
+});
+
 test('decodeZoneMask and mapRawDtcItem extract zoneIds and primary zoneId from firmware bitmask', () => {
   assert.deepEqual(decodeZoneMask(1), [1]);
   assert.deepEqual(decodeZoneMask(5), [1, 3]);
