@@ -5,11 +5,12 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
-## [01.01.2027] - Relay-less zones `Monitor` & `Bypass` (`PB-158`, local, undeployed)
+## [01.01.2027] - FW+UI Rollout `fw-27.01.01.01` + `ui-27.01.01.03` (`e71e191`, `PB-157`, `PB-158`)
 
 - **Relay-less zones (`PB-158`, FW + WebUI):** added `controlMode` (`0=valve`, `1=monitor`, `2=bypass`) and `bypassNeedsPump` (`0/1`, default `0`) across `ParamStore` (`ZoneRecordV5 -> V6` migration), `AdminBackupCodec` (2 optional trailing bytes), `SafetySupervisor` (`bypassMask` with 0s interlock, never keeper), `ThermalZoneConfig`/`ThermalZoneManager` (safe `relayPin==0` handling, `demand=false` on sensor loss for both modes, optional Relay 4 pump guard for `bypassNeedsPump`), `PlantMonitor` (skip `monitor`, suppress `DTC-203` on `bypass`), `TelemetryHistoryManager`, `WebApi`, `ConfigTransfer`, and WebUI (`Adaugă zonă (N/8)`, mode dropdown with safety warning + `Pornește pompa GPA` toggle, `Info`/`Bypass` zone cards, monitor excluded from `BoilerIsland` & `ScheduleView`).
+- **Verification & rollout:** moved `MAX_UI_ZONES` to `webapp/engine/paramsSpec.ts` so `liveEngineStub.ts` re-exports it for `cloud`/`esp32` builds; `pio test -e native` 99/99 PASS, `npm run lint` 0 errors, `npm run test` 61/61 PASS, `firmware.bin = 1 501 856 B` (`e71e191`, margin `312 672 B`), `esp32-lite = 209 750 B` (`fsFree = 159 744 B` on `Carpaților-3`), `cloud-full = 262 663 B` gzip wire on `sh-hub`, `sh_process_check.py board` **0 errors**, `agent-browser` `390×844` on `192.168.1.20` 0 JS errors, and `Olari16` FW+UI OTA completed (`online=True, fw=27.01.01.01, ui=27.01.01.03, otaState=idle, otaError=''`).
 
-## [01.01.2027] - Remove heuristic `Feedback inteligent` (`PB-157`, `b8c8347`, local)
+## [01.01.2027] - Remove heuristic `Feedback inteligent` (`PB-157`, `b8c8347`)
 
 - **Dashboard cleanup (`PB-157`):** deleted `webapp/engine/systemInsights.ts` and `systemInsights.test.ts`, removed `<SmartFeedbackIsland />` from `Panou`, decoupled `aiFeedback.ts` via `AiLocalInsight`, and moved on-demand `Analiză AI săptămânală` inside `#sh-system-state` (`RightColumn.tsx`, rendered only when expanded and `!stale`); queued Step 2 multi-day mathematical auto-diagnostics on `sh-hub` (`docs/plan.md` Phase 5.5 #4).
 
