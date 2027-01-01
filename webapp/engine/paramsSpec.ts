@@ -27,6 +27,8 @@ export const RELAY_CHANNELS: readonly RelayChannelOption[] = [
 
 export const RELAY_PINS = [32, 33, 25, 26, 27, 14, 12, 23] as const;
 
+export const MAX_UI_ZONES = 8;
+
 export const ZONE_CHART_COLORS = [
   'var(--zc1)',
   'var(--zc2)',

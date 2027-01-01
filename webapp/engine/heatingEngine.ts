@@ -4,6 +4,7 @@ import {
   DEFAULT_PARAMS,
   FROST_HYSTERESIS_C,
   formatDurationRo,
+  MAX_UI_ZONES,
   RELAY_CHANNELS,
   round1,
   round2,
@@ -858,8 +859,6 @@ export function toggleAwayMode(
     0,
   );
 }
-
-export const MAX_UI_ZONES = 8;
 
 export interface AddZoneOptions {
   allowRelayless?: boolean;
