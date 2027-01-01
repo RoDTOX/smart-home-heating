@@ -11,6 +11,8 @@ export interface ZoneConfigPatch {
   name?: string;
   shortName?: string;
   relayPin?: number;
+  controlMode?: 'valve' | 'monitor' | 'bypass';
+  bypassNeedsPump?: boolean;
   sensorMac?: string;
   tempOffset?: number;
   enabled?: boolean;
@@ -22,6 +24,9 @@ export function setBoardRelayCount(
 ): HeatingSystemState {
   const allowedChannels = RELAY_CHANNELS.slice(0, count);
   const zones = state.zones.map((z, idx) => {
+    if (z.relayPin === 0 || z.controlMode === 'monitor' || z.controlMode === 'bypass') {
+      return z;
+    }
     const currentAllowed = allowedChannels.find((c) => c.pin === z.relayPin);
     if (currentAllowed) return z;
     const fallback = allowedChannels[idx % allowedChannels.length];
@@ -129,6 +134,8 @@ export function buildConfigExport(state: HeatingSystemState): ConfigExportFormat
       relayPin: z.relayPin,
       enabled: z.enabled,
       offset: z.tempOffset,
+      controlMode: z.controlMode === 'monitor' ? 1 : z.controlMode === 'bypass' ? 2 : 0,
+      bypassNeedsPump: Boolean(z.bypassNeedsPump),
     })),
     schedule: {
       enabled: state.schedule.enabled,

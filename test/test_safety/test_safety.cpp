@@ -337,6 +337,49 @@ void test_safety_invariants_every_simulated_second(void) {
     TEST_ASSERT_TRUE(sawFaultDutyDemand);
 }
 
+void test_bypass_zone_zero_interlock_and_no_keeper(void) {
+    SafetySupervisor sup;
+    sup.begin(180000UL, 180000UL, 5.0f);
+
+    uint32_t now = 1000UL;
+    uint32_t demandMask = (1UL << 3);  // Zone 3 (bypass) demands heat
+    uint32_t frostMask = 0;
+    uint32_t bypassMask = (1UL << 3);
+    bool anyReady = false, anyReadyFrost = false;
+    SafetySupervisor::ValveAction acts[4];
+
+    // Bypass zone signals ready immediately (0s interlock), never energises a relay, never becomes keeper
+    sup.arbitrateValves(now, false, demandMask, frostMask, 4, anyReady, anyReadyFrost, acts, bypassMask);
+    TEST_ASSERT_TRUE(anyReady);
+    TEST_ASSERT_FALSE(anyReadyFrost);
+    TEST_ASSERT_EQUAL_UINT8(0, acts[3].flags);
+    TEST_ASSERT_FALSE(sup.isValveEnergised(3));
+    TEST_ASSERT_EQUAL_INT8(-1, sup.getOverrunKeeperZone());
+    TEST_ASSERT_TRUE(sup.boilerOnPermitted(now, true, false, true));
+    TEST_ASSERT_FALSE(sup.boilerOnPermitted(now, true, false, false));
+
+    // Real valve zone (zone 0) still enforces FR-2 interlock delay and FR-3 overrun keeper
+    demandMask = (1UL << 0);
+    sup.arbitrateValves(now + 1000UL, false, demandMask, 0, 4, anyReady, anyReadyFrost, acts, bypassMask);
+    TEST_ASSERT_FALSE(anyReady);
+    TEST_ASSERT_TRUE(sup.isValveEnergised(0));
+    TEST_ASSERT_TRUE(acts[0].has(SafetySupervisor::VA_OPEN_CHANGED | SafetySupervisor::VA_OPEN_TARGET));
+
+    // After interlockDelay, zone 0 becomes ready and keeper
+    sup.arbitrateValves(now + 181000UL, false, demandMask, 0, 4, anyReady, anyReadyFrost, acts, bypassMask);
+    TEST_ASSERT_TRUE(anyReady);
+    TEST_ASSERT_EQUAL_INT8(0, sup.getOverrunKeeperZone());
+    TEST_ASSERT_FALSE(sup.isValveEnergised(3));
+
+    // Frost on bypass zone sets anyReadyFrost immediately with 0s interlock
+    demandMask = (1UL << 3);
+    frostMask = (1UL << 3);
+    sup.arbitrateValves(now + 182000UL, true, demandMask, frostMask, 4, anyReady, anyReadyFrost, acts, bypassMask);
+    TEST_ASSERT_TRUE(anyReady);
+    TEST_ASSERT_TRUE(anyReadyFrost);
+    TEST_ASSERT_FALSE(sup.isValveEnergised(3));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_fr2_interlock_and_fr1_3_bypass);
@@ -344,5 +387,6 @@ int main(int argc, char** argv) {
     RUN_TEST(test_fr16_1_frost_hysteresis);
     RUN_TEST(test_multizone_keeper_delete_and_wraparound);
     RUN_TEST(test_safety_invariants_every_simulated_second);
+    RUN_TEST(test_bypass_zone_zero_interlock_and_no_keeper);
     return UNITY_END();
 }

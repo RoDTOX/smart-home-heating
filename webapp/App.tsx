@@ -1498,7 +1498,7 @@ export const App: React.FC = () => {
   };
 
   const handleAddZone = () => {
-    const res = addZone(system);
+    const res = addZone(system, { allowRelayless: true });
     if (!res.ok) {
       showToast(res.error ?? 'Nu se poate adăuga zona.');
       return;
@@ -1507,7 +1507,10 @@ export const App: React.FC = () => {
     const created = res.state.zones[res.state.zones.length - 1];
     if (liveMode) {
       writeEpochRef.current++;
-      void apiPost('api/setup/zone-add', { name: created?.name ?? 'Zonă nouă' })
+      void apiPost('api/setup/zone-add', {
+        name: created?.name ?? 'Zonă nouă',
+        mode: created?.controlMode ?? 'valve',
+      })
         .then(() => {
           triggerLiveRefresh(true);
           showToast(`Zonă adăugată: ${created?.name ?? 'Zonă nouă'} (${created?.relayLabel ?? ''}).`);
@@ -1637,6 +1640,14 @@ export const App: React.FC = () => {
         const ble = system.bleSensors.find((s) => s.mac === pending.sensorMac);
         if (ble) payload.sname = ble.name;
       }
+      if (pending.controlMode !== undefined) {
+        payload.controlMode =
+          pending.controlMode === 'monitor' ? 1 : pending.controlMode === 'bypass' ? 2 : 0;
+        if (pending.controlMode !== 'valve') payload.pin = 0;
+      }
+      if (pending.bypassNeedsPump !== undefined) {
+        payload.bypassNeedsPump = pending.bypassNeedsPump ? 1 : 0;
+      }
       if (pending.relayPin !== undefined) payload.pin = pending.relayPin;
       if (pending.tempOffset !== undefined) payload.offset = pending.tempOffset.toFixed(1);
       if (pending.enabled !== undefined) payload.enabled = pending.enabled ? 1 : 0;
@@ -1651,6 +1662,8 @@ export const App: React.FC = () => {
     const isTextOrNumericEdit =
       (patch.name !== undefined || patch.tempOffset !== undefined) &&
       patch.relayPin === undefined &&
+      patch.controlMode === undefined &&
+      patch.bypassNeedsPump === undefined &&
       patch.sensorMac === undefined &&
       patch.enabled === undefined;
 

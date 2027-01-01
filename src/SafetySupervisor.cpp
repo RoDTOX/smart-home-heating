@@ -48,7 +48,8 @@ void SafetySupervisor::arbitrateValves(uint32_t now,
                                        size_t zoneCount,
                                        bool& anyReady,
                                        bool& anyReadyFrost,
-                                       ValveAction outActions[]) {
+                                       ValveAction outActions[],
+                                       uint32_t bypassMask) {
     if (zoneCount > MAX_ZONES) zoneCount = MAX_ZONES;
     anyReady = false;
     anyReadyFrost = false;
@@ -56,6 +57,22 @@ void SafetySupervisor::arbitrateValves(uint32_t now,
 
     for (size_t i = 0; i < zoneCount; i++) {
         uint32_t bit = 1UL << i;
+        if (bypassMask & bit) {
+            // Bypass loop is physically always open: 0s interlock, never energises a relay or becomes keeper
+            if (demandMask & bit) {
+                anyReady = true;
+                if (frostMask & bit) anyReadyFrost = true;
+            }
+            if (_zones[i].relayEngaged) {
+                _zones[i].relayEngaged = false;
+                _zones[i].valveReady = false;
+            }
+            if ((int8_t)i == _overrunKeeperZone) {
+                _overrunKeeperZone = -1;
+                _holdLogged = false;
+            }
+            continue;
+        }
         if ((demandMask & bit) && _zones[i].relayEngaged && (uint32_t)(now - _zones[i].energisedMs) >= _interlockDelayMs) {
             anyReady = true;
             if (frostMask & bit) anyReadyFrost = true;
@@ -66,6 +83,7 @@ void SafetySupervisor::arbitrateValves(uint32_t now,
     bool holdWanted = !anyReady && _overrunKeeperZone >= 0 && (boilerLastCommandOn || _overrunActive);
 
     for (size_t i = 0; i < zoneCount; i++) {
+        if (bypassMask & (1UL << i)) continue;
         ZoneSafetyState& zs = _zones[i];
         if (demandMask & (1UL << i)) {
             if ((int8_t)i == _overrunKeeperZone) _holdLogged = false;

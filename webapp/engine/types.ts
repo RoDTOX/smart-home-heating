@@ -1,3 +1,5 @@
+export type ZoneControlMode = 'valve' | 'monitor' | 'bypass';
+
 export type ZoneStateCode =
   | 'FROST'
   | 'DISABLED'
@@ -5,6 +7,7 @@ export type ZoneStateCode =
   | 'ACQUIRING'
   | 'WINDOW'
   | 'HEATING'
+  | 'MONITOR'
   | 'IDLE';
 
 export type ScheduleLevelName = 'day' | 'night' | 'away';
@@ -41,6 +44,8 @@ export interface ZoneState {
   shortName: string;
   relayLabel: string;
   relayPin: number;
+  controlMode?: ZoneControlMode;
+  bypassNeedsPump?: boolean;
   circuits: number;
   sensorName: string;
   sensorMac: string;

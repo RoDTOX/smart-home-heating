@@ -446,6 +446,7 @@ export async function apiPost<T = unknown>(
 
 function mapZoneStateCode(raw: string | undefined, enabled: boolean, frostActive: boolean, windowPause: boolean, sensorFault: boolean): ZoneStateCode {
   if (!enabled) return 'DISABLED';
+  if (raw === 'MONITOR') return 'MONITOR';
   if (frostActive || raw === 'FROST') return 'FROST';
   if (windowPause || raw === 'WINDOW') return 'WINDOW';
   if (sensorFault || raw === 'FAULT') return 'FAULT';
@@ -1104,13 +1105,32 @@ export async function fetchLiveSystemState(
     const rawHistory24h = Object.prototype.hasOwnProperty.call(histByZone, id)
       ? histByZone[id]
       : (activeCloudDeviceId && opts.fetchHeavy ? [] : prevZone?.history24h ?? []);
+    const relayPin = Number(rz.relayPin ?? 32);
+    const controlModeStr = String(rz.controlModeStr ?? '');
+    const controlModeNum = Number(rz.controlMode ?? -1);
+    const controlMode: 'valve' | 'monitor' | 'bypass' =
+      controlModeStr === 'monitor' || controlModeNum === 1
+        ? 'monitor'
+        : controlModeStr === 'bypass' || controlModeNum === 2
+          ? 'bypass'
+          : controlModeStr === 'valve' || controlModeNum === 0
+            ? 'valve'
+            : relayPin === 0
+              ? 'monitor'
+              : 'valve';
+    const relayLabel =
+      relayPin === 0
+        ? (controlMode === 'bypass' ? 'Bypass' : 'Monitorizare')
+        : `GPIO${relayPin}`;
     return {
       id,
       key: `z${id}`,
       name,
       shortName: `Z${id}`,
-      relayLabel: `GPIO${Number(rz.relayPin ?? 32)}`,
-      relayPin: Number(rz.relayPin ?? 32),
+      relayLabel,
+      relayPin,
+      controlMode,
+      bypassNeedsPump: Boolean(rz.bypassNeedsPump ?? false),
       circuits: Number(rz.circuits ?? 2),
       sensorName: String(rz.sensor ?? `BLE-${id}`),
       sensorMac: mac,
@@ -1129,7 +1149,7 @@ export async function fetchLiveSystemState(
       lastWindowEpoch: Number(rz.lastWindowEpoch ?? 0),
       lastWindowDurationSec: Number(rz.lastWindowDurationSec ?? 0),
       frostActive,
-      valveOpen: Boolean(rz.relayEngaged ?? false),
+      valveOpen: controlMode === 'bypass' ? Boolean(rz.demand ?? false) : Boolean(rz.relayEngaged ?? false),
       valveEnergisedSec: Number(rz.openSec ?? 0),
       duty,
       tpiOnTimeSec: Number(rz.onTimeSec ?? 0),

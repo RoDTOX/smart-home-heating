@@ -14,6 +14,8 @@ void ThermalZoneManager::clearZoneSlot(size_t i) {
     memset(&_configs[i], 0, sizeof(_configs[i]));
     _configs[i].id = i + 1;
     _configs[i].targetTemp = DEFAULT_SETPOINT_TEMP;
+    _configs[i].controlMode = ZONE_CTRL_VALVE;
+    _configs[i].bypassNeedsPump = false;
     _statuses[i] = ThermalZoneStatus();
     _statuses[i].state = ZONE_DISABLED;
     _tpi[i] = {0, 0.0f, 0.0f};
@@ -52,12 +54,17 @@ void ThermalZoneManager::loadConfig() {
         _configs[i].circuits = (z.circuits >= 1 && z.circuits <= 16) ? z.circuits : ((i == 0) ? 3 : 2);
         _configs[i].humidityComp = z.humidityComp != 0;
         _configs[i].heatingType = z.heatingType <= 1 ? z.heatingType : 0;
+        _configs[i].controlMode = z.controlMode <= ZONE_CTRL_BYPASS
+            ? z.controlMode
+            : (z.relayPin == 0 ? ZONE_CTRL_MONITOR : ZONE_CTRL_VALVE);
+        _configs[i].bypassNeedsPump = z.bypassNeedsPump != 0;
         _configs[i].tempOffset = z.offsetC10 / 10.0f;
         _configs[i].targetTemp = z.targetC10 / 10.0f;
         _tpi[i].integral = paramStore.learned(i) / 1000.0f;
     }
     // A relay output serves one zone (FR-11.3): a record left half moved by a power cut is switched off, not trusted
     for (size_t i = 0; i < _zoneCount; i++) {
+        if (_configs[i].relayPin == 0) continue;
         for (size_t j = 0; j < i; j++) {
             if (_configs[i].relayPin == _configs[j].relayPin && _configs[i].enabled) {
                 netConsole.printf("[Params] zone %u shares relay %u with zone %u: switched off\n", (unsigned)(i + 1),
@@ -83,6 +90,8 @@ void ThermalZoneManager::persistConfig() {
         z.circuits = _configs[i].circuits >= 1 && _configs[i].circuits <= 16 ? _configs[i].circuits : 1;
         z.humidityComp = _configs[i].humidityComp ? 1 : 0;
         z.heatingType = _configs[i].heatingType <= 1 ? _configs[i].heatingType : 0;
+        z.controlMode = _configs[i].controlMode <= ZONE_CTRL_BYPASS ? _configs[i].controlMode : ZONE_CTRL_VALVE;
+        z.bypassNeedsPump = _configs[i].bypassNeedsPump ? 1 : 0;
         z.offsetC10 = (int16_t)lroundf(_configs[i].tempOffset * 10);
         z.targetC10 = (int16_t)lroundf(_configs[i].targetTemp * 10);
         paramStore.saveZone(i, z);
@@ -103,6 +112,7 @@ void ThermalZoneManager::flushPendingNvs() {
 
 
 int ThermalZoneManager::zoneUsingRelay(uint8_t pin, size_t exceptIndex) const {
+    if (pin == 0) return -1;
     for (size_t i = 0; i < MAX_THERMAL_ZONES; i++) {
         if (i != exceptIndex && _configs[i].relayPin == pin) return (int)i;
     }
@@ -337,13 +347,17 @@ void ThermalZoneManager::mapZone(size_t index, const char* name, const char* sen
         if (name && strlen(name) > 0) strncpy(_configs[index].name, name, sizeof(_configs[index].name) - 1);
         if (sensorMac) strncpy(_configs[index].sensorMac, sensorMac, sizeof(_configs[index].sensorMac) - 1);
         if (sensorName) strncpy(_configs[index].sensorName, sensorName, sizeof(_configs[index].sensorName) - 1);
-        if (ParamStore::validRelayPin(relayPin) && relayPin != _configs[index].relayPin) {
-            // The caller refuses a move while the valve is energised; both outputs are driven closed here
+        if (relayPin != _configs[index].relayPin) {
+            // The caller refuses a move while the valve is energised; old and new outputs are driven closed here
             uint8_t oldPin = _configs[index].relayPin;
-            _configs[index].relayPin = relayPin;
-            outputBank.claim(relayPin);
-            applyRelay(relayPin, false, RS_CONFIG);
-            applyRelay(oldPin, false, RS_CONFIG);
+            if (oldPin > 0) applyRelay(oldPin, false, RS_CONFIG);
+            if (ParamStore::validRelayPin(relayPin)) {
+                _configs[index].relayPin = relayPin;
+                outputBank.claim(relayPin);
+                applyRelay(relayPin, false, RS_CONFIG);
+            } else {
+                _configs[index].relayPin = 0;
+            }
         }
         if (targetTemp >= 15.0f && targetTemp <= TARGET_MAX_C) _configs[index].targetTemp = targetTemp;
         _configs[index].enabled = enabled;
@@ -381,31 +395,84 @@ int ThermalZoneManager::firstFreeRelayPin() const {
     return -1;
 }
 
-ThermalZoneManager::ZoneResult ThermalZoneManager::addZone(const char* name, size_t& index) {
+ThermalZoneManager::ZoneResult ThermalZoneManager::addZone(const char* name, size_t& index, uint8_t requestedMode) {
     App::ControlLock lock;
-    int pin = firstFreeRelayPin();
-    if (pin < 0 || _zoneCount >= MAX_THERMAL_ZONES) return ZoneResult::NoFreeOutput;
+    if (_zoneCount >= MAX_THERMAL_ZONES) return ZoneResult::NoFreeOutput;
+    int pin = -1;
+    uint8_t effectiveMode = ZONE_CTRL_VALVE;
+    if (requestedMode == ZONE_CTRL_MONITOR || requestedMode == ZONE_CTRL_BYPASS) {
+        pin = 0;
+        effectiveMode = requestedMode;
+    } else {
+        pin = firstFreeRelayPin();
+        if (pin < 0) {
+            pin = 0;
+            effectiveMode = ZONE_CTRL_MONITOR;
+        }
+    }
     index = _zoneCount;
     clearZoneSlot(index);
     if (name && name[0] != '\0') strlcpy(_configs[index].name, name, sizeof(_configs[index].name));
     else snprintf(_configs[index].name, sizeof(_configs[index].name), "Zone %u", (unsigned)(index + 1));
     _configs[index].relayPin = (uint8_t)pin;
+    _configs[index].controlMode = effectiveMode;
+    _configs[index].bypassNeedsPump = false;
     _schedule.resetZoneLevels(index);
     _zoneCount++;
-    outputBank.claim((uint8_t)pin);
-    applyRelay((uint8_t)pin, false, RS_CONFIG);
+    if (pin > 0) {
+        outputBank.claim((uint8_t)pin);
+        applyRelay((uint8_t)pin, false, RS_CONFIG);
+    }
     paramStore.saveLearned(index, 0);
     persistConfig();
     saveSchedule();
-    netConsole.printf("[Thermal] Zone %u added on relay pin %d\n", (unsigned)(index + 1), pin);
+    netConsole.printf("[Thermal] Zone %u added (pin=%d, mode=%u)\n",
+                      (unsigned)(index + 1), pin, (unsigned)effectiveMode);
     return ZoneResult::Ok;
+}
+
+void ThermalZoneManager::setControlMode(size_t index, uint8_t mode) {
+    App::ControlLock lock;
+    if (index >= MAX_THERMAL_ZONES || mode > ZONE_CTRL_BYPASS) return;
+    if (_configs[index].controlMode == mode && (mode == ZONE_CTRL_VALVE || _configs[index].relayPin == 0)) return;
+    if (mode != ZONE_CTRL_VALVE && _configs[index].relayPin != 0 && _statuses[index].relayEngaged) return;
+    if (mode != ZONE_CTRL_VALVE && _configs[index].relayPin != 0) {
+        applyRelay(_configs[index].relayPin, false, RS_CONFIG);
+        _configs[index].relayPin = 0;
+    }
+    _configs[index].controlMode = mode;
+    if (mode == ZONE_CTRL_MONITOR) {
+        _configs[index].bypassNeedsPump = false;
+        _statuses[index].demand = false;
+        _statuses[index].frostActive = false;
+        _statuses[index].relayEngaged = false;
+        if (_configs[index].enabled && _statuses[index].state != ZONE_FAULT_TIMEOUT && _statuses[index].state != ZONE_WARMUP) {
+            _statuses[index].state = ZONE_IDLE;
+        }
+    } else if (mode == ZONE_CTRL_BYPASS) {
+        _statuses[index].relayEngaged = false;
+    }
+    persistConfig();
+    netConsole.printf("[Thermal] Zone %u (%s) controlMode set to %u\n",
+                      _configs[index].id, _configs[index].name, (unsigned)mode);
+}
+
+void ThermalZoneManager::setBypassNeedsPump(size_t index, bool needsPump) {
+    App::ControlLock lock;
+    if (index >= MAX_THERMAL_ZONES) return;
+    bool effective = (_configs[index].controlMode == ZONE_CTRL_BYPASS) && needsPump;
+    if (_configs[index].bypassNeedsPump == effective) return;
+    _configs[index].bypassNeedsPump = effective;
+    persistConfig();
+    netConsole.printf("[Thermal] Zone %u (%s) bypassNeedsPump=%d\n",
+                      _configs[index].id, _configs[index].name, effective ? 1 : 0);
 }
 
 ThermalZoneManager::ZoneResult ThermalZoneManager::deleteZone(size_t index) {
     App::ControlLock lock;
     if (index >= _zoneCount) return ZoneResult::NoSuchZone;
-    if (_statuses[index].relayEngaged) return ZoneResult::ValveEnergised;  // FR-3, as FR-11.3
-    applyRelay(_configs[index].relayPin, false, RS_CONFIG);  // closed per FR-15.1, while it still is a zone output
+    if (_configs[index].relayPin != 0 && _statuses[index].relayEngaged) return ZoneResult::ValveEnergised;  // FR-3, as FR-11.3
+    if (_configs[index].relayPin != 0) applyRelay(_configs[index].relayPin, false, RS_CONFIG);  // closed per FR-15.1, while it still is a zone output
     const size_t oldCount = _zoneCount;
     for (size_t j = index; j + 1 < _zoneCount; j++) {  // everything of a zone moves with it
         _configs[j] = _configs[j + 1];

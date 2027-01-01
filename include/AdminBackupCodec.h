@@ -27,6 +27,8 @@ struct AdminBackupZone {
     uint8_t heatingType;
     int16_t offsetC10;
     int16_t targetC10;
+    uint8_t controlMode;     // 0=valve, 1=monitor, 2=bypass (optional trailing bytes in v1 codec)
+    uint8_t bypassNeedsPump; // 0/1 (optional trailing bytes in v1 codec)
 };
 
 namespace admin_backup {
@@ -126,7 +128,7 @@ inline size_t pack(const AdminBackupParam* params,
         size_t sl = strnlen(zr.sensorName, sizeof(zr.sensorName));
         if (nl >= sizeof(zr.name) || ml >= sizeof(zr.sensorMac) || sl >= sizeof(zr.sensorName)) return 0;
 
-        size_t recLen = MIN_ZONE_REC_BYTES + nl + ml + sl;
+        size_t recLen = MIN_ZONE_REC_BYTES + 2 + nl + ml + sl;
         if (recLen > 0xFFFFu || pos + 2 + recLen + TRAILER_BYTES > maxLen) return 0;
 
         writeU16(out + pos, (uint16_t)recLen);
@@ -150,6 +152,8 @@ inline size_t pack(const AdminBackupParam* params,
         pos += 2;
         writeU16(out + pos, (uint16_t)zr.targetC10);
         pos += 2;
+        out[pos++] = zr.controlMode;
+        out[pos++] = zr.bypassNeedsPump;
     }
 
     writeU16(out + 0, MAGIC);
@@ -276,6 +280,13 @@ inline bool unpack(const uint8_t* in,
             pos += 2;
             zr.targetC10 = (int16_t)readU16(in + pos);
             pos += 2;
+            if (pos + 2 <= zEnd) {
+                zr.controlMode = in[pos++];
+                zr.bypassNeedsPump = in[pos++];
+            } else {
+                zr.controlMode = (zr.relayPin == 0) ? 1 : 0;
+                zr.bypassNeedsPump = 0;
+            }
         }
         pos = zEnd;  // Forward-compat: skip any unknown trailing bytes added by newer firmware
     }

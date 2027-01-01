@@ -44,6 +44,7 @@ import {
 import { type ThemeId } from '../engine/themes';
 import {
   buildConfigExport,
+  MAX_UI_ZONES,
   PARAM_SPECS,
   RELAY_CHANNELS,
   validateNumericParam,
@@ -702,7 +703,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   const availableChannels = RELAY_CHANNELS.slice(0, state.boardRelayCount);
-  const canAddZone = state.zones.length < state.boardRelayCount;
+  const canAddZone = state.zones.length < MAX_UI_ZONES;
 
   const renderParamGrid = (keys: ReadonlyArray<keyof SystemParams>) => (
     <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">

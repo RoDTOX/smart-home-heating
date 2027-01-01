@@ -365,6 +365,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
     if (boiler.on) {
       const activeZones = state.zones.filter(
         (z) =>
+          z.controlMode !== 'monitor' &&
           z.valveOpen &&
           (z.tpiOnTimeSec ?? 0) > 0 &&
           z.tpiCycleElapsedSec !== undefined &&
@@ -383,6 +384,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
       const waitingZones = state.zones
         .filter(
           (z) =>
+            z.controlMode !== 'monitor' &&
             z.enabled &&
             z.sensorOnline &&
             !z.valveOpen &&

@@ -5,6 +5,14 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [01.01.2027] - Relay-less zones `Monitor` & `Bypass` (`PB-158`, local, undeployed)
+
+- **Relay-less zones (`PB-158`, FW + WebUI):** added `controlMode` (`0=valve`, `1=monitor`, `2=bypass`) and `bypassNeedsPump` (`0/1`, default `0`) across `ParamStore` (`ZoneRecordV5 -> V6` migration), `AdminBackupCodec` (2 optional trailing bytes), `SafetySupervisor` (`bypassMask` with 0s interlock, never keeper), `ThermalZoneConfig`/`ThermalZoneManager` (safe `relayPin==0` handling, `demand=false` on sensor loss for both modes, optional Relay 4 pump guard for `bypassNeedsPump`), `PlantMonitor` (skip `monitor`, suppress `DTC-203` on `bypass`), `TelemetryHistoryManager`, `WebApi`, `ConfigTransfer`, and WebUI (`Adaugă zonă (N/8)`, mode dropdown with safety warning + `Pornește pompa GPA` toggle, `Info`/`Bypass` zone cards, monitor excluded from `BoilerIsland` & `ScheduleView`).
+
+## [01.01.2027] - Remove heuristic `Feedback inteligent` (`PB-157`, `b8c8347`, local)
+
+- **Dashboard cleanup (`PB-157`):** deleted `webapp/engine/systemInsights.ts` and `systemInsights.test.ts`, removed `<SmartFeedbackIsland />` from `Panou`, decoupled `aiFeedback.ts` via `AiLocalInsight`, and moved on-demand `Analiză AI săptămânală` inside `#sh-system-state` (`RightColumn.tsx`, rendered only when expanded and `!stale`); queued Step 2 multi-day mathematical auto-diagnostics on `sh-hub` (`docs/plan.md` Phase 5.5 #4).
+
 ## [01.01.2027] - UI-only Rollout `ui-27.01.01.02` (`cca34cf`, `PB-156`)
 
 - **Main dashboard clarity, logic & `%` chart labels (`PB-156`, `webapp/engine/tpiMath.ts`, `webapp/engine/systemInsights.ts`, `webapp/components/ZoneCard.tsx`, `webapp/components/LeftColumn.tsx`, `webapp/components/RightColumn.tsx`, `webapp/components/Header.tsx`, `webapp/components/Charts.tsx`):** extracted pure `formatZoneStatusText()` (`Încălzește · țintă în ~3 h`, `Menținere 27%`, relative TPI pause countdowns) and `computeBillingCycleM3()` (interpolates to `(now, estimatedIndex)` past `billingDay` so cycles >14 days never undercount); replaced `Valvă`/`Vană` on zones with `Activ` (`Activ azi:`) and switched both 24h chart readout bars (`Activ`/`Ardere`) to percentage; unified `BoilerIsland` `<60s` (`pornită acum`), `Post-circulare` (`MM:SS`), and `Deschidere vane` vocabulary; showed `Azi · Ieri` and uncalibrated ACM notice in `GasIsland`; gated `slow-zone` on `>= 2 h` runtime/burn (or stagnation), fixed `system-optimal` copy and collapsed `tip` badge, and generalized chart title to `Comparație & istoric`.

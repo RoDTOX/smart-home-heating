@@ -588,6 +588,18 @@ export function tickSystemState(state: HeatingSystemState, dtSec: number): Heati
       }
     }
 
+    // Monitor zones (PB-158): passive info-only, never demand heat or frost
+    if (z.controlMode === 'monitor') {
+      z.duty = 0;
+      z.valveOpen = false;
+      z.valveEnergisedSec = 0;
+      z.frostActive = false;
+      z.state = !z.enabled ? 'DISABLED' : !z.sensorOnline ? 'FAULT' : 'MONITOR';
+      return z;
+    }
+
+    const isBypass = z.controlMode === 'bypass';
+
     // Frost protection (FR-16.1): applies even when disabled or away
     z.frostActive = evaluateFrostProtection(z.frostActive, z.sensorOnline, z.currentTemp, params.frostTemp);
 
@@ -603,9 +615,15 @@ export function tickSystemState(state: HeatingSystemState, dtSec: number): Heati
       wantsHeat = false;
       z.duty = 0;
     } else if (!z.sensorOnline) {
-      // FR-51: sensor timeout fallback duty (capped at 30%)
-      z.duty = Math.min(0.3, Math.max(0.2, z.learnedDuty / 100));
-      wantsHeat = true;
+      if (isBypass) {
+        // Safety: bypass zone without sensor never fires boiler blindly (DTC-101 only)
+        z.duty = 0;
+        wantsHeat = false;
+      } else {
+        // FR-51: sensor timeout fallback duty (capped at 30%)
+        z.duty = Math.min(0.3, Math.max(0.2, z.learnedDuty / 100));
+        wantsHeat = true;
+      }
     } else {
       const tpi = computeTpiDuty(
         z.currentTemp,
@@ -624,7 +642,14 @@ export function tickSystemState(state: HeatingSystemState, dtSec: number): Heati
     }
 
     // Valve arbitration + FR-3 overrun hold for last open valve
-    if (boiler.autoMode) {
+    if (isBypass) {
+      // Bypass loop is always physically open: 0s interlock, never energises a relay or becomes keeper
+      z.valveOpen = wantsHeat;
+      z.valveEnergisedSec = 0;
+      if (wantsHeat) {
+        anyValveInterlockReady = true;
+      }
+    } else if (boiler.autoMode) {
       if (wantsHeat) {
         z.valveOpen = true;
         z.valveEnergisedSec += dtSec;
@@ -834,23 +859,42 @@ export function toggleAwayMode(
   );
 }
 
+export const MAX_UI_ZONES = 8;
+
+export interface AddZoneOptions {
+  allowRelayless?: boolean;
+  controlMode?: 'valve' | 'monitor' | 'bypass';
+}
+
 export function addZone(
   state: HeatingSystemState,
+  options?: AddZoneOptions,
 ): { ok: boolean; error?: string; state: HeatingSystemState } {
-  const maxZones = state.boardRelayCount;
+  const maxZones = options?.allowRelayless || (options?.controlMode && options.controlMode !== 'valve')
+    ? MAX_UI_ZONES
+    : state.boardRelayCount;
   if (state.zones.length >= maxZones) {
     return {
       ok: false,
-      error: `Placa selectată are ${maxZones} relee. Mărește capacitatea plăcii (4, 6 sau 8 relee) pentru a adăuga mai multe zone.`,
+      error: options?.allowRelayless
+        ? `Limita maximă de ${MAX_UI_ZONES} zone a fost atinsă.`
+        : `Placa selectată are ${maxZones} relee. Mărește capacitatea plăcii (4, 6 sau 8 relee) pentru a adăuga mai multe zone.`,
       state,
     };
   }
   const nextId = state.zones.reduce((acc, z) => Math.max(acc, z.id), 0) + 1;
-  const usedPins = new Set(state.zones.map((z) => z.relayPin));
-  const availableChannels = RELAY_CHANNELS.slice(0, maxZones);
-  const chosenChannel =
-    availableChannels.find((c) => !usedPins.has(c.pin)) ??
-    availableChannels[state.zones.length % availableChannels.length];
+  const usedPins = new Set(state.zones.filter((z) => z.relayPin > 0).map((z) => z.relayPin));
+  const availableChannels = RELAY_CHANNELS.slice(0, state.boardRelayCount);
+  const freeChannel = availableChannels.find((c) => !usedPins.has(c.pin)) ?? null;
+  const requestedRelayless = options?.controlMode === 'monitor' || options?.controlMode === 'bypass';
+  const useRelayless = requestedRelayless || !freeChannel;
+  const controlMode: 'valve' | 'monitor' | 'bypass' = useRelayless
+    ? (options?.controlMode === 'bypass' ? 'bypass' : 'monitor')
+    : 'valve';
+  const chosenPin = useRelayless ? 0 : (freeChannel?.pin ?? 0);
+  const chosenLabel = useRelayless
+    ? (controlMode === 'bypass' ? 'Bypass' : 'Monitorizare')
+    : (freeChannel?.label ?? 'Monitorizare');
 
   const freeSensor = state.bleSensors.find((s) => s.zoneId === 0);
   const baseTemp = freeSensor ? freeSensor.temp : 22.0;
@@ -862,8 +906,10 @@ export function addZone(
     key: `zone-${nextId}`,
     name,
     shortName: `Z${nextId}`,
-    relayLabel: chosenChannel.label,
-    relayPin: chosenChannel.pin,
+    relayLabel: chosenLabel,
+    relayPin: chosenPin,
+    controlMode,
+    bypassNeedsPump: false,
     circuits: 1,
     sensorName: freeSensor ? freeSensor.name : 'Neasociat',
     sensorMac: freeSensor ? freeSensor.mac : '',
@@ -887,7 +933,7 @@ export function addZone(
     heatRateLearned: true,
     runtimeTodaySec: 0,
     runtimeYesterdaySec: 0,
-    state: 'IDLE',
+    state: controlMode === 'monitor' ? 'MONITOR' : 'IDLE',
     history24h: generateZoneHistory24h(baseTemp, 22.5, nextId * 1.5, false),
   };
 
@@ -960,12 +1006,27 @@ export function updateZoneConfig(
     if (z.id !== zoneId) return z;
     let nextRelayPin = z.relayPin;
     let nextRelayLabel = z.relayLabel;
-    if (patch.relayPin !== undefined) {
+    let nextControlMode = patch.controlMode ?? z.controlMode ?? (z.relayPin === 0 ? 'monitor' : 'valve');
+    let nextBypassNeedsPump = patch.bypassNeedsPump ?? z.bypassNeedsPump ?? false;
+    if (nextControlMode === 'monitor' || nextControlMode === 'bypass') {
+      nextRelayPin = 0;
+      nextRelayLabel = nextControlMode === 'bypass' ? 'Bypass' : 'Monitorizare';
+      if (nextControlMode === 'monitor') nextBypassNeedsPump = false;
+    } else if (patch.relayPin !== undefined && patch.relayPin > 0) {
       const ch = RELAY_CHANNELS.find((c) => c.pin === patch.relayPin);
       if (ch) {
         nextRelayPin = ch.pin;
         nextRelayLabel = ch.label;
+        nextControlMode = 'valve';
+        nextBypassNeedsPump = false;
       }
+    } else if (patch.controlMode === 'valve' && nextRelayPin === 0) {
+      const ch = RELAY_CHANNELS.find((c) => c.pin > 0);
+      if (ch) {
+        nextRelayPin = ch.pin;
+        nextRelayLabel = ch.label;
+      }
+      nextBypassNeedsPump = false;
     }
 
     let nextSensorMac = z.sensorMac;
@@ -983,6 +1044,7 @@ export function updateZoneConfig(
 
     const nextName = patch.name !== undefined ? patch.name : z.name;
     const derivedShort = patch.shortName ?? `Z${zoneId}`;
+    const nextEnabled = patch.enabled !== undefined ? patch.enabled : z.enabled;
 
     return {
       ...z,
@@ -990,11 +1052,20 @@ export function updateZoneConfig(
       shortName: derivedShort,
       relayPin: nextRelayPin,
       relayLabel: nextRelayLabel,
+      controlMode: nextControlMode,
+      bypassNeedsPump: nextBypassNeedsPump,
       sensorMac: nextSensorMac,
       sensorName: nextSensorName,
       tempOffset:
         patch.tempOffset !== undefined ? round1(clamp(patch.tempOffset, -3.0, 3.0)) : z.tempOffset,
-      enabled: patch.enabled !== undefined ? patch.enabled : z.enabled,
+      enabled: nextEnabled,
+      state: (
+        nextControlMode === 'monitor'
+          ? (!nextEnabled ? 'DISABLED' : !z.sensorOnline ? 'FAULT' : 'MONITOR')
+          : z.state === 'MONITOR'
+            ? (nextEnabled ? 'IDLE' : 'DISABLED')
+            : z.state
+      ) as ZoneState['state'],
     };
   });
 

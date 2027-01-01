@@ -142,9 +142,9 @@ void ThermalZoneManager::triggerAntiSeizeExercise() {
     _antiSeizeStartMs = millis();
     netConsole.println(F("[Thermal] >>> ANTI-SEIZE EXERCISE STARTED (Pumps & Valves) <<<"));
 
-    // Open all enabled actuators
+    // Open all enabled actuators (skip relay-less monitor/bypass zones)
     for (size_t i = 0; i < MAX_THERMAL_ZONES; i++) {
-        if (_configs[i].enabled) {
+        if (_configs[i].enabled && _configs[i].relayPin != 0) {
             applyRelay(_configs[i].relayPin, true, RS_EXERCISE);
         }
     }
@@ -210,7 +210,7 @@ void ThermalZoneManager::modeTick(uint32_t now) {
     uint8_t seasonMode = (uint8_t)paramStore.get(Param::SeasonMode);
     if (!_mode.isSeasonHeating() && seasonMode == 0) {
         for (size_t i = 0; i < MAX_THERMAL_ZONES; i++) {
-            if (_configs[i].enabled && _statuses[i].sensorValid &&
+            if (_configs[i].enabled && _configs[i].controlMode != ZONE_CTRL_MONITOR && _statuses[i].sensorValid &&
                 _statuses[i].currentTemp < fminf(_schedule.getConfig().levelTemps[LEVEL_NIGHT][i], TARGET_MAX_C)) {
                 cold = true;
                 break;
@@ -240,7 +240,7 @@ void ThermalZoneManager::modeTick(uint32_t now) {
 
 void ThermalZoneManager::setRelayManual(size_t index, bool on) {
     App::ControlLock lock;
-    if (index >= MAX_THERMAL_ZONES || _mode.isAutoMode()) return;
+    if (index >= MAX_THERMAL_ZONES || _mode.isAutoMode() || _configs[index].relayPin == 0) return;
     uint32_t now = millis();
     ThermalZoneStatus& st = _statuses[index];
     if (on) {
@@ -326,11 +326,18 @@ void ThermalZoneManager::setBoilerManual(BoilerRadioTrigger& boiler, bool on) {
 const char* ThermalZoneManager::getStateCode(size_t index) const {
     if (index >= MAX_THERMAL_ZONES) return "DISABLED";
     const ThermalZoneStatus& st = _statuses[index];
+    if (_configs[index].controlMode == ZONE_CTRL_MONITOR) {
+        if (!_configs[index].enabled || st.state == ZONE_DISABLED) return "DISABLED";
+        if (st.sensorFault || st.state == ZONE_FAULT_TIMEOUT) return "FAULT";
+        if (st.state == ZONE_WARMUP) return "ACQUIRING";
+        return "MONITOR";
+    }
     if (st.frostActive || st.state == ZONE_FROST_GUARD) return "FROST";
     if (!_configs[index].enabled || st.state == ZONE_DISABLED) return "DISABLED";
     if (st.sensorFault || st.state == ZONE_FAULT_TIMEOUT) return "FAULT";
     if (st.state == ZONE_WARMUP) return "ACQUIRING";
     if (st.state == ZONE_WINDOW_PAUSE || isWindowPauseActive(index)) return "WINDOW";
+    if (_configs[index].controlMode == ZONE_CTRL_BYPASS && st.demand) return "HEATING";
     if (st.relayEngaged || st.state == ZONE_WARMING_UP || st.state == ZONE_HEATING) return "HEATING";
     return "IDLE";
 }
@@ -426,8 +433,26 @@ void ThermalZoneManager::checkAntiSeizeSchedule(uint32_t now) {
     }
 }
 
+bool ThermalZoneManager::hasBypassDemand() const {
+    for (size_t i = 0; i < _zoneCount && i < MAX_THERMAL_ZONES; i++) {
+        if (_configs[i].enabled && _configs[i].controlMode == ZONE_CTRL_BYPASS && _statuses[i].demand) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ThermalZoneManager::hasEnabledBypass() const {
+    for (size_t i = 0; i < _zoneCount && i < MAX_THERMAL_ZONES; i++) {
+        if (_configs[i].enabled && _configs[i].controlMode == ZONE_CTRL_BYPASS) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ThermalZoneManager::boilerOnPermitted() const {
-    return _safety.boilerOnPermitted(millis(), _mode.isAutoMode(), _openLoopBypass);  // FR-2 & FR-1.3
+    return _safety.boilerOnPermitted(millis(), _mode.isAutoMode(), _openLoopBypass, hasBypassDemand());  // FR-2 & FR-1.3
 }
 
 // FR-3: the overrun starts with the OFF of a lit flame (a start cancelled before the ON never lit it, FR-3.2) and
@@ -450,18 +475,47 @@ void ThermalZoneManager::trackBoilerState(uint32_t now) {
 void ThermalZoneManager::arbitrateValves(uint32_t now, bool& anyReady, bool& anyReadyFrost) {
     uint32_t demandMask = 0;
     uint32_t frostMask = 0;
+    uint32_t bypassMask = 0;
     for (size_t i = 0; i < MAX_THERMAL_ZONES; i++) {
         uint32_t bit = 1UL << i;
+        if (_configs[i].controlMode == ZONE_CTRL_MONITOR) continue;
+        if (_configs[i].controlMode == ZONE_CTRL_BYPASS) {
+            if (_configs[i].enabled) {
+                bypassMask |= bit;
+                if (_statuses[i].demand) demandMask |= bit;
+                if (_statuses[i].frostActive) frostMask |= bit;
+            }
+            continue;
+        }
         if (_statuses[i].demand) demandMask |= bit;
         if (_statuses[i].frostActive) frostMask |= bit;
     }
 
     SafetySupervisor::ValveAction actions[MAX_THERMAL_ZONES];
     _safety.arbitrateValves(now, boilerRadio.isLastCommandOn(), demandMask, frostMask,
-                            MAX_THERMAL_ZONES, anyReady, anyReadyFrost, actions);
+                            MAX_THERMAL_ZONES, anyReady, anyReadyFrost, actions, bypassMask);
 
     for (size_t i = 0; i < MAX_THERMAL_ZONES; i++) {
         ThermalZoneStatus& st = _statuses[i];
+        if (_configs[i].controlMode == ZONE_CTRL_MONITOR) {
+            st.relayEngaged = false;
+            st.demand = false;
+            continue;
+        }
+        if (_configs[i].controlMode == ZONE_CTRL_BYPASS) {
+            st.relayEngaged = false;
+            if (_configs[i].enabled && !st.frostActive && st.state != ZONE_FAULT_TIMEOUT &&
+                st.state != ZONE_WARMUP && st.state != ZONE_WINDOW_PAUSE) {
+                if (st.demand && st.state != ZONE_HEATING) {
+                    st.state = ZONE_HEATING;
+                    st.stateChangedMs = now;
+                } else if (!st.demand && (st.state == ZONE_HEATING || st.state == ZONE_WARMING_UP)) {
+                    st.state = ZONE_IDLE;
+                    st.stateChangedMs = now;
+                }
+            }
+            continue;
+        }
         const SafetySupervisor::ValveAction& act = actions[i];
 
         if (act.has(SafetySupervisor::VA_OPEN_CHANGED)) {
@@ -620,6 +674,36 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
             _statuses[i].sensorValid = false;
         }
 
+        if (_configs[i].controlMode == ZONE_CTRL_MONITOR) {
+            _statuses[i].demand = false;
+            _statuses[i].frostActive = false;
+            _statuses[i].relayEngaged = false;
+            if (!_configs[i].enabled) {
+                _statuses[i].state = ZONE_DISABLED;
+                _statuses[i].sensorFault = false;
+                diagEngine.clearDtc(Dtc::ERR_SENSOR_TIMEOUT, _configs[i].id);
+            } else if (found) {
+                if (_statuses[i].state == ZONE_FAULT_TIMEOUT) {
+                    eventLog.add(EV_SENSOR, 0, RS_NONE, _configs[i].id, 1, 0);
+                    diagEngine.clearDtc(Dtc::ERR_SENSOR_TIMEOUT, _configs[i].id);
+                }
+                _statuses[i].state = ZONE_IDLE;
+            } else if (_bootWarmupActive && !faultInjector.isSensorLost(_configs[i].id) && _statuses[i].state == ZONE_WARMUP) {
+                _statuses[i].sensorFault = false;
+            } else {
+                bool newFault = _statuses[i].state != ZONE_FAULT_TIMEOUT;
+                _statuses[i].sensorFault = true;
+                _statuses[i].state = ZONE_FAULT_TIMEOUT;
+                if (newFault) {
+                    eventLog.add(EV_SENSOR, 0, RS_SENSOR_LOSS, _configs[i].id, 0, 1);
+                    char dtcMsg[64];
+                    snprintf(dtcMsg, sizeof(dtcMsg), "Zone %u monitor sensor timeout >%us", _configs[i].id, _sensorTimeoutSec);
+                    diagEngine.raiseDtc(Dtc::ERR_SENSOR_TIMEOUT, dtcMsg, SEV_ERROR, _configs[i].id);
+                }
+            }
+            continue;
+        }
+
         if (!_configs[i].enabled) {
             bool manualRelayTestActive = (!_mode.isAutoMode() && _relayTestExpireMs[i] != 0);
             if (!manualRelayTestActive) {
@@ -690,8 +774,13 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
                     diagEngine.raiseDtc(Dtc::ERR_SENSOR_TIMEOUT, dtcMsg, SEV_ERROR, _configs[i].id);
                 }
 
-                // FR-51: In AUTO mode, zone in FAULT keeps heating with learned duty or faultDuty
-                if (_mode.isAutoMode() && !_statuses[i].frostActive) {
+                if (_configs[i].controlMode == ZONE_CTRL_BYPASS) {
+                    // Safety: bypass zone without sensor never fires boiler blindly (DTC-101 only)
+                    _statuses[i].demand = false;
+                    _tpi[i].duty = 0.0f;
+                    _tpi[i].onMs = 0;
+                } else if (_mode.isAutoMode() && !_statuses[i].frostActive) {
+                    // FR-51: In AUTO mode, zone in FAULT keeps heating with learned duty or faultDuty
                     float outT = timeAndWeather.getOutdoorTemperature();
                     bool weatherValid = timeAndWeather.isWeatherValid() && !faultInjector.isWeatherLost();
                     float faultDutyPct = (float)paramStore.get(Param::FaultDuty);
@@ -740,19 +829,27 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
     bool anyFrostZoneReady = false;
     arbitrateValves(now, anyZoneReadyForBoiler, anyFrostZoneReady);
 
-    // Self-check (FR-3, FR-4): the boiler never burns with every valve closed; a violation ends the run at once
+    // Self-check (FR-3, FR-4): the boiler never burns with no open flow path; a violation ends the run at once
     if (boiler.isLastCommandOn() && !(!_mode.isAutoMode() && _openLoopBypass)) {
         bool anyEnergised = false;
         for (size_t i = 0; i < MAX_THERMAL_ZONES; i++) anyEnergised = anyEnergised || _statuses[i].relayEngaged;
-        if (!anyEnergised) {
+        if (!anyEnergised && !hasEnabledBypass()) {
             netConsole.println(F("[Thermal] SAFETY SELF-CHECK: boiler ON with every valve closed (FR-3), forced OFF."));
             boiler.sendBoilerOff(true, RS_SAFETY);
         }
     }
 
-    // 3. Pump guard (FR-14.2, FR-14.3, FR-14.5): ON only while a valve is open, the held overrun valve included
+    // 3. Pump guard (FR-14.2, FR-14.3, FR-14.5): ON while a valve is open or a bypass loop marked bypassNeedsPump runs
     if (_pumpControlEnabled) {
-        bool pumpWanted = anyValveOpen(now);
+        bool bypassPumpWanted = false;
+        for (size_t i = 0; i < _zoneCount && i < MAX_THERMAL_ZONES; i++) {
+            if (_configs[i].enabled && _configs[i].controlMode == ZONE_CTRL_BYPASS && _configs[i].bypassNeedsPump &&
+                (_statuses[i].demand || boiler.isLastCommandOn() || _safety.isOverrunActive())) {
+                bypassPumpWanted = true;
+                break;
+            }
+        }
+        bool pumpWanted = anyValveOpen(now) || bypassPumpWanted;
         if (pumpWanted != _pumpActive && (_mode.isAutoMode() || !pumpWanted || anyFrostZoneReady || _safety.isOverrunActive())) {
             applyRelay(PIN_RELAY_SPARE, pumpWanted, RS_PUMP_GUARD);
             _pumpActive = pumpWanted;
@@ -808,7 +905,10 @@ void ThermalZoneManager::update(BoilerRadioTrigger& boiler) {
         uint32_t deltaMs = nowMs - _lastZoneRuntimeMs;
         _lastZoneRuntimeMs = nowMs;
         for (size_t i = 0; i < _zoneCount && i < MAX_THERMAL_ZONES; i++) {
-            if (_statuses[i].relayEngaged) {
+            bool active = _statuses[i].relayEngaged ||
+                          (_configs[i].controlMode == ZONE_CTRL_BYPASS && _configs[i].enabled &&
+                           _statuses[i].demand && boiler.isLastCommandOn());
+            if (active) {
                 _zoneRuntimeMsAcc[i] += deltaMs;
                 if (_zoneRuntimeMsAcc[i] >= 1000) {
                     uint32_t addSec = _zoneRuntimeMsAcc[i] / 1000;

@@ -43,6 +43,12 @@ enum HeatingType : uint8_t {
     HEATING_TYPE_RADIATORS = 1
 };
 
+enum ZoneControlMode : uint8_t {
+    ZONE_CTRL_VALVE = 0,   // Standard relay/actuator zone (FR-2 interlock, FR-3 overrun)
+    ZONE_CTRL_MONITOR = 1, // Passive info-only sensor (no relay, no boiler/pump/frost demand)
+    ZONE_CTRL_BYPASS = 2   // Always-open loop without actuator (0s interlock, optional pump GPA)
+};
+
 struct ThermalZoneConfig {
     float targetTemp;
     float tempOffset;          // Sensor calibration offset added to the reading (-3..+3 C)
@@ -53,9 +59,11 @@ struct ThermalZoneConfig {
     uint8_t relayPin;
     uint8_t circuits;          // FR-63: underfloor heating loops/circuits (1..16, default 1)
     uint8_t heatingType;       // 0 = HEATING_TYPE_FLOOR, 1 = HEATING_TYPE_RADIATORS
+    uint8_t controlMode;       // ZoneControlMode (0=valve, 1=monitor, 2=bypass)
     bool enabled;
     bool solarGain;            // FR-70: zone participates in solar throttling (e.g. South/West exposure)
     bool humidityComp;         // FR-71: relative humidity compensation enabled
+    bool bypassNeedsPump;      // Start circulation pump (Relay 4) when a bypass zone demands heat
 };
 
 struct ThermalZoneStatus {
@@ -87,8 +95,12 @@ public:
     size_t getZoneCount() const { return _zoneCount; }
     // FR-73 / FR-74: zones are added and deleted by the user; numbers stay 1..N
     enum class ZoneResult : uint8_t { Ok, NoFreeOutput, NoSuchZone, ValveEnergised };
-    ZoneResult addZone(const char* name, size_t& index);  // name empty: "Zone n"
+    ZoneResult addZone(const char* name, size_t& index, uint8_t requestedMode = ZONE_CTRL_VALVE);  // name empty: "Zone n"
     ZoneResult deleteZone(size_t index);
+    void setControlMode(size_t index, uint8_t mode);
+    void setBypassNeedsPump(size_t index, bool needsPump);
+    bool hasBypassDemand() const;
+    bool hasEnabledBypass() const;
     int firstFreeRelayPin() const;  // lowest free output in the order of the board's relays, -1 when none
     bool isRelayOutput(uint8_t pin) const { return ParamStore::validRelayPin(pin); }
     const ThermalZoneConfig& getConfig(size_t index) const;

@@ -233,12 +233,14 @@ export const AdminZonesCard: React.FC<AdminZonesCardProps> = ({
                 style={{ background: 'var(--tint)', color: 'var(--tint-fg)' }}
                 title={
                   canAddZone
-                    ? 'Adaugă o zonă nouă de încălzire'
-                    : `Limita plăcii de ${state.boardRelayCount} relee a fost atinsă`
+                    ? state.zones.filter((z) => z.relayPin > 0).length >= state.boardRelayCount
+                      ? 'Adaugă o zonă fără releu (Monitorizare / Bypass)'
+                      : 'Adaugă o zonă nouă de încălzire'
+                    : 'Limita maximă de 8 zone a fost atinsă'
                 }
               >
                 <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Adaugă zonă ({state.zones.length}/{state.boardRelayCount})</span>
+                <span>Adaugă zonă ({state.zones.length}/8)</span>
               </button>
             )}
           </div>
@@ -360,26 +362,55 @@ export const AdminZonesCard: React.FC<AdminZonesCardProps> = ({
                   />
                 </div>
 
-                {techMode && (
+                {(techMode || z.relayPin === 0) && (
                   <div>
                     <label
                       htmlFor={`zone-relay-${z.id}`}
                       className="mb-1 block text-[11px] font-semibold"
                       style={{ color: 'var(--muted)' }}
                     >
-                      Canal releu / GPIO
+                      Canal releu / Mod zonă
                     </label>
                     <select
                       id={`zone-relay-${z.id}`}
-                      value={z.relayPin}
+                      value={
+                        z.controlMode === 'monitor'
+                          ? 'monitor'
+                          : z.controlMode === 'bypass'
+                            ? 'bypass'
+                            : z.relayPin === 0
+                              ? 'monitor'
+                              : String(z.relayPin)
+                      }
                       onChange={(e) => {
-                        const nextPin = Number(e.target.value);
-                        if (nextPin === z.relayPin) return;
+                        const raw = e.target.value;
+                        if (raw === 'monitor') {
+                          onUpdateZoneConfig(z.id, {
+                            relayPin: 0,
+                            controlMode: 'monitor',
+                            bypassNeedsPump: false,
+                          });
+                          return;
+                        }
+                        if (raw === 'bypass') {
+                          onUpdateZoneConfig(z.id, {
+                            relayPin: 0,
+                            controlMode: 'bypass',
+                          });
+                          return;
+                        }
+                        const nextPin = Number(raw);
+                        if (!Number.isFinite(nextPin) || nextPin <= 0) return;
+                        if (nextPin === z.relayPin && z.controlMode === 'valve') return;
                         const other = state.zones.find((o) => o.id !== z.id && o.relayPin === nextPin);
-                        if (other && onSwapZoneRelays) {
+                        if (other && z.relayPin > 0 && onSwapZoneRelays) {
                           onSwapZoneRelays(z.id, other.id);
                         } else {
-                          onUpdateZoneConfig(z.id, { relayPin: nextPin });
+                          onUpdateZoneConfig(z.id, {
+                            relayPin: nextPin,
+                            controlMode: 'valve',
+                            bypassNeedsPump: false,
+                          });
                         }
                       }}
                       className="font-code w-full rounded-xl border px-3 py-1.5 text-xs font-semibold"
@@ -389,20 +420,51 @@ export const AdminZonesCard: React.FC<AdminZonesCardProps> = ({
                         color: 'var(--fg)',
                       }}
                     >
-                      {availableChannels.map((ch) => {
-                        const owner = state.zones.find((o) => o.id !== z.id && o.relayPin === ch.pin);
-                        return (
-                          <option
-                            key={ch.pin}
-                            value={ch.pin}
-                            style={{ background: 'var(--surface)', color: 'var(--fg)' }}
-                          >
-                            {owner ? `${ch.label} (⇄ Z${owner.id})` : ch.label}
-                          </option>
-                        );
-                      })}
+                      <option value="monitor" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
+                        Fără releu — Monitorizare (doar info)
+                      </option>
+                      <option value="bypass" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
+                        Fără releu — Bypass (mereu deschis)
+                      </option>
+                      {techMode &&
+                        availableChannels.map((ch) => {
+                          const owner = state.zones.find((o) => o.id !== z.id && o.relayPin === ch.pin);
+                          return (
+                            <option
+                              key={ch.pin}
+                              value={String(ch.pin)}
+                              style={{ background: 'var(--surface)', color: 'var(--fg)' }}
+                            >
+                              {owner ? `${ch.label} (⇄ Z${owner.id})` : ch.label}
+                            </option>
+                          );
+                        })}
                     </select>
-                    {onSwapZoneRelays && (
+                    {z.controlMode === 'bypass' && (
+                      <div
+                        className="mt-2 flex flex-col gap-2 rounded-xl border p-2.5 text-[11px]"
+                        style={{
+                          background: 'color-mix(in srgb, var(--warn) 8%, var(--surface))',
+                          borderColor: 'color-mix(in srgb, var(--warn) 40%, var(--border))',
+                        }}
+                      >
+                        <p className="leading-snug" style={{ color: 'var(--fg)' }}>
+                          Folosește doar dacă acest circuit este fizic mereu deschis (fără actuator), altfel centrala poate porni fără debit.
+                        </p>
+                        <label className="flex cursor-pointer items-center justify-between gap-2 font-semibold">
+                          <span>Pornește pompa GPA (buclă pe distribuitor)</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(z.bypassNeedsPump)}
+                            onChange={(e) =>
+                              onUpdateZoneConfig(z.id, { bypassNeedsPump: e.target.checked })
+                            }
+                            className="h-4 w-4 accent-[var(--tint)]"
+                          />
+                        </label>
+                      </div>
+                    )}
+                    {techMode && z.relayPin > 0 && onSwapZoneRelays && (
                       <p className="mt-1 text-[10.5px]" style={{ color: 'var(--muted)' }}>
                         Selectarea unui releu cu ⇄ face swap atomic (ambele vane trebuie închise).
                       </p>

@@ -76,9 +76,10 @@ public:
     bool isOverrunActive() const { return _overrunActive; }
     int8_t getOverrunKeeperZone() const { return _overrunKeeperZone; }
 
-    // FR-2 & FR-1.3: boiler ON permitted when >= 1 valve open for interlockDelay (or MANUAL openLoopBypass)
-    bool boilerOnPermitted(uint32_t now, bool autoMode, bool openLoopBypass) const {
-        return (!autoMode && openLoopBypass) || anyValveOpen(now);
+    // FR-2 & FR-1.3: boiler ON permitted when >= 1 valve open for interlockDelay,
+    // an enabled bypass loop demands heat in AUTO mode, or MANUAL openLoopBypass.
+    bool boilerOnPermitted(uint32_t now, bool autoMode, bool openLoopBypass, bool bypassDemand = false) const {
+        return (!autoMode && openLoopBypass) || anyValveOpen(now) || (autoMode && bypassDemand);
     }
 
     // FR-3 & FR-3.2: overrun starts on fall of a lit flame; cancelled start never triggers overrun
@@ -92,7 +93,8 @@ public:
                          size_t zoneCount,
                          bool& anyReady,
                          bool& anyReadyFrost,
-                         ValveAction outActions[]);
+                         ValveAction outActions[],
+                         uint32_t bypassMask = 0);
 
     void arbitrateValves(uint32_t now,
                          bool boilerLastCommandOn,
@@ -101,14 +103,15 @@ public:
                          size_t zoneCount,
                          bool& anyReady,
                          bool& anyReadyFrost,
-                         ValveAction outActions[]) {
+                         ValveAction outActions[],
+                         uint32_t bypassMask = 0) {
         uint32_t dm = 0, fm = 0;
         size_t n = zoneCount > MAX_ZONES ? MAX_ZONES : zoneCount;
         for (size_t i = 0; i < n; ++i) {
             if (demand[i]) dm |= (1UL << i);
             if (frostActive[i]) fm |= (1UL << i);
         }
-        arbitrateValves(now, boilerLastCommandOn, dm, fm, n, anyReady, anyReadyFrost, outActions);
+        arbitrateValves(now, boilerLastCommandOn, dm, fm, n, anyReady, anyReadyFrost, outActions, bypassMask);
     }
 
     // FR-16.1: frost evaluation for a single zone (enabled or disabled, any mode)

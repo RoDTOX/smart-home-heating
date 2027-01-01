@@ -59,7 +59,7 @@ const NumParam NUM_PARAMS[] = {
 };
 const char* const FLAG_PARAMS[] = {"rfSafetyHeartbeatEnabled", "openLoopBypass", "actuatorNormallyClosed",
                                    "pumpControlEnabled"};
-const char* const ZONE_FIELDS[] = {"id", "name", "mac", "sensorName", "relayPin", "enabled", "offset", "solarGain", "circuits", "humidityComp", "heatingType"};
+const char* const ZONE_FIELDS[] = {"id", "name", "mac", "sensorName", "relayPin", "enabled", "offset", "solarGain", "circuits", "humidityComp", "heatingType", "controlMode", "bypassNeedsPump"};
 const char* const SCHEDULE_KEYS[] = {"enabled", "preheat", "window", "mode", "weekday", "weekend", "momentNames", "levels", "days"};
 const char* const TOP_KEYS[] = {"format", "firmwareVersion", "params", "zones", "schedule", "location",
                                 "learnedDuty"};
@@ -280,6 +280,8 @@ struct ZonePlan {
     uint8_t circuits = 1;
     bool humidityComp = false;
     uint8_t heatingType = 0;
+    uint8_t controlMode = 0;
+    bool bypassNeedsPump = false;
     float offset = 0, target = 0;
 };
 
@@ -295,11 +297,14 @@ void planZone(size_t i, ZonePlan& zp, Report& rep) {
     zp.circuits = cur.circuits;
     zp.humidityComp = cur.humidityComp;
     zp.heatingType = cur.heatingType;
+    zp.controlMode = cur.controlMode;
+    zp.bypassNeedsPump = cur.bypassNeedsPump;
     zp.offset = cur.tempOffset;
     zp.target = cur.targetTemp;
 
     for (JsonPairConst kv : zp.obj) {
-        if (strcmp(kv.key().c_str(), "heatingTypeStr") == 0) continue; // read-only export label, ignore on import
+        if (strcmp(kv.key().c_str(), "heatingTypeStr") == 0 ||
+            strcmp(kv.key().c_str(), "controlModeStr") == 0) continue; // read-only export label, ignore on import
         if (!oneOf(ZONE_FIELDS, kv.key().c_str())) rep.skip(zoneName(id, kv.key().c_str()), "unknown");
     }
     for (const char* f : ZONE_FIELDS) {
@@ -324,10 +329,22 @@ void planZone(size_t i, ZonePlan& zp, Report& rep) {
         if (v.is<const char*>() && validLabel(v.as<const char*>(), sizeof(zp.sensorName), true)) strlcpy(zp.sensorName, v.as<const char*>(), sizeof(zp.sensorName));
         else bad = true;
     }
+    if (zp.obj.containsKey("controlMode")) {
+        v = zp.obj["controlMode"];
+        if (inRange(v, 0, 2)) zp.controlMode = (uint8_t)v.as<int>();
+        else bad = true;
+    }
+    if (zp.obj.containsKey("bypassNeedsPump")) {
+        v = zp.obj["bypassNeedsPump"];
+        if (v.is<bool>()) zp.bypassNeedsPump = v.as<bool>();
+        else bad = true;
+    }
     if (zp.obj.containsKey("relayPin")) {
         v = zp.obj["relayPin"];
-        if (v.is<int>() && v.as<int>() >= 0 && v.as<int>() < 256 && ParamStore::validRelayPin((uint8_t)v.as<int>())) zp.pin = (uint8_t)v.as<int>();
-        else bad = true;
+        if (v.is<int>() && v.as<int>() >= 0 && v.as<int>() < 256 &&
+            (v.as<int>() == 0 || ParamStore::validRelayPin((uint8_t)v.as<int>()))) {
+            zp.pin = (uint8_t)v.as<int>();
+        } else bad = true;
     }
     if (zp.obj.containsKey("enabled")) {
         v = zp.obj["enabled"];
@@ -359,11 +376,18 @@ void planZone(size_t i, ZonePlan& zp, Report& rep) {
         if (inRange(v, 0, 1)) zp.heatingType = (uint8_t)v.as<int>();
         else bad = true;
     }
+    if (zp.controlMode != ZONE_CTRL_VALVE) {
+        if (zp.pin != 0) { zp.reason = "invalid"; return; }
+    } else if (!ParamStore::validRelayPin(zp.pin)) {
+        zp.reason = "invalid";
+        return;
+    }
     if (bad) { zp.reason = "invalid"; return; }
     // A zone is switched on only with a sensor (FR-11.3)
     if (zp.enabled && zp.mac[0] == '\0' && zp.sensorName[0] == '\0') { zp.reason = "invalid"; return; }
     // An energised valve keeps its relay and stays on (FR-11.3, FR-3)
-    if (thermalZones.getStatus(i).relayEngaged && (zp.pin != cur.relayPin || (cur.enabled && !zp.enabled)))
+    if (cur.relayPin != 0 && thermalZones.getStatus(i).relayEngaged &&
+        (zp.pin != cur.relayPin || zp.controlMode != cur.controlMode || (cur.enabled && !zp.enabled)))
         zp.reason = "valve-energised";
 }
 
@@ -414,7 +438,7 @@ void importZones(JsonVariantConst zv, Report& rep) {
         changed = false;
         for (size_t i = 0; i < thermalZones.getZoneCount(); i++) {
             if (plan[i].entries != 1 || plan[i].reason) continue;
-            if (plan[i].pin != thermalZones.getConfig(i).relayPin) {
+            if (plan[i].pin != 0 && plan[i].pin != thermalZones.getConfig(i).relayPin) {
                 if (thermalZones.isPumpControlEnabled() && plan[i].pin == thermalZones.getPumpRelayPin()) {
                     plan[i].reason = "pump-relay";
                     changed = true;
@@ -444,6 +468,8 @@ void importZones(JsonVariantConst zv, Report& rep) {
         if (plan[i].entries == 0) continue;
         if (plan[i].reason) { rep.skip(zoneName(i + 1), plan[i].reason); continue; }
         ZonePlan& zp = plan[i];
+        thermalZones.setControlMode(i, zp.controlMode);
+        thermalZones.setBypassNeedsPump(i, zp.bypassNeedsPump);
         thermalZones.mapZone(i, zp.name, zp.mac, zp.sensorName, zp.pin, zp.target, zp.enabled);
         thermalZones.setTempOffset(i, zp.offset);
         thermalZones.setSolarGain(i, zp.solarGain);
@@ -704,6 +730,8 @@ String configExportJson() {
         z["circuits"] = c.circuits;
         z["humidityComp"] = c.humidityComp;
         z["heatingType"] = c.heatingType;
+        z["controlMode"] = c.controlMode;
+        z["bypassNeedsPump"] = c.bypassNeedsPump;
     }
 
     JsonObject s = d["schedule"].to<JsonObject>();

@@ -173,13 +173,25 @@ void PlantMonitor::update(uint32_t now) {
         const auto& cfg = thermalZones.getConfig(i);
         const auto& st = thermalZones.getStatus(i);
 
+        // Passive monitor zones have no actuator or heating demand: clear any stale thermal DTCs
+        if (cfg.controlMode == ZONE_CTRL_MONITOR) {
+            diagEngine.clearDtc(Dtc::ERR_ZONE_OVERHEAT, i + 1);
+            diagEngine.clearDtc(Dtc::ERR_ZONE_NO_EFFECT, i + 1);
+            evs[i] = ZoneEvalResult{};
+            continue;
+        }
+
+        const bool isBypass = (cfg.controlMode == ZONE_CTRL_BYPASS);
+        const bool effectiveValveEngaged = isBypass ? st.demand : st.relayEngaged;
+
         evs[i] = evaluateZone(
             i, now, cfg.enabled, st.sensorValid,
-            st.currentTemp, thermalZones.getEffectiveTargetTemp(i), st.relayEngaged, thermalZones.getDuty(i),
+            st.currentTemp, thermalZones.getEffectiveTargetTemp(i), effectiveValveEngaged, thermalZones.getDuty(i),
             cfg.heatingType == HEATING_TYPE_FLOOR, overheatMargin, overheatTimeMs,
             noEffectDutyMin, noEffectTimeMs, noEffectRiseMin, boilerOn);
 
-        if (evs[i].raiseOverheat) {
+        // Suppress DTC-203 overheat-with-closed-valve on always-open bypass loops
+        if (evs[i].raiseOverheat && !isBypass) {
             char ff[80];
             snprintf(ff, sizeof(ff), "%s: %.1f/%.1fC, duty %.0f%%, vana %s, centrala %s",
                      cfg.name, st.currentTemp, thermalZones.getEffectiveTargetTemp(i),
@@ -188,7 +200,7 @@ void PlantMonitor::update(uint32_t now) {
                      boilerOn ? "ON" : "OFF");
             diagEngine.raiseDtc(Dtc::ERR_ZONE_OVERHEAT, "Zone overheat with closed valve", SEV_ERROR, i + 1, ff);
         }
-        if (evs[i].clearOverheat && !_zones[i].misdirActive) {
+        if ((evs[i].clearOverheat || isBypass) && !_zones[i].misdirActive) {
             diagEngine.clearDtc(Dtc::ERR_ZONE_OVERHEAT, i + 1);
         }
         if (evs[i].clearNoEffect) diagEngine.clearDtc(Dtc::ERR_ZONE_NO_EFFECT, i + 1);

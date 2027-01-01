@@ -129,15 +129,29 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   onResumeWindow,
 }) => {
   const [chartOpen, setChartOpen] = useState(false);
+  const isMonitor = zone.controlMode === 'monitor';
+  const isBypass = zone.controlMode === 'bypass';
   const tempValid = zone.sensorOnline && zone.currentTemp > 1;
   const tempDisplay = tempValid ? zone.currentTemp.toFixed(1) : '--.-';
-  const vis = getStatusVisual(zone, boilerOn, sensorAcquiring);
+  const vis = isMonitor
+    ? {
+        accentVar: !zone.enabled
+          ? 'var(--muted)'
+          : !zone.sensorOnline
+            ? (sensorAcquiring ? 'var(--ok)' : 'var(--danger)')
+            : 'var(--tint-text)',
+        icon: (!zone.enabled ? 'off' : !zone.sensorOnline ? (sensorAcquiring ? 'acquiring' : 'alert') : 'clock') as StatusIconKind,
+        isPassiveTpi: false,
+        isWaitingBoiler: false,
+      }
+    : getStatusVisual(zone, boilerOn, sensorAcquiring);
   const eta = computeHeatUpEta(zone, outdoorTemp);
   const dutyPct = Math.round(zone.duty * 100);
 
   let remOnMin: number | null = null;
   let waitMin: number | null = null;
   if (
+    !isMonitor &&
     zone.valveOpen &&
     (zone.tpiOnTimeSec ?? 0) > 0 &&
     zone.tpiCycleElapsedSec !== undefined &&
@@ -145,16 +159,17 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
   ) {
     const remSec = (zone.tpiOnTimeSec ?? 0) - zone.tpiCycleElapsedSec;
     remOnMin = Math.max(1, Math.ceil(remSec / 60));
-  } else if (!zone.valveOpen && zone.duty > 0 && zone.tpiCycleElapsedSec !== undefined && zone.tpiCycleElapsedSec < 3600) {
+  } else if (!isMonitor && !zone.valveOpen && zone.duty > 0 && zone.tpiCycleElapsedSec !== undefined && zone.tpiCycleElapsedSec < 3600) {
     const remSec = 3600 - zone.tpiCycleElapsedSec;
     waitMin = Math.max(1, Math.ceil(remSec / 60));
   }
 
   const delta = Math.round((zone.targetTemp - zone.currentTemp) * 10) / 10;
-  const isActivelyHeating = !stale && zone.enabled && (zone.frostActive || (zone.valveOpen && zone.duty > 0));
-  const isPassiveTpi = !stale && vis.isPassiveTpi;
-  const isWaitingBoiler = !stale && vis.isWaitingBoiler;
+  const isActivelyHeating = !isMonitor && !stale && zone.enabled && (zone.frostActive || (zone.valveOpen && zone.duty > 0));
+  const isPassiveTpi = !isMonitor && !stale && vis.isPassiveTpi;
+  const isWaitingBoiler = !isMonitor && !stale && vis.isWaitingBoiler;
   const isAtTarget =
+    !isMonitor &&
     !stale &&
     zone.enabled &&
     zone.sensorOnline &&
@@ -200,8 +215,16 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               : isActivelyHeating && !zone.frostActive
                 ? 'color-mix(in srgb, var(--heat) 76%, var(--fg))'
                 : vis.accentVar;
-  const strongStatusText = zone.frostActive || (noEffectActive && !isAtTarget) || (!zone.sensorOnline && !sensorAcquiring);
-  const statusText = formatZoneStatusText({
+  const strongStatusText = !isMonitor && (zone.frostActive || (noEffectActive && !isAtTarget) || (!zone.sensorOnline && !sensorAcquiring));
+  const statusText = isMonitor
+    ? stale
+      ? 'Date vechi'
+      : !zone.enabled
+        ? 'Oprită'
+        : !zone.sensorOnline
+          ? (sensorAcquiring ? 'Caută senzor…' : 'Senzor offline')
+          : 'Monitorizare'
+    : formatZoneStatusText({
     stale,
     enabled: zone.enabled,
     frostActive: zone.frostActive,
@@ -332,7 +355,31 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 Z{zone.id}
               </span>
               <AutoScrollText className="min-w-0 flex-1">{zone.name}</AutoScrollText>
-              {!stale && !zone.windowOpen && zone.windowDetected && (
+              {isMonitor && (
+                <span
+                  className="inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-bold"
+                  style={{
+                    background: 'color-mix(in srgb, var(--tint) 12%, transparent)',
+                    borderColor: 'color-mix(in srgb, var(--tint) 38%, var(--border))',
+                    color: 'var(--tint-text)',
+                  }}
+                >
+                  Info
+                </span>
+              )}
+              {isBypass && (
+                <span
+                  className="inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-bold"
+                  style={{
+                    background: 'color-mix(in srgb, var(--heat) 12%, transparent)',
+                    borderColor: 'color-mix(in srgb, var(--heat) 38%, var(--border))',
+                    color: 'var(--heat)',
+                  }}
+                >
+                  Bypass
+                </span>
+              )}
+              {!isMonitor && !stale && !zone.windowOpen && zone.windowDetected && (
                 <span
                   className="inline-flex shrink-0 items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-bold"
                   style={{
@@ -404,12 +451,19 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
           {/* Expanded controls: runtime + discreet power on the left, target stepper on the right */}
           <div className="sh-wall-zone-ctl flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-col items-start gap-1 text-[11.5px]">
-              <AutoScrollText style={{ color: 'var(--muted)' }}>
-                Activ azi:{' '}
-                <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
-                  {formatDurationRo(zone.runtimeTodaySec)}
-                </strong>
-              </AutoScrollText>
+              {!isMonitor && (
+                <AutoScrollText style={{ color: 'var(--muted)' }}>
+                  Activ azi:{' '}
+                  <strong className="font-mono-tabular" style={{ color: 'var(--fg)' }}>
+                    {formatDurationRo(zone.runtimeTodaySec)}
+                  </strong>
+                </AutoScrollText>
+              )}
+              {isMonitor && (
+                <span style={{ color: 'var(--muted)' }}>
+                  Zonă pasivă — doar monitorizare temperatură și umiditate.
+                </span>
+              )}
               <div className="flex flex-wrap items-center gap-2.5">
                 {onToggleEnabled && (
                   <button
@@ -437,7 +491,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                     <span>{zone.enabled ? 'Oprește zona' : 'Pornește zona'}</span>
                   </button>
                 )}
-                {zone.isBoost && (
+                {!isMonitor && zone.isBoost && (
                   <button
                     type="button"
                     onClick={onClearBoost}
@@ -453,6 +507,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
               </div>
             </div>
 
+            {!isMonitor && (
             <div
               role="group"
               aria-label={`Temperatură țintă ${zone.name}`}
@@ -484,6 +539,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                 <Plus className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
               </HoldRepeatButton>
             </div>
+            )}
           </div>
 
           {/* Open Window Radar Alert Banner (alert-only on floor heating until delay expires, or paused) */}

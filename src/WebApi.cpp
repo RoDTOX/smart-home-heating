@@ -753,12 +753,16 @@ static void writeZonesJson(JsonOut& o) {
     o.put("\"windowPauseRemainingSec\":%lu,\"windowDropThreshold\":%.1f,\"lastWindowEpoch\":%lu,\"lastWindowDurationSec\":%lu,",
           (unsigned long)thermalZones.getWindowPauseRemainingSec(i), (double)thermalZones.getWindowThreshold(),
           (unsigned long)thermalZones.getWindowLastDetectionEpoch(i), (unsigned long)thermalZones.getWindowLastDetectionDurationSec(i));
-    o.put("\"demand\":%s,\"relayEngaged\":%s,\"openSec\":%lu,\"isManualHold\":%s,\"duty\":%.2f,\"dutyPct\":%d,\"onTimeSec\":%lu,\"cycleElapsedSec\":%lu,\"learnedDuty\":%.1f,\"tempOffset\":%.1f,\"solarGain\":%s,\"circuits\":%u,\"humidityComp\":%s,\"heatingType\":%u,\"heatingTypeStr\":\"%s\",",
+    const char* ctrlModeStr = (cfg.controlMode == ZONE_CTRL_MONITOR)
+        ? "monitor"
+        : (cfg.controlMode == ZONE_CTRL_BYPASS ? "bypass" : "valve");
+    o.put("\"demand\":%s,\"relayEngaged\":%s,\"openSec\":%lu,\"isManualHold\":%s,\"duty\":%.2f,\"dutyPct\":%d,\"onTimeSec\":%lu,\"cycleElapsedSec\":%lu,\"learnedDuty\":%.1f,\"tempOffset\":%.1f,\"solarGain\":%s,\"circuits\":%u,\"humidityComp\":%s,\"heatingType\":%u,\"heatingTypeStr\":\"%s\",\"controlMode\":%u,\"controlModeStr\":\"%s\",\"bypassNeedsPump\":%s,",
           tf(st.demand), tf(st.relayEngaged), (unsigned long)openSec, tf(st.isManualHold), (double)thermalZones.getDuty(i), (int)(thermalZones.getDuty(i) * 100),
           (unsigned long)(thermalZones.getZoneOnMs(i) / 1000),
           (unsigned long)(zoneController.getCycleElapsedMs(i, millis()) / 1000),
           (double)thermalZones.getLearnedDutyPct(i), (double)cfg.tempOffset, tf(cfg.solarGain), (unsigned)cfg.circuits, tf(cfg.humidityComp),
-          (unsigned)cfg.heatingType, cfg.heatingType == 0 ? "floor" : "radiators");
+          (unsigned)cfg.heatingType, cfg.heatingType == 0 ? "floor" : "radiators",
+          (unsigned)cfg.controlMode, ctrlModeStr, tf(cfg.bypassNeedsPump));
     o.put("\"runtimeTodaySec\":%lu,\"runtimeYesterdaySec\":%lu,\"state\":\"%s\"}",
           (unsigned long)thermalZones.getZoneRuntimeTodaySec(i), (unsigned long)thermalZones.getZoneRuntimeYesterdaySec(i),
           thermalZones.getStateCode(i));
@@ -1236,23 +1240,36 @@ bool validMac(const String &s) {
   return shValidMac(s.c_str());
 }
 
-// FR-73: add a zone on the lowest free relay output
+// FR-73: add a zone on the lowest free relay output, or relay-less (monitor/bypass) when requested or full
 void handleApiSetupZoneAdd() {
   String name = server.hasArg("name") ? server.arg("name") : String();
   if (name.length() > 0 && !validLabel(name, 32, false)) {
     sendSetupError("Name must be 1-31 characters, no quotes or backslash");
     return;
   }
+  uint8_t reqMode = ZONE_CTRL_VALVE;
+  if (server.hasArg("mode")) {
+    String m = server.arg("mode");
+    m.toLowerCase();
+    if (m == "monitor" || m == "1") reqMode = ZONE_CTRL_MONITOR;
+    else if (m == "bypass" || m == "2") reqMode = ZONE_CTRL_BYPASS;
+    else if (m == "valve" || m == "0") reqMode = ZONE_CTRL_VALVE;
+    else {
+      sendSetupError("mode must be valve, monitor, or bypass");
+      return;
+    }
+  }
   size_t index = 0;
   sendCorsHeaders();
-  if (thermalZones.addZone(name.c_str(), index) != ThermalZoneManager::ZoneResult::Ok) {
-    server.send(409, "application/json", F("{\"status\":\"error\",\"message\":\"No relay output is free; nothing changed\"}"));
+  if (thermalZones.addZone(name.c_str(), index, reqMode) != ThermalZoneManager::ZoneResult::Ok) {
+    server.send(409, "application/json", F("{\"status\":\"error\",\"message\":\"Max zones reached; nothing changed\"}"));
     return;
   }
   paramStore.flushAdminBackup();
   server.send(200, "application/json",
               "{\"status\":\"ok\",\"zone\":" + String((unsigned)(index + 1)) + ",\"relayPin\":" +
-                  String(thermalZones.getConfig(index).relayPin) + "}");
+                  String(thermalZones.getConfig(index).relayPin) + ",\"controlMode\":" +
+                  String((unsigned)thermalZones.getConfig(index).controlMode) + "}");
 }
 
 // FR-74: delete a zone (1-based number); later zones move up
@@ -1301,8 +1318,36 @@ void handleApiSetupMapZone() {
   mac.toUpperCase();
   String sname =
       server.hasArg("sname") ? server.arg("sname") : String(cur.sensorName);
+  uint8_t nextMode = cur.controlMode;
+  if (server.hasArg("controlMode")) {
+    String cm = server.arg("controlMode");
+    cm.toLowerCase();
+    if (cm == "valve" || cm == "0") nextMode = ZONE_CTRL_VALVE;
+    else if (cm == "monitor" || cm == "1") nextMode = ZONE_CTRL_MONITOR;
+    else if (cm == "bypass" || cm == "2") nextMode = ZONE_CTRL_BYPASS;
+    else {
+      sendSetupError("controlMode must be 0/valve, 1/monitor, or 2/bypass");
+      return;
+    }
+  }
+  bool nextBypassPump = cur.bypassNeedsPump;
+  if (server.hasArg("bypassNeedsPump")) {
+    String bp = server.arg("bypassNeedsPump");
+    nextBypassPump = (bp == "true" || bp == "1");
+    if (!nextBypassPump && bp != "false" && bp != "0") {
+      sendSetupError("bypassNeedsPump must be 1/0 or true/false");
+      return;
+    }
+  }
   uint8_t pin =
-      server.hasArg("pin") ? (uint8_t)server.arg("pin").toInt() : cur.relayPin;
+      server.hasArg("pin") ? (uint8_t)server.arg("pin").toInt() : (nextMode == ZONE_CTRL_VALVE ? cur.relayPin : 0);
+  if (nextMode != ZONE_CTRL_VALVE) {
+    if (server.hasArg("pin") && pin != 0) {
+      sendSetupError("Monitor and bypass zones must use pin 0");
+      return;
+    }
+    pin = 0;
+  }
   float target = cur.targetTemp;
   if (server.hasArg("target") && !parseStrictFloat(server.arg("target"), target)) {
     sendSetupError("Target out of range (15 to 28 C)");
@@ -1332,19 +1377,30 @@ void handleApiSetupMapZone() {
     sendSetupError("Sensor alias must be up to 31 characters, no quotes or backslash");
     return;
   }
-  // FR-3: no overrun hold before migration step 4, so an energised valve is neither moved nor switched off
-  if (thermalZones.getStatus(z).relayEngaged && (pin != cur.relayPin || (cur.enabled && !en))) {
+  // FR-3: an energised valve is neither moved nor switched off
+  if (cur.relayPin != 0 && thermalZones.getStatus(z).relayEngaged &&
+      (pin != cur.relayPin || nextMode != cur.controlMode || (cur.enabled && !en))) {
     sendSetupError("Valve is open; change the relay or switch the zone off once the valve is closed");
     return;
   }
-  if (!ParamStore::validRelayPin(pin)) {
-    sendSetupError("Invalid relay pin. Allowed: 32, 33, 25, 26");
-    return;
-  }
-  int other = thermalZones.zoneUsingRelay(pin, z);
-  if (other >= 0) {
-    sendSetupError("Relay already used by zone " + String(other + 1));
-    return;
+  if (nextMode == ZONE_CTRL_VALVE) {
+    if (!ParamStore::validRelayPin(pin)) {
+      sendSetupError("Invalid relay pin. Allowed: 32, 33, 25, 26");
+      return;
+    }
+    int other = thermalZones.zoneUsingRelay(pin, z);
+    if (other >= 0) {
+      sendSetupError("Relay already used by zone " + String(other + 1));
+      return;
+    }
+    if (thermalZones.isPumpControlEnabled() && pin == thermalZones.getPumpRelayPin()) {
+      sendSetupError("Relay is the pump output");
+      return;
+    }
+    if (boilerRadio.getLinkType() == BoilerLinkType::Wired && pin == PIN_RELAY_BOILER_WIRED) {
+      sendSetupError("Relay 4 is reserved for wired boiler ON/OFF");
+      return;
+    }
   }
   if (mac.length() > 0) {  // FR-11.3: a sensor MAC serves one zone
     for (size_t k = 0; k < thermalZones.getZoneCount(); k++) {
@@ -1353,14 +1409,6 @@ void handleApiSetupMapZone() {
         return;
       }
     }
-  }
-  if (thermalZones.isPumpControlEnabled() && pin == thermalZones.getPumpRelayPin()) {
-    sendSetupError("Relay is the pump output");
-    return;
-  }
-  if (boilerRadio.getLinkType() == BoilerLinkType::Wired && pin == PIN_RELAY_BOILER_WIRED) {
-    sendSetupError("Relay 4 is reserved for wired boiler ON/OFF");
-    return;
   }
   if (en && mac.length() == 0 && sname.length() == 0) {
     sendSetupError("A zone is switched on only with a sensor");
@@ -1385,6 +1433,8 @@ void handleApiSetupMapZone() {
   }
 
   if (server.hasArg("hyst")) thermalZones.setHysteresis(hystVal);
+  thermalZones.setControlMode(z, nextMode);
+  thermalZones.setBypassNeedsPump(z, nextBypassPump);
   thermalZones.mapZone(z, name.c_str(), mac.c_str(), sname.c_str(), pin, target, en);
   thermalZones.setTempOffset(z, offset);
   if (server.hasArg("solarGain")) {

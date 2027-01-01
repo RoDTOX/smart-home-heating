@@ -377,9 +377,17 @@ void TelemetryHistoryManager::updateLiveSample(bool forceNewSlot) {
     uint8_t f = 0x80; // Valid bit
     if (boilerRadio.isLastCommandOn()) f |= 0x01;
     if (thermalZones.isPumpActive())   f |= 0x02;
-    if (thermalZones.getZoneCount() > 0 && thermalZones.getStatus(0).relayEngaged) f |= 0x04;
-    if (thermalZones.getZoneCount() > 1 && thermalZones.getStatus(1).relayEngaged) f |= 0x08;
-    if (thermalZones.getZoneCount() > 2 && thermalZones.getStatus(2).relayEngaged) f |= 0x10;
+    auto zoneActive = [&](size_t idx) -> bool {
+        if (thermalZones.getZoneCount() <= idx) return false;
+        const auto& cfg = thermalZones.getConfig(idx);
+        const auto& st = thermalZones.getStatus(idx);
+        if (cfg.controlMode == ZONE_CTRL_MONITOR) return false;
+        if (cfg.controlMode == ZONE_CTRL_BYPASS) return cfg.enabled && st.demand;
+        return st.relayEngaged;
+    };
+    if (zoneActive(0)) f |= 0x04;
+    if (zoneActive(1)) f |= 0x08;
+    if (zoneActive(2)) f |= 0x10;
 
     // Bit 5-6: Zone in window pause (0: none, 1: Z1, 2: Z2, 3: Z3)
     uint8_t winCode = 0;

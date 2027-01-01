@@ -231,11 +231,53 @@ void test_admin_backup_v1_golden_fixture(void) {
     TEST_ASSERT_EQUAL_INT32(125, v);
 }
 
+void test_admin_backup_monitor_bypass_zones_roundtrip(void) {
+    AdminBackupParam params[1] = {{"intlk", 180}};
+    AdminBackupZone zones[2];
+    memset(zones, 0, sizeof(zones));
+    strcpy(zones[0].name, "Hallway");
+    strcpy(zones[0].sensorMac, "A4:C1:38:8D:61:4A");
+    zones[0].relayPin = 0;
+    zones[0].enabled = 1;
+    zones[0].circuits = 1;
+    zones[0].controlMode = 1;
+    zones[0].bypassNeedsPump = 0;
+    zones[0].targetC10 = 210;
+
+    strcpy(zones[1].name, "Bathroom");
+    strcpy(zones[1].sensorMac, "A4:C1:38:8D:61:4B");
+    zones[1].relayPin = 0;
+    zones[1].enabled = 1;
+    zones[1].circuits = 1;
+    zones[1].controlMode = 2;
+    zones[1].bypassNeedsPump = 1;
+    zones[1].targetC10 = 230;
+
+    uint8_t buf[admin_backup::MAX_BYTES];
+    size_t len = admin_backup::pack(params, 1, zones, 2, "44.5500,26.0667", true, buf, sizeof(buf));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, (uint32_t)len);
+
+    CollectCtx ctx{};
+    AdminBackupZone outZones[12];
+    uint8_t zCount = 0;
+    char loc[32] = "";
+    bool autoMode = false;
+    TEST_ASSERT_TRUE(admin_backup::unpack(buf, len, collectParam, &ctx, outZones, 12, zCount, loc, sizeof(loc), autoMode));
+    TEST_ASSERT_EQUAL_UINT8(2, zCount);
+    TEST_ASSERT_EQUAL_UINT8(0, outZones[0].relayPin);
+    TEST_ASSERT_EQUAL_UINT8(1, outZones[0].controlMode);
+    TEST_ASSERT_EQUAL_UINT8(0, outZones[0].bypassNeedsPump);
+    TEST_ASSERT_EQUAL_UINT8(0, outZones[1].relayPin);
+    TEST_ASSERT_EQUAL_UINT8(2, outZones[1].controlMode);
+    TEST_ASSERT_EQUAL_UINT8(1, outZones[1].bypassNeedsPump);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_admin_backup_3_zone_roundtrip);
     RUN_TEST(test_admin_backup_12_zone_max_capacity);
     RUN_TEST(test_admin_backup_forward_evolution_and_corruption_guards);
     RUN_TEST(test_admin_backup_v1_golden_fixture);
+    RUN_TEST(test_admin_backup_monitor_bypass_zones_roundtrip);
     return UNITY_END();
 }

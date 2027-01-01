@@ -65,7 +65,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onUpdateSchedule,
   onFactoryReset,
 }) => {
-  const { schedule, zones, weather } = state;
+  const { schedule, weather } = state;
+  const zones = state.zones.filter((z) => z.controlMode !== 'monitor');
   const [selectedDay, setSelectedDay] = useState<DayOfWeek>(() => getDayOfWeekMon0());
   const preHeatLead = computePreHeatLeadMinutes(weather.temp, weather.valid);
   const todayDow = getDayOfWeekMon0();

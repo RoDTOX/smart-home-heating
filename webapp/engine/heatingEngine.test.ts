@@ -237,6 +237,42 @@ test('Dynamic zone configuration supports 2/4/6/8 relay boards and synchronizes 
   assert.equal(rem.state.algoHistory[5], undefined);
 });
 
+test('PB-158: relay-less monitor and bypass zones work on full 4-relay board and survive relay count changes', () => {
+  let s = createInitialSystemState();
+  // Occupy 4th relay
+  const add4 = addZone(s);
+  assert.equal(add4.ok, true);
+  s = add4.state;
+  assert.equal(s.zones.length, 4);
+
+  // Add 5th zone as relay-less monitor zone
+  const add5 = addZone(s, { allowRelayless: true });
+  assert.equal(add5.ok, true);
+  s = add5.state;
+  const z5 = s.zones.find((z) => z.id === 5);
+  assert.ok(z5);
+  assert.equal(z5.relayPin, 0);
+  assert.equal(z5.controlMode, 'monitor');
+  assert.equal(z5.relayLabel, 'Monitorizare');
+
+  // Switch 5th zone to bypass with pump enabled
+  s = updateZoneConfig(s, 5, { name: 'Baie', controlMode: 'bypass', bypassNeedsPump: true, relayPin: 0 });
+  const z5b = s.zones.find((z) => z.id === 5);
+  assert.ok(z5b);
+  assert.equal(z5b.controlMode, 'bypass');
+  assert.equal(z5b.bypassNeedsPump, true);
+  assert.equal(z5b.relayPin, 0);
+  assert.equal(z5b.relayLabel, 'Bypass');
+
+  // Changing board relay count preserves relay-less zone intact
+  s = setBoardRelayCount(s, 2);
+  const z5After = s.zones.find((z) => z.id === 5);
+  assert.ok(z5After);
+  assert.equal(z5After.relayPin, 0);
+  assert.equal(z5After.controlMode, 'bypass');
+  assert.equal(z5After.bypassNeedsPump, true);
+});
+
 test('TPI breakdown, humidity compensation, and 60-min learning cycle match ZoneController.cpp math', () => {
   const s0 = createInitialSystemState();
   // Humidity compensation (FR-71): 0 at <=60%, 0.25 at 70%, 0.5 at >=80%

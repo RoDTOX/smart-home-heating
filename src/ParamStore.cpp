@@ -165,12 +165,19 @@ void ParamStore::defaultZone(size_t i, ZoneRecord& z) {
     z.humidityComp = 0;            // FR-71: opt-in, default off
     z.heatingType = 0;             // default HEATING_TYPE_FLOOR
     z.targetC10 = (int16_t)lroundf(DEFAULT_SETPOINT_TEMP * 10);
+    z.controlMode = (z.relayPin == 0) ? 1 : 0;
+    z.bypassNeedsPump = 0;
 }
 
 bool ParamStore::validZone(const ZoneRecord& z) {
+    bool pinOk = (z.controlMode == 0)
+        ? (validPin(z.relayPin) || (z.relayPin == 0 && z.enabled == 0))
+        : (z.relayPin == 0);
     return terminated(z.name, sizeof(z.name)) && terminated(z.sensorMac, sizeof(z.sensorMac)) &&
-           terminated(z.sensorName, sizeof(z.sensorName)) && (validPin(z.relayPin) || (z.relayPin == 0 && z.enabled == 0)) && z.enabled <= 1 &&
-           z.solarGain <= 1 && z.circuits >= 1 && z.circuits <= 16 && z.humidityComp <= 1 && z.heatingType <= 1 && z.offsetC10 >= -30 && z.offsetC10 <= 30 && z.targetC10 >= 50 && z.targetC10 <= 300;
+           terminated(z.sensorName, sizeof(z.sensorName)) && pinOk && z.enabled <= 1 &&
+           z.solarGain <= 1 && z.circuits >= 1 && z.circuits <= 16 && z.humidityComp <= 1 && z.heatingType <= 1 &&
+           z.offsetC10 >= -30 && z.offsetC10 <= 30 && z.targetC10 >= 50 && z.targetC10 <= 300 &&
+           z.controlMode <= 2 && z.bypassNeedsPump <= 1;
 }
 
 bool ParamStore::validLocation(const char* coords) {
@@ -306,6 +313,8 @@ bool ParamStore::restoreFromAdminBackup() {
         zr.heatingType = zBuf[i].heatingType;
         zr.offsetC10 = zBuf[i].offsetC10;
         zr.targetC10 = zBuf[i].targetC10;
+        zr.controlMode = zBuf[i].controlMode <= 2 ? zBuf[i].controlMode : ((zBuf[i].relayPin == 0) ? 1 : 0);
+        zr.bypassNeedsPump = zBuf[i].bypassNeedsPump ? 1 : 0;
         if (!validZone(zr)) defaultZone(i, zr);
         ok &= writeZone(i, zr);
     }
@@ -368,6 +377,8 @@ bool ParamStore::flushAdminBackup(bool force) {
         zBuf[i].heatingType = zr.heatingType;
         zBuf[i].offsetC10 = zr.offsetC10;
         zBuf[i].targetC10 = zr.targetC10;
+        zBuf[i].controlMode = zr.controlMode;
+        zBuf[i].bypassNeedsPump = zr.bypassNeedsPump;
     }
 
     size_t packed = admin_backup::pack(params, (uint8_t)Param::Count, zBuf, zCount,
@@ -630,6 +641,31 @@ ZoneRecord ParamStore::zone(size_t i) const {
             } else {
                 netConsole.printf("[Params] zone %u record invalid, defaults used\n", (unsigned)(i + 1));
             }
+        } else if (len == sizeof(ZoneRecordV5)) {
+            ZoneRecordV5 v5;
+            if (prefs.getBytes(zoneKey(i), &v5, sizeof(v5)) == sizeof(v5)) {
+                memcpy(z.name, v5.name, sizeof(z.name));
+                memcpy(z.sensorMac, v5.sensorMac, sizeof(z.sensorMac));
+                memcpy(z.sensorName, v5.sensorName, sizeof(z.sensorName));
+                z.relayPin = v5.relayPin;
+                z.enabled = v5.enabled;
+                z.solarGain = v5.solarGain;
+                z.circuits = v5.circuits;
+                z.humidityComp = v5.humidityComp;
+                z.heatingType = v5.heatingType;
+                z.offsetC10 = v5.offsetC10;
+                z.targetC10 = v5.targetC10;
+                z.controlMode = (v5.relayPin == 0) ? 1 : 0;
+                z.bypassNeedsPump = 0;
+                if (validZone(z)) {
+                    prefs.putBytes(zoneKey(i), &z, sizeof(ZoneRecord));
+                    netConsole.printf("[Params] zone %u migrated from v5 (%u B) to v6 (%u B)\n",
+                                       (unsigned)(i + 1), (unsigned)sizeof(ZoneRecordV5), (unsigned)sizeof(ZoneRecord));
+                } else {
+                    defaultZone(i, z);
+                    netConsole.printf("[Params] zone %u v5 record invalid, defaults used\n", (unsigned)(i + 1));
+                }
+            }
         } else if (len == sizeof(ZoneRecordV4)) {
             ZoneRecordV4 v4;
             if (prefs.getBytes(zoneKey(i), &v4, sizeof(v4)) == sizeof(v4)) {
@@ -644,6 +680,8 @@ ZoneRecord ParamStore::zone(size_t i) const {
                 z.heatingType = 0; // default HEATING_TYPE_FLOOR
                 z.offsetC10 = v4.offsetC10;
                 z.targetC10 = v4.targetC10;
+                z.controlMode = (v4.relayPin == 0) ? 1 : 0;
+                z.bypassNeedsPump = 0;
                 if (validZone(z)) {
                     prefs.putBytes(zoneKey(i), &z, sizeof(ZoneRecord));
                     netConsole.printf("[Params] zone %u migrated from v4 (%u B) to v5 (%u B)\n",
@@ -666,6 +704,8 @@ ZoneRecord ParamStore::zone(size_t i) const {
                 z.humidityComp = 0; // default off (FR-71)
                 z.offsetC10 = v3.offsetC10;
                 z.targetC10 = v3.targetC10;
+                z.controlMode = (v3.relayPin == 0) ? 1 : 0;
+                z.bypassNeedsPump = 0;
                 if (validZone(z)) {
                     prefs.putBytes(zoneKey(i), &z, sizeof(ZoneRecord));
                     netConsole.printf("[Params] zone %u migrated from v3 (%u B) to v4 (%u B)\n",
@@ -687,6 +727,8 @@ ZoneRecord ParamStore::zone(size_t i) const {
                 z.circuits = (i == 0) ? 3 : 2; // reference: 3 / 2 / 2 circuits (FR-63)
                 z.offsetC10 = v2.offsetC10;
                 z.targetC10 = v2.targetC10;
+                z.controlMode = (v2.relayPin == 0) ? 1 : 0;
+                z.bypassNeedsPump = 0;
                 if (validZone(z)) {
                     prefs.putBytes(zoneKey(i), &z, sizeof(ZoneRecord));
                     netConsole.printf("[Params] zone %u migrated from v2 (%u B) to v3 (%u B)\n",
@@ -708,6 +750,8 @@ ZoneRecord ParamStore::zone(size_t i) const {
                 z.circuits = (i == 0) ? 3 : 2;
                 z.offsetC10 = v1.offsetC10;
                 z.targetC10 = v1.targetC10;
+                z.controlMode = (v1.relayPin == 0) ? 1 : 0;
+                z.bypassNeedsPump = 0;
                 if (validZone(z)) {
                     prefs.putBytes(zoneKey(i), &z, sizeof(ZoneRecord));
                     netConsole.printf("[Params] zone %u migrated from v1 (%u B) to v3 (%u B)\n",
