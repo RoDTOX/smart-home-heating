@@ -11,7 +11,7 @@ import { LanAuthModal } from './components/LanAuthModal';
 import { LanMenuButton } from './components/LanMenuButton';
 import { BoilerIsland, GasIsland, WeatherIsland } from './components/LeftColumn';
 import { LinkStatusBanner } from './components/LinkStatusBanner';
-import { RightColumn, SmartFeedbackIsland } from './components/RightColumn';
+import { RightColumn } from './components/RightColumn';
 import { ScheduleView } from './components/ScheduleView';
 import { UserGuideModal } from './components/UserGuideModal';
 import { WeatherBackdrop } from './components/WeatherBackdrop';
@@ -2748,23 +2748,6 @@ export const App: React.FC = () => {
                           className="order-1"
                         />
                         <BoilerIsland state={system} stale={dataStale} onEditAway={openAwayModal} className="order-2" />
-                        <SmartFeedbackIsland
-                          key={tenantDeviceKey}
-                          state={system}
-                          stale={dataStale}
-                          initialLoading={liveMode && !historyReady && !dataStale}
-                          deviceKey={tenantDeviceKey}
-                          deviceSynced={!isCloudMode || loadedCloudDeviceId === cloudSelectedId}
-                          cloudDeviceId={isCloudMode ? cloudSelectedId : null}
-                          liveMode={liveMode}
-                          liveFw={liveFw}
-                          onOpenAssistant={() => setAssistantOpen(true)}
-                          onContinueInChat={(prompt) => {
-                            if (prompt) setAssistantDraft(prompt);
-                            setAssistantOpen(true);
-                          }}
-                          className="order-3"
-                        />
                         <GasIsland
                           key={tenantDeviceKey}
                           state={system}
@@ -2819,7 +2802,16 @@ export const App: React.FC = () => {
                           state={system}
                           stale={dataStale}
                           historyLoading={!historyReady}
+                          deviceKey={tenantDeviceKey}
+                          cloudDeviceId={isCloudMode ? cloudSelectedId : null}
+                          liveMode={liveMode}
+                          liveFw={liveFw}
                           onClearEvents={handleClearEvents}
+                          onOpenAssistant={() => setAssistantOpen(true)}
+                          onContinueInChat={(prompt) => {
+                            if (prompt) setAssistantDraft(prompt);
+                            setAssistantOpen(true);
+                          }}
                         />
                       </div>
                     </div>

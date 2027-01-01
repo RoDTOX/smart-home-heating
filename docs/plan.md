@@ -194,6 +194,7 @@ Approved by owner (08.11.2026). Strategic expansion beyond the initial 14 migrat
 1. **Digital Twin / Model Predictive Control (MPC, 2–6 h horizon)**: Learn per-zone thermal RC model (slab heat-up and heat-loss rates) and simulate future room trajectories against Open-Meteo forecasts to prevent overshoot and minimize gas use.
 2. **Hydraulic Zone Batching**: Optimize TPI firing windows across zones to group boiler runs, reducing ignition cycles and improving condensing efficiency.
 3. **BLE Presence / Auto-Away**: Leverage the existing passive BLE scanner to track known devices/tags and automatically switch to Eco/Away mode when the house is unoccupied (no cloud/GPS dependency).
+4. **Multi-Day Mathematical Auto-Diagnostics (`sh-hub`)**: Server-side analytics over SQLite `device_history` + gas readings (per-zone `°C/h` normalized by `ΔT` with 14d-vs-48h drift detection, weather-normalized `m³/HDD` gas efficiency, boiler single-zone cycle fragmentation, and post-close slab overshoot), surfaced in `Stare sistem` only on confirmed anomalies.
 
 ## Out of scope (historical)
 

@@ -1,6 +1,15 @@
 import { buildSystemSnapshot } from './assistantTools';
-import type { SystemInsight } from './systemInsights';
 import type { HeatingSystemState } from './types';
+
+export interface AiLocalInsight {
+  id?: string;
+  severity: string;
+  category?: string;
+  priority?: number;
+  badge?: string;
+  title: string;
+  detail: string;
+}
 
 export type AiFeedbackSeverity = 'action' | 'watch' | 'positive';
 
@@ -156,7 +165,7 @@ export function buildAiFeedbackPayload(
   state: HeatingSystemState,
   liveMode: boolean,
   liveFw: string | null,
-  localInsights: SystemInsight[],
+  localInsights: AiLocalInsight[] = [],
 ): {
   systemSnapshot: Record<string, unknown>;
   historySummary: Record<string, unknown>;
@@ -337,13 +346,13 @@ export interface RequestAiFeedbackArgs {
   state: HeatingSystemState;
   liveMode: boolean;
   liveFw: string | null;
-  localInsights: SystemInsight[];
+  localInsights?: AiLocalInsight[];
 }
 
 export async function requestAiFeedbackAnalysis(
   args: RequestAiFeedbackArgs,
 ): Promise<{ ok: boolean; state?: AiFeedbackState; error?: string }> {
-  const payload = buildAiFeedbackPayload(args.state, args.liveMode, args.liveFw, args.localInsights);
+  const payload = buildAiFeedbackPayload(args.state, args.liveMode, args.liveFw, args.localInsights ?? []);
 
   if (args.cloudDeviceId) {
     try {

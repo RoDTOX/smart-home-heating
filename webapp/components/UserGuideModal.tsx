@@ -224,7 +224,7 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
               <li className="flex items-start gap-2">
                 <Home className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--tint)' }} aria-hidden="true" />
                 <span>
-                  <strong>Panou:</strong> vezi toate camerele, starea reală a centralei (<strong>ON</strong> când arde, <strong>AȘTEPTARE</strong>, <strong>PAUZĂ</strong> la ciclu TPI/fail-safe sau <strong>OFF</strong>), vremea, gazul și <strong>Comparație &amp; istoric 5 zile</strong>.
+                  <strong>Panou:</strong> vezi toate camerele, starea reală a centralei (<strong>ON</strong> când arde, <strong>AȘTEPTARE</strong>, <strong>PAUZĂ</strong> la ciclu TPI/fail-safe sau <strong>OFF</strong>), vremea, gazul și <strong>Comparație &amp; istoric</strong>.
                 </span>
               </li>
               <li className="flex items-start gap-2">
@@ -236,7 +236,7 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
               <li className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ok)' }} aria-hidden="true" />
                 <span>
-                  <strong>Stare sistem vs Feedback inteligent:</strong> în <em>Stare sistem</em> apar alertele active explicate calm cu pași de verificare (ce zonă și cum se rezolvă). În <em>Feedback inteligent</em> apar sfaturi de confort și eficiență, plus buton pentru analiză cu Asistentul AI.
+                  <strong>Stare sistem:</strong> aici apar alertele active explicate calm cu pași de verificare (ce zonă și cum se rezolvă), evenimentele recente și blocul <em>Analiză AI săptămânală</em> (on-demand, în Cloud).
                 </span>
               </li>
               <li className="flex items-start gap-2">
