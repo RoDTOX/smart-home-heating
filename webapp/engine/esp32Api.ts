@@ -121,7 +121,7 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       fetch(
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
           '&current=relative_humidity_2m,wind_speed_10m,weather_code,is_day' +
-          '&hourly=temperature_2m' +
+          '&hourly=temperature_2m,relative_humidity_2m' +
           '&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4&timezone=auto',
         { signal: AbortSignal.timeout(4000) },
       ),
@@ -213,6 +213,7 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
     const wxHourly = (j.hourly as Record<string, unknown>) ?? {};
     const wxTimes = Array.isArray(wxHourly.time) ? (wxHourly.time as string[]) : [];
     const wxTemps = Array.isArray(wxHourly.temperature_2m) ? (wxHourly.temperature_2m as unknown[]) : [];
+    const wxHums = Array.isArray(wxHourly.relative_humidity_2m) ? (wxHourly.relative_humidity_2m as unknown[]) : [];
     const nowKey = (() => {
       if (typeof cur.time === 'string' && cur.time.length >= 13) return cur.time.slice(0, 13);
       if (aqCurTime && aqCurTime.length >= 13) return aqCurTime.slice(0, 13);
@@ -228,9 +229,15 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       for (let i = startIdx; i < wxTimes.length && hourly24.length < 24; i++) {
         const iso = String(wxTimes[i]);
         const aqH = aqHourlyByTime.get(iso.slice(0, 13));
+        const rawH = wxHums[i];
+        const hum =
+          rawH !== undefined && rawH !== null && Number.isFinite(Number(rawH))
+            ? Math.round(Number(rawH))
+            : undefined;
         hourly24.push({
           label: `${iso.slice(11, 13)}:00`,
           temp: roundOpt(wxTemps[i]),
+          ...(hum !== undefined ? { hum } : {}),
           aqi: aqH?.aqi,
           pm25: aqH?.pm25,
         });

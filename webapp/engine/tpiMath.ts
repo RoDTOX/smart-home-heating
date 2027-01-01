@@ -583,7 +583,7 @@ export function classifyAirQuality(aq: AirQualityData): AirQualityClassification
         label: 'Moderat',
         colorVar: 'var(--warn)',
         avoidAiring: false,
-        airingHint: 'Aerisire scurtă (5 min)',
+        airingHint: 'Aerisire scurtă',
       };
     case 3:
       return {
@@ -591,7 +591,7 @@ export function classifyAirQuality(aq: AirQualityData): AirQualityClassification
         label: 'Slab',
         colorVar: 'var(--heat)',
         avoidAiring: true,
-        airingHint: 'Aer poluat — evită aerisirea',
+        airingHint: 'Evită aerisirea',
       };
     case 4:
       return {
@@ -599,7 +599,7 @@ export function classifyAirQuality(aq: AirQualityData): AirQualityClassification
         label: 'Foarte slab',
         colorVar: 'var(--danger)',
         avoidAiring: true,
-        airingHint: 'Aer foarte poluat — nu aerisi',
+        airingHint: 'Nu aerisi',
       };
     default:
       return {
@@ -607,7 +607,7 @@ export function classifyAirQuality(aq: AirQualityData): AirQualityClassification
         label: 'Extrem',
         colorVar: 'var(--danger)',
         avoidAiring: true,
-        airingHint: 'Poluare extremă — ține geamurile închise',
+        airingHint: 'Ține geamurile închise',
       };
   }
 }
@@ -699,20 +699,20 @@ export function formatZoneStatusText(input: ZoneStatusTextInput): string {
     if (input.eta.needed) {
       if (input.eta.stagnating) {
         return tgt
-          ? `→ ${tgt} · lent (${formatEtaRo(input.eta.minutes)})`
+          ? `Încălzește lent → ${tgt} (${formatEtaRo(input.eta.minutes)})`
           : `Încălzește lent · ${formatEtaRo(input.eta.minutes)}`;
       }
       return tgt
-        ? `→ ${tgt} · ${formatEtaRo(input.eta.minutes)}`
+        ? `Încălzește → ${tgt} · ${formatEtaRo(input.eta.minutes)}`
         : `Încălzește · ${formatEtaRo(input.eta.minutes)}`;
     }
-    return tgt ? `→ ${tgt} · ${input.dutyPct}%` : `Încălzește ${input.dutyPct}%`;
+    return tgt ? `Încălzește → ${tgt} · ${input.dutyPct}%` : `Încălzește ${input.dutyPct}%`;
   }
   if (input.isPassiveTpi) {
     if (input.noEffectActive) {
-      return tgt ? `Fail-safe ${input.dutyPct}% · Țintă ${tgt}` : `Fail-safe ${input.dutyPct}% (pauză)`;
+      return tgt ? `Fail-safe ${input.dutyPct}% · ${tgt}` : `Fail-safe ${input.dutyPct}% (pauză)`;
     }
-    return tgt ? `Țintă ${tgt} · TPI ${input.dutyPct}%` : `TPI ${input.dutyPct}%`;
+    return tgt ? `Țintă ${tgt} · pauză inerție (${input.dutyPct}%)` : `Pauză inerție (${input.dutyPct}%)`;
   }
   if (input.delta > 0.05) {
     if (tgt) return `Țintă ${tgt} · în așteptare`;

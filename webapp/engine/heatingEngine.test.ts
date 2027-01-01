@@ -454,14 +454,14 @@ test('formatZoneStatusText produces non-redundant target-aware Romanian labels (
     waitMin: null,
   };
 
-  assert.equal(formatZoneStatusText(base), '→ 22.5° · ~3 h');
+  assert.equal(formatZoneStatusText(base), 'Încălzește → 22.5° · ~3 h');
   assert.equal(
     formatZoneStatusText({ ...base, dutyPct: 60, eta: { ...base.eta, minutes: 50 } }),
-    '→ 22.5° · ~50 min',
+    'Încălzește → 22.5° · ~50 min',
   );
   assert.equal(
     formatZoneStatusText({ ...base, eta: { ...base.eta, stagnating: true } }),
-    '→ 22.5° · lent (~3 h)',
+    'Încălzește lent → 22.5° (~3 h)',
   );
   assert.equal(
     formatZoneStatusText({ ...base, dutyPct: 27, delta: 0.0, eta: { ...base.eta, needed: false } }),
@@ -469,7 +469,7 @@ test('formatZoneStatusText produces non-redundant target-aware Romanian labels (
   );
   assert.equal(
     formatZoneStatusText({ ...base, isActivelyHeating: false, isPassiveTpi: true, dutyPct: 31, waitMin: 12 }),
-    'Țintă 22.5° · TPI 31%',
+    'Țintă 22.5° · pauză inerție (31%)',
   );
   assert.equal(
     formatZoneStatusText({ ...base, isWaitingBoiler: true, dutyPct: 31 }),

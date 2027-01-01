@@ -5,6 +5,11 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [01.01.2027] - UI-only Rollout `ui-27.01.01.05` (outdoor 24h RH line, calm AQI strip, inertia labels)
+
+- **Outdoor 24h humidity & calm AQI strip (`webapp/engine/types.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/Charts.tsx`, `webapp/components/LeftColumn.tsx`):** added hourly `relative_humidity_2m` to the existing Open-Meteo call and rendered a subtle dashed RH% curve (right axis) on `Outdoor24hMiniChart` with `%` in the readout; compacted the expanded `Calitate aer` panel to a calm neutral 2-line strip.
+- **Clear inertia pause wording (`webapp/engine/tpiMath.ts`, `webapp/components/LeftColumn.tsx`):** restored the `Încălzește → 22.5°` verb on active heating and replaced `Pauză ciclu` / `TPI X%` with `Pauză inerție` so TPI slab-diffusion pauses are immediately understandable.
+
 ## [01.01.2027] - UI-only Rollout `ui-27.01.01.04` + `sh-hub` RH History (`h1..h8`)
 
 - **Outdoor Air Quality + 24h mini-chart (`webapp/engine/types.ts`, `webapp/engine/tpiMath.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/Charts.tsx`, `webapp/components/LeftColumn.tsx`):** added parallel `air-quality-api.open-meteo.com` fetch (`european_aqi`, `pm2_5`, `pm10`, `nitrogen_dioxide`, plus hourly `european_aqi`/`pm2_5` merged with hourly `temperature_2m`, 15-min TTL, omitted cleanly on failure); always-visible compact colored `AQI` pill on collapsed `WeatherIsland`; expanded `Calitate aer` card with `PM2.5`-escalated airing hint, `findBestAiringWindow()`, and compact scrubbable `Outdoor24hMiniChart`.

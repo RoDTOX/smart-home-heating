@@ -485,10 +485,14 @@ interface Outdoor24hMiniChartProps {
 }
 
 export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.memo(({ data }) => {
-  const [boxRef, W, H] = useBoxSize(340, 82);
+  const [boxRef, W, H] = useBoxSize(340, 86);
   const { hoverIdx: safeHoverIdx, overlayProps } = useChartScrub(data.length, 'slots');
+  const hasHum = useMemo(
+    () => data.some((d) => typeof d.hum === 'number' && Number.isFinite(d.hum)),
+    [data],
+  );
   const L = 30;
-  const R = 8;
+  const R = hasHum ? 28 : 8;
   const T = 6;
   const B = 16;
   const pw = W - L - R;
@@ -505,16 +509,33 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
     return { minT: tMin, maxT: tMax, hasTemp: true };
   }, [data]);
 
+  const { minH, maxH } = useMemo(() => {
+    const hs = data
+      .map((d) => d.hum)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    if (hs.length === 0) return { minH: 40, maxH: 100 };
+    return { minH: Math.min(40, Math.floor(Math.min(...hs) / 10) * 10), maxH: 100 };
+  }, [data]);
+
   const x = (i: number) => L + ((i + 0.5) / n) * pw;
   const barW = Math.max(2, pw / n - 2);
   const yTemp = (v: number) => T + ph - ((v - minT) / (maxT - minT)) * ph;
+  const yHum = (v: number) => T + ph - ((v - minH) / (maxH - minH)) * ph;
   const tempPath = useMemo(() => {
     const pts: Array<[number, number]> = [];
     data.forEach((d, i) => {
       if (typeof d.temp === 'number' && Number.isFinite(d.temp)) pts.push([x(i), yTemp(d.temp)]);
     });
     return buildSmoothPath(pts);
-  }, [data, minT, maxT, W, H]);
+  }, [data, minT, maxT, W, H, R]);
+  const humPath = useMemo(() => {
+    if (!hasHum) return '';
+    const pts: Array<[number, number]> = [];
+    data.forEach((d, i) => {
+      if (typeof d.hum === 'number' && Number.isFinite(d.hum)) pts.push([x(i), yHum(d.hum)]);
+    });
+    return buildSmoothPath(pts);
+  }, [data, hasHum, minH, maxH, W, H, R]);
 
   const activePt = safeHoverIdx !== null ? data[safeHoverIdx] : data[0];
   const activeAq =
@@ -540,11 +561,11 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
               {activePt.temp !== undefined && (
                 <strong style={{ color: 'var(--idle)' }}>{activePt.temp.toFixed(1)}°</strong>
               )}
+              {activePt.hum !== undefined && (
+                <span style={{ color: 'color-mix(in srgb, var(--ok) 72%, var(--fg))' }}>{activePt.hum}%</span>
+              )}
               {activePt.aqi !== undefined && activeAq && (
                 <strong style={{ color: activeAq.colorVar }}>AQI {activePt.aqi}</strong>
-              )}
-              {activePt.pm25 !== undefined && (
-                <span style={{ color: 'var(--muted)' }}>PM2.5 {activePt.pm25}</span>
               )}
             </span>
           </>
@@ -552,12 +573,12 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
           <span style={{ color: 'var(--muted)' }}>Fără prognoză orară</span>
         )}
       </div>
-      <div ref={boxRef} className="h-[82px] w-full">
+      <div ref={boxRef} className="h-[86px] w-full">
         <svg
           viewBox={`0 0 ${W} ${H}`}
           className="block h-full w-full"
           role="img"
-          aria-label="Evoluție 24h temperatură exterioară și calitate aer"
+          aria-label="Evoluție 24h temperatură exterioară, umiditate și calitate aer"
         >
           {tTicks.map((v, idx) => (
             <text
@@ -570,6 +591,20 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
               className="font-mono-tabular"
             >
               {v}°
+            </text>
+          ))}
+          {hasHum && [minH, maxH].map((v, idx) => (
+            <text
+              key={`oh-${idx}`}
+              x={W - R + 4}
+              y={yHum(v) + 3.5}
+              textAnchor="start"
+              fontSize="9.5"
+              fill="color-mix(in srgb, var(--ok) 68%, var(--muted))"
+              opacity={0.85}
+              className="font-mono-tabular"
+            >
+              {v}%
             </text>
           ))}
           {data.map((d, i) => {
@@ -586,11 +621,31 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
                 height={bh}
                 rx={1.5}
                 fill={info.colorVar}
-                opacity={safeHoverIdx === i ? 0.65 : 0.28}
+                opacity={safeHoverIdx === i ? 0.62 : 0.24}
               />
             );
           })}
+          {humPath && (
+            <path
+              d={humPath}
+              fill="none"
+              stroke="color-mix(in srgb, var(--ok) 72%, var(--fg))"
+              strokeWidth={1.35}
+              strokeDasharray="3 2.5"
+              opacity={0.78}
+            />
+          )}
           {tempPath && <path d={tempPath} fill="none" stroke="var(--idle)" strokeWidth={1.9} />}
+          {safeHoverIdx !== null && data[safeHoverIdx]?.hum !== undefined && (
+            <circle
+              cx={x(safeHoverIdx)}
+              cy={yHum(data[safeHoverIdx].hum ?? 70)}
+              r={2.8}
+              fill="var(--ok)"
+              stroke="var(--surface)"
+              strokeWidth={1.1}
+            />
+          )}
           {safeHoverIdx !== null && data[safeHoverIdx]?.temp !== undefined && (
             <circle
               cx={x(safeHoverIdx)}

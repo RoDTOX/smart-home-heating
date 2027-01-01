@@ -304,39 +304,46 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
 
             {aq && aqInfo && (
               <div
-                className="sh-wall-mt mt-2.5 rounded-[12px] border px-2.5 py-2 text-[11px]"
+                className="sh-wall-mt mt-2.5 rounded-[10px] border px-2.5 py-1.5 text-[11px]"
                 style={{
-                  background: aqInfo.avoidAiring
-                    ? `color-mix(in srgb, ${aqInfo.colorVar} 10%, var(--elev))`
-                    : 'var(--elev)',
-                  borderColor: aqInfo.avoidAiring
-                    ? `color-mix(in srgb, ${aqInfo.colorVar} 42%, var(--border))`
-                    : 'var(--border)',
+                  background: 'var(--elev)',
+                  borderColor: 'var(--border)',
                 }}
               >
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                  <span style={{ color: 'var(--muted)' }}>
-                    Calitate aer ·{' '}
-                    <strong style={{ color: aqInfo.colorVar }}>{aqInfo.label}</strong>{' '}
-                    <span className="font-mono-tabular">(EAQI {aq.europeanAqi})</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5" style={{ color: 'var(--muted)' }}>
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ background: aqInfo.colorVar }}
+                      aria-hidden="true"
+                    />
+                    <AutoScrollText className="min-w-0">
+                      Aer{' '}
+                      <strong style={{ color: aqInfo.colorVar }}>{aqInfo.label.toLowerCase()}</strong>
+                      <span className="font-mono-tabular"> · EAQI {aq.europeanAqi}</span>
+                    </AutoScrollText>
                   </span>
                   {(aq.pm25 !== undefined || aq.pm10 !== undefined) && (
-                    <span className="font-mono-tabular" style={{ color: 'var(--muted)' }}>
-                      {aq.pm25 !== undefined && `PM2.5 ${aq.pm25}`}
+                    <span className="font-mono-tabular shrink-0 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                      {aq.pm25 !== undefined && `PM2.5 ${Math.round(aq.pm25)}`}
                       {aq.pm25 !== undefined && aq.pm10 !== undefined && ' · '}
-                      {aq.pm10 !== undefined && `PM10 ${aq.pm10}`} µg/m³
+                      {aq.pm10 !== undefined && `PM10 ${Math.round(aq.pm10)}`}
                     </span>
                   )}
                 </div>
-                {aqInfo.airingHint && (
-                  <div
-                    className="mt-0.5 font-medium"
-                    style={{ color: aqInfo.avoidAiring ? aqInfo.colorVar : 'var(--muted)' }}
-                  >
-                    {aqInfo.airingHint}
-                    {weather.bestAiringWindow
-                      ? ` · Aer mai curat ~${weather.bestAiringWindow.label} (AQI ${weather.bestAiringWindow.aqi})`
-                      : ''}
+                {(aqInfo.airingHint || weather.bestAiringWindow) && (
+                  <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                    {aqInfo.airingHint && (
+                      <span className="font-medium" style={{ color: aqInfo.avoidAiring ? aqInfo.colorVar : 'var(--muted)' }}>
+                        {aqInfo.airingHint}
+                      </span>
+                    )}
+                    {aqInfo.airingHint && weather.bestAiringWindow && ' · '}
+                    {weather.bestAiringWindow && (
+                      <span>
+                        mai curat ~{weather.bestAiringWindow.label} (AQI {weather.bestAiringWindow.aqi})
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -539,7 +546,7 @@ export const BoilerIsland: React.FC<BoilerIslandProps> = ({
         ? Math.max(1, Math.ceil((3600 - lead.tpiCycleElapsedSec) / 60))
         : null;
     const waitPart = waitMin !== null ? ` · repornește ~${waitMin} min` : '';
-    subText = `Pauză ciclu${waitPart} · Z${lead.id}${more}`;
+    subText = `Pauză inerție${waitPart} · Z${lead.id}${more}`;
     iconKind = 'flame-clock';
     badgeLabel = 'PAUZĂ';
     isTpiPause = true;

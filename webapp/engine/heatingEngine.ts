@@ -400,9 +400,12 @@ export function createInitialSystemState(): HeatingSystemState {
       hourly24: Array.from({ length: 24 }, (_, idx) => {
         const hh = (23 + idx) % 24;
         const aqi = Math.round(idx < 5 ? 70 - idx * 4 : idx < 15 ? 50 - (idx - 5) * 2.2 : 30 + (idx - 15) * 3.8);
+        const temp = round1(1.0 + 4.5 * Math.sin(((hh - 7) / 24) * Math.PI * 2));
+        const hum = Math.round(clamp(94 - (temp + 3.5) * 4.2, 58, 98));
         return {
           label: `${String(hh).padStart(2, '0')}:00`,
-          temp: round1(1.0 + 4.5 * Math.sin(((hh - 7) / 24) * Math.PI * 2)),
+          temp,
+          hum,
           aqi,
           pm25: round1(aqi * 0.72),
         };

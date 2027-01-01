@@ -119,6 +119,7 @@ export interface AirQualityData {
 export interface HourlyOutdoorPoint {
   label: string;
   temp?: number;
+  hum?: number;
   aqi?: number;
   pm25?: number;
 }

@@ -417,7 +417,8 @@ test('Open-Meteo air quality populates weather.airQuality and omits cleanly on f
     }
     if (url.includes('open-meteo')) {
       return json({
-        current: { relative_humidity_2m: 85, wind_speed_10m: 5, weather_code: 45, is_day: 0 },
+        current: { time: '2027-01-01T21:00', relative_humidity_2m: 85, wind_speed_10m: 5, weather_code: 45, is_day: 0 },
+        hourly: { time: ['2027-01-01T21:00', '2027-01-01T22:00'], temperature_2m: [0.2, -0.3], relative_humidity_2m: [98.2, 95.6] },
         daily: { time: ['2027-01-01'], weather_code: [45], temperature_2m_max: [2], temperature_2m_min: [-1] },
       });
     }
@@ -437,6 +438,8 @@ test('Open-Meteo air quality populates weather.airQuality and omits cleanly on f
       no2: 16.8,
       updatedAt: '2027-01-01T21:00',
     });
+    assert.equal(withAq.weather.hourly24?.[0].hum, 98);
+    assert.equal(withAq.weather.hourly24?.[1].hum, 96);
 
     invalidateWeatherCache();
     aqFail = true;
