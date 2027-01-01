@@ -58,6 +58,29 @@ class HistoryHumidityTests(unittest.TestCase):
                 h5d = db.get_device_history("dev_test_rh", "5d")
                 self.assertEqual(len(h5d["points"]), 1)
                 self.assertEqual(h5d["humidities"][0], [64, 61, 0, 0, 0, 0, 0, 0])
+
+                # Real board snapshot shape: humidity lives in `ble.sensors` keyed by `sensorMac`
+                snaps_ble = {
+                    "zones": {
+                        "outdoorTemp": 0.1,
+                        "zones": [
+                            {"id": 1, "currentTemp": 22.4, "sensorMac": "A4:C1:38:A4:C1:DD", "sensorValid": True},
+                            {"id": 2, "currentTemp": 23.0, "sensor": "BLE-0F44", "sensorValid": True},
+                        ],
+                    },
+                    "ble": {
+                        "sensors": [
+                            {"mac": "a4:c1:38:a4:c1:dd", "name": "BLE-C1DD", "hum": 63.1},
+                            {"mac": "A4:C1:38:94:0F:44", "name": "BLE-0F44", "hum": 61.3},
+                        ],
+                    },
+                    "boilerStatus": {"boilerOn": False},
+                }
+                with db._lock:
+                    db._record_history_sample("dev_test_rh", snaps_ble, base + 600)
+                    db._conn.commit()
+                h24_ble = db.get_device_history("dev_test_rh", "24h")
+                self.assertEqual(h24_ble["humidities"][2], [63, 61, 0, 0, 0, 0, 0, 0])
             finally:
                 db._conn.close()
 

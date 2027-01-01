@@ -848,6 +848,40 @@ class HubDB:
             return
         z_temps = {i: 0.0 for i in range(1, 9)}
         z_hums = {i: 0 for i in range(1, 9)}
+        ble_hum_by_mac: dict[str, float] = {}
+        ble_hum_by_name: dict[str, float] = {}
+        ble_snap = snapshots.get("ble")
+        if not isinstance(ble_snap, dict):
+            row = self._conn.execute(
+                "SELECT payload FROM device_snapshots WHERE device_id = ? AND key = 'ble'",
+                (device_id,),
+            ).fetchone()
+            if row and row["payload"]:
+                try:
+                    loaded = json.loads(row["payload"])
+                    if isinstance(loaded, dict):
+                        ble_snap = loaded
+                except (TypeError, ValueError):
+                    ble_snap = None
+        if isinstance(ble_snap, dict) and isinstance(ble_snap.get("sensors"), list):
+            for bs in ble_snap["sensors"]:
+                if not isinstance(bs, dict):
+                    continue
+                raw_bh = bs.get("hum") if bs.get("hum") is not None else bs.get("humidity")
+                if isinstance(raw_bh, bool) or raw_bh is None:
+                    continue
+                try:
+                    bh_val = float(raw_bh)
+                except (TypeError, ValueError):
+                    continue
+                if not (math.isfinite(bh_val) and 1.0 <= bh_val <= 100.0):
+                    continue
+                b_mac = str(bs.get("mac") or "").strip().upper()
+                b_name = str(bs.get("name") or "").strip().upper()
+                if b_mac:
+                    ble_hum_by_mac[b_mac] = bh_val
+                if b_name:
+                    ble_hum_by_name[b_name] = bh_val
         flags = 0x80
         valve_bits = {
             1: 0x04,
@@ -883,6 +917,13 @@ class HubDB:
                     if math.isfinite(t_val) and -20.0 <= t_val <= 60.0:
                         z_temps[zid] = round(t_val, 1)
                     raw_hum = rz.get("humidity") if rz.get("humidity") is not None else rz.get("hum")
+                    if raw_hum is None:
+                        s_mac = str(rz.get("sensorMac") or "").strip().upper()
+                        s_name = str(rz.get("sensor") or "").strip().upper()
+                        if s_mac and s_mac in ble_hum_by_mac:
+                            raw_hum = ble_hum_by_mac[s_mac]
+                        elif s_name and s_name in ble_hum_by_name:
+                            raw_hum = ble_hum_by_name[s_name]
                     if not isinstance(raw_hum, bool) and raw_hum is not None:
                         try:
                             h_val = float(raw_hum)
