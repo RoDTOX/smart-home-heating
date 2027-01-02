@@ -397,14 +397,19 @@ export function createInitialSystemState(): HeatingSystemState {
       updatedAt: 'acum 6 min',
       valid: true,
       airQuality: { usAqi: 130, europeanAqi: 63, pm25: 55.4, pm10: 57.8, no2: 16.8 },
-      hourly24: Array.from({ length: 24 }, (_, idx) => {
-        const hh = (23 + idx) % 24;
-        const aqi = Math.round(idx < 5 ? 130 - idx * 5 : idx < 15 ? 105 - (idx - 5) * 3.7 : 68 + (idx - 15) * 7.2);
-        const temp = round1(1.0 + 4.5 * Math.sin(((hh - 7) / 24) * Math.PI * 2));
-        const hum = Math.round(clamp(94 - (temp + 3.5) * 4.2, 58, 98));
+      hourly24: Array.from({ length: 25 }, (_, idx) => {
+        const offset = idx - 12; // -12h .. Acum .. +12h
+        const rawH = 14 + offset;
+        const hh = ((rawH % 24) + 24) % 24;
+        const dayTag: 'Ieri' | 'Azi' | 'Mâine' = rawH < 0 ? 'Ieri' : rawH >= 24 ? 'Mâine' : 'Azi';
+        const temp = round1(1.5 + 4.2 * Math.sin(((hh - 7) / 24) * Math.PI * 2));
+        const hum = Math.round(clamp(92 - (temp + 3.5) * 4.2, 58, 98));
+        const aqi = Math.round(clamp(105 + 32 * Math.sin(((hh - 19) / 24) * Math.PI * 2), 62, 148));
         return {
           label: `${String(hh).padStart(2, '0')}:00`,
-          dayTag: idx === 0 ? ('Azi' as const) : ('Mâine' as const),
+          dayTag,
+          isNow: offset === 0,
+          isFuture: offset > 0,
           temp,
           hum,
           aqi,

@@ -35,7 +35,7 @@ public:
                                 float curTemp, float target, bool valveOpen, float duty,
                                 bool isFloor, float overheatMargin, uint32_t overheatTimeMs,
                                 float noEffectDutyMin, uint32_t noEffectTimeMs, float noEffectRiseMin,
-                                bool boilerOn = true);
+                                bool boilerOn = true, bool windowActive = false);
 
     bool evaluateMisdirectionZone(size_t zoneIndex, uint32_t now, bool boilerOn, bool anyDemandingStagnant,
                                   bool enabled, bool sensorValid, bool valveOpen,
@@ -59,6 +59,7 @@ private:
 
         uint32_t highDutySinceMs;
         float highDutyStartTemp;
+        float highDutyMinTemp;
         uint32_t noEffectDetectedMs;
 
         uint32_t misdirSinceMs;

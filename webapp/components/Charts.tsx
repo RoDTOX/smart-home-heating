@@ -537,12 +537,19 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
     return buildSmoothPath(pts);
   }, [data, hasHum, minH, maxH, W, H, R]);
 
-  const activePt = safeHoverIdx !== null ? data[safeHoverIdx] : data[0];
+  const foundNow = data.findIndex((d) => d.isNow);
+  const nowIdx = foundNow >= 0 ? foundNow : 0;
+  const activeIdx = safeHoverIdx !== null ? safeHoverIdx : nowIdx;
+  const activePt = data[activeIdx];
   const activeAq =
     activePt?.aqi !== undefined ? classifyAirQuality({ usAqi: activePt.aqi, pm25: activePt.pm25 }) : null;
+  const phaseLabel = activeIdx === nowIdx ? 'Acum' : activeIdx < nowIdx ? 'Trecut' : 'Prognoză';
   const midnightIdx = data.findIndex((d, idx) => idx > 0 && d.label === '00:00');
   const tTicks = hasTemp ? [minT, maxT] : [];
-  const xTicks = labelTicks(data.length, pw, 4);
+  const xTicks =
+    nowIdx > 0 && nowIdx < n - 1
+      ? [0, nowIdx, n - 1]
+      : labelTicks(data.length, pw, 4);
 
   return (
     <div className="sh-wall-mt mt-2.5 w-full">
@@ -555,10 +562,8 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
       >
         {activePt ? (
           <>
-            <span className="font-semibold" style={{ color: 'var(--muted)' }}>
-              {safeHoverIdx === null
-                ? `Prognoză +24h · ${activePt.dayTag ? `${activePt.dayTag} ` : ''}${activePt.label}`
-                : `${activePt.dayTag ? `${activePt.dayTag} ` : ''}${activePt.label}`}
+            <span className="font-semibold" style={{ color: activeIdx === nowIdx ? 'var(--fg)' : 'var(--muted)' }}>
+              {`${phaseLabel} · ${activePt.dayTag ? `${activePt.dayTag} ` : ''}${activePt.label}`}
             </span>
             <span className="flex items-center gap-2">
               {activePt.temp !== undefined && (
@@ -581,8 +586,18 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
           viewBox={`0 0 ${W} ${H}`}
           className="block h-full w-full"
           role="img"
-          aria-label="Prognoză +24h temperatură exterioară, umiditate și US AQI"
+          aria-label="Evoluție -12h Acum +12h temperatură exterioară, umiditate și US AQI"
         >
+          {nowIdx > 0 && nowIdx < n - 1 && (
+            <rect
+              x={x(nowIdx)}
+              y={T}
+              width={Math.max(0, W - R - x(nowIdx))}
+              height={ph}
+              fill="var(--fg)"
+              opacity={0.045}
+            />
+          )}
           {tTicks.map((v, idx) => (
             <text
               key={`ot-${idx}`}
@@ -610,7 +625,7 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
               {v}%
             </text>
           ))}
-          {midnightIdx > 0 && (
+          {midnightIdx > 0 && midnightIdx !== nowIdx && (
             <line
               x1={x(midnightIdx)}
               x2={x(midnightIdx)}
@@ -618,7 +633,7 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
               y2={T + ph}
               stroke="var(--border)"
               strokeDasharray="2 2"
-              opacity={0.85}
+              opacity={0.65}
             />
           )}
           {data.map((d, i) => {
@@ -635,7 +650,7 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
                 height={bh}
                 rx={1.5}
                 fill={info.colorVar}
-                opacity={safeHoverIdx === i ? 0.62 : 0.24}
+                opacity={activeIdx === i ? 0.62 : 0.24}
               />
             );
           })}
@@ -650,39 +665,55 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
             />
           )}
           {tempPath && <path d={tempPath} fill="none" stroke="var(--idle)" strokeWidth={1.9} />}
-          {safeHoverIdx !== null && data[safeHoverIdx]?.hum !== undefined && (
+          {nowIdx > 0 && nowIdx < n - 1 && (
+            <line
+              x1={x(nowIdx)}
+              x2={x(nowIdx)}
+              y1={T}
+              y2={T + ph}
+              stroke="var(--fg)"
+              strokeOpacity={0.4}
+              strokeDasharray="2 2"
+            />
+          )}
+          {activePt?.hum !== undefined && (
             <circle
-              cx={x(safeHoverIdx)}
-              cy={yHum(data[safeHoverIdx].hum ?? 70)}
+              cx={x(activeIdx)}
+              cy={yHum(activePt.hum)}
               r={2.8}
               fill="var(--ok)"
               stroke="var(--surface)"
               strokeWidth={1.1}
             />
           )}
-          {safeHoverIdx !== null && data[safeHoverIdx]?.temp !== undefined && (
+          {activePt?.temp !== undefined && (
             <circle
-              cx={x(safeHoverIdx)}
-              cy={yTemp(data[safeHoverIdx].temp ?? 0)}
+              cx={x(activeIdx)}
+              cy={yTemp(activePt.temp)}
               r={3.2}
               fill="var(--idle)"
               stroke="var(--surface)"
               strokeWidth={1.2}
             />
           )}
-          {xTicks.map((idx) => (
-            <text
-              key={`ox-${idx}`}
-              x={x(idx)}
-              y={H - 3}
-              textAnchor={idx === 0 ? 'start' : idx === n - 1 ? 'end' : 'middle'}
-              fontSize="10"
-              fill="var(--muted)"
-              className="font-mono-tabular"
-            >
-              {data[idx]?.label.slice(0, 2)}h
-            </text>
-          ))}
+          {xTicks.map((idx) => {
+            const isCenterNow = nowIdx > 0 && nowIdx < n - 1 && idx === nowIdx;
+            const label = isCenterNow ? 'Acum' : `${data[idx]?.label.slice(0, 2)}h`;
+            return (
+              <text
+                key={`ox-${idx}`}
+                x={x(idx)}
+                y={H - 3}
+                textAnchor={idx === 0 ? 'start' : idx === n - 1 ? 'end' : 'middle'}
+                fontSize={isCenterNow ? '10' : '10'}
+                fontWeight={isCenterNow ? '700' : '400'}
+                fill={isCenterNow ? 'var(--fg)' : 'var(--muted)'}
+                className="font-mono-tabular"
+              >
+                {label}
+              </text>
+            );
+          })}
           <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
         </svg>
       </div>

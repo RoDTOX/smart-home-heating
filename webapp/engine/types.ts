@@ -119,7 +119,9 @@ export interface AirQualityData {
 
 export interface HourlyOutdoorPoint {
   label: string;
-  dayTag?: 'Azi' | 'Mâine';
+  dayTag?: 'Ieri' | 'Azi' | 'Mâine';
+  isNow?: boolean;
+  isFuture?: boolean;
   temp?: number;
   hum?: number;
   aqi?: number;

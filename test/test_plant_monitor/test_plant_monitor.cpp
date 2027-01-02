@@ -6,7 +6,7 @@ namespace {
 PlantMonitor pm;
 constexpr uint32_t T0 = 100000UL;
 constexpr uint32_t OVERHEAT_MS = 60UL * 60UL * 1000UL;   // FR-56: 60 min default
-constexpr uint32_t FLOOR_MS = 12600000UL;                // FR-57: 3.5 h for underfloor
+constexpr uint32_t FLOOR_MS = 21600000UL;                // FR-57 (PB-159): 6 h for underfloor
 constexpr uint32_t RAD_MS = 2700000UL;                   // FR-57: 45 min for radiators
 
 }  // namespace
@@ -39,20 +39,20 @@ void test_fr56_overheat_raise_and_clear(void) {
     TEST_ASSERT_FALSE(pm.isZoneOverheating(0));
 }
 
-// FR-57: floor enforces >= 3.5 h (12600000 ms) vs radiators >= 45 min (2700000 ms), clears when rise >= noEffectRise (0.2 C)
+// FR-57 (PB-159): floor enforces >= 6 h (21600000 ms) vs radiators >= 45 min (2700000 ms), clears when rise >= noEffectRise (0.2 C)
 void test_fr57_no_effect_floor_vs_radiators(void) {
-    // Verify thresholds: even if noEffectTime configured to 1h (3600000 ms), floor keeps 3.5h and radiators keep 45m
+    // Verify thresholds: even if noEffectTime configured to 1h (3600000 ms), floor keeps 6h and radiators keep 45m
     TEST_ASSERT_EQUAL_UINT32(FLOOR_MS, PlantMonitor::effectiveNoEffectTimeMs(true, 3600000UL));
     TEST_ASSERT_EQUAL_UINT32(RAD_MS, PlantMonitor::effectiveNoEffectTimeMs(false, 1800000UL));
 
-    // Floor zone 0 with 80% duty (>= 50%), stagnant (+0.1 C < 0.2 C): must NOT raise at 3h, MUST raise at 3.5h
+    // Floor zone 0 with 80% duty (>= 50%), stagnant (+0.1 C < 0.2 C): must NOT raise at 5h, MUST raise at 6h
     pm.evaluateZone(0, T0, true, true, 20.0f, 22.0f, true, 0.8f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
-    auto at3h = pm.evaluateZone(0, T0 + 3UL * 3600000UL, true, true, 20.1f, 22.0f, true, 0.8f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
-    TEST_ASSERT_FALSE(at3h.raiseNoEffect);
+    auto at5h = pm.evaluateZone(0, T0 + 5UL * 3600000UL, true, true, 20.1f, 22.0f, true, 0.8f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
+    TEST_ASSERT_FALSE(at5h.raiseNoEffect);
     TEST_ASSERT_FALSE(pm.isZoneNoEffect(0));
 
-    auto at3h30 = pm.evaluateZone(0, T0 + FLOOR_MS, true, true, 20.1f, 22.0f, true, 0.8f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
-    TEST_ASSERT_TRUE(at3h30.raiseNoEffect);
+    auto at6h = pm.evaluateZone(0, T0 + FLOOR_MS, true, true, 20.1f, 22.0f, true, 0.8f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
+    TEST_ASSERT_TRUE(at6h.raiseNoEffect);
     TEST_ASSERT_TRUE(pm.isZoneNoEffect(0));
 
     // Radiator zone 1 raises after 45 min
@@ -112,12 +112,12 @@ void test_fr57_no_effect_sliding_window_after_initial_rise(void) {
     TEST_ASSERT_FALSE(ev1.zoneStagnant);
     TEST_ASSERT_FALSE(pm.isZoneNoEffect(0));
 
-    // 3h later (still < 3.5h in new window), temp is 22.1 C -> not raised yet
+    // 3h later (still < 6h in new window), temp is 22.1 C -> not raised yet
     auto ev2 = pm.evaluateZone(0, T0 + FLOOR_MS + 3UL * 3600000UL, true, true, 22.1f, 23.0f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
     TEST_ASSERT_FALSE(ev2.raiseNoEffect);
     TEST_ASSERT_FALSE(pm.isZoneNoEffect(0));
 
-    // 3.5h into new window, temp is still 22.1 C (+0.1 C < 0.2 C) -> MUST raise DTC-202
+    // 6h into new window, temp is still 22.1 C (+0.1 C < 0.2 C) -> MUST raise DTC-202
     auto ev3 = pm.evaluateZone(0, T0 + 2UL * FLOOR_MS, true, true, 22.1f, 23.0f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 3UL * 3600000UL, 0.2f);
     TEST_ASSERT_TRUE(ev3.raiseNoEffect);
     TEST_ASSERT_TRUE(ev3.zoneStagnant);
@@ -129,6 +129,36 @@ void test_fr57_no_effect_sliding_window_after_initial_rise(void) {
     TEST_ASSERT_FALSE(pm.isZoneNoEffect(0));
 }
 
+// PB-159: open-window airing resets highDutySinceMs so recovery after airing never raises DTC-202
+void test_fr57_airing_window_resets_no_effect_timer(void) {
+    pm.evaluateZone(0, T0, true, true, 22.1f, 22.5f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 6UL * 3600000UL, 0.2f, true, false);
+    // Airing 2h later drops temp to 19.3 C with windowActive=true -> resets timer
+    auto airing = pm.evaluateZone(0, T0 + 2UL * 3600000UL, true, true, 19.3f, 22.5f, false, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 6UL * 3600000UL, 0.2f, true, true);
+    TEST_ASSERT_FALSE(airing.raiseNoEffect);
+    TEST_ASSERT_FALSE(airing.demandActive);
+    // 4h later (6h since original T0, only 4h since airing ended) at 22.0 C -> MUST NOT raise
+    auto afterAiring = pm.evaluateZone(0, T0 + FLOOR_MS, true, true, 22.0f, 22.5f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 6UL * 3600000UL, 0.2f, true, false);
+    TEST_ASSERT_FALSE(afterAiring.raiseNoEffect);
+    TEST_ASSERT_FALSE(pm.isZoneNoEffect(0));
+}
+
+// PB-159: trough recovery (22.1 -> 19.3 -> 22.0) does NOT raise DTC-202, while monotonic cooling (22.0 -> 21.2) DOES
+void test_fr57_trough_recovery_vs_stuck_valve(void) {
+    // Zone 0: dips to 19.3 C then recovers to 22.0 C (+2.7 C from trough) -> healthy, no DTC-202
+    pm.evaluateZone(0, T0, true, true, 22.1f, 22.5f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 6UL * 3600000UL, 0.2f, true, false);
+    pm.evaluateZone(0, T0 + 2UL * 3600000UL, true, true, 19.3f, 22.5f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 6UL * 3600000UL, 0.2f, true, false);
+    auto recovered = pm.evaluateZone(0, T0 + FLOOR_MS, true, true, 22.0f, 22.5f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 6UL * 3600000UL, 0.2f, true, false);
+    TEST_ASSERT_FALSE(recovered.raiseNoEffect);
+    TEST_ASSERT_FALSE(pm.isZoneNoEffect(0));
+
+    // Zone 1: monotonic cooling 22.0 -> 21.2 C (0.0 C rise from trough) over 6h -> stuck valve, MUST raise DTC-202
+    pm.evaluateZone(1, T0, true, true, 22.0f, 22.5f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 6UL * 3600000UL, 0.2f, true, false);
+    pm.evaluateZone(1, T0 + 3UL * 3600000UL, true, true, 21.6f, 22.5f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 6UL * 3600000UL, 0.2f, true, false);
+    auto stuck = pm.evaluateZone(1, T0 + FLOOR_MS, true, true, 21.2f, 22.5f, true, 1.0f, true, 2.0f, OVERHEAT_MS, 0.5f, 6UL * 3600000UL, 0.2f, true, false);
+    TEST_ASSERT_TRUE(stuck.raiseNoEffect);
+    TEST_ASSERT_TRUE(pm.isZoneNoEffect(1));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_fr56_overheat_raise_and_clear);
@@ -137,5 +167,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_fr56_overheat_ignores_01c_noise);
     RUN_TEST(test_fr57_cross_misdirection_requires_rise_and_hysteresis);
     RUN_TEST(test_fr57_no_effect_sliding_window_after_initial_rise);
+    RUN_TEST(test_fr57_airing_window_resets_no_effect_timer);
+    RUN_TEST(test_fr57_trough_recovery_vs_stuck_valve);
     return UNITY_END();
 }

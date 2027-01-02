@@ -121,7 +121,7 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       fetch(
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
           '&current=relative_humidity_2m,wind_speed_10m,weather_code,is_day' +
-          '&hourly=temperature_2m,relative_humidity_2m' +
+          '&hourly=temperature_2m,relative_humidity_2m&past_hours=12&forecast_hours=13' +
           '&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4&timezone=auto',
         { signal: AbortSignal.timeout(4000) },
       ),
@@ -132,7 +132,7 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       fetch(
         `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}` +
           '&current=us_aqi,european_aqi,pm2_5,pm10,nitrogen_dioxide' +
-          '&hourly=us_aqi,pm2_5&forecast_days=2&timezone=auto',
+          '&hourly=us_aqi,pm2_5&past_hours=12&forecast_hours=13&timezone=auto',
         { signal: AbortSignal.timeout(4000) },
       ),
     ]);
@@ -227,14 +227,14 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}`;
     })();
     const todayDate = nowKey.slice(0, 10);
-    const startIdx = wxTimes.length > 0
-      ? Math.max(0, wxTimes.findIndex((t) => String(t).slice(0, 13) >= nowKey))
-      : 0;
+    const dayTagFor = (dateStr: string): 'Ieri' | 'Azi' | 'Mâine' =>
+      dateStr < todayDate ? 'Ieri' : dateStr > todayDate ? 'Mâine' : 'Azi';
     const hourly24: HourlyOutdoorPoint[] = [];
     if (wxTimes.length > 0) {
-      for (let i = startIdx; i < wxTimes.length && hourly24.length < 24; i++) {
+      for (let i = 0; i < wxTimes.length && hourly24.length < 25; i++) {
         const iso = String(wxTimes[i]);
-        const aqH = aqHourlyByTime.get(iso.slice(0, 13));
+        const hourKey = iso.slice(0, 13);
+        const aqH = aqHourlyByTime.get(hourKey);
         const rawH = wxHums[i];
         const hum =
           rawH !== undefined && rawH !== null && Number.isFinite(Number(rawH))
@@ -242,7 +242,9 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
             : undefined;
         hourly24.push({
           label: `${iso.slice(11, 13)}:00`,
-          dayTag: iso.slice(0, 10) === todayDate ? 'Azi' : 'Mâine',
+          dayTag: dayTagFor(iso.slice(0, 10)),
+          isNow: hourKey === nowKey,
+          isFuture: hourKey > nowKey,
           temp: roundOpt(wxTemps[i]),
           ...(hum !== undefined ? { hum } : {}),
           aqi: aqH?.aqi,
@@ -251,15 +253,21 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       }
     } else if (aqHourlyByTime.size > 0) {
       for (const [k, v] of aqHourlyByTime.entries()) {
-        if (k < nowKey) continue;
         hourly24.push({
           label: `${k.slice(11, 13)}:00`,
-          dayTag: k.slice(0, 10) === todayDate ? 'Azi' : 'Mâine',
+          dayTag: dayTagFor(k.slice(0, 10)),
+          isNow: k === nowKey,
+          isFuture: k > nowKey,
           aqi: v.aqi,
           pm25: v.pm25,
         });
-        if (hourly24.length >= 24) break;
+        if (hourly24.length >= 25) break;
       }
+    }
+    if (hourly24.length > 0 && !hourly24.some((p) => p.isNow)) {
+      const firstFuture = hourly24.findIndex((p) => p.isFuture);
+      const fallbackNow = firstFuture > 0 ? firstFuture - 1 : 0;
+      hourly24[fallbackNow] = { ...hourly24[fallbackNow], isNow: true, isFuture: false };
     }
     const bestAiringWindow = findBestAiringWindow(hourly24, airQuality?.usAqi, airQuality?.pm25);
 

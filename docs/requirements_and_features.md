@@ -323,10 +323,11 @@ one example:
   - A zone with duty ≥ `noEffectDuty` for `noEffectTime` that rises less than `noEffectRise` raises
     DTC-202 `ERR_ZONE_NO_EFFECT`.
   - *Thermal inertia differentiation:* `noEffectTime` depends on zone `heatingType` (FR-69): underfloor heating (`floor`)
-    enforces a 3.5 h threshold (`12600000 ms`) to account for screed thermal inertia, whereas radiator circuits (`radiators`)
+    enforces a 6 h threshold (`21600000 ms`, PB-159) to account for screed thermal inertia, whereas radiator circuits (`radiators`)
     use 45 min (`2700000 ms`). The stagnation timer persists across TPI off-cycle pauses as long as thermal deficit and demand
-    are active.
-  - *Cross-zone heat misdirection detection:* if a zone demands heat for ≥ 3.5 h without temperature rise while the
+    are active, resets during open-window airing (`windowDetected` / `windowPauseActive`), and evaluates temperature rise from the
+    window trough (`highDutyMinTemp`) so rapid post-airing recovery never raises a false DTC-202.
+  - *Cross-zone heat misdirection detection:* if a zone demands heat for ≥ 6 h without temperature rise while the
     boiler is ON and an uncommanded, closed zone reaches ≥ target + 1.5 °C and rises by ≥ +0.6 °C over 45 min,
     DTC-203 `ERR_ZONE_OVERHEAT` is raised on that zone to flag swapped wiring, inverted relay mapping, or manifold
     cross-talk.
@@ -841,7 +842,7 @@ Set via API and console, stored in NVS (written on change only). A value outside
 | `flowSensors` | off | on / off | FR-54 |
 | `flowMax` | 45 °C | 35–55 °C | FR-54 |
 | `overheatMargin` / `overheatTime` | 2 °C / 60 min | 1–5 °C / 30–180 min | FR-56 |
-| `noEffectDuty` / `noEffectTime` / `noEffectRise` | 50 % / 3 h / 0.2 °C | 30–100 % / 1–6 h / 0.1–1.0 °C | FR-57 |
+| `noEffectDuty` / `noEffectTime` / `noEffectRise` | 50 % / 6 h / 0.2 °C | 30–100 % / 1–12 h / 0.1–1.0 °C | FR-57 |
 | `heatLimit` | 15 °C | 10–18 °C | FR-12.2 |
 | `seasonOnDays` / `seasonOffDays` | 2 / 5 days | 1–7 / 1–10 days | FR-12.2 |
 | `exerciseIdleDays` | 14 days | 7–14 days | FR-19 |

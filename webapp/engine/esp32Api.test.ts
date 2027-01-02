@@ -415,16 +415,20 @@ test('Open-Meteo air quality populates weather.airQuality and omits cleanly on f
           nitrogen_dioxide: 16.82,
         },
         hourly: {
-          time: ['2027-01-01T21:00', '2027-01-02T08:00'],
-          us_aqi: [130, 82],
-          pm2_5: [55.4, 24.1],
+          time: ['2026-12-31T20:00', '2027-01-01T21:00', '2027-01-02T08:00'],
+          us_aqi: [95, 130, 82],
+          pm2_5: [30.1, 55.4, 24.1],
         },
       });
     }
     if (url.includes('open-meteo')) {
       return json({
         current: { time: '2027-01-01T21:00', relative_humidity_2m: 85, wind_speed_10m: 5, weather_code: 45, is_day: 0 },
-        hourly: { time: ['2027-01-01T21:00', '2027-01-02T08:00'], temperature_2m: [0.2, 3.7], relative_humidity_2m: [98.2, 92.1] },
+        hourly: {
+          time: ['2026-12-31T20:00', '2027-01-01T21:00', '2027-01-02T08:00'],
+          temperature_2m: [-1.1, 0.2, 3.7],
+          relative_humidity_2m: [99.0, 98.2, 92.1],
+        },
         daily: { time: ['2027-01-01'], weather_code: [45], temperature_2m_max: [2], temperature_2m_min: [-1] },
       });
     }
@@ -445,11 +449,15 @@ test('Open-Meteo air quality populates weather.airQuality and omits cleanly on f
       no2: 16.8,
       updatedAt: '2027-01-01T21:00',
     });
-    assert.equal(withAq.weather.hourly24?.[0].dayTag, 'Azi');
-    assert.equal(withAq.weather.hourly24?.[0].hum, 98);
-    assert.equal(withAq.weather.hourly24?.[1].dayTag, 'Mâine');
-    assert.equal(withAq.weather.hourly24?.[1].hum, 92);
-    assert.equal(withAq.weather.hourly24?.[1].aqi, 82);
+    assert.equal(withAq.weather.hourly24?.[0].dayTag, 'Ieri');
+    assert.equal(withAq.weather.hourly24?.[0].isFuture, false);
+    assert.equal(withAq.weather.hourly24?.[1].dayTag, 'Azi');
+    assert.equal(withAq.weather.hourly24?.[1].isNow, true);
+    assert.equal(withAq.weather.hourly24?.[1].hum, 98);
+    assert.equal(withAq.weather.hourly24?.[2].dayTag, 'Mâine');
+    assert.equal(withAq.weather.hourly24?.[2].isFuture, true);
+    assert.equal(withAq.weather.hourly24?.[2].hum, 92);
+    assert.equal(withAq.weather.hourly24?.[2].aqi, 82);
 
     invalidateWeatherCache();
     aqFail = true;

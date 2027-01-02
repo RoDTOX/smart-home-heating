@@ -5,6 +5,11 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [02.01.2027] - FW+UI `fw-27.01.02.01` + `ui-27.01.02.01` (`PB-159`: `DTC-202` 6h floor + airing reset, `-12h | Acum | +12h` outdoor chart)
+
+- **Firmware `DTC-202` fix (`PB-159`, `include/PlantMonitor.h`, `src/PlantMonitor.cpp`, `include/ParamStore.h`, `src/ParamStore.cpp`, `test/test_plant_monitor/test_plant_monitor.cpp`, `docs/requirements_and_features.md`):** raised underfloor `effectiveNoEffectTimeMs` minimum from `3.5 h` to `6 h` (`21600000 ms`) and `noEffectTime` default/range to `6 h` (`1–12 h`); reset `highDutySinceMs` when `windowDetected || windowPauseActive`; evaluated temperature rise against window trough (`highDutyMinTemp`) so post-airing recovery never false-fires `DTC-202` while monotonic cooling still triggers it; aligned `DTC-204` floor wait to `5 h` resend / `6 h` fault.
+- **Outdoor chart centered on `Acum` (`webapp/engine/types.ts`, `webapp/engine/tpiMath.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/Charts.tsx`, `webapp/engine/heatingEngine.ts`):** switched Open-Meteo meteo & AQI queries to `past_hours=12&forecast_hours=13` (`-12h | Acum | +12h`), shaded future half with center dashed `Acum` line, showed `Trecut` / `Acum` / `Prognoză` + `Ieri`/`Azi`/`Mâine` tags in readout, and constrained `findBestAiringWindow()` strictly to future hours.
+
 ## [02.01.2027] - UI-only Rollout `ui-27.01.01.06` (US AQI + CAMS/AQICN link, `+24h` chart clarity & legend)
 
 - **US AQI + source link (`webapp/engine/types.ts`, `webapp/engine/tpiMath.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/LeftColumn.tsx`):** switched outdoor air quality scale from EAQI to official **US EPA AQI (0–500)** aligned with IQAir/AQICN (`us_aqi` from Open-Meteo Copernicus CAMS, EPA PM2.5 breakpoint escalation), and added discreet `Open-Meteo (CAMS)` attribution with clickable `?` link to the live WAQI/AQICN map centered on the board's exact coordinates.

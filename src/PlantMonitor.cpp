@@ -27,9 +27,9 @@ void PlantMonitor::begin(uint32_t now) {
 }
 
 uint32_t PlantMonitor::effectiveNoEffectTimeMs(bool isFloor, uint32_t configuredNoEffectTimeMs) {
-    // For underfloor heating, slab thermal inertia requires 3.5h before concluding no effect.
+    // For underfloor heating, slab thermal inertia requires 6 h before concluding no effect (PB-159).
     return isFloor
-        ? (configuredNoEffectTimeMs >= 12600000UL ? configuredNoEffectTimeMs : 12600000UL) // 3.5 hours for floor
+        ? (configuredNoEffectTimeMs >= 21600000UL ? configuredNoEffectTimeMs : 21600000UL) // 6 hours for floor
         : (configuredNoEffectTimeMs >= 2700000UL ? configuredNoEffectTimeMs : 2700000UL);  // 45 min for radiators
 }
 
@@ -38,7 +38,7 @@ PlantMonitor::ZoneEvalResult PlantMonitor::evaluateZone(
     float curTemp, float target, bool valveOpen, float duty,
     bool isFloor, float overheatMargin, uint32_t overheatTimeMs,
     float noEffectDutyMin, uint32_t noEffectTimeMs, float noEffectRiseMin,
-    bool boilerOn) {
+    bool boilerOn, bool windowActive) {
     ZoneEvalResult res;
     if (zoneIndex >= MAX_ZONES) return res;
 
@@ -46,6 +46,7 @@ PlantMonitor::ZoneEvalResult PlantMonitor::evaluateZone(
     if (!enabled || !sensorValid) {
         tr.closedSinceMs = 0;
         tr.highDutySinceMs = 0;
+        tr.highDutyMinTemp = 0.0f;
         return res;
     }
 
@@ -70,41 +71,54 @@ PlantMonitor::ZoneEvalResult PlantMonitor::evaluateZone(
         }
     }
 
-    // --- 2. FR-57: Zone No Effect Check (Duty >= noEffectDuty, time >= effectiveNoEffectTime, rise < noEffectRise) ---
+    // --- 2. FR-57: Zone No Effect Check (Duty >= noEffectDuty, time >= effectiveNoEffectTime, rise from trough < noEffectRise) ---
+    // PB-159: Reset tracking during open-window airing and evaluate rise against the window trough
+    // so rapid recovery after airing (e.g. 19.3 -> 22.0 C) never triggers a false DTC-202.
     uint32_t effTimeMs = effectiveNoEffectTimeMs(isFloor, noEffectTimeMs);
-    if (duty >= noEffectDutyMin) {
+    if (windowActive) {
+        tr.highDutySinceMs = 0;
+        res.demandActive = false;
+        res.zoneStagnant = false;
+    } else if (duty >= noEffectDutyMin) {
         res.demandActive = true;
 
         if (tr.highDutySinceMs == 0) {
             tr.highDutySinceMs = now;
             tr.highDutyStartTemp = curTemp;
+            tr.highDutyMinTemp = curTemp;
             res.zoneStagnant = false;
-        } else if (now - tr.highDutySinceMs >= effTimeMs) {
-            float rise = curTemp - tr.highDutyStartTemp;
-            if (rise < noEffectRiseMin) {
-                if (tr.noEffectDetectedMs == 0) {
-                    tr.noEffectDetectedMs = now;
-                    res.raiseNoEffect = true;
+        } else {
+            if (curTemp < tr.highDutyMinTemp) {
+                tr.highDutyMinTemp = curTemp;
+            }
+            if (now - tr.highDutySinceMs >= effTimeMs) {
+                float rise = curTemp - tr.highDutyMinTemp;
+                if (rise < noEffectRiseMin) {
+                    if (tr.noEffectDetectedMs == 0) {
+                        tr.noEffectDetectedMs = now;
+                        res.raiseNoEffect = true;
+                    }
+                    res.zoneStagnant = true;
+                } else {
+                    // Healthy rise confirmed: advance sliding window so later stagnation is still detected
+                    tr.highDutySinceMs = now;
+                    tr.highDutyStartTemp = curTemp;
+                    tr.highDutyMinTemp = curTemp;
+                    if (tr.noEffectDetectedMs != 0) {
+                        tr.noEffectDetectedMs = 0;
+                        res.clearNoEffect = true;
+                    }
+                    res.zoneStagnant = false;
                 }
-                res.zoneStagnant = true;
             } else {
-                // Healthy rise confirmed: advance sliding window so later stagnation is still detected
-                tr.highDutySinceMs = now;
-                tr.highDutyStartTemp = curTemp;
-                if (tr.noEffectDetectedMs != 0) {
-                    tr.noEffectDetectedMs = 0;
-                    res.clearNoEffect = true;
-                }
                 res.zoneStagnant = false;
             }
-        } else {
-            res.zoneStagnant = false;
         }
     } else {
         tr.highDutySinceMs = 0;
         if (tr.noEffectDetectedMs != 0) {
             static constexpr uint32_t NO_EFFECT_RETRY_MS = 6UL * 3600UL * 1000UL; // 6h auto re-evaluation
-            if (curTemp >= tr.highDutyStartTemp + noEffectRiseMin || (now - tr.noEffectDetectedMs >= NO_EFFECT_RETRY_MS)) {
+            if (curTemp >= tr.highDutyMinTemp + noEffectRiseMin || (now - tr.noEffectDetectedMs >= NO_EFFECT_RETRY_MS)) {
                 tr.noEffectDetectedMs = 0;
                 res.clearNoEffect = true;
             }
@@ -188,7 +202,8 @@ void PlantMonitor::update(uint32_t now) {
             i, now, cfg.enabled, st.sensorValid,
             st.currentTemp, thermalZones.getEffectiveTargetTemp(i), effectiveValveEngaged, thermalZones.getDuty(i),
             cfg.heatingType == HEATING_TYPE_FLOOR, overheatMargin, overheatTimeMs,
-            noEffectDutyMin, noEffectTimeMs, noEffectRiseMin, boilerOn);
+            noEffectDutyMin, noEffectTimeMs, noEffectRiseMin, boilerOn,
+            thermalZones.isWindowDetected(i) || thermalZones.isWindowPauseActive(i));
 
         // Suppress DTC-203 overheat-with-closed-valve on always-open bypass loops
         if (evs[i].raiseOverheat && !isBypass) {
@@ -229,8 +244,8 @@ void PlantMonitor::update(uint32_t now) {
                     }
                 }
             }
-            uint32_t resendWaitMs = hasFloorDemand ? (3UL * 3600UL * 1000UL) : (20UL * 60UL * 1000UL);
-            uint32_t dtcWaitMs = hasFloorDemand ? (12600000UL) : (45UL * 60UL * 1000UL);
+            uint32_t resendWaitMs = hasFloorDemand ? (5UL * 3600UL * 1000UL) : (20UL * 60UL * 1000UL);
+            uint32_t dtcWaitMs = hasFloorDemand ? (21600000UL) : (45UL * 60UL * 1000UL);
 
             if (elapsed >= resendWaitMs && !_boilerResendAttempted) {
                 if (allDemandingZonesStagnant) {

@@ -623,9 +623,12 @@ export function findBestAiringWindow(
 ): { label: string; aqi: number } | undefined {
   if ((currentUsAqi ?? 0) < 51 && (currentPm25 ?? 0) < 25) return undefined;
   let best: { label: string; aqi: number } | undefined;
-  const maxIdx = Math.min(hourly.length, 19);
-  for (let i = 1; i < maxIdx; i++) {
+  const nowIdx = hourly.findIndex((p) => p.isNow);
+  const startIdx = nowIdx >= 0 ? nowIdx + 1 : 1;
+  const maxIdx = Math.min(hourly.length, startIdx + 18);
+  for (let i = startIdx; i < maxIdx; i++) {
     const pt = hourly[i];
+    if (pt.isFuture === false) continue;
     if (pt.aqi === undefined || !Number.isFinite(pt.aqi)) continue;
     if (!best || pt.aqi < best.aqi) {
       best = { label: pt.label, aqi: Math.round(pt.aqi) };

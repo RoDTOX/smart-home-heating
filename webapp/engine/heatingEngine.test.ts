@@ -515,17 +515,26 @@ test('classifyAirQuality uses official US EPA AQI breakpoints with PM2.5 escalat
   assert.equal(classifyAirQuality({ usAqi: 320, pm25: 260 }).level, 'hazardous');
 });
 
-test('findBestAiringWindow picks cleanest upcoming hour using US AQI only when polluted', () => {
+test('findBestAiringWindow picks cleanest upcoming future hour using US AQI only when polluted', () => {
   const hourly = [
-    { label: '09:00', dayTag: 'Azi' as const, aqi: 130, pm25: 55 },
-    { label: '11:00', dayTag: 'Azi' as const, aqi: 105, pm25: 38 },
-    { label: '15:00', dayTag: 'Azi' as const, aqi: 68, pm25: 21 },
-    { label: '22:00', dayTag: 'Azi' as const, aqi: 140, pm25: 60 },
+    { label: '06:00', dayTag: 'Azi' as const, isNow: false, isFuture: false, aqi: 40, pm25: 10 },
+    { label: '09:00', dayTag: 'Azi' as const, isNow: true, isFuture: false, aqi: 130, pm25: 55 },
+    { label: '11:00', dayTag: 'Azi' as const, isNow: false, isFuture: true, aqi: 105, pm25: 38 },
+    { label: '15:00', dayTag: 'Azi' as const, isNow: false, isFuture: true, aqi: 68, pm25: 21 },
+    { label: '22:00', dayTag: 'Azi' as const, isNow: false, isFuture: true, aqi: 140, pm25: 60 },
   ];
   assert.deepEqual(findBestAiringWindow(hourly, 130, 55), { label: '15:00', aqi: 68 });
   assert.equal(findBestAiringWindow(hourly, 38, 9), undefined);
   assert.equal(
-    findBestAiringWindow([{ label: '09:00', aqi: 130 }, { label: '10:00', aqi: 122 }], 130, 55),
+    findBestAiringWindow(
+      [
+        { label: '08:00', isNow: false, isFuture: false, aqi: 40 },
+        { label: '09:00', isNow: true, isFuture: false, aqi: 130 },
+        { label: '10:00', isNow: false, isFuture: true, aqi: 122 },
+      ],
+      130,
+      55,
+    ),
     undefined,
   );
 });
