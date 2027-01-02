@@ -90,3 +90,21 @@ class HeatUpModelTests:
             except Exception:
                 pass
             return TestResult(test_id, name, req, "FAIL", (time.time() - start) * 1000, str(e))
+
+    def test_tc47_5_away_return_learned_lead(self):
+        """SWE.5-TC47.5: Away return lead uses the learned model, >= FR-48 lead and <= 18 h (PB-160, FR-67)"""
+        test_id, name, req = "SWE.5-TC47.5", "Away Return Learned Lead", "FR-67"
+        start = time.time()
+        try:
+            r = requests.get(f"{self.base_url}/api/heatup/status", timeout=self.timeout)
+            assert r.status_code == 200, f"Expected HTTP 200, got {r.status_code}"
+            j = r.json()
+            assert "awayLeadMinutes" in j, "Missing awayLeadMinutes in /api/heatup/status (PB-160)"
+            away_lead = j["awayLeadMinutes"]
+            lead = j["leadMinutes"]
+            assert isinstance(away_lead, int), f"awayLeadMinutes must be an integer, got {away_lead!r}"
+            assert lead <= away_lead <= 1080, f"awayLeadMinutes={away_lead} outside [{lead}..1080]"
+            return TestResult(test_id, name, req, "PASS", (time.time() - start) * 1000,
+                              f"Away return lead={away_lead} min (FR-48 lead={lead} min)")
+        except Exception as e:
+            return TestResult(test_id, name, req, "FAIL", (time.time() - start) * 1000, str(e))

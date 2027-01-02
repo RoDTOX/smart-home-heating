@@ -357,6 +357,7 @@ class SystemTestSuite(SuiteBase, HealthTests, HydraulicsTests, ControlTests, UiH
             self.test_tc47_2_heatup_status_contract,
             self.test_tc47_3_learned_rate_bounds,
             self.test_tc47_4_weather_lost_preheat_fallback,
+            self.test_tc47_5_away_return_learned_lead,
             # Group 48: SolarThrottle (FR-70) (step 14)
             self.test_tc48_1_solar_param_bounds,
             self.test_tc48_2_solar_status_contract,

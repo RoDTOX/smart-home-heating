@@ -111,10 +111,47 @@ void test_fr67_heatup_persistence_and_sample_log(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.80f, reloaded.getZoneRateDegPerHour(0));
 }
 
+// PB-160 / FR-67: Away return lead uses the learned per-zone rate, the room deficit and the screed dead time.
+// Reference case (Carpatilor-3, 02.01.2027): target 23.0 C, rooms 20.5 / 20.7 / 21.2 C, rates 0.39 / 0.35 / 0.19 C/h.
+void test_pb160_away_return_lead_uses_learned_rate_and_deficit(void) {
+    AwayLeadZone z[3] = {
+        {2.5f, 0.39f, true, true},   // 384.6 + 60 = 444.6 min
+        {2.3f, 0.35f, true, true},   // 394.3 + 60 = 454.3 min
+        {1.8f, 0.19f, true, true},   // 568.4 + 60 = 628.4 min -> slowest zone wins
+    };
+    uint32_t lead = HeatUpModel::computeAwayReturnLeadMinutes(z, 3, 141);
+    TEST_ASSERT_UINT32_WITHIN(1, 629, lead);
+    TEST_ASSERT_TRUE(lead > 240);  // no longer capped at the daily FR-48 ceiling
+}
+
+// PB-160: never shorter than the FR-48 lead; capped at AWAY_LEAD_MAX_MIN (18 h)
+void test_pb160_away_return_lead_floor_and_cap(void) {
+    AwayLeadZone fast[1] = {{0.2f, 2.0f, true, true}};  // 6 + 60 = 66 min < FR-48 base
+    TEST_ASSERT_EQUAL_UINT32(120, HeatUpModel::computeAwayReturnLeadMinutes(fast, 1, 120));
+
+    AwayLeadZone slow[1] = {{5.0f, 0.1f, true, true}};  // 3000 + 60 min -> cap
+    TEST_ASSERT_EQUAL_UINT32(HeatUpModel::AWAY_LEAD_MAX_MIN, HeatUpModel::computeAwayReturnLeadMinutes(slow, 1, 120));
+    TEST_ASSERT_EQUAL_UINT32(1080, HeatUpModel::AWAY_LEAD_MAX_MIN);
+}
+
+// PB-160 / FR-67 fallback: unlearned, inactive or already-warm zones fall back to the FR-48 lead (NFR-5.3)
+void test_pb160_away_return_lead_fallbacks(void) {
+    AwayLeadZone z[3] = {
+        {4.0f, 0.5f, false, true},   // not learned -> FR-48 base only
+        {4.0f, 0.1f, true, false},   // inactive (monitor / disabled / no sensor) -> ignored
+        {-0.5f, 0.2f, true, true},   // already above the return target -> no extra lead
+    };
+    TEST_ASSERT_EQUAL_UINT32(150, HeatUpModel::computeAwayReturnLeadMinutes(z, 3, 150));
+    TEST_ASSERT_EQUAL_UINT32(90, HeatUpModel::computeAwayReturnLeadMinutes(nullptr, 0, 90));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_fr48_preheat_lead_formula_and_fallback);
     RUN_TEST(test_fr67_learned_rate_and_ema_update);
     RUN_TEST(test_fr67_heatup_persistence_and_sample_log);
+    RUN_TEST(test_pb160_away_return_lead_uses_learned_rate_and_deficit);
+    RUN_TEST(test_pb160_away_return_lead_floor_and_cap);
+    RUN_TEST(test_pb160_away_return_lead_fallbacks);
     return UNITY_END();
 }

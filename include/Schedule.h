@@ -148,6 +148,8 @@ public:
 
     float targetRaw(size_t index, bool timeSynced, int dayOfWeek, float staticTarget) const;
     float getTargetTemp(size_t index, bool timeSynced, int dayOfWeek, float staticTarget) const;
+    // PB-160: the target the schedule asks at dayOfWeek hour:minute, ignoring Away and pre-heat (capped, C-36)
+    float returnTargetAt(size_t index, int dayOfWeek, uint8_t hour, uint8_t minute, float staticTarget) const;
 
     void resetZoneLevels(size_t index);
     void onZoneRemoved(size_t index, size_t zoneCount);

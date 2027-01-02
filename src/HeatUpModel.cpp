@@ -87,6 +87,21 @@ uint32_t HeatUpModel::computePreHeatLeadMinutes(float outdoorTemp, bool weatherV
     return (uint32_t)clampi(lead, 45, 240);
 }
 
+uint32_t HeatUpModel::computeAwayReturnLeadMinutes(const AwayLeadZone* zones, size_t count, uint32_t baseLeadMin) {
+    uint32_t lead = baseLeadMin;
+    if (zones != nullptr) {
+        for (size_t i = 0; i < count; i++) {
+            const AwayLeadZone& z = zones[i];
+            if (!z.active || !z.learned || z.deficitC <= 0.05f) continue;
+            float rate = clampf(z.rateDegPerHour, 0.1f, 2.0f);  // same physical bounds as learning
+            float mins = ceilf((z.deficitC / rate) * 60.0f) + (float)AWAY_DEAD_TIME_MIN;
+            uint32_t zoneLead = (mins >= (float)AWAY_LEAD_MAX_MIN) ? AWAY_LEAD_MAX_MIN : (uint32_t)mins;
+            if (zoneLead > lead) lead = zoneLead;
+        }
+    }
+    return (lead > AWAY_LEAD_MAX_MIN) ? AWAY_LEAD_MAX_MIN : lead;
+}
+
 uint32_t HeatUpModel::getPreHeatLeadMinutes(float outdoorTemp, bool weatherValid) const {
     bool effectiveValid = weatherValid;
 #ifdef ARDUINO
@@ -207,6 +222,8 @@ String getHeatUpStatusJson() {
 
     String out = "{\"leadMinutes\":";
     out += String(lead);
+    out += ",\"awayLeadMinutes\":";
+    out += String(thermalZones.getAwayReturnLeadMinutes());
     out += ",\"weatherValid\":";
     out += wValid ? "true" : "false";
     out += ",\"outdoorTemp\":";

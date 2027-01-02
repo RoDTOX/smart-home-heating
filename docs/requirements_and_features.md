@@ -370,6 +370,10 @@ one example:
 - **FR-67 (Learned heat-up model):** *[phase 4]* {SW; board} Per zone, the heat-up rate (°C/h as a function of outdoor
   temperature) is learned from operation, stored in NVS, and used for the pre-heat lead instead of the FR-48 formula.
   - *Fallback:* too little data or values out of bounds → FR-48 formula (NFR-5.3).
+  - *Away return (PB-160):* the Away return pre-heat starts `max(FR-48 lead, max over active learned zones of
+    (return target − room temperature) / learned rate + 60 min screed dead time)` before the return time, limited to
+    18 h. The return target is the schedule target at the return time. Unlearned zones use the FR-48 lead; the daily
+    schedule pre-heat keeps the FR-48 45–240 min range. *Reports:* `awayLeadMinutes` in `/api/heatup/status`.
 - **FR-63 (Aligned cycles, boiler minimum load):** *[phase 4]* {SW; test} TPI cycles of all zones start aligned, so open valves
   overlap. A zone below `minLoops` circuits demanding alone is extended or grouped with another zone, so the boiler
   does not short-cycle on its own thermostat.

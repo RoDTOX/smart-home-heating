@@ -259,8 +259,31 @@ void test_schedule_zone_removal_shifts_constant_and_moments(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.05f, 23.0f, decodeTempByte(sch.getConfig().days[3][2].temps[2]));
 }
 
+// PB-160: the target the schedule will ask at the return time, ignoring the Away override
+void test_pb160_return_target_at_ignores_away(void) {
+    Schedule sch;
+    sch.setScheduleMode(SCHED_MODE_5_2);
+    float temps[3] = {22.5f, 21.0f, 20.0f};
+    TEST_ASSERT_TRUE(sch.setMomentForGroup("weekday", 1, 9, 0, temps, 3));
+    sch.setAway(true);
+
+    // Away is active now: current target is the away level, the return target is the schedule moment
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 18.0f, sch.getTargetTemp(0, true, 3, 19.0f));
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 22.5f, sch.returnTargetAt(0, 3, 10, 0, 19.0f));
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 21.0f, sch.returnTargetAt(1, 3, 10, 0, 19.0f));
+
+    // Constant mode -> constant target (factory 23.0 C)
+    sch.setScheduleMode(SCHED_MODE_CONSTANT);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 23.0f, sch.returnTargetAt(0, 3, 10, 0, 19.0f));
+
+    // Schedule disabled -> static target
+    sch.setEnabled(false);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 19.0f, sch.returnTargetAt(0, 3, 10, 0, 19.0f));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
+    RUN_TEST(test_pb160_return_target_at_ignores_away);
     RUN_TEST(test_fr29_factory_levels_and_slots_parsing);
     RUN_TEST(test_fr30_slot_evaluation_midnight_wrap_and_transition);
     RUN_TEST(test_fr31_moment_matrix_and_modes);

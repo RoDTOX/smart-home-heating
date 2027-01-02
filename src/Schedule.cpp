@@ -396,6 +396,24 @@ float Schedule::getTargetTemp(size_t index, bool timeSynced, int dayOfWeek, floa
     return fminf(targetRaw(index, timeSynced, dayOfWeek, staticTarget), TARGET_MAX_C);
 }
 
+float Schedule::returnTargetAt(size_t index, int dayOfWeek, uint8_t hour, uint8_t minute, float staticTarget) const {
+    if (index >= MAX_THERMAL_ZONES) return staticTarget;
+    if (!_cfg.enabled) return fminf(staticTarget, TARGET_MAX_C);
+    if (_cfg.scheduleMode == SCHED_MODE_CONSTANT) return fminf(getConstantTemp(index), TARGET_MAX_C);
+
+    int evalDay = effectiveDay(_cfg.scheduleMode, dayOfWeek);
+    uint32_t atMinutes = (uint32_t)hour * 60UL + (uint32_t)minute;
+    size_t m = MAX_SCHEDULE_MOMENTS - 1;
+    for (size_t k = 0; k < MAX_SCHEDULE_MOMENTS; k++) {
+        uint32_t mMins = (uint32_t)_cfg.days[evalDay][k].hour * 60UL + (uint32_t)_cfg.days[evalDay][k].minute;
+        if (atMinutes >= mMins) m = k;
+    }
+    float t = (_cfg.days[evalDay][m].temps[index] > 0)
+        ? decodeTempByte(_cfg.days[evalDay][m].temps[index])
+        : _cfg.levelTemps[m == 3 ? LEVEL_NIGHT : LEVEL_DAY][index];
+    return fminf(t, TARGET_MAX_C);
+}
+
 void Schedule::resetZoneLevels(size_t index) {
     if (index >= MAX_THERMAL_ZONES) return;
     const ScheduleConfig f = getFactoryDefaultSchedule();

@@ -5,6 +5,13 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [02.01.2027] - Away Return Pre-heat From the Learned Heat-Up Model (`PB-160`, FR-67)
+
+- **Learned Away return lead (`include/HeatUpModel.h`, `src/HeatUpModel.cpp`, `src/ThermalZoneSchedule.cpp`):** `evaluateSchedule()` now ends Away at `untilEpoch − getAwayReturnLeadMinutes()`, where the lead is `max(FR-48 lead, max_zone((return target − room) / learned rate × 60 + 60 min screed dead time))`, capped at 18 h. Previously the fixed FR-48 formula capped recovery at 4 h (Carpaților-3: 141 min for a 1.8–2.5 °C deficit at 0.19–0.39 °C/h → rooms 21.1–21.6 °C at arrival instead of 23.0 °C).
+- **Return target at arrival (`include/Schedule.h`, `src/Schedule.cpp`):** `Schedule::returnTargetAt()` returns the schedule moment (or constant) target at the return time, ignoring the Away override.
+- **Report:** `/api/heatup/status` adds `awayLeadMinutes`. Daily schedule pre-heat unchanged (FR-48, 45–240 min).
+- **Tests:** native `test_heatup_model` (+3) and `test_schedule` (+1), board `SWE.5-TC47.5` (red on `0432925`).
+
 ## [02.01.2027] - Hybrid `sh-ux-audit` Gate + UI-only Rollout `ui-27.01.02.02` (`RH %` 5d ring fix, `Bypass` flow status, Cloud `404` fix)
 
 - **Hybrid UX & Data Parity Auditor (`tools/sh_ux_audit.py`, `.agent/skills/sh-ux-audit/SKILL.md`, `webapp/AGENTS.md`):** added zero-token deterministic auditor checking `ParamStore.cpp <-> WebApiConfig.cpp <-> paramsSpec.ts` range/default/step parity (plus categorized inventory of 25 firmware parameters hidden in UI), live JSON <-> DOM numeric/status parity, `<svg> <text>` clipping, `390px` non-marquee text truncation, chart legends, and disposable `EphemeralAuditHub` `390×844` screenshot capture paired with the cold-eyes `sh-ux-critic` subagent rubric.

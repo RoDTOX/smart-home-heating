@@ -304,7 +304,7 @@ void ThermalZoneManager::evaluateSchedule(uint32_t now) {
         uint32_t untilEpoch = paramStore.state(StateKey::AwayUntilEpoch);
         if (untilEpoch > 0 && timeAndWeather.isTimeSynced()) {
             uint32_t nowEpoch = (uint32_t)time(nullptr);
-            uint32_t leadSec = (_schedule.isPreHeatEnabled() ? getPreHeatLeadMinutes() : 0u) * 60u;
+            uint32_t leadSec = (_schedule.isPreHeatEnabled() ? getAwayReturnLeadMinutes() : 0u) * 60u;
             if (nowEpoch > 1700000000UL && nowEpoch + leadSec >= untilEpoch) {
                 uint32_t actualLeadMin = (nowEpoch < untilEpoch) ? ((untilEpoch - nowEpoch + 59u) / 60u) : 0u;
                 netConsole.printf("[Thermal] Away return pre-heat reached (now=%lu, until=%lu, lead=%lum) -> resuming schedule\n",
@@ -358,6 +358,33 @@ uint32_t ThermalZoneManager::getPreHeatLeadMinutes() const {
     float outT = timeAndWeather.getOutdoorTemperature();
     bool wValid = timeAndWeather.isWeatherValid() && !faultInjector.isWeatherLost();
     return heatUpModel.getPreHeatLeadMinutes(outT, wValid);
+}
+
+uint32_t ThermalZoneManager::getAwayReturnLeadMinutes() const {
+    uint32_t base = getPreHeatLeadMinutes();
+    int dow = timeAndWeather.getDayOfWeekIndex();
+    uint8_t hh = (uint8_t)timeAndWeather.getHour();
+    uint8_t mm = (uint8_t)timeAndWeather.getMinute();
+    uint32_t untilEpoch = paramStore.state(StateKey::AwayUntilEpoch);
+    if (untilEpoch > 1700000000UL) {  // return target = schedule moment at the return time
+        time_t ep = (time_t)untilEpoch;
+        struct tm ti;
+        localtime_r(&ep, &ti);
+        dow = ti.tm_wday;
+        hh = (uint8_t)ti.tm_hour;
+        mm = (uint8_t)ti.tm_min;
+    }
+    AwayLeadZone zones[MAX_THERMAL_ZONES];
+    size_t n = (_zoneCount > MAX_THERMAL_ZONES) ? MAX_THERMAL_ZONES : _zoneCount;
+    for (size_t i = 0; i < n; i++) {
+        const ThermalZoneConfig& cfg = _configs[i];
+        const ThermalZoneStatus& st = _statuses[i];
+        zones[i].active = cfg.enabled && st.sensorValid && cfg.controlMode != ZONE_CTRL_MONITOR;
+        zones[i].deficitC = _schedule.returnTargetAt(i, dow, hh, mm, cfg.targetTemp) - st.currentTemp;
+        zones[i].rateDegPerHour = heatUpModel.getZoneRateDegPerHour(i);
+        zones[i].learned = heatUpModel.isZoneLearned(i);
+    }
+    return HeatUpModel::computeAwayReturnLeadMinutes(zones, n, base);
 }
 
 

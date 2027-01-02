@@ -202,6 +202,8 @@ public:
     float getLearnedDutyPct(size_t index) const;
     void setLearnedDutyPct(size_t index, float pct);  // FR-65.3: stored on change only (NFR-2.9)
     uint32_t getPreHeatLeadMinutes() const;
+    // PB-160 / FR-67: Away return lead from the learned per-zone rates and the deficit to the return target
+    uint32_t getAwayReturnLeadMinutes() const;
     void mapZone(size_t index, const char* name, const char* sensorMac, const char* sensorName, uint8_t relayPin, float targetTemp, bool enabled);
     void setAutoMode(bool autoMode);
 
