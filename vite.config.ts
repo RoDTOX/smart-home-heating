@@ -20,6 +20,7 @@ const liveEngineStub = path.resolve(__dirname, 'webapp/engine/liveEngineStub.ts'
 const aliases: Alias[] = [];
 if (!simEnabled) {
   aliases.push(
+    { find: 'virtual:pwa-register', replacement: pwaStub },
     { find: path.resolve(__dirname, 'webapp/engine/heatingEngine.ts'), replacement: liveEngineStub },
     { find: path.resolve(__dirname, 'webapp/engine/heatingEngine'), replacement: liveEngineStub },
     { find: /^\.\/engine\/heatingEngine$/, replacement: liveEngineStub },
@@ -30,7 +31,6 @@ if (!simEnabled) {
 }
 if (isEsp32Lite) {
   aliases.push(
-    { find: 'virtual:pwa-register', replacement: pwaStub },
     { find: /^\.\/components\/CloudShell$/, replacement: esp32Stub },
     { find: /^\.\/components\/AssistantDrawer$/, replacement: esp32Stub },
     { find: /^\.\/components\/UserGuideModal$/, replacement: esp32Stub },
@@ -74,7 +74,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    ...(!isEsp32Lite
+    ...(simEnabled
       ? [
           VitePWA({
       registerType: 'autoUpdate',

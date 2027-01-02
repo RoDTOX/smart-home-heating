@@ -326,8 +326,14 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
                       aria-hidden="true"
                     />
                     <AutoScrollText className="min-w-0">
-                      Aer{' '}
-                      <strong style={{ color: aqInfo.colorVar }}>{aqInfo.label.toLowerCase()}</strong>
+                      {aqInfo.level === 'sensitive' ? (
+                        <strong style={{ color: aqInfo.colorVar }}>Risc sensibili</strong>
+                      ) : (
+                        <>
+                          Aer{' '}
+                          <strong style={{ color: aqInfo.colorVar }}>{aqInfo.label.toLowerCase()}</strong>
+                        </>
+                      )}
                       <span className="font-mono-tabular"> · US AQI {aq.usAqi}</span>
                     </AutoScrollText>
                   </span>
@@ -339,30 +345,34 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                  <AutoScrollText className="min-w-0">
-                    {aqInfo.airingHint && (
-                      <span className="font-medium" style={{ color: aqInfo.avoidAiring ? aqInfo.colorVar : 'var(--muted)' }}>
-                        {aqInfo.airingHint}
-                      </span>
-                    )}
-                    {aqInfo.airingHint && weather.bestAiringWindow && ' · '}
-                    {weather.bestAiringWindow && (
-                      <span>
-                        mai curat ~{weather.bestAiringWindow.label} (AQI {weather.bestAiringWindow.aqi})
-                      </span>
-                    )}
-                  </AutoScrollText>
+                {(aqInfo.airingHint || weather.bestAiringWindow) && (
+                  <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                    <AutoScrollText className="min-w-0">
+                      {aqInfo.airingHint && (
+                        <span className="font-medium" style={{ color: aqInfo.avoidAiring ? aqInfo.colorVar : 'var(--muted)' }}>
+                          {aqInfo.airingHint}
+                        </span>
+                      )}
+                      {aqInfo.airingHint && weather.bestAiringWindow && ' · '}
+                      {weather.bestAiringWindow && (
+                        <span>
+                          mai curat ~{weather.bestAiringWindow.label} (AQI {weather.bestAiringWindow.aqi})
+                        </span>
+                      )}
+                    </AutoScrollText>
+                  </div>
+                )}
+                <div className="mt-0.5 flex items-center justify-end">
                   <a
                     href={aqicnMapUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] opacity-80 transition-opacity hover:opacity-100"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] opacity-75 transition-opacity hover:opacity-100"
                     style={{ color: 'var(--muted)' }}
                     aria-label="Verifică harta live AQICN"
                     title="Sursă date: Open-Meteo (Copernicus CAMS). Click pentru harta live AQICN / WAQI."
                   >
-                    <span>Open-Meteo (CAMS)</span>
+                    <span>Sursă: Open-Meteo (CAMS)</span>
                     <HelpCircle className="h-3 w-3 shrink-0" strokeWidth={1.85} aria-hidden="true" />
                   </a>
                 </div>
@@ -868,14 +878,14 @@ export const GasIsland: React.FC<GasIslandProps> = ({
                     {(gas.todayM3 * gas.pricePerM3).toFixed(1)} Lei
                   </strong>
                   <span className="mx-1">·</span>
-                  <span>Factură {(billingM3 * gas.pricePerM3).toFixed(0)} Lei</span>
+                  <span>Ciclu {(billingM3 * gas.pricePerM3).toFixed(0)} Lei</span>
                 </>
               ) : (
                 <>
                   <span>Azi </span>
                   <strong style={{ color: 'var(--fg)' }}>{gas.todayM3.toFixed(2)} m³</strong>
                   <span className="mx-1">·</span>
-                  <span>Factură {billingM3.toFixed(1)} m³</span>
+                  <span>Ciclu {billingM3.toFixed(1)} m³</span>
                 </>
               )}
             </AutoScrollText>
@@ -894,7 +904,7 @@ export const GasIsland: React.FC<GasIslandProps> = ({
           <div className="sh-wall-mt mt-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Factură curentă {billingDay > 1 ? `(din ${billingDay})` : ''}
+                Acumulat în ciclu {billingDay > 1 ? `(din ziua ${billingDay})` : '(luna în curs)'}
               </div>
               <div className="sh-display-num mt-0.5 text-2xl font-bold">
                 {gasMetric === 'cost'

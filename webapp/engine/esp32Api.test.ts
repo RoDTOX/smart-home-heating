@@ -178,7 +178,7 @@ test('mapRawDiagnosticEvents formats away-preheat, away-on, away-off and preserv
   assert.equal(mapped[5].code, 'SYS-REBOOT');
   assert.equal(mapped[5].message, 'Repornire sistem finalizată.');
   assert.equal(mapped[6].code, 'DTC-101');
-  assert.ok(mapped[6].message.includes('activ (Z1 · Living)'));
+  assert.ok(mapped[6].message.includes('· alertă activă (Z1 · Living)'));
 });
 
 test('formatHardwareLogEntry translates EventLog types and buildAuditCsv quotes RFC-4180 values with BOM', () => {
@@ -507,6 +507,13 @@ test('parseHist24Points, syncLatestHistory24Point, and parseHist5dPoints preserv
     nowSec,
   );
   assert.deepEqual(h5d[0].zoneHumidities, { 1: 65, 2: 61, 3: 59, 4: 70 });
+
+  // Regression: 240-slot 5d buffer with sparse early 0% rows must keep recent RH% aligned at the right edge (latest buckets), never shifted to index 0
+  const pts240 = Array.from({ length: 240 }, (_, i) => [i, 22.0, 22.5, 22.3, 2.0, 0x80, 21.9, 0, 0, 0, 0, 0.2]);
+  const hums240 = Array.from({ length: 240 }, (_, i) => (i >= 220 ? [52, 51, 53, 54, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0, 0, 0]));
+  const sparse5d = parseHist5dPoints({ stepSec: 1800, currentSlot: 239, points: pts240, humidities: hums240 }, nowSec);
+  assert.equal(sparse5d[0].zoneHumidities, undefined);
+  assert.deepEqual(sparse5d[sparse5d.length - 1].zoneHumidities, { 1: 52, 2: 51, 3: 53, 4: 54 });
 });
 
 test('decodeZoneMask and mapRawDtcItem extract zoneIds and primary zoneId from firmware bitmask', () => {

@@ -59,7 +59,14 @@ function getStatusVisual(
   sensorAcquiring = false,
 ): { accentVar: string; icon: StatusIconKind; isPassiveTpi: boolean; isWaitingBoiler: boolean } {
   if (zone.frostActive) return { accentVar: 'var(--frost)', icon: 'snow', isPassiveTpi: false, isWaitingBoiler: false };
-  if (!zone.enabled) return { accentVar: 'var(--muted)', icon: 'off', isPassiveTpi: false, isWaitingBoiler: false };
+  if (!zone.enabled) {
+    if (zone.controlMode === 'bypass') {
+      return boilerOn
+        ? { accentVar: 'color-mix(in srgb, var(--heat) 74%, var(--fg))', icon: 'flame', isPassiveTpi: true, isWaitingBoiler: false }
+        : { accentVar: 'var(--idle)', icon: 'clock', isPassiveTpi: false, isWaitingBoiler: false };
+    }
+    return { accentVar: 'var(--muted)', icon: 'off', isPassiveTpi: false, isWaitingBoiler: false };
+  }
   if (!zone.sensorOnline) {
     return sensorAcquiring
       ? { accentVar: 'var(--ok)', icon: 'acquiring', isPassiveTpi: false, isWaitingBoiler: false }
@@ -178,6 +185,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
     !isActivelyHeating &&
     !isPassiveTpi &&
     delta <= 0.05;
+  const isPassiveBypassFlow = isBypass && !stale && !zone.enabled && boilerOn;
   let ringFillPct = 0;
   if (!stale && zone.enabled) {
     if (sensorAcquiring) {
@@ -197,14 +205,18 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
     } else if (isAtTarget) {
       ringFillPct = 100;
     }
+  } else if (isPassiveBypassFlow) {
+    ringFillPct = 40;
   }
   const rectPathLen = 100;
   const rectDashOffset = rectPathLen * (1 - ringFillPct / 100);
   const steadyTone = !isActivelyHeating && !isPassiveTpi && !zone.frostActive && !zone.windowOpen && zone.sensorOnline;
   const statusColor =
-    stale || !zone.enabled
+    stale || (!zone.enabled && !isBypass)
       ? 'var(--muted)'
-      : isAtTarget
+      : !zone.enabled && isBypass
+        ? (boilerOn ? 'color-mix(in srgb, var(--heat) 74%, var(--fg))' : 'var(--idle)')
+        : isAtTarget
         ? 'color-mix(in srgb, var(--ok) 82%, var(--fg))'
         : noEffectActive
           ? 'color-mix(in srgb, var(--warn) 86%, var(--fg))'
@@ -227,6 +239,8 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
     : formatZoneStatusText({
     stale,
     enabled: zone.enabled,
+    isBypass,
+    boilerOn,
     frostActive: zone.frostActive,
     sensorOnline: zone.sensorOnline,
     sensorAcquiring,
@@ -411,7 +425,7 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
           <div className="flex flex-col items-end leading-none">
             <div
               className="sh-display-num text-[28px] leading-none font-bold sm:text-[34px]"
-              style={{ color: stale || !zone.enabled ? 'var(--muted)' : undefined }}
+              style={{ color: stale || (!zone.enabled && !isBypass) ? 'var(--muted)' : undefined }}
             >
               {tempDisplay}
               <span className="ml-0.5 align-top text-sm sm:text-base" style={{ color: 'var(--muted)' }}>
@@ -473,7 +487,11 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                     aria-checked={zone.enabled}
                     disabled={stale}
                     onClick={onToggleEnabled}
-                    title={zone.enabled ? 'Dezactivează zona' : 'Activează zona'}
+                    title={
+                      isBypass
+                        ? (zone.enabled ? 'Oprește cererea proprie către centrală' : 'Activează cererea proprie către centrală')
+                        : (zone.enabled ? 'Oprește zona (ignoră programul orar până la repornire)' : 'Pornește zona și revino la programul orar')
+                    }
                     aria-label={zone.enabled ? `Dezactivează zona ${zone.name}` : `Activează zona ${zone.name}`}
                     className="sh-spring-tap inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors hover:brightness-110 disabled:opacity-40"
                     style={{
@@ -489,7 +507,11 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                     ) : (
                       <Power className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
                     )}
-                    <span>{zone.enabled ? 'Oprește zona' : 'Pornește zona'}</span>
+                    <span>
+                      {isBypass
+                        ? (zone.enabled ? 'Oprește cererea' : 'Cere căldură')
+                        : (zone.enabled ? 'Oprește zona' : 'Pornește zona')}
+                    </span>
                   </button>
                 )}
                 {!isMonitor && zone.isBoost && (
@@ -671,10 +693,10 @@ export const ZoneCard: React.FC<ZoneCardProps> = ({
                   </span>
                   <span className="flex items-center gap-1">
                     <i
-                      className="inline-block h-2 w-3 rounded-t-full border-t"
-                      style={{ background: 'color-mix(in srgb, var(--heat) 32%, transparent)', borderColor: 'var(--heat)' }}
+                      className="inline-block h-2.5 w-1.5 rounded-[1.5px]"
+                      style={{ background: 'color-mix(in srgb, var(--heat) 62%, transparent)' }}
                     />
-                    Activ
+                    Activ %
                   </span>
                 </div>
               </div>

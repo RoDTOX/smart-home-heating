@@ -642,6 +642,8 @@ export function findBestAiringWindow(
 export interface ZoneStatusTextInput {
   stale: boolean;
   enabled: boolean;
+  isBypass?: boolean;
+  boilerOn?: boolean;
   frostActive: boolean;
   sensorOnline: boolean;
   sensorAcquiring: boolean;
@@ -669,7 +671,12 @@ export function formatZoneStatusText(input: ZoneStatusTextInput): string {
   const tgt = input.targetTemp !== undefined ? `${input.targetTemp.toFixed(1)}°` : '';
   if (input.stale) return 'Ultima stare cunoscută';
   if (input.frostActive) return 'Protecție anti-îngheț';
-  if (!input.enabled) return 'Dezactivată';
+  if (!input.enabled) {
+    if (input.isBypass) {
+      return input.boilerOn ? 'Circuit direct · primește căldură' : 'Circuit direct · pasiv';
+    }
+    return 'Dezactivată';
+  }
   if (!input.sensorOnline) {
     return input.sensorAcquiring
       ? 'Caută senzor…'
@@ -702,12 +709,12 @@ export function formatZoneStatusText(input: ZoneStatusTextInput): string {
     if (input.eta.needed) {
       if (input.eta.stagnating) {
         return tgt
-          ? `Încălzește lent → ${tgt} (${formatEtaRo(input.eta.minutes)})`
-          : `Încălzește lent · ${formatEtaRo(input.eta.minutes)}`;
+          ? `Încălzește lent → ${tgt} (în ${formatEtaRo(input.eta.minutes)})`
+          : `Încălzește lent · în ${formatEtaRo(input.eta.minutes)}`;
       }
       return tgt
-        ? `Încălzește → ${tgt} · ${formatEtaRo(input.eta.minutes)}`
-        : `Încălzește · ${formatEtaRo(input.eta.minutes)}`;
+        ? `Încălzește → ${tgt} · în ${formatEtaRo(input.eta.minutes)}`
+        : `Încălzește · în ${formatEtaRo(input.eta.minutes)}`;
     }
     return tgt ? `Încălzește → ${tgt} · ${input.dutyPct}%` : `Încălzește ${input.dutyPct}%`;
   }

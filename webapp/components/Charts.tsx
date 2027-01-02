@@ -131,19 +131,8 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
     return buildSmoothPath(pts);
   }, [data, minHum, maxHum, W, H]);
   const humTicks = [minHum, Math.round((minHum + maxHum) / 2), maxHum];
-  const waveGradId = `sh-zone-wave-${zoneName.replace(/[^a-zA-Z0-9]/g, '')}`;
-  const dutyWave = useMemo(
-    () =>
-      buildSmoothAreaWave(
-        data.map((d, i) => [
-          x(i),
-          T + ph - effectiveChartDuty(d.valve, d.isPartialHour, d.minutesOn, d.elapsedMinutes) * ph * 0.92,
-        ]),
-        T,
-        T + ph,
-      ),
-    [data, W, H],
-  );
+  const dutyBarW = Math.max(3, pw / Math.max(1, n) - 3);
+  const dutyBandMaxH = ph * 0.28;
 
   const tempPath = useMemo(
     () => buildSmoothPath(data.map((d, i) => [x(i), yRoom(d.temp)])),
@@ -231,7 +220,7 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
                 <strong style={{ color: 'var(--fg)' }}>{activePoint.temp.toFixed(1)}°</strong>
               </span>
               <span className="whitespace-nowrap">
-                <span style={{ color: 'var(--muted)' }}>Ț </span>
+                <span style={{ color: 'var(--muted)' }}>Țintă </span>
                 <strong style={{ color: 'var(--heat)' }}>{activePoint.target.toFixed(1)}°</strong>
               </span>
               {Number.isFinite(activePoint.outdoor) && activePoint.outdoor > -90 && (
@@ -387,42 +376,24 @@ export const ZoneMiniChart: React.FC<ZoneMiniChartProps> = React.memo(({ zoneNam
           </text>
         ))}
 
-        {/* Heating duty smooth wave area along bottom */}
-        {dutyWave.area && (
-          <>
-            <defs>
-              <linearGradient id={waveGradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--heat)" stopOpacity={0.36} />
-                <stop offset="70%" stopColor="var(--heat)" stopOpacity={0.12} />
-                <stop offset="100%" stopColor="var(--heat)" stopOpacity={0.02} />
-              </linearGradient>
-            </defs>
-            <path d={dutyWave.area} fill={`url(#${waveGradId})`} />
-            <path
-              d={dutyWave.line}
-              fill="none"
-              stroke="var(--heat)"
-              strokeWidth={1.2}
-              strokeOpacity={0.48}
-            />
-          </>
-        )}
-        {(() => {
-          const hoverPt = safeHoverIdx !== null ? data[safeHoverIdx] : undefined;
-          const hoverValve = hoverPt
-            ? effectiveChartDuty(hoverPt.valve, hoverPt.isPartialHour, hoverPt.minutesOn, hoverPt.elapsedMinutes)
-            : 0;
-          if (safeHoverIdx === null || hoverValve <= 0) return null;
+        {/* Discrete hourly duty-cycle (%) bars along bottom 28% band (unmistakable vs °C curves) */}
+        {data.map((d, i) => {
+          const duty = effectiveChartDuty(d.valve, d.isPartialHour, d.minutesOn, d.elapsedMinutes);
+          if (duty <= 0.005) return null;
+          const bh = Math.max(2, duty * dutyBandMaxH);
           return (
-            <circle
-              cx={x(safeHoverIdx)}
-              cy={T + ph - hoverValve * ph * 0.92}
-              r={3}
+            <rect
+              key={`zd-${i}`}
+              x={x(i) - dutyBarW / 2}
+              y={T + ph - bh}
+              width={dutyBarW}
+              height={bh}
+              rx={1.5}
               fill="var(--heat)"
-              opacity={0.9}
+              opacity={safeHoverIdx === i ? 0.65 : 0.28}
             />
           );
-        })()}
+        })}
 
         {/* Outdoor curve */}
         {outPath && (
@@ -543,13 +514,15 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
   const activePt = data[activeIdx];
   const activeAq =
     activePt?.aqi !== undefined ? classifyAirQuality({ usAqi: activePt.aqi, pm25: activePt.pm25 }) : null;
-  const phaseLabel = activeIdx === nowIdx ? 'Acum' : activeIdx < nowIdx ? 'Trecut' : 'Prognoză';
+  const phaseLabel = activeIdx === nowIdx ? 'Interval' : activeIdx < nowIdx ? 'Trecut' : 'Prognoză';
   const midnightIdx = data.findIndex((d, idx) => idx > 0 && d.label === '00:00');
   const tTicks = hasTemp ? [minT, maxT] : [];
   const xTicks =
-    nowIdx > 0 && nowIdx < n - 1
-      ? [0, nowIdx, n - 1]
-      : labelTicks(data.length, pw, 4);
+    nowIdx >= 4 && nowIdx <= n - 5
+      ? Array.from(new Set([0, Math.round(nowIdx / 2), nowIdx, Math.round((nowIdx + n - 1) / 2), n - 1]))
+      : nowIdx > 0 && nowIdx < n - 1
+        ? [0, nowIdx, n - 1]
+        : labelTicks(data.length, pw, 4);
 
   return (
     <div className="sh-wall-mt mt-2.5 w-full">
@@ -563,7 +536,9 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
         {activePt ? (
           <>
             <span className="font-semibold" style={{ color: activeIdx === nowIdx ? 'var(--fg)' : 'var(--muted)' }}>
-              {`${phaseLabel} · ${activePt.dayTag ? `${activePt.dayTag} ` : ''}${activePt.label}`}
+              {activeIdx === nowIdx
+                ? `Interval ${activePt.label}`
+                : `${phaseLabel} · ${activePt.dayTag ? `${activePt.dayTag} ` : ''}${activePt.label}`}
             </span>
             <span className="flex items-center gap-2">
               {activePt.temp !== undefined && (
@@ -1104,6 +1079,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
             color: ZONE_CHART_COLORS[idx % ZONE_CHART_COLORS.length],
             strokeWidth: idx === 0 ? 2.1 : 1.75,
             d: buildSmoothPath(pts),
+            lastPt: pts[pts.length - 1],
           };
         })
         .filter((item): item is NonNullable<typeof item> => item !== null),
@@ -1112,7 +1088,7 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
 
   const roomTicks = [minRoom, Math.round(((minRoom + maxRoom) / 2) * 10) / 10, maxRoom];
   const outTicks = [minOut, Math.round(((minOut + maxOut) / 2) * 10) / 10, maxOut];
-  const labelIndices = labelTicks(series.length, pw, range === '24h' ? 5 : 4);
+  const labelIndices = labelTicks(series.length, pw, range === '24h' ? 5 : W < 430 ? 3 : 4);
   const activePoint = safeHoverIdx !== null ? series[safeHoverIdx] : series[series.length - 1];
   const isHovering = safeHoverIdx !== null;
 
@@ -1245,7 +1221,12 @@ export const GlobalTelemetryChart: React.FC<GlobalTelemetryChartProps> = React.m
               );
             })}
             {[...zoneHumPaths].reverse().map((zp) => (
-              <path key={`hp-${zp.zoneId}`} d={zp.d} fill="none" stroke={zp.color} strokeWidth={zp.strokeWidth} />
+              <g key={`hp-${zp.zoneId}`}>
+                <path d={zp.d} fill="none" stroke={zp.color} strokeWidth={zp.strokeWidth} />
+                {zp.lastPt && (
+                  <circle cx={zp.lastPt[0]} cy={zp.lastPt[1]} r={2.6} fill={zp.color} stroke="var(--surface)" strokeWidth={1.1} />
+                )}
+              </g>
             ))}
             {safeHoverIdx !== null &&
               zones.map((z, idx) => {

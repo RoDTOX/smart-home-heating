@@ -681,10 +681,10 @@ export function mapRawDiagnosticEvents(
       msg = 'Mod Plecat dezactivat manual.';
       outCode = 'AWAY-OFF';
     } else if (evType === 'dtc-raised') {
-      msg = `${desc} activ${zName ? ` (${zName})` : ''}`;
+      msg = `${desc} · alertă activă${zName ? ` (${zName})` : ''}`;
       outCode = code || 'INFO';
     } else if (evType === 'dtc-cleared') {
-      msg = `${desc} rezolvat${zName ? ` (${zName})` : ''}`;
+      msg = `${desc} · rezolvat${zName ? ` (${zName})` : ''}`;
       outCode = code || 'INFO';
     } else {
       msg = `${desc} (${String(ev.value ?? '')})`;
@@ -779,21 +779,36 @@ export function readPointZoneTemp(p: unknown[], zi: number): number {
   return p.length > extIdx ? Number(p[extIdx] ?? 0) : 0;
 }
 
-function rotateHistoryRing(pts: unknown[][], currentSlot: number): unknown[][] {
+function rotateHistoryRing(
+  pts: unknown[][],
+  currentSlot: number,
+  companion?: unknown[][] | null,
+): { ordered: unknown[][]; orderedCompanion: Array<unknown[] | undefined> | null } {
   const n = pts.length;
-  if (n === 0) return [];
-  const bySlot = new Map<number, unknown[]>();
-  for (const p of pts) {
-    if (Array.isArray(p) && p.length >= 6) bySlot.set(Number(p[0]), p);
+  if (n === 0) return { ordered: [], orderedCompanion: companion ? [] : null };
+  const hasComp = Array.isArray(companion) && companion.length === n;
+  const bySlot = new Map<number, { row: unknown[]; comp?: unknown[] }>();
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    if (Array.isArray(p) && p.length >= 6) {
+      bySlot.set(Number(p[0]), { row: p, comp: hasComp ? (companion![i] as unknown[]) : undefined });
+    }
   }
   const maxSlot = Math.max(n - 1, currentSlot);
   const out: unknown[][] = [];
+  const outComp: Array<unknown[] | undefined> = [];
   for (let offset = 1; offset <= maxSlot + 1; offset++) {
     const s = (currentSlot + offset) % (maxSlot + 1);
-    const row = bySlot.get(s);
-    if (row) out.push(row);
+    const entry = bySlot.get(s);
+    if (entry) {
+      out.push(entry.row);
+      if (hasComp) outComp.push(entry.comp);
+    }
   }
-  return out.length > 0 ? out : pts;
+  if (out.length > 0) {
+    return { ordered: out, orderedCompanion: hasComp ? outComp : null };
+  }
+  return { ordered: pts, orderedCompanion: hasComp ? (companion as unknown[][]) : null };
 }
 
 export function parseHist24Points(
@@ -812,11 +827,11 @@ export function parseHist24Points(
   const rawPts = hist24Json.points as unknown[][];
   const stepSec = Number(hist24Json.stepSec ?? 300);
   const currentSlot = Number(hist24Json.currentSlot ?? Math.max(0, rawPts.length - 1));
-  const ordered = rotateHistoryRing(rawPts, currentSlot);
-  const orderedHums =
-    Array.isArray(hist24Json.humidities) && hist24Json.humidities.length === rawPts.length
-      ? rotateHistoryRing(hist24Json.humidities as unknown[][], currentSlot)
-      : null;
+  const { ordered, orderedCompanion: orderedHums } = rotateHistoryRing(
+    rawPts,
+    currentSlot,
+    Array.isArray(hist24Json.humidities) ? (hist24Json.humidities as unknown[][]) : null,
+  );
 
   // Keep only genuinely recorded readings (> 1.0°C for zones, > -90°C for outdoor);
   // never pre-seed or invent flat lines before a zone reports or across missing outdoor data.
@@ -983,11 +998,11 @@ export function parseHist5dPoints(
   const rawPts = hist5dJson.points as unknown[][];
   const stepSec = Number(hist5dJson.stepSec ?? 1800);
   const currentSlot = Number(hist5dJson.currentSlot ?? Math.max(0, rawPts.length - 1));
-  const ordered = rotateHistoryRing(rawPts, currentSlot);
-  const orderedHums =
-    Array.isArray(hist5dJson.humidities) && hist5dJson.humidities.length === rawPts.length
-      ? rotateHistoryRing(hist5dJson.humidities as unknown[][], currentSlot)
-      : null;
+  const { ordered, orderedCompanion: orderedHums } = rotateHistoryRing(
+    rawPts,
+    currentSlot,
+    Array.isArray(hist5dJson.humidities) ? (hist5dJson.humidities as unknown[][]) : null,
+  );
 
   const hasValidZoneData5d: Record<number, boolean> = {};
   const hasValidHumData5d: Record<number, boolean> = {};

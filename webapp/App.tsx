@@ -2396,7 +2396,7 @@ export const App: React.FC = () => {
           />
         )}
 
-        <main className={`sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 sm:px-4 sm:pt-3 ${showDashboardChrome ? 'pb-28 md:pb-10' : 'pb-6'}`}>
+        <main className={`sh-wall-main sh-main-pad mx-auto w-full max-w-[1440px] flex-1 px-3 pt-2 sm:px-4 sm:pt-3 ${showDashboardChrome ? 'pb-36 md:pb-10' : 'pb-6'}`}>
           {!liveReady || (!isSimForced() && !isCloudMode && !liveMode) ? (
             <div className="flex min-h-[60dvh] items-center justify-center px-3">
               <div className="sh-card w-full max-w-sm p-6 text-center">
