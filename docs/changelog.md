@@ -5,6 +5,11 @@ Active migration plan: [`docs/plan.md`](plan.md).
 Entries before 29.10.2026 (the system before the lean clean-up):
 [`archive/changelog_until_2026-10-21.md`](archive/changelog_until_2026-10-21.md).
 
+## [02.01.2027] - UI-only Rollout `ui-27.01.01.06` (US AQI + CAMS/AQICN link, `+24h` chart clarity & legend)
+
+- **US AQI + source link (`webapp/engine/types.ts`, `webapp/engine/tpiMath.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/LeftColumn.tsx`):** switched outdoor air quality scale from EAQI to official **US EPA AQI (0–500)** aligned with IQAir/AQICN (`us_aqi` from Open-Meteo Copernicus CAMS, EPA PM2.5 breakpoint escalation), and added discreet `Open-Meteo (CAMS)` attribution with clickable `?` link to the live WAQI/AQICN map centered on the board's exact coordinates.
+- **`Outdoor24hMiniChart` clarity (`webapp/components/Charts.tsx`):** labeled the chart clearly as `Prognoză +24h` with explicit `Azi` / `Mâine` day tags on scrub + subtle midnight vertical divider; widened right margin (`R=28 -> 38`) so `100%` never clips; added a compact 1-row legend (`Temp`, `Umiditate`, `US AQI`).
+
 ## [01.01.2027] - UI-only Rollout `ui-27.01.01.05` (outdoor 24h RH line, calm AQI strip, inertia labels)
 
 - **Outdoor 24h humidity & calm AQI strip (`webapp/engine/types.ts`, `webapp/engine/esp32Api.ts`, `webapp/components/Charts.tsx`, `webapp/components/LeftColumn.tsx`):** added hourly `relative_humidity_2m` to the existing Open-Meteo call and rendered a subtle dashed RH% curve (right axis) on `Outdoor24hMiniChart` with `%` in the readout; compacted the expanded `Calitate aer` panel to a calm neutral 2-line strip.

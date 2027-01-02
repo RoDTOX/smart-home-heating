@@ -396,21 +396,22 @@ export function createInitialSystemState(): HeatingSystemState {
       isDay: true,
       updatedAt: 'acum 6 min',
       valid: true,
-      airQuality: { europeanAqi: 70, pm25: 52.4, pm10: 78.1, no2: 18.2 },
+      airQuality: { usAqi: 130, europeanAqi: 63, pm25: 55.4, pm10: 57.8, no2: 16.8 },
       hourly24: Array.from({ length: 24 }, (_, idx) => {
         const hh = (23 + idx) % 24;
-        const aqi = Math.round(idx < 5 ? 70 - idx * 4 : idx < 15 ? 50 - (idx - 5) * 2.2 : 30 + (idx - 15) * 3.8);
+        const aqi = Math.round(idx < 5 ? 130 - idx * 5 : idx < 15 ? 105 - (idx - 5) * 3.7 : 68 + (idx - 15) * 7.2);
         const temp = round1(1.0 + 4.5 * Math.sin(((hh - 7) / 24) * Math.PI * 2));
         const hum = Math.round(clamp(94 - (temp + 3.5) * 4.2, 58, 98));
         return {
           label: `${String(hh).padStart(2, '0')}:00`,
+          dayTag: idx === 0 ? ('Azi' as const) : ('Mâine' as const),
           temp,
           hum,
           aqi,
-          pm25: round1(aqi * 0.72),
+          pm25: round1(aqi * 0.42),
         };
       }),
-      bestAiringWindow: { label: '13:00', aqi: 28 },
+      bestAiringWindow: { label: '13:00', aqi: 68 },
       forecast: [
         { day: 'Mar', code: 2, lo: 2, hi: 9 },
         { day: 'Mie', code: 61, lo: 3, hi: 7 },

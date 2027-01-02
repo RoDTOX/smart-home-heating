@@ -109,7 +109,8 @@ export interface ForecastDay {
 }
 
 export interface AirQualityData {
-  europeanAqi: number;
+  usAqi: number;
+  europeanAqi?: number;
   pm25?: number;
   pm10?: number;
   no2?: number;
@@ -118,6 +119,7 @@ export interface AirQualityData {
 
 export interface HourlyOutdoorPoint {
   label: string;
+  dayTag?: 'Azi' | 'Mâine';
   temp?: number;
   hum?: number;
   aqi?: number;

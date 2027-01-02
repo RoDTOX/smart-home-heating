@@ -492,7 +492,7 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
     [data],
   );
   const L = 30;
-  const R = hasHum ? 28 : 8;
+  const R = hasHum ? 38 : 8;
   const T = 6;
   const B = 16;
   const pw = W - L - R;
@@ -539,7 +539,8 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
 
   const activePt = safeHoverIdx !== null ? data[safeHoverIdx] : data[0];
   const activeAq =
-    activePt?.aqi !== undefined ? classifyAirQuality({ europeanAqi: activePt.aqi, pm25: activePt.pm25 }) : null;
+    activePt?.aqi !== undefined ? classifyAirQuality({ usAqi: activePt.aqi, pm25: activePt.pm25 }) : null;
+  const midnightIdx = data.findIndex((d, idx) => idx > 0 && d.label === '00:00');
   const tTicks = hasTemp ? [minT, maxT] : [];
   const xTicks = labelTicks(data.length, pw, 4);
 
@@ -555,7 +556,9 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
         {activePt ? (
           <>
             <span className="font-semibold" style={{ color: 'var(--muted)' }}>
-              {safeHoverIdx === null ? `24h · ${activePt.label}` : activePt.label}
+              {safeHoverIdx === null
+                ? `Prognoză +24h · ${activePt.dayTag ? `${activePt.dayTag} ` : ''}${activePt.label}`
+                : `${activePt.dayTag ? `${activePt.dayTag} ` : ''}${activePt.label}`}
             </span>
             <span className="flex items-center gap-2">
               {activePt.temp !== undefined && (
@@ -578,7 +581,7 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
           viewBox={`0 0 ${W} ${H}`}
           className="block h-full w-full"
           role="img"
-          aria-label="Evoluție 24h temperatură exterioară, umiditate și calitate aer"
+          aria-label="Prognoză +24h temperatură exterioară, umiditate și US AQI"
         >
           {tTicks.map((v, idx) => (
             <text
@@ -596,7 +599,7 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
           {hasHum && [minH, maxH].map((v, idx) => (
             <text
               key={`oh-${idx}`}
-              x={W - R + 4}
+              x={W - R + 5}
               y={yHum(v) + 3.5}
               textAnchor="start"
               fontSize="9.5"
@@ -607,10 +610,21 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
               {v}%
             </text>
           ))}
+          {midnightIdx > 0 && (
+            <line
+              x1={x(midnightIdx)}
+              x2={x(midnightIdx)}
+              y1={T}
+              y2={T + ph}
+              stroke="var(--border)"
+              strokeDasharray="2 2"
+              opacity={0.85}
+            />
+          )}
           {data.map((d, i) => {
             if (d.aqi === undefined || !Number.isFinite(d.aqi)) return null;
-            const info = classifyAirQuality({ europeanAqi: d.aqi, pm25: d.pm25 });
-            const hRatio = Math.max(0.08, Math.min(1, d.aqi / 100));
+            const info = classifyAirQuality({ usAqi: d.aqi, pm25: d.pm25 });
+            const hRatio = Math.max(0.08, Math.min(1, d.aqi / 200));
             const bh = hRatio * ph * 0.88;
             return (
               <rect
@@ -671,6 +685,25 @@ export const Outdoor24hMiniChart: React.FC<Outdoor24hMiniChartProps> = React.mem
           ))}
           <rect x={L} y={0} width={pw} height={H} {...overlayProps} />
         </svg>
+      </div>
+      <div className="mt-1 flex items-center justify-center gap-3 text-[10px]" style={{ color: 'var(--muted)' }}>
+        <span className="inline-flex items-center gap-1">
+          <i className="inline-block h-0.5 w-3 rounded-full" style={{ background: 'var(--idle)' }} />
+          Temp
+        </span>
+        {hasHum && (
+          <span className="inline-flex items-center gap-1">
+            <i
+              className="inline-block h-0 w-3 border-t border-dashed"
+              style={{ borderColor: 'color-mix(in srgb, var(--ok) 72%, var(--fg))' }}
+            />
+            Umiditate
+          </span>
+        )}
+        <span className="inline-flex items-center gap-1">
+          <i className="inline-block h-2 w-2 rounded-[2px]" style={{ background: 'var(--heat)', opacity: 0.65 }} />
+          US AQI
+        </span>
       </div>
     </div>
   );

@@ -497,35 +497,35 @@ test('formatZoneStatusText produces non-redundant target-aware Romanian labels (
   );
 });
 
-test('classifyAirQuality escalates severity on high PM2.5 smoke spikes', () => {
+test('classifyAirQuality uses official US EPA AQI breakpoints with PM2.5 escalation', () => {
   assert.deepEqual(
     {
-      level: classifyAirQuality({ europeanAqi: 15, pm25: 6.2 }).level,
-      avoidAiring: classifyAirQuality({ europeanAqi: 15, pm25: 6.2 }).avoidAiring,
+      level: classifyAirQuality({ usAqi: 32, pm25: 7.5 }).level,
+      avoidAiring: classifyAirQuality({ usAqi: 32, pm25: 7.5 }).avoidAiring,
     },
     { level: 'good', avoidAiring: false },
   );
-  assert.equal(classifyAirQuality({ europeanAqi: 45, pm25: 18 }).level, 'moderate');
-  assert.equal(classifyAirQuality({ europeanAqi: 45, pm25: 18 }).avoidAiring, false);
-  const smokeSpike = classifyAirQuality({ europeanAqi: 70, pm25: 70.2, pm10: 86.3 });
-  assert.equal(smokeSpike.level, 'very-poor');
+  assert.equal(classifyAirQuality({ usAqi: 78, pm25: 22 }).level, 'moderate');
+  assert.equal(classifyAirQuality({ usAqi: 78, pm25: 22 }).avoidAiring, false);
+  const smokeSpike = classifyAirQuality({ usAqi: 130, pm25: 56.0 });
+  assert.equal(smokeSpike.level, 'unhealthy');
   assert.equal(smokeSpike.avoidAiring, true);
-  assert.equal(classifyAirQuality({ europeanAqi: 65, pm25: 80 }).level, 'extreme');
-  assert.equal(classifyAirQuality({ europeanAqi: 65, pm25: 80 }).avoidAiring, true);
+  assert.equal(classifyAirQuality({ usAqi: 130, pm25: 43.5 }).level, 'sensitive');
+  assert.equal(classifyAirQuality({ usAqi: 130, pm25: 43.5 }).avoidAiring, true);
+  assert.equal(classifyAirQuality({ usAqi: 320, pm25: 260 }).level, 'hazardous');
 });
 
-test('findBestAiringWindow picks cleanest upcoming hour only when current air is polluted', () => {
+test('findBestAiringWindow picks cleanest upcoming hour using US AQI only when polluted', () => {
   const hourly = [
-    { label: '23:00', aqi: 70, pm25: 55 },
-    { label: '00:00', aqi: 62, pm25: 48 },
-    { label: '06:00', aqi: 42, pm25: 25 },
-    { label: '13:00', aqi: 24, pm25: 12 },
-    { label: '18:00', aqi: 48, pm25: 30 },
+    { label: '09:00', dayTag: 'Azi' as const, aqi: 130, pm25: 55 },
+    { label: '11:00', dayTag: 'Azi' as const, aqi: 105, pm25: 38 },
+    { label: '15:00', dayTag: 'Azi' as const, aqi: 68, pm25: 21 },
+    { label: '22:00', dayTag: 'Azi' as const, aqi: 140, pm25: 60 },
   ];
-  assert.deepEqual(findBestAiringWindow(hourly, 70, 55), { label: '13:00', aqi: 24 });
-  assert.equal(findBestAiringWindow(hourly, 22, 8), undefined);
+  assert.deepEqual(findBestAiringWindow(hourly, 130, 55), { label: '15:00', aqi: 68 });
+  assert.equal(findBestAiringWindow(hourly, 38, 9), undefined);
   assert.equal(
-    findBestAiringWindow([{ label: '23:00', aqi: 70 }, { label: '00:00', aqi: 68 }], 70, 55),
+    findBestAiringWindow([{ label: '09:00', aqi: 130 }, { label: '10:00', aqi: 122 }], 130, 55),
     undefined,
   );
 });

@@ -131,8 +131,8 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       ),
       fetch(
         `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}` +
-          '&current=european_aqi,pm2_5,pm10,nitrogen_dioxide' +
-          '&hourly=european_aqi,pm2_5&forecast_days=2&timezone=auto',
+          '&current=us_aqi,european_aqi,pm2_5,pm10,nitrogen_dioxide' +
+          '&hourly=us_aqi,pm2_5&forecast_days=2&timezone=auto',
         { signal: AbortSignal.timeout(4000) },
       ),
     ]);
@@ -149,11 +149,16 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
     if (aqRes.status === 'fulfilled' && aqRes.value.ok) {
       const aqJson = (await aqRes.value.json()) as Record<string, unknown>;
       const aqCur = (aqJson.current as Record<string, unknown>) ?? {};
-      const rawAqi = aqCur.european_aqi;
+      const rawUsAqi = aqCur.us_aqi;
+      const rawEuAqi = aqCur.european_aqi;
       aqCurTime = typeof aqCur.time === 'string' ? aqCur.time : undefined;
-      if (rawAqi !== undefined && rawAqi !== null && Number.isFinite(Number(rawAqi))) {
+      if (rawUsAqi !== undefined && rawUsAqi !== null && Number.isFinite(Number(rawUsAqi))) {
         airQuality = {
-          europeanAqi: Math.round(Number(rawAqi)),
+          usAqi: Math.round(Number(rawUsAqi)),
+          europeanAqi:
+            rawEuAqi !== undefined && rawEuAqi !== null && Number.isFinite(Number(rawEuAqi))
+              ? Math.round(Number(rawEuAqi))
+              : undefined,
           pm25: roundOpt(aqCur.pm2_5),
           pm10: roundOpt(aqCur.pm10),
           no2: roundOpt(aqCur.nitrogen_dioxide),
@@ -162,7 +167,7 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       }
       const aqHourly = (aqJson.hourly as Record<string, unknown>) ?? {};
       const aqTimes = Array.isArray(aqHourly.time) ? (aqHourly.time as string[]) : [];
-      const aqVals = Array.isArray(aqHourly.european_aqi) ? (aqHourly.european_aqi as unknown[]) : [];
+      const aqVals = Array.isArray(aqHourly.us_aqi) ? (aqHourly.us_aqi as unknown[]) : [];
       const pmVals = Array.isArray(aqHourly.pm2_5) ? (aqHourly.pm2_5 as unknown[]) : [];
       for (let i = 0; i < aqTimes.length; i++) {
         const key = String(aqTimes[i]).slice(0, 13);
@@ -221,6 +226,7 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
       const pad = (n: number) => String(n).padStart(2, '0');
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}`;
     })();
+    const todayDate = nowKey.slice(0, 10);
     const startIdx = wxTimes.length > 0
       ? Math.max(0, wxTimes.findIndex((t) => String(t).slice(0, 13) >= nowKey))
       : 0;
@@ -236,6 +242,7 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
             : undefined;
         hourly24.push({
           label: `${iso.slice(11, 13)}:00`,
+          dayTag: iso.slice(0, 10) === todayDate ? 'Azi' : 'Mâine',
           temp: roundOpt(wxTemps[i]),
           ...(hum !== undefined ? { hum } : {}),
           aqi: aqH?.aqi,
@@ -245,11 +252,16 @@ async function fetchOpenMeteoForecast(coords: string): Promise<void> {
     } else if (aqHourlyByTime.size > 0) {
       for (const [k, v] of aqHourlyByTime.entries()) {
         if (k < nowKey) continue;
-        hourly24.push({ label: `${k.slice(11, 13)}:00`, aqi: v.aqi, pm25: v.pm25 });
+        hourly24.push({
+          label: `${k.slice(11, 13)}:00`,
+          dayTag: k.slice(0, 10) === todayDate ? 'Azi' : 'Mâine',
+          aqi: v.aqi,
+          pm25: v.pm25,
+        });
         if (hourly24.length >= 24) break;
       }
     }
-    const bestAiringWindow = findBestAiringWindow(hourly24, airQuality?.europeanAqi, airQuality?.pm25);
+    const bestAiringWindow = findBestAiringWindow(hourly24, airQuality?.usAqi, airQuality?.pm25);
 
     cachedOpenMeteo = {
       fetchedAtMs: Date.now(),

@@ -13,6 +13,7 @@ import {
   Flame,
   Fuel,
   Gauge,
+  HelpCircle,
   MapPin,
   Moon,
   PauseCircle,
@@ -184,6 +185,13 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
   const skyLabel = hasDetails ? (WMO_RO[weather.code] ?? 'Variabil') : '';
   const aq = weather.airQuality;
   const aqInfo = aq ? classifyAirQuality(aq) : null;
+  const aqicnMapUrl = (() => {
+    const parts = (weather.coords || '').split(',').map((s) => Number(s.trim()));
+    if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+      return `https://waqi.info/#/c/${parts[0].toFixed(3)}/${parts[1].toFixed(3)}/12z`;
+    }
+    return 'https://aqicn.org/map/romania/';
+  })();
   const skyIcon = (cls: string) =>
     hasDetails ? (
       <WeatherIcon code={weather.code} isDay={weather.isDay} className={cls} />
@@ -222,9 +230,9 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
                   borderColor: `color-mix(in srgb, ${aqInfo.colorVar} 45%, var(--border))`,
                   background: `color-mix(in srgb, ${aqInfo.colorVar} 12%, transparent)`,
                 }}
-                title={`Calitate aer: ${aqInfo.label} (EAQI ${aq.europeanAqi}${aq.pm25 !== undefined ? `, PM2.5 ${aq.pm25} µg/m³` : ''})`}
+                title={`US AQI ${aq.usAqi} · ${aqInfo.label} (Open-Meteo CAMS)`}
               >
-                AQI {aq.europeanAqi}
+                AQI {aq.usAqi}
               </span>
             )}
           </div>
@@ -320,7 +328,7 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
                     <AutoScrollText className="min-w-0">
                       Aer{' '}
                       <strong style={{ color: aqInfo.colorVar }}>{aqInfo.label.toLowerCase()}</strong>
-                      <span className="font-mono-tabular"> · EAQI {aq.europeanAqi}</span>
+                      <span className="font-mono-tabular"> · US AQI {aq.usAqi}</span>
                     </AutoScrollText>
                   </span>
                   {(aq.pm25 !== undefined || aq.pm10 !== undefined) && (
@@ -331,8 +339,8 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
                     </span>
                   )}
                 </div>
-                {(aqInfo.airingHint || weather.bestAiringWindow) && (
-                  <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                  <AutoScrollText className="min-w-0">
                     {aqInfo.airingHint && (
                       <span className="font-medium" style={{ color: aqInfo.avoidAiring ? aqInfo.colorVar : 'var(--muted)' }}>
                         {aqInfo.airingHint}
@@ -344,8 +352,20 @@ export const WeatherIsland: React.FC<WeatherIslandProps> = ({
                         mai curat ~{weather.bestAiringWindow.label} (AQI {weather.bestAiringWindow.aqi})
                       </span>
                     )}
-                  </div>
-                )}
+                  </AutoScrollText>
+                  <a
+                    href={aqicnMapUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] opacity-80 transition-opacity hover:opacity-100"
+                    style={{ color: 'var(--muted)' }}
+                    aria-label="Verifică harta live AQICN"
+                    title="Sursă date: Open-Meteo (Copernicus CAMS). Click pentru harta live AQICN / WAQI."
+                  >
+                    <span>Open-Meteo (CAMS)</span>
+                    <HelpCircle className="h-3 w-3 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                  </a>
+                </div>
               </div>
             )}
 
